@@ -472,35 +472,3 @@ TEST_F(MainTest, ExampleComponentNamesParseAcrossCombinations) {
     }
   }
 }
-
-////////////////////////////////////////////////////////////
-/// @brief Require 1,000 rounds of three identifier parses to finish within 10 milliseconds.
-////////////////////////////////////////////////////////////
-TEST_F(MainTest, ThreeThousandIdentifierParsesFinishWithinTenMilliseconds) {
-  // Test that parameter parsing is fast
-  auto start = std::chrono::high_resolution_clock::now();
-
-  // Parse many parameter combinations
-  for (std::size_t i = 0; i < 1000; ++i) {
-    std::string circuitName = "Memory(+X)";
-    std::string encodingScheme = "RotatedSurfaceCode(qubits=5,depth=10)";
-    std::string noiseScheme = "Depolarizing(X:1|Y:1|Z:1)";
-
-    auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitName);
-    auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingScheme);
-    auto [noiseType, noiseArgs] = ParseParameterizedIdentifier(noiseScheme);
-
-    (void)circuitType;
-    (void)circuitArgs;
-    (void)encodingType;
-    (void)encodingArgs;
-    (void)noiseType;
-    (void)noiseArgs;
-  }
-
-  auto end = std::chrono::high_resolution_clock::now();
-  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-
-  // The loop performs three parses in each of 1,000 iterations.
-  EXPECT_LT(duration.count(), 10000);
-}

@@ -37,7 +37,6 @@
 #include <cstdint>
 #include <exception>
 #include <execution>
-#include <fcntl.h>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -2495,28 +2494,9 @@ std::string BuildGnuplotCommand(const PlotCommandConfig& cfg, bool withBoxes) {
 
 void ExecuteGnuplotCommand(const std::string& gnuplotCommands) {
   RenderScratch scratch;
-  const auto command = "TMPDIR=" + ShellPath(scratch.directory) + " " + GnuplotCommand();
-  ////////////////////////////////////////////////////////////
-  /// @brief Serializes pipe creation and close-on-exec setup before another renderer is spawned.
-  ////////////////////////////////////////////////////////////
-  static std::mutex launchMutex;
-  FILE* gnuplotPipe;
-  {
-    std::lock_guard lock(launchMutex);
-    gnuplotPipe = popen(command.c_str(), "w");
-    if (gnuplotPipe == nullptr) {
-      throw std::runtime_error("Could not open pipe to gnuplot.");
-    }
-    const int descriptor = fileno(gnuplotPipe);
-    const int flags = fcntl(descriptor, F_GETFD);
-    if (flags < 0 || fcntl(descriptor, F_SETFD, flags | FD_CLOEXEC) < 0) {
-      pclose(gnuplotPipe);
-      throw std::runtime_error("Could not isolate the gnuplot input pipe.");
-    }
-  }
-  const auto written = fwrite(gnuplotCommands.data(), sizeof(char), gnuplotCommands.size(), gnuplotPipe);
-  const int status = pclose(gnuplotPipe);
-  if (written != gnuplotCommands.size() || status != 0) {
+  const auto command = "TMPDIR=" + ShellPath(scratch.directory) + " exec " + GnuplotCommand();
+  const int status = RunShellCommand(command, [&](const auto& write) { write(gnuplotCommands); });
+  if (status != 0) {
     throw std::runtime_error("Gnuplot rendering failed.");
   }
 }

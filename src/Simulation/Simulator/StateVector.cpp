@@ -128,7 +128,7 @@ void StateVector::ApplyLocalizedChannels(
     const double effectivePhysicalMetricValue =
         (noise.RelativePhysicalMetricValues() ? configuredPhysicalMetricValue * channelInfidelity
                                               : configuredPhysicalMetricValue);
-    AddQubits(std::unordered_set<QubitCoordinates>(location.qubits.begin(), location.qubits.end()));
+    AddQubits(std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>(location.qubits.begin(), location.qubits.end()));
     std::vector<int> targets;
     targets.reserve(location.qubits.size());
     // Channel matrices use the first target as their leftmost tensor factor; QuEST orders targets least-significant first.

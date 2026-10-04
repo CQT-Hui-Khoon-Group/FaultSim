@@ -10,16 +10,75 @@
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Numerics/Statistics.hpp>
+#include <stabilizer_test_helpers.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
+#include <Simulation/Utility/Utility.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <gtest/gtest.h>
 #include <limits>
 #include <map>
 #include <set>
 #include <sstream>
 #include <vector>
+
+StabilizerTestCoordinateState::StabilizerTestCoordinateState(const StabilizerState& source) : StabilizerState(source) {
+  qubitCoordinateToID.clear();
+  qubitIDToCoordinate.clear();
+  for (std::uint64_t index = 0; index < GetNumQubits(); ++index) {
+    const QubitCoordinates coordinate{CheckedIntegerCast<std::uint16_t>(index, "Test overlap qubit index")};
+    qubitCoordinateToID.emplace(coordinate, index);
+    qubitIDToCoordinate.emplace(index, coordinate);
+  }
+}
+
+double GetStabilizerTestOverlap(const StabilizerState& first, const StabilizerState& second) {
+  if (first.GetNumQubits() != second.GetNumQubits()) return 0.0;
+  StabilizerTestCoordinateState projected(first), reference(second);
+  double probability = 1.0;
+  for (const auto& generator : reference.GetStabilizerGenerators()) {
+    if (generator.second.empty()) continue;
+    CircuitLayout basis;
+    const auto pivot = generator.second.begin()->first;
+    for (const auto& [qubit, axis] : generator.second) {
+      if (axis == 'Y') basis.push_back({{"St", {qubit}}});
+      if (axis != 'Z') basis.push_back({{"H", {qubit}}});
+    }
+    for (const auto& [qubit, axis] : generator.second) {
+      (void)axis;
+      if (qubit != pivot) basis.push_back({{"CNOT", {qubit, pivot}}});
+    }
+    projected.Evolve(basis);
+    projected.BeginPostselectedMeasurements({{pivot, static_cast<std::int8_t>(generator.first ? -1 : 1)}});
+    projected.Evolve({{{"MZ", {pivot}}}});
+    probability *= projected.EndPostselectedMeasurements();
+    if (probability == 0.0) return 0.0;
+    projected.Evolve(ConstructInverseCircuit(basis));
+  }
+  return std::sqrt(probability);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Test-only overlap resolves entangled, orthogonal and phase-sensitive reference states.
+////////////////////////////////////////////////////////////
+TEST(StabilizerStateOverlapTest, ExactTestOverlapUsesJointProjectors) {
+  StabilizerState zero(2), bell(2), opposite(2);
+  bell.H({0});
+  bell.CNOT({0, 1});
+  opposite.X({0});
+  EXPECT_NEAR(GetStabilizerTestOverlap(zero, bell), std::sqrt(0.5), 1e-12);
+  EXPECT_NEAR(GetStabilizerTestOverlap(bell, zero), std::sqrt(0.5), 1e-12);
+  EXPECT_DOUBLE_EQ(GetStabilizerTestOverlap(bell, bell), 1.0);
+  EXPECT_DOUBLE_EQ(GetStabilizerTestOverlap(bell, opposite), 0.0);
+  StabilizerState yPlus(1), yMinus(1);
+  yPlus.H({0});
+  yPlus.S({0});
+  yMinus.H({0});
+  yMinus.St({0});
+  EXPECT_DOUBLE_EQ(GetStabilizerTestOverlap(yPlus, yMinus), 0.0);
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Member-function pointer used to compare batched and sequential gate application.
@@ -76,7 +135,7 @@ TEST(StabilizerStateBatchTest, SingleQubitCliffordsMatchSequentialTargets) {
       (batched.*gates[index])(targets);
       for (auto target : targets)
         (sequential.*gates[index])({target});
-      EXPECT_DOUBLE_EQ(batched.InnerProduct(sequential), 1.0);
+      EXPECT_DOUBLE_EQ(GetStabilizerTestOverlap(batched, sequential), 1.0);
     }
   }
 }
@@ -102,7 +161,7 @@ TEST(StabilizerStateBatchTest, TwoQubitGatesMatchSequentialPairs) {
       for (std::size_t i = 0; i < targets.size(); i += 2) {
         (sequential.*gates[index])({targets[i], targets[i + 1]});
       }
-      EXPECT_DOUBLE_EQ(batched.InnerProduct(sequential), 1.0);
+      EXPECT_DOUBLE_EQ(GetStabilizerTestOverlap(batched, sequential), 1.0);
     }
   }
   StabilizerState forward(3), reversed(3);
@@ -110,7 +169,7 @@ TEST(StabilizerStateBatchTest, TwoQubitGatesMatchSequentialPairs) {
   reversed.X({0});
   forward.CNOT({0, 1, 1, 2});
   reversed.CNOT({1, 2, 0, 1});
-  EXPECT_DOUBLE_EQ(forward.InnerProduct(reversed), 0.0);
+  EXPECT_DOUBLE_EQ(GetStabilizerTestOverlap(forward, reversed), 0.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -121,11 +180,11 @@ TEST(StabilizerStateBatchTest, InvalidTargetsDoNotPartiallyExecute) {
   auto state = TestStabilizerStatePrepareBatchGateState();
   const auto original = state;
   EXPECT_THROW(state.H({0, invalid}), std::overflow_error);
-  EXPECT_DOUBLE_EQ(state.InnerProduct(original), 1.0);
+  EXPECT_DOUBLE_EQ(GetStabilizerTestOverlap(state, original), 1.0);
   EXPECT_THROW(state.CNOT({0, 1, 2}), std::invalid_argument);
-  EXPECT_DOUBLE_EQ(state.InnerProduct(original), 1.0);
+  EXPECT_DOUBLE_EQ(GetStabilizerTestOverlap(state, original), 1.0);
   EXPECT_THROW(state.CNOT({0, 1, 2, invalid}), std::overflow_error);
-  EXPECT_DOUBLE_EQ(state.InnerProduct(original), 1.0);
+  EXPECT_DOUBLE_EQ(GetStabilizerTestOverlap(state, original), 1.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -534,23 +593,6 @@ TEST_F(StabilizerStateTest, MeasurementRegister) {
   const auto& measurementRegister = state.GetMeasurementRegister();
   // Should be empty initially
   EXPECT_TRUE(measurementRegister.empty());
-}
-
-////////////////////////////////////////////////////////////
-/// @test Overlap between two single-qubit states
-///
-/// Verifies: `InnerProduct` returns a value in [0, 1] for two one-qubit states.
-////////////////////////////////////////////////////////////
-TEST_F(StabilizerStateTest, InnerProduct) {
-  StabilizerState state1(1);
-  StabilizerState state2(1);
-
-  // Test inner product
-  EXPECT_NO_THROW({
-    double product = state1.InnerProduct(state2);
-    EXPECT_GE(product, 0.0);
-    EXPECT_LE(product, 1.0);
-  });
 }
 
 ////////////////////////////////////////////////////////////

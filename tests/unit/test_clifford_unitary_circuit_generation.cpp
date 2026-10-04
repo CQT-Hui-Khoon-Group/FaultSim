@@ -699,7 +699,7 @@ TEST(CliffordUnitaryCircuitGeneration, SeedZeroMaxAndDefaultOverloads) {
 TEST(CliffordUnitaryCircuitGeneration, DeclaredWidthSurvivesEmptyAndUntouchedBodies) {
   const std::string circuitId = "NativeWidthFixture";
   const std::vector<QubitCoordinates> registerQubits = {{0}, {1}, {2}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> configs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configs = {
       {PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
   for (const auto& body : std::vector<CircuitLayout>{{}, {{{"H", {{0}}}}}}) {
     for (const std::string scheme : {"None", "CliNR(1|960101)"}) {

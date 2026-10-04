@@ -165,19 +165,19 @@ struct DecoderDiagnostic {
 /// @class DecoderBase
 /// @brief Minimal polymorphic interface for decoder implementations.
 ///
-/// Concrete decoders translate detector defects into logical observable flips
+/// Concrete decoders translate detector defects into logical Pauli corrections
 /// and may refresh noise-dependent weights when the active channel changes.
 ////////////////////////////////////////////////////////////
 class DecoderBase {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Decodes with diagnostics; the default exposes observed defects and logical flips without graph edges.
+    /// @brief Decodes with diagnostics; the default exposes defects and logical corrections without graph edges.
     ///
     /// @param defects Observed detector identities.
     /// @param diagnostic Replaced by the diagnostic information for this decoding call.
-    /// @return The same logical flips as ordinary decoding.
+    /// @return The same logical correction labels as ordinary decoding.
     ////////////////////////////////////////////////////////////
-    virtual std::unordered_map<QubitCoordinates, std::vector<char>> DecodeWithDiagnostics(
+    virtual std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> DecodeWithDiagnostics(
         const std::vector<Detector>& defects,
         DecoderDiagnostic& diagnostic);
 
@@ -187,12 +187,15 @@ class DecoderBase {
     virtual ~DecoderBase() = default;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Decodes observed defects into predicted logical observable flips.
+    /// @brief Decodes observed defects into predicted logical Pauli corrections.
+    ///
+    /// Readout-specific decoders may choose any correction representative with
+    /// the same requested observable parities. Labels do not imply physical gates.
     ///
     /// @param defects Detector identities observed for one trial.
-    /// @return Logical qubit coordinates mapped to Pauli observables flipped by the correction.
+    /// @return Logical qubit coordinates mapped to Pauli correction labels.
     ////////////////////////////////////////////////////////////
-    virtual std::unordered_map<QubitCoordinates, std::vector<char>> Decode(const std::vector<Detector>& defects) = 0;
+    virtual std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> Decode(const std::vector<Detector>& defects) = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a copy of the decoder.

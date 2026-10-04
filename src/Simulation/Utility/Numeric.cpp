@@ -15,11 +15,22 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 
 std::int64_t QuantizeDouble(double value) {
-  return std::llround(value / DOUBLE_CACHE_QUANTUM);
+  if (!std::isfinite(value)) {
+    throw std::invalid_argument("QuantizeDouble: value must be finite");
+  }
+  const double scaled = value / DOUBLE_CACHE_QUANTUM;
+  // The positive int64 limit rounds to 2^63 as a double; that endpoint is
+  // excluded. The negative endpoint is exactly representable and valid.
+  const double limit = std::ldexp(1.0, 63);
+  if (!std::isfinite(scaled) || scaled >= limit || scaled < -limit) {
+    throw std::out_of_range("QuantizeDouble: quantized value exceeds int64 range");
+  }
+  return std::llround(scaled);
 }
 
 double RepresentativeDouble(std::int64_t lane) {

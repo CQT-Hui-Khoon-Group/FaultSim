@@ -217,8 +217,7 @@ TEST(FourTwoTwoCodeState, StabilizersAndInternalLogicalRepresentativesMatchEvery
   const std::unordered_map<std::string, CircuitLayout> circuits = {
       {circuitIdentifier, {{{"I", {{0}}}}}}};
   const PauliEigenstate configuredInitialization{{{0}, {'Z', true}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      configurations = {{configuredInitialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{configuredInitialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
   Encoding encoding("FourTwoTwoCode");
   Noise noise("Depolarizing[CodeCapacity]", range);
   encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
@@ -286,18 +285,18 @@ TEST(NewErrorCorrectionCodeFactory, ClonePreservesIdentifiersAndDistances) {
   Encoding fourTwoTwo("FourTwoTwoCode(3)");
   std::unique_ptr<EncodingBase> fourClone = fourTwoTwo().Clone();
   EXPECT_EQ(fourClone->GetEncodingIdentifier(), "FourTwoTwoCode(3)");
-  EXPECT_EQ(fourClone->GetCorrectionCapacities().at('X'), 2);
-  EXPECT_EQ(fourClone->GetCorrectionCapacities().at('Z'), 2);
+  EXPECT_EQ(fourClone->GetCodeDistances().at('X'), 2);
+  EXPECT_EQ(fourClone->GetCodeDistances().at('Z'), 2);
 
   Encoding zRepetition("RepetitionCode(Z|5|2)");
   std::unique_ptr<EncodingBase> zClone = zRepetition().Clone();
   EXPECT_EQ(zClone->GetEncodingIdentifier(), "RepetitionCode(Z|5|2)");
-  EXPECT_EQ(zClone->GetCorrectionCapacities().at('X'), 5);
-  EXPECT_EQ(zClone->GetCorrectionCapacities().at('Z'), 1);
+  EXPECT_EQ(zClone->GetCodeDistances().at('X'), 5);
+  EXPECT_EQ(zClone->GetCodeDistances().at('Z'), 1);
 
   Encoding xRepetition("RepetitionCode(X|5)");
-  EXPECT_EQ(xRepetition().GetCorrectionCapacities().at('X'), 1);
-  EXPECT_EQ(xRepetition().GetCorrectionCapacities().at('Z'), 5);
+  EXPECT_EQ(xRepetition().GetCodeDistances().at('X'), 1);
+  EXPECT_EQ(xRepetition().GetCodeDistances().at('Z'), 5);
 }
 
 TEST(FourTwoTwoCodeRun, AllSixCleanDataPreparationsHaveUnitFidelity) {
@@ -311,8 +310,7 @@ TEST(FourTwoTwoCodeRun, AllSixCleanDataPreparationsHaveUnitFidelity) {
       const std::unordered_map<std::string, CircuitLayout> circuits = {
           {circuitIdentifier, logicalCircuit}};
       const PauliEigenstate initialization{{{0}, {axis, plusEigen}}};
-      const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-          configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+      const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
       Encoding encoding("FourTwoTwoCode");
       Noise noise("Depolarizing[CodeCapacity]", range);
       encoding().Initialize(
@@ -408,8 +406,7 @@ TEST(FourTwoTwoCodeProjector, OnlyDataFlipsAreLogicalFailure) {
   const std::unordered_map<std::string, CircuitLayout> circuits = {
       {circuitIdentifier, {{{"I", {{0}}}}}}};
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
   Encoding encoding("FourTwoTwoCode");
   Noise noise("Depolarizing[CodeCapacity]", range);
   encoding().Initialize(
@@ -515,8 +512,7 @@ TEST(FourTwoTwoCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
     const std::string circuitIdentifier = "FourTwoTwoGate(" + operation + ")";
     const std::unordered_map<std::string, CircuitLayout> circuits = {
         {circuitIdentifier, {{{operation, {{0}}}}}}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-        configurations = {{initialization, {{observable, circuitIdentifier}}}};
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{observable, circuitIdentifier}}}};
     Encoding encoding("FourTwoTwoCode");
     Noise noise("Depolarizing[CodeCapacity]", range);
     encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
@@ -543,8 +539,7 @@ TEST(FourTwoTwoCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
     const std::string circuitIdentifier = "FourTwoTwoTwoQubit(" + operation + ")";
     const std::unordered_map<std::string, CircuitLayout> circuits = {
         {circuitIdentifier, {{{operation, {{0}, {1}}}}}}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-        configurations = {{initialization, {{operationObservable.second, circuitIdentifier}}}};
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{operationObservable.second, circuitIdentifier}}}};
     Encoding encoding("FourTwoTwoCode");
     Noise noise("Depolarizing[CodeCapacity]", range);
     encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
@@ -564,8 +559,7 @@ TEST(FourTwoTwoCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
   const std::string swapCircuitIdentifier = "FourTwoTwoSwap";
   const std::unordered_map<std::string, CircuitLayout> swapCircuits = {
       {swapCircuitIdentifier, {{{"SWAP", {{0}, {1}}}}}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      swapConfigurations = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> swapConfigurations = {
           {swapInitialization, {{swapObservable, swapCircuitIdentifier}}}};
   Encoding swapEncoding("FourTwoTwoCode");
   Noise swapNoise("Depolarizing[CodeCapacity]", range);
@@ -707,8 +701,7 @@ TEST(RepetitionCodeRun, BothAxesAndAllSixCleanPreparationsHaveUnitFidelity) {
           const std::unordered_map<std::string, CircuitLayout> circuits = {
               {circuitIdentifier, {{{"I", {{0}}}}}}};
           const PauliEigenstate initialization{{{0}, {stateAxis, plusEigen}}};
-          const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-              configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+          const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
           Encoding encoding(encodingIdentifier);
           Noise noise("Depolarizing[CodeCapacity]", range);
           encoding().Initialize(
@@ -738,8 +731,7 @@ TEST(RepetitionCodeState, StabilizersAndLogicalRepresentativesMatchEveryPrepared
   const std::unordered_map<std::string, CircuitLayout> circuits = {
       {circuitIdentifier, {{{"I", {{0}}}}}}};
   const PauliEigenstate configuredInitialization{{{0}, {'Z', true}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      configurations = {{configuredInitialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{configuredInitialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
 
   for (const char checkAxis : {'X', 'Z'}) {
     const std::string identifier =
@@ -817,8 +809,7 @@ TEST(RepetitionCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
       const PauliEigenstate initialization{{{0}, {'X', true}}};
       const std::unordered_map<std::string, CircuitLayout> circuits = {
           {circuitIdentifier, {{{singleGate.first, {{0}}}}}}};
-      const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-          configurations = {{initialization, {{singleGate.second, circuitIdentifier}}}};
+      const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{singleGate.second, circuitIdentifier}}}};
       Encoding encoding(encodingIdentifier);
       Noise noise("Depolarizing[CodeCapacity]", range);
       encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
@@ -846,8 +837,7 @@ TEST(RepetitionCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
           PauliEigenstate{{{0}, {'X', true}}, {{1}, {'Z', true}}};
       const std::unordered_map<std::string, CircuitLayout> circuits = {
           {circuitIdentifier, {{{twoQubitGate.first, {{0}, {1}}}}}}};
-      const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-          configurations = {{initialization, {{twoQubitGate.second, circuitIdentifier}}}};
+      const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{twoQubitGate.second, circuitIdentifier}}}};
       Encoding encoding(encodingIdentifier);
       Noise noise("Depolarizing[CodeCapacity]", range);
       encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
@@ -867,8 +857,7 @@ TEST(RepetitionCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
     const PauliOperator swapObservable{true, {{{0}, 'Z'}}};
     const std::unordered_map<std::string, CircuitLayout> swapCircuits = {
         {swapCircuitIdentifier, {{{"SWAP", {{0}, {1}}}}}}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-        swapConfigurations = {
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> swapConfigurations = {
             {swapInitialization, {{swapObservable, swapCircuitIdentifier}}}};
     Encoding swapEncoding(encodingIdentifier);
     Noise swapNoise("Depolarizing[CodeCapacity]", range);
@@ -902,8 +891,7 @@ TEST(RepetitionCodeNative, DecodesProtectedFaultsWithSpecifiedTieAndExposesCompl
       const PauliEigenstate initialization{{{0}, {'Z', true}}};
       const std::unordered_map<std::string, CircuitLayout> circuits = {
           {circuitIdentifier, {{{"I", {{0}}}}}}};
-      const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-          configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+      const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
       Encoding encoding(encodingIdentifier);
       Noise noise("Depolarizing[CodeCapacity]", range);
       encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
@@ -972,8 +960,7 @@ TEST(RepetitionCodeNative, EvenDistanceTieUsesLexicographicallySmallestCorrectio
     const PauliEigenstate initialization{{{0}, {'Z', true}}};
     const std::unordered_map<std::string, CircuitLayout> circuits = {
         {circuitIdentifier, {{{"I", {{0}}}}}}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-        configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
     Encoding encoding(
         std::string("RepetitionCode(") + checkAxis + "|2)");
     Noise noise("Depolarizing[CodeCapacity]", range);
@@ -1005,8 +992,7 @@ TEST(NewErrorCorrectionCodeScheduling, LocalizationSelectsSyndromeRoundsIncludin
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
   const std::unordered_map<std::string, CircuitLayout> circuits = {
       {circuitIdentifier, {{{"I", {{0}}}}}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      configurations = {{initialization, {{PauliOperator{false, {{{0}, 'Z'}}}, circuitIdentifier}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {{{0}, 'Z'}}}, circuitIdentifier}}}};
   for (const std::pair<std::string, std::size_t>& encodingExpected : {
            std::pair<std::string, std::size_t>{"FourTwoTwoCode", 0},
            std::pair<std::string, std::size_t>{"RepetitionCode(Z|3|2)", 2},
@@ -1059,8 +1045,7 @@ TEST(NewErrorCorrectionCodeScheduling, LocalizationSelectsSyndromeRoundsIncludin
 TEST(NewErrorCorrectionCodeOperations, RejectsUnsupportedAxisChangingGates) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      configurations = {{initialization, {{PauliOperator{false, {}}, "Unsupported"}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, "Unsupported"}}}};
   Noise repetitionNoise("Depolarizing[CodeCapacity]", range);
   for (const std::string operation : {"H", "V", "W", "CY", "XCY"}) {
     SCOPED_TRACE("RepetitionCode " + operation);
@@ -1123,8 +1108,7 @@ TEST(NewErrorCorrectionCodeNoisySpam, NoiselessPhysicalSpamPreservesAllPreparedS
           const std::unordered_map<std::string, CircuitLayout> circuits = {
               {circuitIdentifier,
                {{{reset, {{0}}}}, {{"I", {{0}}}}, {{measurement, {{0}}}}}}};
-          const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-              configurations = {{initialization, {{observable, circuitIdentifier}}}};
+          const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{observable, circuitIdentifier}}}};
           Encoding encoding(encodingIdentifier);
           Noise noise("Depolarizing[CodeCapacity]", range);
           encoding().Initialize(
@@ -1156,8 +1140,7 @@ TEST(ErrorCorrectionRetry, StoresAcceptedAttemptAndRejectedConfigurations) {
   const std::unordered_map<std::string, CircuitLayout> circuits = {
       {circuitIdentifier, {{{"I", {{0}}}}}}};
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
   probe.Initialize(
       circuits,
       configurations,
@@ -1196,7 +1179,7 @@ TEST(ErrorCorrectionRetry, InitializationsRetryIndependently) {
   const PauliEigenstate second{{{0}, {'X', true}}};
   const CircuitLayout layout = {{{"I", {{0}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuits = {{"First", layout}, {"Second", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> configurations = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {
       {first, {{{false, {{{0}, 'Z'}}}, "First"}}},
       {second, {{{false, {{{0}, 'X'}}}, "Second"}}}};
   probe.Initialize(circuits, configurations, noise, false, false, "StabilizerState");
@@ -1221,7 +1204,7 @@ TEST(ErrorCorrectionRetry, SamplesAcceptanceProbabilityAndRejectsInvalidValues) 
   Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
   const std::unordered_map<std::string, CircuitLayout> circuits = {{"Probability", {{{"I", {{0}}}}}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> configurations = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {
       {initialization, {{{false, {}}, "Probability"}}}};
   probe.Initialize(circuits, configurations, noise, false, false, "StabilizerState");
   Decoding decoding({"Native"});
@@ -1256,8 +1239,7 @@ TEST(FourTwoTwoCodeAcceptance, CleanStateAcceptsAndOneNegativeCheckRejects) {
   const std::string circuitIdentifier = "AcceptanceProbe";
   const std::unordered_map<std::string, CircuitLayout> circuits = {
       {circuitIdentifier, {{{"I", {{0}}}}}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
   probe.Initialize(
       circuits,
       configurations,
@@ -1298,7 +1280,7 @@ TEST(FourTwoTwoCodeAcceptance, ConditionsRandomClosingChecksAcrossBackends) {
     Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
     const PauliEigenstate initialization{{{0}, {'Z', true}}};
     const std::unordered_map<std::string, CircuitLayout> circuits = {{"Closing", {{{"I", {{0}}}}}}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> configurations = {
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {
         {initialization, {{{false, {}}, "Closing"}}}};
     probe.Initialize(circuits, configurations, noise, false, false, backend);
     Simulator state = probe.EncodeState(initialization, noise, backend);
@@ -1324,8 +1306,7 @@ TEST(RepetitionCodeMwpm, BuildsFaultOutcomesForBothCheckAxes) {
         {circuitIdentifier, {{{"I", {{0, 0}}}}}}};
     const PauliEigenstate initialization;
     const PauliOperator observable{false, {{{0, 0}, 'Z'}}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-        configurations = {{initialization, {{observable, circuitIdentifier}}}};
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{observable, circuitIdentifier}}}};
     Encoding encoding(encodingIdentifier);
     Noise noise("Depolarizing[CodeCapacity]", range);
     encoding().Initialize(
@@ -1370,7 +1351,7 @@ TEST(RepetitionCodeMwpm, StateVectorInitializationUsesStabilizerFaultOutcomeRefe
   const PauliOperator observable{false, {{{0, 0}, 'Z'}}};
   const std::unordered_map<
       PauliEigenstate,
-      std::vector<std::pair<PauliOperator, std::string>>> configurations = {
+      std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {
           {initialization, {{observable, circuitIdentifier}}}};
   Encoding encoding("RepetitionCode(X|2)");
   Noise noise("AmplitudeDamping[CodeCapacity]", range);
@@ -1400,8 +1381,7 @@ TEST(FourTwoTwoCodeFaultOutcomes, DistinguishesXAndZCheckDetectorFamilies) {
       {circuitIdentifier, {{{"I", {{0}}}}}}};
   const PauliEigenstate initialization;
   const PauliOperator observable{false, {{{0}, 'Z'}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      configurations = {{initialization, {{observable, circuitIdentifier}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{observable, circuitIdentifier}}}};
   Encoding encoding("FourTwoTwoCode");
   Noise noise("Depolarizing[GateLevel(1)]", range);
   encoding().Initialize(

@@ -24,13 +24,27 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// @brief Hash specialization for std::pair.
+/// @brief Project-owned hash customization, forwarding scalar and user-defined keys to std::hash.
+///
+/// Compound standard-library keys specialize this template rather than adding
+/// nonconforming specializations to namespace std. Containers opt in explicitly.
+///
+/// @tparam T Key type.
+////////////////////////////////////////////////////////////
+template <typename T>
+struct ProjectHash : std::hash<T> {};
+
+////////////////////////////////////////////////////////////
+/// @brief Project hash for std::pair.
 ///
 /// Enables common pair keys, such as coordinate/value combinations, to be used
 /// in unordered containers.
+///
+/// @tparam T First element type.
+/// @tparam U Second element type.
 ////////////////////////////////////////////////////////////
 template <typename T, typename U>
-struct std::hash<std::pair<T, U>> {
+struct ProjectHash<std::pair<T, U>> {
     ////////////////////////////////////////////////////////////
     /// @brief Combines hashes of a pair's elements.
     ///
@@ -38,20 +52,22 @@ struct std::hash<std::pair<T, U>> {
     /// @return Combined hash value.
     ////////////////////////////////////////////////////////////
     std::size_t operator()(const std::pair<T, U>& p) const {
-      std::size_t h1 = std::hash<T>{}(p.first);
-      std::size_t h2 = std::hash<U>{}(p.second);
+      std::size_t h1 = ProjectHash<T>{}(p.first);
+      std::size_t h2 = ProjectHash<U>{}(p.second);
       return h1 ^ (h2 << 1);
     }
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Hash specialization for std::vector.
+/// @brief Project hash for std::vector.
 ///
 /// Combines element hashes with a standard hash-combine pattern so coordinate
 /// vectors and similar keys can be stored in unordered containers.
+///
+/// @tparam T Element type.
 ////////////////////////////////////////////////////////////
 template <typename T>
-struct std::hash<std::vector<T>> {
+struct ProjectHash<std::vector<T>> {
     ////////////////////////////////////////////////////////////
     /// @brief Combines hashes of all vector elements.
     ///
@@ -60,8 +76,8 @@ struct std::hash<std::vector<T>> {
     ////////////////////////////////////////////////////////////
     std::size_t operator()(const std::vector<T>& v) const noexcept {
       std::size_t seed = v.size();
-      for (auto i : v) {
-        seed ^= std::hash<T>()(i) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+      for (const auto& i : v) {
+        seed ^= ProjectHash<T>()(i) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
       }
       return seed;
     }
@@ -189,7 +205,8 @@ Target CheckedIntegerCast(const Source value, const std::string& context) {
 ///
 /// @param value Finite scalar.
 /// @return Signed lane index.
-/// @pre The scaled value must fit std::int64_t; range and finiteness are not checked.
+/// @throws std::invalid_argument If the value is not finite.
+/// @throws std::out_of_range If the scaled value cannot be represented as std::int64_t.
 ////////////////////////////////////////////////////////////
 std::int64_t QuantizeDouble(double value);
 
@@ -200,12 +217,6 @@ std::int64_t QuantizeDouble(double value);
 /// @return Representative scalar for the lane.
 ////////////////////////////////////////////////////////////
 double RepresentativeDouble(std::int64_t lane);
-
-////////////////////////////////////////////////////////////
-/// @brief Min-priority queue helper type.
-////////////////////////////////////////////////////////////
-template <typename T>
-using min_priority_queue = std::priority_queue<T, std::vector<T>, std::greater<T>>;
 
 ////////////////////////////////////////////////////////////
 /// @brief Converts a double value to scientific notation text.

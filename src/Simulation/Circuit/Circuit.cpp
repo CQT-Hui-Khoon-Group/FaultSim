@@ -93,6 +93,11 @@ std::string Circuit::ConstructCircuitIdentifier(const std::string& circuitConfig
     circuitArgs = Random::NormalizeArgumentFormat(circuitArgs);
   } else if (circuitType == "CircuitFile") {
     circuitArgs = CircuitFile::NormalizeArgumentFormat(circuitArgs);
+    if (filesystemSafe) {
+      return CircuitFile::GetFilesystemIdentifier(
+          ConstructParameterizedIdentifier(circuitIdentifier, circuitArgs, "()", false),
+          CircuitFile::LoadCircuitFile(CircuitFile::ResolveCircuitFilePath(circuitArgs)));
+    }
   }
 
   return ConstructParameterizedIdentifier(circuitIdentifier, circuitArgs, "()", filesystemSafe);

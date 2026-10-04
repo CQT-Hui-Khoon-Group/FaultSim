@@ -193,7 +193,7 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// @param initialization Preparation reference; configured readout metadata determines the axes.
     /// @return Native logical measurement register.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
+    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
         const PauliOperator& observable,
@@ -245,7 +245,7 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// @param referenceInitialization Expected logical preparation.
     /// @return Logical coordinates marked as flipped.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> ExtractObservableFlips(
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ExtractObservableFlips(
         const Simulator& state,
         const PauliEigenstate& referenceInitialization) const override;
 

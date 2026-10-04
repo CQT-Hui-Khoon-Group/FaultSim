@@ -28,7 +28,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <execution>
-#include <fcntl.h>
 #include <fstream>
 #include <future>
 #include <iomanip>
@@ -41,8 +40,6 @@
 #include <sstream>
 #include <stdexcept>
 #include <syncstream>
-#include <sys/mman.h>
-#include <unistd.h>
 
 #include "CircuitVisualization.hpp"
 #include "VisualizationHelpers.hpp"
@@ -2946,6 +2943,14 @@ void RenderConceptualCircuit(
   });
   RenderTimedStep(
       directory, "conceptual PDF", [&] { CompileCircuitPdfs({directory}, directory / "PageCache", sources); });
+  if (!description.spacetimeDefects.empty()) {
+    RenderTimedStep(directory, "conceptual spacetime", [&] {
+      RenderCircuitSpacetime(
+          description,
+          directory / "spacetime",
+          darkMode);
+    });
+  }
 }
 
 std::uint64_t CircuitDiagramRecordsIndexChecksum(const CircuitDiagramRecordsFrameIndex& frames) {
@@ -3024,20 +3029,14 @@ void CircuitDiagramRecordsSaveIndex(
     std::int64_t stamp,
     bool rejected,
     const CircuitDiagramRecordsFrameIndex& frames) {
-  static std::atomic<std::uint64_t> serial{0};
-  const auto temporary =
-      std::filesystem::path(path.string() + "." + std::to_string(getpid()) + "." + std::to_string(serial++) + ".tmp");
-  std::ofstream output(temporary);
+  std::ostringstream output;
   output << size << ' ' << stamp << ' ' << rejected << ' ' << frames.size() << ' '
          << CircuitDiagramRecordsIndexChecksum(frames) << '\n';
   for (const auto& [offset, count] : frames)
     output << offset << ' ' << count << '\n';
-  output.close();
-  std::error_code error;
-  if (output)
-    std::filesystem::rename(temporary, path, error);
-  if (!output || error) {
-    std::filesystem::remove(temporary, error);
+  try {
+    RenderScratch::PublishBytes(output.str(), path);
+  } catch (const std::exception&) {
     if (!Quiet())
       std::osyncstream(std::cerr) << "CircuitDiagrams: could not retain optional record index | " << path.string()
                                   << '\n';

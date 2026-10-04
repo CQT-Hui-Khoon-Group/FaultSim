@@ -1,10 +1,12 @@
 ////////////////////////////////////////////////////////////
 /// @file CircuitVisualization.hpp
-/// @brief Circuit diagram layout, shared vector artwork, and PDF export.
+/// @brief Circuit diagram layout, shared artwork, and spacetime figure/model export.
 ///
 /// Lays out conceptual and recorded circuits, builds reusable vector artwork,
 /// and assembles paginated PDFs. Native composition handles supported drawing
 /// commands while LaTeX renders symbols and complete fallback pages when needed.
+/// Compiled spacetime boundaries share one display mesh for PDF/PNG figures and
+/// self-contained USDA models, including ideal experiment endpoints.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -51,6 +53,147 @@
 #include <vector>
 
 class Noise;
+struct CircuitDiagramDescription;
+
+////////////////////////////////////////////////////////////
+/// @brief One boundary surface or twist worldline of a compiled spacetime schedule.
+///
+/// Coordinates are physical layout x/y and physical circuit cycle. X/Z name the
+/// detection-event parity absorbed by the boundary, not a neighboring check.
+/// H denotes a domain wall; Y is a twist or ideal temporal Y face. P denotes a
+/// joint fidelity projector, not a local Pauli readout. Physical coordinates are
+/// retained here and normalized only when building the display mesh.
+////////////////////////////////////////////////////////////
+struct CircuitSpacetimeDefect {
+    ////////////////////////////////////////////////////////////
+    /// @brief X/Z boundary, H wall, Y twist/temporal face, or P joint projector.
+    ////////////////////////////////////////////////////////////
+    char type = 'X';
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Ordered polygon vertices for surfaces or polyline vertices for twists.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::array<double, 3>> vertices;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief True for a preparation or measurement boundary rather than a spatial side.
+    ////////////////////////////////////////////////////////////
+    bool temporal = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Compiler-supplied patch or operation annotation retained for diagnostics.
+    ///
+    /// The spacetime renderer does not draw per-face annotation text.
+    ////////////////////////////////////////////////////////////
+    std::string label;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether this surface belongs to ideal preparation or observation.
+    ///
+    /// Ideal faces are translucent; twist tubes remain opaque for visibility.
+    /// Display metadata never changes execution.
+    ////////////////////////////////////////////////////////////
+    bool ideal = false;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Rebuilds twist segments from the junctions of uncut X/Z boundary sheets.
+///
+/// Includes spatial/temporal junctions, partial shared edges and sloped transfers.
+/// Derived Y segments are replaced; explicit bulk twists labeled "Y transition"
+/// and projector/domain-wall faces are retained. An H wall's termination on a
+/// boundary is not another twist. Call after adding endpoints, before windows.
+/// This display-only operation does not alter the compiled circuit.
+///
+/// @param defects Convex boundary polygons in physical space/time coordinates.
+////////////////////////////////////////////////////////////
+void RebuildCircuitSpacetimeTwists(std::vector<CircuitSpacetimeDefect>& defects);
+
+////////////////////////////////////////////////////////////
+/// @brief Renders compiled spacetime boundaries without compiling or simulating a circuit.
+///
+/// Creates a vector PDF, matching PNG and self-contained USDA with opaque boundary faces,
+/// display-only cutaway windows and dimensions along the volume edges. Hidden
+/// twist segments remain occluded behind opaque faces and are visible through
+/// windows or translucent ideal faces. Physical timing is preserved in normalized display
+/// units; empty input creates no files. Called by visualization only.
+///
+/// @param description Experiment boundaries, normalization, identifiers and endpoint policies.
+/// @param prefix Output path without extension; parent directory must exist.
+/// @param darkMode Whether PDF/PNG use a dark background; USDA has no page background.
+/// @throws std::invalid_argument If a defect has an unsupported type or invalid vertices.
+/// @throws std::runtime_error If rendering or artifact publication fails.
+////////////////////////////////////////////////////////////
+void RenderCircuitSpacetime(
+    const CircuitDiagramDescription& description,
+    const std::filesystem::path& prefix,
+    bool darkMode);
+
+////////////////////////////////////////////////////////////
+/// @brief Camera-independent triangle shared by static and interactive exports.
+///
+/// Coordinates are divided by code distance; time is additionally divided by
+/// the reference syndrome-round duration. Windows are real holes in the mesh.
+////////////////////////////////////////////////////////////
+struct CircuitSpacetimeTriangle {
+  ////////////////////////////////////////////////////////////
+  /// @brief Three normalized spatial/spatial/time vertices in winding order.
+  ////////////////////////////////////////////////////////////
+  std::array<std::array<double, 3>, 3> vertices;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Straight red, green, blue and opacity components in [0,1].
+  ////////////////////////////////////////////////////////////
+  std::array<double, 4> color;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Optional smooth vertex normals; all-zero entries select flat shading.
+  ////////////////////////////////////////////////////////////
+  std::array<std::array<double, 3>, 3> normals{};
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Builds windowed faces, perimeter outlines and twist tubes without a camera.
+///
+/// Windows use equal perpendicular insets in distance-normalized model space,
+/// including on sloped faces. Narrow faces remain solid. Purple twist tubes are
+/// wider than ordinary perimeter outlines in both figure and native-model export.
+/// Circular twist tubes meet at same-radius spherical joins, including across
+/// separate defect records; native exports interpolate their radial normals.
+/// Twist tubes stay opaque even in ideal intervals, so translucent faces can
+/// reveal them without transparent-mesh sorting artifacts in native viewers.
+///
+/// @param description Physical boundaries and normalization metadata.
+/// @return Shared normalized triangles, or an empty vector for empty geometry.
+/// @throws std::invalid_argument If normalization, defect types or vertices are invalid.
+////////////////////////////////////////////////////////////
+std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDiagramDescription& description);
+
+////////////////////////////////////////////////////////////
+/// @brief Splits intersecting triangles and orders them back to front for vector drawing.
+///
+/// Binary space partitioning handles crossing faces that centroid sorting cannot.
+/// Coplanar input order is retained and degenerate triangles are omitted.
+///
+/// @param mesh Camera-independent triangles.
+/// @param viewDirection Direction toward the orthographic viewer.
+/// @return Ordered and potentially split triangles, retaining their colors.
+////////////////////////////////////////////////////////////
+std::vector<CircuitSpacetimeTriangle> GetCircuitSpacetimeDrawOrder(
+    const std::vector<CircuitSpacetimeTriangle>& mesh, const std::array<double, 3>& viewDirection);
+
+////////////////////////////////////////////////////////////
+/// @brief Publishes self-contained USDA with standard preview materials and ideal opacity.
+///
+/// No USD library, external textures or browser is required. X/Y are spatial;
+/// Z is normalized time. Diagnostic notes are metadata, not labels in the model.
+///
+/// @param description Experiment identifiers, endpoint policies and diagnostic metadata.
+/// @param mesh Shared camera-independent triangles.
+/// @param path Destination USDA file.
+////////////////////////////////////////////////////////////
+void WriteCircuitSpacetimeUsd(const CircuitDiagramDescription& description,
+    const std::vector<CircuitSpacetimeTriangle>& mesh, const std::filesystem::path& path);
 
 ////////////////////////////////////////////////////////////
 /// @brief One column of LaTeX cell strings in a Quantikz matrix; one entry per wire row.

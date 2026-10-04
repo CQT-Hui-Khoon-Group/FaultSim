@@ -97,7 +97,7 @@ class PauliFrame {
     ///
     /// Accepts any standard-like container whose first template parameter is
     /// `QubitCoordinates`, e.g., `std::vector<QubitCoordinates>`,
-    /// `std::set<QubitCoordinates>`, `std::unordered_set<QubitCoordinates>`, etc.
+    /// `std::set<QubitCoordinates>`, `std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>`, etc.
     /// Implemented in `PauliFrame.tpp`.
     ///
     /// @tparam Container A template taking element type first, followed by args.
@@ -499,7 +499,7 @@ class PauliFrame {
     ////////////////////////////////////////////////////////////
     /// @brief Mapping from qubit coordinates to internal linear IDs.
     ////////////////////////////////////////////////////////////
-    mutable std::unordered_map<QubitCoordinates, std::uint64_t> qubitCoordinateToID;
+    mutable std::unordered_map<QubitCoordinates, std::uint64_t, ProjectHash<QubitCoordinates>> qubitCoordinateToID;
 
     ////////////////////////////////////////////////////////////
     /// @brief Reverse mapping from internal linear IDs to qubit coordinates.

@@ -322,6 +322,16 @@ struct CircuitDiagramDescription {
     std::string encodingIdentifier;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Concrete noise scheme for figure labels and model metadata.
+    ////////////////////////////////////////////////////////////
+    std::string noiseIdentifier;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Before/after noise placement for figure labels and model metadata.
+    ////////////////////////////////////////////////////////////
+    std::string noisePlacementIdentifier;
+
+    ////////////////////////////////////////////////////////////
     /// @brief All registered physical wires, including untouched wires.
     ////////////////////////////////////////////////////////////
     std::vector<QubitCoordinates> wires;
@@ -367,9 +377,47 @@ struct CircuitDiagramDescription {
     std::vector<CircuitTopologyRegion> topologyRegions;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Compiled spacetime boundaries rendered only by the visualization pipeline.
+    ///
+    /// Empty for encodings without a verified spacetime description. These surfaces
+    /// describe the physical schedule plus explicit ideal experiment boundaries;
+    /// they must not be inferred from diagnostic routes or display titles.
+    ////////////////////////////////////////////////////////////
+    std::vector<CircuitSpacetimeDefect> spacetimeDefects;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Code distance used to express spatial dimensions in units of d.
+    ////////////////////////////////////////////////////////////
+    std::size_t spacetimeCodeDistance = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Physical cycles per reference syndrome round for the time dimension.
+    ///
+    /// Surface-code exports use the eight-cycle idle-memory round. Six-cycle
+    /// surgery rounds therefore occupy 6/8 reference rounds, without retiming gates.
+    ////////////////////////////////////////////////////////////
+    double spacetimeReferenceRoundCycles = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Compiler-owned resource counts, patch identities and classical dependencies.
+    ///
+    /// Diagnostic metadata is retained without a text panel in the spacetime
+    /// figure. Generated only when describing a circuit; it does not control
+    /// execution or physical scheduling.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::string> spacetimeNotes;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Whether preparation is restored from the initialized encoding cache.
     ////////////////////////////////////////////////////////////
     bool cachedPreparation = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether terminal observation is ideal, including analytical readout.
+    ///
+    /// Recorded from the encoding policy, not inferred from an empty readout layout.
+    ////////////////////////////////////////////////////////////
+    bool idealReadout = false;
 
     ////////////////////////////////////////////////////////////
     /// @brief Optional encoding-supplied conceptual sequence, including ideal symbolic operations.
@@ -758,8 +806,12 @@ void RenderCircuitTraces(
 ////////////////////////////////////////////////////////////
 /// @brief Exports a structural wire diagram with symbolic conditions and no invented outcomes.
 ///
+/// Also exports spacetime PDF/PNG/USDA files when the encoding supplies boundary
+/// geometry. Rendering consumes the owned description; it does not compile a
+/// surgery schedule or run a simulation. Saved trials are not required by this API.
+///
 /// @param description Encoding-provided circuit, ideal setup, and noise locations.
-/// @param directory Destination for circuit TeX, PDF, and compilation log.
+/// @param directory Destination for circuit TeX/PDF/log and optional spacetime PDF/PNG/USDA.
 /// @param darkMode Whether to use a dark page and light neutral elements.
 ////////////////////////////////////////////////////////////
 void RenderConceptualCircuit(
@@ -774,10 +826,13 @@ void RenderConceptualCircuit(
 /// Groups are selected uniformly; records within a selected group are sampled without replacement.
 /// Restores ReplaySetup and verifies acceptance and accepted contributions before rendering.
 /// Existing trial data and rejection-coverage partitions are read without modification.
+/// Each context with selected records also gets one shared conceptual export,
+/// including spacetime files when geometry is available. Contexts without selected
+/// records produce no conceptual files; an entirely empty selection is an error.
 ///
 /// @param cfg Concrete/composite contexts, ranges, and source/output roots.
 /// @param limit Records per source per deduplicated context. Direct backends have one group per strength.
-/// Defaults to 10 per source; zero disables rendering. One conceptual PDF is outside these budgets.
+/// Defaults to 10 per source; zero disables rendering. The conceptual export is outside these budgets.
 /// @throws std::runtime_error If no records match or any context fails to execute or render.
 ////////////////////////////////////////////////////////////
 void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit = 10);

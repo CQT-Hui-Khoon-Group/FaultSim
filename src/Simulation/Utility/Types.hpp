@@ -125,7 +125,7 @@ using PauliOperator = std::pair<bool, std::map<QubitCoordinates, char>>;
 /// eigenstate maps can be used in unordered containers.
 ////////////////////////////////////////////////////////////
 template <>
-struct std::hash<PauliEigenstate> {
+struct ProjectHash<PauliEigenstate> {
     ////////////////////////////////////////////////////////////
     /// @brief Hashes a Pauli eigenstate map.
     ///
@@ -142,7 +142,7 @@ struct std::hash<PauliEigenstate> {
 /// deterministic order.
 ////////////////////////////////////////////////////////////
 template <>
-struct std::hash<PauliOperator> {
+struct ProjectHash<PauliOperator> {
     ////////////////////////////////////////////////////////////
     /// @brief Hashes a Pauli operator.
     ///
@@ -291,7 +291,7 @@ struct Detector {
     ////////////////////////////////////////////////////////////
     /// @brief Qubit/cycle components that uniquely identify the detector event.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<std::uint64_t>> components;
+    std::unordered_map<QubitCoordinates, std::vector<std::uint64_t>, ProjectHash<QubitCoordinates>> components;
 
     ////////////////////////////////////////////////////////////
     /// @brief Stabilizer-check family that owns this detector.
@@ -435,7 +435,7 @@ struct FaultOutcome {
     ////////////////////////////////////////////////////////////
     /// @brief Logical observable flips keyed by qubit coordinate.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> observables;
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> observables;
 
     ////////////////////////////////////////////////////////////
     /// @brief Stable index of a distinct conditioned detector/logical outcome class.
@@ -729,7 +729,7 @@ struct FaultEdgeData {
 /// stabilizer schedule entries.
 ////////////////////////////////////////////////////////////
 template <>
-struct std::hash<std::tuple<std::uint64_t, std::string, std::vector<std::uint16_t>, std::vector<std::uint16_t>>> {
+struct ProjectHash<std::tuple<std::uint64_t, std::string, std::vector<std::uint16_t>, std::vector<std::uint16_t>>> {
     ////////////////////////////////////////////////////////////
     /// @brief Hashes a stabilizer gate tuple.
     ///
@@ -747,7 +747,7 @@ struct std::hash<std::tuple<std::uint64_t, std::string, std::vector<std::uint16_
 /// schedules that define a stabilizer.
 ////////////////////////////////////////////////////////////
 template <>
-struct std::hash<Stabilizer> {
+struct ProjectHash<Stabilizer> {
     ////////////////////////////////////////////////////////////
     /// @brief Hashes a stabilizer definition.
     ///

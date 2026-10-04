@@ -4,7 +4,9 @@
 ///
 /// Loads supported Stim and OpenQASM instructions into the common circuit layout.
 /// Parsing helpers resolve qubit labels, initialization and readout metadata, and
-/// reject unsupported instructions or conflicting targets within a cycle.
+/// reject unsupported instructions or conflicting targets within a cycle. Parsed
+/// content identifies downstream artifacts; exact persisted identities validate
+/// hash-based lookups before those artifacts can be reused.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -12,11 +14,15 @@
 
 #include "CircuitFile.hpp"
 
+#include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
 #include <cctype>
 #include <cstdint>
 #include <limits>
+#include <nlohmann/json.hpp>
+#include <random>
+#include <sstream>
 #include <regex>
 #include <set>
 #include <tuple>
@@ -48,8 +54,9 @@ CircuitFile::CircuitFile(
   auto [_, circuitArgs] = ParseParameterizedIdentifier(circuitIdentifier);
   const auto filePath = ResolveCircuitFilePath(circuitArgs);
   CircuitLayout loadedLayout = LoadCircuitFile(filePath);
+  filesystemCircuitIdentifier = GetFilesystemIdentifier(circuitIdentifier, loadedLayout);
   const auto labels = InitializationAndObservableLabelsFromLogicalLayout(loadedLayout);
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initalStateObservableConfigs;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initalStateObservableConfigs;
   initalStateObservableConfigs[labels.first].emplace_back(labels.second, circuitIdentifier);
 
   auto [preparedLayout, anyNoisyInitializations, anyNoisyObservables] =
@@ -61,6 +68,72 @@ CircuitFile::CircuitFile(
       anyNoisyInitializations,
       anyNoisyObservables,
       simulatorIdentifier);
+}
+
+std::string CircuitFile::GetFilesystemIdentifier(const std::string& circuitIdentifier, const CircuitLayout& layout) {
+  // JSON object keys have deterministic ordering, including unordered instruction maps.
+  const auto bytes = nlohmann::json(layout).dump();
+  std::uint64_t fingerprint = 14695981039346656037ULL;
+  for (const unsigned char byte : bytes) {
+    fingerprint = (fingerprint ^ byte) * 1099511628211ULL;
+  }
+  std::ostringstream suffix;
+  suffix << std::hex << fingerprint;
+  const auto identifier = FilesystemPathSanitizer(circuitIdentifier) + "_Content_" + suffix.str();
+  for (const auto& root : {DATA_PATH, RESULTS_PATH / "CollatedData", GetCircuitsPath() / "ContentIdentities"})
+    ValidatePersistedIdentity(root / identifier, bytes);
+  return identifier;
+}
+
+void CircuitFile::ValidatePersistedIdentity(
+    const std::filesystem::path& directory, const std::string& canonicalLayout) {
+  const auto matches = [&] {
+    std::ifstream input(directory / "circuit-identity.json", std::ios::binary);
+    if (!input)
+      throw std::runtime_error("Circuit identity is missing or unreadable: " + directory.string());
+    std::string stored(canonicalLayout.size(), '\0');
+    input.read(stored.data(), static_cast<std::streamsize>(stored.size()));
+    if (!input || stored != canonicalLayout || input.peek() != std::char_traits<char>::eof())
+      throw std::runtime_error("Circuit content does not match persisted artifacts: " + directory.string());
+  };
+  if (std::filesystem::exists(directory)) {
+    matches();
+    return;
+  }
+  std::filesystem::create_directories(directory.parent_path());
+  std::random_device random;
+  std::filesystem::path staging;
+  for (unsigned attempt = 0; attempt < 32; ++attempt) {
+    std::ostringstream name;
+    name << ".circuit-identity-" << std::hex << random() << random() << random();
+    const auto candidate = directory.parent_path() / name.str();
+    if (std::filesystem::create_directory(candidate)) {
+      staging = candidate;
+      break;
+    }
+  }
+  if (staging.empty())
+    throw std::runtime_error("Could not reserve circuit identity staging directory.");
+  try {
+    std::ofstream output(staging / "circuit-identity.json", std::ios::binary);
+    output.write(canonicalLayout.data(), static_cast<std::streamsize>(canonicalLayout.size()));
+    output.close();
+    if (!output)
+      throw std::runtime_error("Could not write circuit identity: " + staging.string());
+    std::error_code error;
+    std::filesystem::rename(staging, directory, error);
+    if (error) {
+      // Another caller may have published first. Never overwrite its identity.
+      if (!std::filesystem::exists(directory))
+        throw std::filesystem::filesystem_error("Publish circuit identity", staging, directory, error);
+      matches();
+      std::filesystem::remove_all(staging);
+    }
+  } catch (...) {
+    std::error_code ignored;
+    std::filesystem::remove_all(staging, ignored);
+    throw;
+  }
 }
 
 std::pair<PauliEigenstate, std::size_t> CircuitFile::PauliEigenstateAndLeadingPrepCycleCount(

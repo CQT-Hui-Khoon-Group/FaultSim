@@ -92,6 +92,19 @@ void StabilizerState::TrackPauliCorrection(const PauliOperator& pauli, const Aff
   }
 }
 
+AffineBit StabilizerState::SymbolicPauliSign(const PauliOperator& pauli) const {
+  if (!outcomeAnalysis)
+    throw std::logic_error("Symbolic Pauli sign requires outcome analysis.");
+  const double reference = PeekPauliExpectation(pauli) * (pauli.first ? -1.0 : 1.0);
+  if (std::abs(reference) < 1.0 - 1e-6)
+    throw std::logic_error("Symbolic Pauli sign requires a projected reference observable.");
+  AffineBit result{reference < 0, {}};
+  for (const auto& [coordinate, basis] : pauli.second)
+    if (basis != 'I')
+      result ^= outcomeAnalysis->Anticommutes(qubitCoordinateToID.at(coordinate), basis);
+  return result;
+}
+
 double StabilizerState::ConditionalPauliExpectation(const PauliOperator& pauli) const {
   if (!outcomeAnalysis)
     throw std::logic_error("Outcome analysis is disabled.");
@@ -225,7 +238,7 @@ std::vector<PauliOperator> StabilizerState::ConjugatePauliOperators(
     const bool useInverseConjugation) {
   StabilizerState scratch(0);
 
-  std::unordered_set<QubitCoordinates> coordinates;
+  std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> coordinates;
   for (const auto& pauliOperator : pauliOperators) {
     for (const auto& [qubit, pauliLetter] : pauliOperator.second) {
       (void)pauliLetter;
@@ -330,51 +343,6 @@ PauliOperator StabilizerState::FromStimPauliString(const StimPauliString& pauliS
   return {pauliString.sign, std::move(pauliMap)};
 }
 
-double StabilizerState::InnerProduct(const StabilizerState& other) const {
-  const uint64_t n = GetNumQubits();
-  if (n != other.GetNumQubits()) {
-    return 0.0;
-  }
-
-  const_cast<StabilizerState*>(this)->state.ensure_large_enough_for_qubits(n);
-  const_cast<StabilizerState&>(other).state.ensure_large_enough_for_qubits(other.GetNumQubits());
-
-  std::vector<stim::PauliString<stim::MAX_BITWORD_WIDTH>> stateA = state.canonical_stabilizers();
-  std::vector<stim::PauliString<stim::MAX_BITWORD_WIDTH>> stateB = other.state.canonical_stabilizers();
-
-  if (stateA.size() != n || stateB.size() != n) {
-    return 0.0;
-  }
-
-  for (uint64_t i = 0; i < n; i++) {
-    bool same_xz = true;
-    for (uint64_t j = 0; j < n; j++) {
-      if (stateA[i].xs[j] != stateB[i].xs[j] || stateA[i].zs[j] != stateB[i].zs[j]) {
-        same_xz = false;
-        break;
-      }
-    }
-    if (same_xz && stateA[i].sign != stateB[i].sign) {
-      return 0.0;
-    }
-  }
-
-  uint64_t differentCount = 0;
-  for (uint64_t i = 0; i < n; i++) {
-    bool any_diff = false;
-    for (uint64_t j = 0; j < n; j++) {
-      if (stateA[i].xs[j] != stateB[i].xs[j] || stateA[i].zs[j] != stateB[i].zs[j]) {
-        any_diff = true;
-        break;
-      }
-    }
-    if (any_diff) {
-      differentCount++;
-    }
-  }
-
-  return std::pow(2.0, -(differentCount / 2.0));
-}
 
 std::shared_ptr<SimulatorBase::PreparedCircuit> StabilizerState::CreatePreparedCircuit() const {
   return std::make_shared<PreparedStabilizerCircuit>();

@@ -338,8 +338,7 @@ static void TestSteaneValidationInitializeSteaneExperiment(
     TestSteaneValidationSteaneValidationAccessor& steaneAccessor,
     Noise& noise,
     const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>&
-        initializationObservableConfigs,
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initializationObservableConfigs,
     const std::string& simulatorIdentifier) {
   encoding().Initialize(circuitLayouts, initializationObservableConfigs, noise, false, false, simulatorIdentifier);
   steaneAccessor.Initialize(circuitLayouts, initializationObservableConfigs, noise, false, false, simulatorIdentifier);
@@ -471,8 +470,7 @@ TEST_F(SteaneValidationTest, FaultFreeSingleQubitMemory_IdealObservableExpectati
   const PauliOperator observable = TestSteaneValidationBuildPlusZLogicalObservable();
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {circuitId, TestSteaneValidationBuildSingleQubitMemoryBody()}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
   Noise noise = TestSteaneValidationMakeCodeCapacityNoise();
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
@@ -503,8 +501,7 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_SampledSingleFaultsCorrectedByNativ
   const PauliOperator observable = TestSteaneValidationBuildPlusZLogicalObservable();
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {circuitId, TestSteaneValidationBuildSingleQubitMemoryBody()}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|1", "StabilizerState");
@@ -564,8 +561,7 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_FaultCountSweep_CorrectsWeightOneTh
   const PauliOperator observable = TestSteaneValidationBuildPlusZLogicalObservable();
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {circuitId, TestSteaneValidationBuildSingleQubitMemoryBody()}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|1", "StabilizerState");
@@ -663,8 +659,7 @@ TEST_F(SteaneValidationTest, GateLevelMemoryPauliComponentsNativeFaultCountsCorr
     const PauliOperator observable = TestSteaneValidationBuildLogicalMemoryObservable(eigenstate);
     const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
         {circuitId, TestSteaneValidationBuildSingleQubitMemoryBody()}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-        initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
     Encoding encoding("SteaneCode(1|3)", "StabilizerState");
     TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|3", "StabilizerState");
@@ -749,8 +744,7 @@ TEST_F(SteaneValidationTest, ZZ_FaultFreeSingleQubitBrickwork_NoDetectorFlips) {
   const PauliOperator observable{false, {}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {circuitId, TestSteaneValidationBuildDeterministicBrickworkClifford(1, BRICKWORK_DEPTH)}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
   Noise noise = TestSteaneValidationMakeCodeCapacityNoise();
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
@@ -779,8 +773,7 @@ TEST_F(SteaneValidationTest, ZZ_FaultFreeFiveQubitBrickworkClifford_NoDetectorFl
   const PauliOperator registerFidelityObservable{false, {}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {circuitId, TestSteaneValidationBuildDeterministicBrickworkClifford(BRICKWORK_NUM_QUBITS, BRICKWORK_DEPTH)}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs = {{initialization, {{registerFidelityObservable, circuitId}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs = {{initialization, {{registerFidelityObservable, circuitId}}}};
 
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|1", "StabilizerState");

@@ -151,9 +151,12 @@ CircuitDiagramDescription EncodingBase::DescribeCircuit(
   CircuitDiagramDescription description;
   description.circuitConfig = circuitConfig;
   description.encodingIdentifier = GetEncodingIdentifier();
+  description.noiseIdentifier = noise.GetNoiseIdentifier();
+  description.noisePlacementIdentifier = noise.GetNoisePlacementIdentifier();
   description.batches = encodedCircuit;
   description.noiseSites = BuildConceptualNoiseSites(noise);
   description.cachedPreparation = (!noisyInitalization);
+  description.idealReadout = (!noisyObservables);
   std::set<QubitCoordinates> wires;
   for (const auto& batch : encodedCircuit) {
     for (const auto& layout : batch) {
@@ -224,8 +227,7 @@ EncodingBase::EncodingBase(const std::string& encodingIdentifier, const std::str
 
 void EncodingBase::Initialize(
     const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>&
-        initializationObservableConfigs,
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initializationObservableConfigs,
     Noise& noise,
     bool noisyLogicalInitialization,
     bool noisyLogicalObservables,
@@ -375,9 +377,9 @@ void EncodingBase::EncodeCircuits(Noise& noise, const std::string& simulatorIden
   EncodeCircuit(noise);
 }
 
-const std::unordered_map<char, std::uint16_t>& EncodingBase::GetCorrectionCapacities() const {
+const std::unordered_map<char, std::uint16_t>& EncodingBase::GetCodeDistances() const {
   ////////////////////////////////////////////////////////////
-  /// @brief Stable empty capacity map returned when no correction capacities are provided.
+  /// @brief Stable empty distance map returned when the encoding advertises no code distances.
   ////////////////////////////////////////////////////////////
   static const std::unordered_map<char, std::uint16_t> empty;
   return empty;
@@ -406,7 +408,7 @@ std::set<char> EncodingBase::GetRelevantErrorTypes(const Noise& noise, const std
   (void)noise;
   (void)circuitIdentifier;
   std::set<char> types;
-  for (const auto& [type, distance] : GetCorrectionCapacities()) {
+  for (const auto& [type, distance] : GetCodeDistances()) {
     (void)distance;
     if (type == 'Y') {
       types.insert({'X', 'Z'});
@@ -449,7 +451,7 @@ std::uint64_t EncodingBase::GetEncodedQubitCount() const {
   return encodedQubitCount;
 }
 
-const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& EncodingBase::GetCircuitConfigurations()
+const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& EncodingBase::GetCircuitConfigurations()
     const {
   return circuitConfigurations;
 }
@@ -472,7 +474,7 @@ bool EncodingBase::HasNoisyObservables() const {
 double EncodingBase::ComputeSampleFidelity(
     const PauliEigenstate& initialization,
     const std::vector<QubitCoordinates>& qubitsToCheck,
-    const std::unordered_map<QubitCoordinates, std::int8_t>& measurementRegister) const {
+    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRegister) const {
   double trialSample = 1.0;
   for (const QubitCoordinates& logicalQubit : qubitsToCheck) {
     const auto outcomeIt = measurementRegister.find(logicalQubit);
@@ -499,7 +501,7 @@ double EncodingBase::ComputeSampleFidelity(
 
 double EncodingBase::ComputeSampleObservableExpectation(
     const PauliOperator& observable,
-    const std::unordered_map<QubitCoordinates, std::int8_t>& measurementRegister) const {
+    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRegister) const {
   int product = 1;
   for (const auto& [logicalQubit, letter] : observable.second) {
     (void)(letter);

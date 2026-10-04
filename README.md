@@ -105,6 +105,17 @@ The circuit system provides a flexible framework for defining quantum circuits:
 - **`Random`**: Random Clifford circuit generation
 - **`CircuitFile`**: File-backed circuit layout loading
 
+File-backed data paths include a fingerprint of the parsed circuit contents. Replacing
+`example.stim` with different gates selects a new identity even if the filename and
+timestamp are unchanged; comments do not change that identity. A constructed circuit
+retains the identity of the layout it loaded. Older filename-only data is not deleted
+or silently reused under the new identity. Circuit-specific data, collated-result and
+identity-cache directories also retain `circuit-identity.json`: reuse compares the
+complete canonical layout, not just its fingerprint. Resolving a new file-backed
+filesystem identity creates this small metadata record. Missing or mismatched
+metadata in an existing directory is an error; existing artifacts are never relabeled
+as belonging to the new circuit.
+
 **Extensibility**: Add new circuit types by inheriting from `CircuitBase` and implementing the required interface.
 
 ### 2. Encoding System (`src/Simulation/Encoding/`)
@@ -121,6 +132,65 @@ The encoding system implements quantum error correction and mitigation schemes:
 **Extensibility**: Implement a new scheme by inheriting from `EncodingBase` and implementing its pure virtual circuit/state encoding and cloning interface. Error-correction-specific subclasses may additionally provide syndrome extraction, fault outcomes, and decoder support; mitigation and identity schemes need not do so.
 
 CliNR parent identifiers use `CliNR(overhead)` or `CliNR(overhead|a:b)`. Before simulation, each parent is resolved into reusable concrete `CliNR(t|i)` components, where `t` is the subcircuit count and `i` identifies a selected stabilizer set. CliNR reports correction through the `Native` decoder identifier and may retain rejected fault configurations for rejection-sampling statistics.
+
+#### Logical Clifford compilation
+
+Steane logical-body gates are compiled according to the encoded Pauli convention:
+logical `S` uses transversal physical `St` (and conversely). The remaining Clifford
+labels follow the same convention; `CY` and `XCY` also include their required
+control-block Pauli correction. Ideal inverse logical bodies use this same mapping.
+Physical ideal preparation and single-idle-memory readout circuits are unchanged.
+
+`RotatedSurfaceCode(d)` compiles nontrivial Clifford bodies into square-grid
+nearest-neighbor surgery: physical H deformation, ancilla-mediated CNOT, and S
+via extension, splitting and protected in-place Y readout. Compound
+Cliffords use these generators; there is no nonlocal transversal fallback.
+Logical data occupy consecutive diagonal cells. Temporary workspace is created
+and consumed inside each primitive, not maintained as an unused encoded patch.
+Neighboring inputs use one CNOT surgery; longer-range interactions use physical
+surgery SWAPs and restore the placement afterwards. Signed measurement products determine detector
+events and output Pauli-frame corrections in simulation, calibration and replay.
+Compilation shares the exact Pauli-flow basis and endpoint factorization across
+queries on the same physical body or stage. This avoids repeated elimination
+without introducing a persistent cache or changing the physical schedule.
+Ideal survival readout of a nontrivial body evaluates its propagated logical Pauli
+operators. Ideal single-idle-memory preparation and observation retain their
+dedicated circuits.
+
+#### Surface-code preparation and memory
+
+Noisy logical Y initialization uses the time reverse of the protected in-place
+Y readout: mixed-basis resets, boundary holds, and the inverse walking transition.
+A standalone Y preparation stays within one patch and takes `floor(d/2)+2`
+physical stages; stages are not all equal-duration syndrome rounds. No preceding
+logical S gate or separate X-prepared resource is needed. Reset/measurement duality
+and inverse Clifford gates preserve the physical nearest-neighbor schedule; signed
+preparation outcomes are propagated as Pauli-frame corrections, including for
+negative-Y preparation and subsequent Clifford gates. Ideal preparation is
+unchanged. The direct noisy-Y path is used only when the localization policy
+requests noisy logical endpoints; it also supports an idle logical body.
+
+Both built-in `CircuitLevel` and `CodeCapacity` keep logical memory initialization
+and observation ideal. Circuit-level idle memory has `d` noisy syndrome rounds.
+Code-capacity idle memory has one eight-layer ideal syndrome round, with data-only
+noise at its first cycle. Thus ordinary `Memory(+Y)` does not execute the noisy-Y
+preparation/readout construction above. The "Spacetime output" subsection under
+"Circuit and decoder figures" describes how these intervals are displayed.
+
+#### Surface-code resource accounting
+
+Disjoint idle-patch check rounds overlap active surgery stages without shortening
+primitive holds. Exports compare this deterministic schedule with the valid serial
+idle-check baseline; no global optimality is claimed. Counts include physical
+depth, peak stage-live sites, distinct layout sites, syndrome-readout layers and
+occupied physical-qubit cycles. The latter sums each stage's live data, check and
+operation sites times its full duration, including idle occupancy; it is **not**
+conceptual patch-round volume. Hardware may require all distinct layout sites even
+when the peak occupied set is smaller.
+
+`EncodingBase::GetCodeDistances()` reports X/Z code distances, not numbers of
+correctable errors. Noise-aware correction and suppression-order calculations derive
+their limits from these distances separately.
 
 ### 3. Noise System (`src/Simulation/Noise/`)
 
@@ -143,7 +213,7 @@ The noise system models quantum noise with two components:
 #### Localization (`src/Simulation/Noise/Localization/`)
 - **`LocalizationBase`**: Abstract noise localization interface
 - **`CircuitLevel`**: Realistic circuit-level noise
-- **`CodeCapacity`**: First-cycle noise in each encoded segment, excluding qubits measured in that segment
+- **`CodeCapacity`**: First-cycle noise in each encoded segment, excluding measured sites whose first non-idle operation is reset or measurement; unmeasured prepared data remain noisy, as do input data measured after unitary evolution during deformation
 - **`GateLevel`**: Gate-localized noise models
 - **`LocalizationFile`**: File-backed localization data
 - **`Phenomenological`**: Currently retains encoded noise only at absolute circuit cycle zero
@@ -160,6 +230,26 @@ The decoding system implements error correction algorithms:
 - **`MWPM`**: Minimum Weight Perfect Matching backed by PyMatching/libstim
 
 Matching-model priors retain the configured operation labels and their conditional measurement branches. Decoder construction does not automatically Pauli-twirl a channel. MWPM uses singleton fault models, which do not, by themselves, reproduce every multi-fault Clifford interaction.
+
+For explicit Pauli readouts, MWPM preserves the vector of requested joint-observable
+parities rather than distinguishing corrections invisible to those measurements.
+For example, X on either Bell qubit flips ZZ, while X on both preserves it. This
+uses Pauli anticommutation, not an assumed output state. Raw calibrated outcomes
+and their probabilities are unchanged. Fidelity contexts and construction without
+a readout context retain full-frame decoding. Returned corrections are representatives
+for the requested parities, not a reconstruction of unmeasured logical observables;
+conflicting predictions for a requested parity still use ordinary matching.
+Readouts are selected before fault-cache contexts are coalesced, so aggregate
+memory requests retain every configured observable even when calibration is shared.
+
+Rotated-surface-code memory and surgery calibration use one symbolic stabilizer
+execution per literal fault configuration. Shared affine measurement bits preserve
+joint detector/logical correlations, including reset effects on entangled qubits.
+Binary elimination removes invisible and dependent decisions before enumerating
+distinct output patterns; it does not sample, twirl, or truncate the distribution.
+The number of explicit outcomes can still grow exponentially in the output rank.
+Other encodings retain the exact conditioned-branch calibration path. Fault-independent
+clean readout is shared within a calibration batch; fault-cache formats are unchanged.
 
 Steane MWPM uses correlated graph decompositions for faults affecting more than two
 checks. For non-graphlike models, an unambiguous original single-fault syndrome supplies
@@ -200,6 +290,16 @@ noise localization.
 Operation tokens within each cycle and emitted idle-noise locations have stable
 ordering, preserving fault-location identities and seeded gate traversal after reload.
 
+#### C++ extension interfaces
+
+Unordered containers keyed by coordinates, Pauli operators or Pauli eigenstates
+use `ProjectHash<Key>` explicitly, for example
+`std::unordered_map<QubitCoordinates, Value, ProjectHash<QubitCoordinates>>`.
+Custom encodings, decoders and simulator callers must use the same container types
+in overridden signatures. Compound standard-library keys are not specialized in
+`std::hash`. Code-distance queries use `GetCodeDistances()`; callers derive
+correctable-fault counts separately rather than interpreting distance as capacity.
+
 ## 🚀 Getting Started
 
 ### Prerequisites
@@ -220,6 +320,8 @@ ordering, preserving fault-location identities and seeded gate traversal after r
 
 CMake fetches the remaining C++ dependencies, including argparse, inipp, nlohmann-json, ALGLIB, SCS, SCIP, QuEST, PyMatching/libstim and GoogleTest.
 SCIP's automatic SoPlex build uses the selected C and C++ compilers so that both libraries use the same C++ runtime as FaultSim.
+On Windows, renderer process support also requires a POSIX-compatible `sh`
+executable (for example, from MSYS2), located by CMake as `FAULTSIM_SHELL`.
 
 CMake builds a private GNUplot renderer in `build/renderer/`. It preserves Cairo drawing and uses
 faster lossless PNG compression (larger files, identical pixels). Both plot and circuit
@@ -249,6 +351,11 @@ cmake --build build --target docs
 The `docs` target generates HTML and LaTeX sources. It does not compile the PDF
 manual; that is a separate `make -C docs/latex` step when the LaTeX tools are installed.
 
+In-source builds are rejected. Single-configuration builds default to `Release` only
+when no build type was selected; `-DCMAKE_BUILD_TYPE=Debug` is respected. The `clear`
+target invokes the generated build system's `clean` target: it removes build products,
+not source files, configuration, resources, simulation data, or generated documentation.
+
 ### Testing
 
 Build and run the tests:
@@ -258,15 +365,29 @@ cmake --build build --target tests -j
 ctest --test-dir build --output-on-failure
 ```
 
+CTest labels separate `unit`, `integration`, and `performance` suites. For example,
+`ctest --test-dir build -L integration --output-on-failure` runs the cross-subsystem
+checks. Each registered test belongs to one category; shared filesystem fixtures
+are serialized even when CTest itself runs in parallel. The performance-summary
+plot runs after the benchmarks that supply its data.
+
 To run the test binary directly, use the build directory as the working directory:
 
 ```bash
 (cd build && ./FaultSimTests)
 ```
 
-Test translation units retain `-O3` but disable fast-math assumptions so NaN/infinity
-assertions and independent numerical references remain reliable. The linked production
-library keeps its existing optimization flags.
+Release test translation units retain optimization but disable fast-math assumptions
+so NaN/infinity assertions and independent numerical references remain reliable.
+Production numerical-validation, fitting, localization coverage and selected
+rendering/decoding translation units also preserve strict floating-point checks;
+other Release code retains fast-math. In particular, coverage searches must retain
+their infinity-sentinel checks before refining finite reference intervals.
+Stabilizer gate-equivalence tests use a test-only exact commuting-projector overlap,
+not the former approximate canonical-generator-row comparison.
+Identifier-parsing benchmarks are consolidated with circuit-generation performance
+tests. They check returned values and record elapsed time, without hardware-specific
+pass/fail deadlines; malformed-input and parsing-contract tests remain unit tests.
 
 The optional composition comparison covers one- and two-qubit channel sequences,
 independent strengths, decomposition cost, L1 overhead, observable variance, and
@@ -637,6 +758,13 @@ For log–log channel-infidelity plots, set both `MetricAxisLogScale` and
 submodule, or full identifier targets such as `Data`, `Random`, `CliNR`, or `Nonunitary(2|0)`;
 it explicitly clears persisted data/resource artifacts that define a run.
 
+CliNR check-cache files store the exact signed generating basis alongside the selected
+checks. A changed circuit basis, malformed payload, or incompatible older cache causes
+regeneration; no cache-format version or backward reader is maintained. Saved replay
+checks remain self-contained. Binary readers bound declared allocation sizes by the
+available payload and reject overflowing compact integers. Failed cache removals are
+reported and remain retryable rather than being recorded as successful invalidations.
+
 ### Circuit and decoder figures
 
 Use `SweepFactors = CircuitDiagrams(10)` to replay saved trials on their original backend.
@@ -653,6 +781,84 @@ disable this sweep, or narrow the configured ranges to restrict eligible records
 Strata can be selected repeatedly: fewer than ten strata still yields ten accepted
 and ten rejected trials when each source contains at least ten saved records.
 Rendering is independent of `Verbose`.
+
+#### Spacetime output
+
+For surface-code contexts, conceptual circuit export also writes `spacetime.pdf`,
+`spacetime.png` and `spacetime.usda`. These are generated during visualization,
+alongside `circuit.pdf`, not during simulation. There is no separate spacetime
+configuration switch. For example, retain the original experiment settings and use:
+
+```ini
+[DataProcessing]
+Simulate = False
+Collate = False
+Visualize = True
+SweepFactors = CircuitDiagrams(1)
+DataDirectory = Data/
+ResultsDirectory = Results/
+```
+
+This configured workflow requires eligible saved trial records and their replay
+setup. A context with no selected records is skipped, including its conceptual
+and spacetime exports; `CircuitDiagrams(0)` disables the entire sweep. If no context
+has eligible records, the sweep reports an error rather than success. The lower-level
+`RenderConceptualCircuit` and `RenderCircuitSpacetime` APIs can render an already
+constructed description without saved trials.
+
+The shared conceptual outputs are stored at:
+
+```text
+<ResultsDirectory>/Visualizations/CircuitDiagrams/<experiment>/<invocation>/Conceptual/
+  circuit.tex
+  circuit.pdf
+  spacetime.pdf
+  spacetime.png
+  spacetime.usda
+```
+
+`<experiment>` is the filesystem-safe circuit/encoding/noise-cache-identifier/
+physical-metric/`NoisePlacement`/placement/simulator/decoder hierarchy.
+`<invocation>` is a numeric identifier for the visualization run. Relative directory
+settings resolve from the program's working directory. One shared export per
+context and invocation avoids duplicating geometry for every strength or fault count.
+Encodings without spacetime geometry still produce their ordinary circuit diagram.
+The spacetime PDF, PNG and USDA formats are fixed, independently of `PlotExtension`.
+
+All three spacetime formats use the same triangulated geometry. USDA export needs
+no additional library, converter or external textures; supported macOS versions
+can open the model in Preview. The figure headings and model metadata identify
+the encoding, circuit, noise scheme, placement and ideal/noisy endpoint policies.
+
+- Red X and blue Z sheets identify absorbed detection-event parity, not the adjacent
+  check's Pauli letter. Magenta tubes follow twist paths and X/Z sheet junctions;
+  yellow sheets mark H domain walls.
+- Ideal preparation/readout faces are translucent, including analytical readout
+  without a terminal physical measurement. The memory body is solid even under
+  code-capacity noise, whose syndrome gates are ideal. Rounded twist tubes stay
+  opaque so translucent faces reveal them; opaque surfaces still occlude them.
+- Preparation/readout caps follow the resolved states and observables. Partial
+  observations cap only their support. A gray cap denotes a joint fidelity
+  projector with mixed local axes, not independent local measurements.
+- Ideal Y endpoints use diagonal twist pairing, a half-domain-wall and a mixed
+  X/Z cap within the recorded ideal interval. This is projector topology, not an
+  additional noisy surgery schedule. Ideal Y preparation includes a stabilizer
+  projection and logical-Y projection; idle-memory Pauli readout has one ideal
+  syndrome round. Their different gate-layer depths are not different numbers of
+  repeated noisy extraction rounds.
+- Edge dimensions use `d` spatially and `d` reference rounds temporally. One
+  reference round is eight physical cycles; a six-cycle surgery round occupies
+  `6/8` reference rounds. Total height includes ideal endpoints.
+
+The view summarizes compiled stages rather than every detector trajectory.
+Spatial walls use genuine cutaway windows with equal-width borders in normalized
+model coordinates; narrow faces, temporal caps and domain walls remain solid.
+Omitted microscopic corner sites are shown as ordinary corners. Sloped sheets
+connect physical transfers to their stationary holds, without changing their
+timing. Intersecting triangles are split and depth-ordered for vector export.
+The ordinary wire diagram remains available for individual physical operations.
+
+#### Saved-trial output and replay
 
 Each saved attempt contains a 64-bit seed and, for sampled-fault runs, its fault configuration.
 The resolved circuit, observable order, and CliNR checks are stored in
@@ -1011,6 +1217,12 @@ not carry over to a new invocation or different analysis settings.
 Input freshness uses paths, sizes and modification times, not content checksums;
 same-size edits preserving timestamps are not detected. Resource-directory paths
 are included in the settings, but resource-file contents are not snapshotted.
+
+Numerical fidelity models, logistic derivatives and constraints, bootstrap scheduling,
+and bounded parameter sampling are declared in `Numerics/FidelityFitting.hpp` and
+implemented in its corresponding source file (templates remain in the header).
+`ExperimentHelpers` owns trial persistence, estimator accumulation and adaptive-stratum
+helpers; moving the numerical implementation does not change its fitting policies.
 
 Steane, surface, and repetition logistic fault-count fits retain a measured right endpoint when its confidence-interval half-width
 meets either the absolute or relative precision criterion set by

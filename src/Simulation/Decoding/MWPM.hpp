@@ -154,9 +154,9 @@ class MWPM : public DecoderBase {
     ///
     /// @param defects Observed detector events.
     /// @param diagnostic Destination for the matching graph and chosen recovery diagnostics.
-    /// @return Physical Pauli corrections indexed by qubit coordinates.
+    /// @return Logical correction representatives preserving the requested readout parities.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> DecodeWithDiagnostics(
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> DecodeWithDiagnostics(
         const std::vector<Detector>& defects,
         DecoderDiagnostic& diagnostic) override;
 
@@ -194,8 +194,10 @@ class MWPM : public DecoderBase {
     ///
     /// @param faultEvents Synthetic or precomputed fault outcomes.
     /// @param noise Active noise model used to resolve initial edge weights.
+    /// @param observables Requested Pauli parities; empty retains the full correction frame.
     ////////////////////////////////////////////////////////////
-    MWPM(const std::vector<FaultEvent>& faultEvents, const Noise& noise);
+    MWPM(const std::vector<FaultEvent>& faultEvents, const Noise& noise,
+         const std::vector<PauliOperator>& observables = {});
 
     ////////////////////////////////////////////////////////////
     /// @brief Copy constructor rebuilding non-copyable PyMatching state.
@@ -212,9 +214,10 @@ class MWPM : public DecoderBase {
     /// an unregistered detector throws std::invalid_argument.
     ///
     /// @param defects Detector identities observed in one shot.
-    /// @return Predicted logical observable flips by logical qubit coordinate.
+    /// @return Logical correction representatives by qubit coordinate; full-frame labels
+    ///         for fidelity contexts, otherwise equivalent for every requested Pauli readout.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> Decode(const std::vector<Detector>& defects) override;
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> Decode(const std::vector<Detector>& defects) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a clone of this decoder.
@@ -234,6 +237,31 @@ class MWPM : public DecoderBase {
     void RefreshDecoderWeights(const Noise& noise) override;
 
   private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Requested joint Pauli parities; empty preserves full-frame decoding.
+    ////////////////////////////////////////////////////////////
+    std::vector<PauliOperator> requestedObservables;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Canonical correction-row representative for each raw row's measured parity vector.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::set<std::size_t>> logicalRowProjection;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Builds a binary-linear projection preserving every requested Pauli parity.
+    ///
+    /// Uses only Pauli anticommutation, not an assumed output state. The representative
+    /// is expressed in existing correction rows so the decoder's return type is unchanged.
+    ////////////////////////////////////////////////////////////
+    void BuildLogicalRowProjection();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Removes correction distinctions invisible to the requested observables.
+    /// @param rows Raw correction rows with odd parity.
+    /// @return Canonical rows with the same requested parity vector, or unchanged full-frame rows.
+    ////////////////////////////////////////////////////////////
+    std::set<std::size_t> ProjectLogicalRows(const std::set<std::size_t>& rows) const;
+
     ////////////////////////////////////////////////////////////
     /// @brief Rebuild unambiguous original-fault parity lifts for non-graphlike models.
     ///
@@ -446,7 +474,7 @@ class MWPM : public DecoderBase {
     /// @param observableParity Logical-observable parity rows returned by PyMatching.
     /// @return Logical qubit coordinates mapped to flipped Pauli observables.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> ObservableRowsToLogicalFlips(
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ObservableRowsToLogicalFlips(
         const std::vector<std::uint8_t>& observableParity) const;
 
     ////////////////////////////////////////////////////////////

@@ -75,7 +75,7 @@ static std::vector<QubitCoordinates> TestEncodingBellObservableMakeTwoLogicalQub
 ////////////////////////////////////////////////////////////
 static void TestEncodingBellObservableBuildBellPlusZZInitializeInputs(
     std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initObs,
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initObs,
     std::unordered_map<std::string, std::vector<QubitCoordinates>>& logicalQubits,
     std::unordered_map<std::string, int>& circuitInfo,
     const CircuitLayout& body) {
@@ -151,7 +151,7 @@ TEST(NoneEncodingBellObservable, PhiPlus_PlusZZ_NoiselessExpectationOne) {
   Encoding enc("None");
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
   TestEncodingBellObservableBuildBellPlusZZInitializeInputs(
@@ -176,7 +176,7 @@ TEST(NoneEncodingBellObservable, PhiPlus_MinusZZ_NoiselessExpectationZero) {
   Encoding enc("None");
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
 
@@ -213,7 +213,7 @@ TEST_P(CliNREncodingBellObservableTest, PhiPlus_PlusZZ_NoiselessExpectationOne) 
   Encoding enc(encodingScheme);
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
   TestEncodingBellObservableBuildBellPlusZZInitializeInputs(

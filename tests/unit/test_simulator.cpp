@@ -227,7 +227,7 @@ TEST(SimulatorPreparedTest, PreparedCircuitRejectsIncompatibleMappingsAndTargets
 ////////////////////////////////////////////////////////////
 TEST(SimulatorPreparedTest, EncodingCopiesSharePreparedCircuitsAndReinitializeIndependently) {
   const PauliEigenstate initialization = {{{0}, {'Z', true}}, {{1}, {'Z', true}}, {{2}, {'Z', true}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> observables = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> observables = {
       {initialization, {{PauliOperator{}, "PreparedNone"}}}};
   Noise noise("Unitary(X)[CircuitLevel]", {0.001, 0.001, 1}, "ChannelInfidelity(WRST)");
   for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
@@ -898,7 +898,7 @@ TEST_F(SimulatorTest, NoisePlacementOrdersOrdinaryGatesAndOverridesResetAndMeasu
     Noise noise("Unitary(X)[CircuitLevel]", {0.1, 0.1, 1}, "ChannelInfidelity(WRST)", placement);
     Encoding encoding("None", simulatorIdentifier);
     const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"PlacementCircuit", layout}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
         {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "PlacementCircuit"}}}};
     encoding().Initialize(circuitLayouts, initObs, noise, false, false, simulatorIdentifier);
     noise.localization().Initialize(encoding, noise);

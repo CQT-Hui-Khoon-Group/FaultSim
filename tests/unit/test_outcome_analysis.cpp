@@ -168,6 +168,31 @@ TEST(OutcomeAnalysisTest, CorrelationsCopiesAndAcceptance) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Projected Pauli signs retain correlations and reject unmeasured random observables.
+////////////////////////////////////////////////////////////
+TEST(OutcomeAnalysisTest, SymbolicTerminalPauliSigns) {
+  for (std::uint64_t seed = 0; seed < 12; ++seed) {
+    StabilizerState state(2);
+    state.RegisterQubits({{0}, {1}});
+    EXPECT_THROW(state.SymbolicPauliSign({false, {{{0}, 'Z'}}}), std::logic_error);
+    state.EnableOutcomeAnalysis();
+    state.ReseedMeasurementRNG(seed);
+    state.H({0});
+    state.CNOT({0, 1});
+    EXPECT_THROW(state.SymbolicPauliSign({false, {{{0}, 'Z'}}}), std::logic_error);
+    state.MZ({0});
+    const auto left = state.SymbolicPauliSign({false, {{{0}, 'Z'}}});
+    const auto right = state.SymbolicPauliSign({false, {{{1}, 'Z'}}});
+    EXPECT_FALSE((left ^ right).Pivot().has_value());
+    EXPECT_FALSE((left ^ right).constant);
+    const auto negative = state.SymbolicPauliSign({true, {{{0}, 'Z'}}});
+    EXPECT_TRUE((left ^ negative).constant);
+    EXPECT_FALSE((left ^ negative).Pivot().has_value());
+    EXPECT_TRUE(left.Pivot().has_value());
+  }
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Reset branches preserve remote state mixtures and repeated-target semantics in every basis.
 ////////////////////////////////////////////////////////////
 TEST(OutcomeAnalysisTest, ResetKickbackMatchesDensityMatrix) {

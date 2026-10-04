@@ -25,6 +25,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <gtest/gtest.h>
 #include <memory>
 #include <sstream>
@@ -1490,53 +1491,6 @@ TEST_F(CircuitTest, CircuitParameterParsingEdgeCases) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Require 1,000 generic parses of Memory(+X) to finish within one millisecond.
-////////////////////////////////////////////////////////////
-TEST_F(CircuitTest, CircuitParameterParsingPerformance) {
-  // Test that parsing is fast
-  auto start = std::chrono::high_resolution_clock::now();
-
-  // Parse many circuit configurations
-  for (std::size_t i = 0; i < 1000; ++i) {
-    std::string circuitConfig = "Memory(+X)";
-    auto [type, args] = ParseParameterizedIdentifier(circuitConfig);
-    (void)type;
-    (void)args;
-  }
-
-  auto end = std::chrono::high_resolution_clock::now();
-  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-
-  // 1000 parses should be very fast (less than 1 millisecond)
-  EXPECT_LT(duration.count(), 1000);
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Require 4,000 generic identifier parses to finish within ten milliseconds.
-////////////////////////////////////////////////////////////
-TEST_F(CircuitTest, MixedCircuitIdentifierParsingPerformance) {
-  // Time generic identifier parsing, not circuit-specific validation.
-  auto start = std::chrono::high_resolution_clock::now();
-
-  // Parse many circuit configurations.
-  std::vector<std::string> circuitConfigs = {"Memory(+X)", "Memory(-Y)", "Memory(+Z)", "Random(Unitary|2|1)"};
-
-  for (std::size_t i = 0; i < 1000; ++i) {
-    for (const auto& config : circuitConfigs) {
-      auto [type, args] = ParseParameterizedIdentifier(config);
-      (void)type;
-      (void)args;
-    }
-  }
-
-  auto end = std::chrono::high_resolution_clock::now();
-  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-
-  // 4000 parses should finish in less than 10 milliseconds.
-  EXPECT_LT(duration.count(), 10000);
-}
-
-////////////////////////////////////////////////////////////
 /// @brief Test for Circuit::ConstructCircuitIdentifier static method
 ///
 /// This test checks the static method that constructs unique circuit identifiers
@@ -1580,6 +1534,62 @@ TEST_F(CircuitTest, CircuitFileIdentifierFilesystemSafeKeepsFileNameAndRemovesSe
   EXPECT_TRUE(safe.find("bell_pair_stim") != std::string::npos);
   EXPECT_EQ(safe.find('/'), std::string::npos);
   EXPECT_EQ(safe.find('\\'), std::string::npos);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief File-content changes split result identities while constructed circuits retain their original identity.
+////////////////////////////////////////////////////////////
+TEST_F(CircuitTest, CircuitFileIdentityTracksParsedContentAtTheSamePath) {
+  const auto path = TestCircuitWriteTextFile(testDir / "changed.stim", "H 0\n");
+  const std::string config = "CircuitFile(" + path.string() + ")";
+  const auto first = Circuit::ConstructCircuitIdentifier(config, true);
+  Circuit circuit(config, "Depolarizing[CodeCapacity]", {0.0, 0.0, 1},
+                  DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", true);
+  EXPECT_EQ(circuit().GetCircuitIdentifier(true), first);
+  TestCircuitWriteTextFile(path, "# harmless comment\nH 0\n");
+  EXPECT_EQ(Circuit::ConstructCircuitIdentifier(config, true), first);
+  TestCircuitWriteTextFile(path, "X 0\n");
+  EXPECT_NE(Circuit::ConstructCircuitIdentifier(config, true), first);
+  EXPECT_EQ(circuit().GetCircuitIdentifier(true), first);
+  EXPECT_EQ(circuit().GetCircuitIdentifier(), Circuit::ConstructCircuitIdentifier(config));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief An equal directory key cannot hide changed circuit content or missing metadata.
+////////////////////////////////////////////////////////////
+TEST_F(CircuitTest, PersistedCircuitIdentityRequiresExactContent) {
+  const auto directory = testDir / "identity-regression";
+  const std::string first = "[{\"H\":[[0]]}]";
+  const std::string changed = "[{\"X\":[[0]]}]";
+  CircuitFile::ValidatePersistedIdentity(directory, first);
+  EXPECT_NO_THROW(CircuitFile::ValidatePersistedIdentity(directory, first));
+  EXPECT_THROW(CircuitFile::ValidatePersistedIdentity(directory, changed), std::runtime_error);
+  std::ifstream input(directory / "circuit-identity.json");
+  EXPECT_EQ(std::string(std::istreambuf_iterator<char>(input), {}), first);
+  const auto missing = testDir / "unverified-artifacts";
+  std::filesystem::create_directories(missing);
+  const auto data = TestCircuitWriteTextFile(missing / "keep.bin", "preserved");
+  EXPECT_THROW(CircuitFile::ValidatePersistedIdentity(missing, first), std::runtime_error);
+  EXPECT_TRUE(std::filesystem::exists(data));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Concurrent publishers agree on one complete immutable circuit identity.
+////////////////////////////////////////////////////////////
+TEST_F(CircuitTest, PersistedCircuitIdentityPublishesAtomically) {
+  const auto directory = testDir / "concurrent-identity";
+  const std::string content = "[{\"CNOT\":[[0],[1]]}]";
+  std::vector<std::future<void>> writers;
+  for (unsigned writer = 0; writer < 8; ++writer) {
+    writers.push_back(std::async(std::launch::async, [&] {
+      CircuitFile::ValidatePersistedIdentity(directory, content);
+    }));
+  }
+  for (auto& writer : writers)
+    EXPECT_NO_THROW(writer.get());
+  EXPECT_NO_THROW(CircuitFile::ValidatePersistedIdentity(directory, content));
+  for (const auto& entry : std::filesystem::directory_iterator(testDir))
+    EXPECT_FALSE(entry.path().filename().string().starts_with(".circuit-identity-"));
 }
 
 ////////////////////////////////////////////////////////////

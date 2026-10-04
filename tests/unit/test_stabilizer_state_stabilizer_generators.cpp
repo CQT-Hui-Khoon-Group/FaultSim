@@ -89,7 +89,7 @@ static StabilizerState TestStabilizerStateStabilizerGeneratorsMakeRegisteredStat
   StabilizerState state(0, rng);
   const std::uint16_t n = numQubits;
   for (std::uint16_t i = 0; i < n; ++i) {
-    std::unordered_set<QubitCoordinates> one = {QubitCoordinates{i}};
+    std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> one = {QubitCoordinates{i}};
     state.AddQubits(one);
   }
   return state;

@@ -278,8 +278,7 @@ double RunEncodingExpectation(
     const bool noisyInitialization,
     const bool noisyObservable) {
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, logicalCircuit}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
   Encoding encoding(encodingScheme, SIMULATOR_IDENTIFIER);
   Noise noise("Depolarizing[CodeCapacity]", std::tuple<double, double, std::size_t>{0.0, 0.0, 1});
@@ -371,8 +370,7 @@ void InitializeSteaneDetectorAccessor(
     const PauliEigenstate& initialization,
     const PauliOperator& observable) {
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, logicalCircuit}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
   steane.Initialize(circuitLayouts, initializationObservableConfigs, noise, false, false, SIMULATOR_IDENTIFIER);
 }
@@ -512,8 +510,7 @@ TEST_F(SteaneRunLevelRandomCliffordTest, RandomCliffordPhenomenologicalFaultOutc
   const PauliEigenstate initialization = GenerateSeededPauliEigenstate(numQubits, 9302U);
   const PauliOperator observable = GenerateSeededFullSupportPauliObservable(numQubits, 9303U);
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, body}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
   Encoding encoding("SteaneCode(1|3)", SIMULATOR_IDENTIFIER);
   Noise noise("Depolarizing[Phenomenological]", std::tuple<double, double, std::size_t>{1e-3, 1e-3, 1});

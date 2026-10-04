@@ -128,7 +128,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param initialization Preparation axes for fidelity readout; omitted entries mean +Z.
     /// @return Map from decoder identifier to logical-qubit outcome signs (+1 / -1).
     ////////////////////////////////////////////////////////////
-    virtual std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
+    virtual std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
         const PauliOperator& observable,
@@ -150,11 +150,11 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         const PauliOperator& observable) = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Retrieves correction capacity details for the error correction scheme.
+    /// @brief Gets code distances, not correctable-fault counts, for each Pauli component.
     ///
     /// @return @c codeDistances (Pauli error type to code distance).
     ////////////////////////////////////////////////////////////
-    const std::unordered_map<char, std::uint16_t>& GetCorrectionCapacities() const override;
+    const std::unordered_map<char, std::uint16_t>& GetCodeDistances() const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Gets certified error sectors for independent localized faults.
@@ -245,6 +245,23 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         const PauliOperator& observable);
 
   protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether this encoding supplies exact symbolic detector/readout expressions.
+    /// @return False by default; other encodings retain conditioned-branch calibration.
+    ////////////////////////////////////////////////////////////
+    virtual bool UsesSymbolicFaultCalibration() const { return false; }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Supplies joint parity expressions after a single symbolic faulty execution.
+    ///
+    /// Each pair labels one output bit with the detector or correction letters it toggles.
+    /// @param state Final analyzed stabilizer state, including required logical projections.
+    /// @param initialization Reference preparation used by ordinary extraction.
+    /// @param reference Concrete output of the reference trajectory, fixing constant signs.
+    /// @return Correlated detector/logical expressions; never independent marginal probabilities.
+    ////////////////////////////////////////////////////////////
+    virtual std::vector<std::pair<FaultOutcome, AffineBit>> ExtractSymbolicFaultParities(
+        const Simulator& state, const PauliEigenstate& initialization, const FaultOutcome& reference) const;
     ////////////////////////////////////////////////////////////
     /// @brief Evolves one attempt while conditioning designated acceptance checks.
     ///
@@ -342,26 +359,10 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param referenceInitialization Preparation used to set expected logical eigenvalues.
     /// @return Logical coordinates to Pauli letters when a flip occurred; empty if none.
     ////////////////////////////////////////////////////////////
-    virtual std::unordered_map<QubitCoordinates, std::vector<char>> ExtractObservableFlips(
+    virtual std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ExtractObservableFlips(
         const Simulator& state,
         const PauliEigenstate& referenceInitialization) const = 0;
 
-    ////////////////////////////////////////////////////////////
-    /// @brief Merges decoder corrections with measured logical registers.
-    ///
-    /// This base helper toggles every returned logical outcome for each X or Z correction label,
-    /// ignoring the correction's coordinate and Y labels. Fidelity readout defaults missing
-    /// outcomes to +1; nonempty observable support requires all measurements to be present.
-    ///
-    /// @param decodedFlipsByDecoder Pauli corrections per decoder id.
-    /// @param state Simulator after observable measurement.
-    /// @param observable Observable row used for logical readout axes.
-    /// @return Per-decoder logical measurement registers after applying corrections.
-    ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> ApplyDecodedCorrections(
-        const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>& decodedFlipsByDecoder,
-        const Simulator& state,
-        const PauliOperator& observable) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Generates fault outcomes by enumerating non-identity channel branches.
@@ -388,10 +389,9 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Enumerates exact measurement outcomes for one non-identity fault label.
     ///
-    /// Reconstructs affine detector/logical parity effects from an all-plus branch and one-bit
-    /// perturbations, pooling identical outcome classes by probability. Checks branch-invariant
-    /// random-measurement positions/probabilities on these probes and an all-minus validation
-    /// branch; it does not execute every raw measurement string.
+    /// Uses one symbolic execution when the encoding supplies output expressions;
+    /// otherwise reconstructs affine effects using conditioned measurement probes.
+    /// Neither path enumerates every raw measurement string.
     ///
     /// @param branch Fault branch metadata to inject into a fresh simulator state.
     /// @param noise Noise model used for circuit evolution.
@@ -401,6 +401,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param simulatorIdentifier Quantum simulator backend.
     /// @param referenceState Dedicated ideal state using the requested extraction backend.
     /// @param extractionMutex Guards extraction hooks that are not safe to call concurrently.
+    /// @param cleanReadoutReference Optional immutable clean output shared by the fault batch.
     /// @return Fault event containing every distinct conditioned detector/logical outcome class.
     ////////////////////////////////////////////////////////////
     FaultEvent BuildFaultOutcomeBranch(
@@ -411,13 +412,15 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         const PauliOperator& observable,
         const std::string& simulatorIdentifier,
         const Simulator& referenceState,
-        std::mutex& extractionMutex);
+        std::mutex& extractionMutex,
+        const Simulator* cleanReadoutReference = nullptr);
 
     ////////////////////////////////////////////////////////////
     /// @brief Reconstructs the affine measurement-outcome distribution of a fixed Clifford configuration.
     ///
-    /// Probes and verifies affine dependence using zero, basis, and all-minus branches;
-    /// it does not assume the random decisions match any singleton experiment.
+    /// Encodings with symbolic parity hooks execute once and enumerate the image
+    /// of the affine output map. Other encodings retain zero, basis, and all-minus
+    /// branch probes; random decisions are local to each fault configuration.
     /// Nondeterministic logical readout is measured after detector extraction and
     /// included in the conditional branches, rather than treated as a certain flip.
     ///
@@ -429,6 +432,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param simulatorIdentifier Stabilizer extraction backend.
     /// @param referenceState Dedicated ideal initialization in that backend.
     /// @param extractionMutex Serializes mutable extraction hooks.
+    /// @param cleanReadoutReference Optional immutable clean output shared by a calibration batch.
     /// @return Complete conditional parity classes, with configuration-local branch IDs.
     /// @throws std::runtime_error If branch counts, positions, probabilities, or parity
     ///         responses fail the fixed-circuit affine checks.
@@ -441,7 +445,8 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         const PauliOperator& observable,
         const std::string& simulatorIdentifier,
         const Simulator& referenceState,
-        std::mutex& extractionMutex);
+        std::mutex& extractionMutex,
+        const Simulator* cleanReadoutReference = nullptr);
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves fault outcomes for a fully normalized cache context.
@@ -546,7 +551,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param observable Logical readout; empty denotes fidelity.
     /// @return Logical correction/parity tags in each decoder's convention, keyed by decoder.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> DecodeReadoutContext(
+    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> DecodeReadoutContext(
         Decoding& decoding,
         const std::vector<Detector>& defects,
         const PauliEigenstate& initialization,
@@ -763,16 +768,20 @@ std::string BuildFaultOutcomeContextCacheKey(
 ///
 /// Each tuple is @c {initialization, observable, configuredCircuitId}. Memory
 /// aggregate requests match components through their shared @c Memory cache key.
-/// Contexts are deduplicated. If a nonempty request matches no configured identifier,
+/// Cache-equivalent contexts are deduplicated by default. Disable coalescing when
+/// every configured readout is needed, for example to select decoder observables.
+/// If a nonempty request matches no configured identifier,
 /// configured rows are reused under the requested identifier instead.
 ///
 /// @param encoding Encoding whose configured rows are inspected.
 /// @param circuitIdentifier Requested circuit id; empty means all rows.
+/// @param coalesce Whether to merge rows sharing a fault-cache context.
 /// @return Matching configured cache contexts.
 ////////////////////////////////////////////////////////////
 std::vector<std::tuple<PauliEigenstate, PauliOperator, std::string>> ResolveFaultOutcomeCacheContexts(
     const EncodingBase& encoding,
-    const std::string& circuitIdentifier);
+    const std::string& circuitIdentifier,
+    bool coalesce = true);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds the full path to one fault-outcome binary cache.

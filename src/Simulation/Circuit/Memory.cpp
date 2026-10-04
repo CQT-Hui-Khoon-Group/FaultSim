@@ -110,7 +110,7 @@ Memory::Memory(
   bool anyNoisyInitializations = false;
   bool anyNoisyObservables = false;
 
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initalStateObservableConfigs;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initalStateObservableConfigs;
   for (const auto& componentCircuitConfig : componentCircuitConfigs) {
     auto [_, componentMemoryArgs] = ParseParameterizedIdentifier(componentCircuitConfig);
 

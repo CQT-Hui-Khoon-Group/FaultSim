@@ -2,6 +2,9 @@
 /// @file test_visualization_pipeline.cpp
 /// @brief Visualization entry-point tests using parameter calls and configuration fixtures.
 ///
+/// Integration coverage exercises configured data, collation and rendering
+/// together, including generated files and external plotting processes.
+///
 /// Checks metric conversion, generated data, labels, and PNG/SVG artifacts under
 /// the configured `RESULTS_PATH`. No simulation is needed for the synthetic result fixtures.
 ///
@@ -13,6 +16,7 @@
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Circuit/Circuit.hpp>
+#include <Simulation/Circuit/Memory.hpp>
 #include <Simulation/Collation/FaultCountData.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Experiment/Experiment.hpp>
@@ -21,10 +25,13 @@
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
+#include <Simulation/Visualization/CircuitVisualization.hpp>
+#include <Simulation/Visualization/CircuitTrace.hpp>
 
 #include <algorithm>
 #include <bit>
 #include <cstdint>
+#include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -41,6 +48,200 @@
 #include <unordered_map>
 #include <vector>
 #include <visualization_test_theme.hpp>
+
+////////////////////////////////////////////////////////////
+/// @brief Built-in memory policies keep ideal endpoints around the correctly sized solid body.
+///
+/// Use the production Memory constructor: forcing noisy encoding endpoint flags
+/// by hand does not represent the CircuitLevel or CodeCapacity memory configuration.
+////////////////////////////////////////////////////////////
+TEST(SpacetimeVisualization, MemoryLocalizationDeterminesEndpointModes) {
+  for (const std::size_t distance : {3, 5, 7})
+    for (const bool circuitLevel : {false, true})
+      for (const std::string state : {"+X", "-X", "+Y", "-Y", "+Z", "-Z"}) {
+        const std::string config = "Memory(" + state + ")";
+        const std::string scheme = circuitLevel ? "Depolarizing[CircuitLevel(0)]" : "Depolarizing[CodeCapacity]";
+        SCOPED_TRACE(config + " " + scheme + " d=" + std::to_string(distance));
+        Memory memory(config, scheme, {.001, .001, 1}, "ChannelInfidelity(WRST)",
+            "RotatedSurfaceCode(" + std::to_string(distance) + ")", {"Native"}, "StabilizerState", true);
+        memory.noise.localization().ConstructNoiseMap(memory.encoding, memory.noise);
+        EXPECT_FALSE(memory.encoding().HasNoisyInitalization());
+        EXPECT_FALSE(memory.encoding().HasNoisyObservables());
+        const auto before = memory.encoding().GetEncodedCircuit();
+        const auto description = memory.encoding().DescribeCircuit(config, memory.noise, "StabilizerState");
+        EXPECT_EQ(before, memory.encoding().GetEncodedCircuit());
+        EXPECT_TRUE(description.cachedPreparation);
+        EXPECT_TRUE(description.idealReadout);
+        ASSERT_FALSE(description.preparation.empty());
+        EXPECT_EQ(description.readout.size(), 8U);
+        std::size_t depth = 0;
+        for (const auto& batch : description.batches)
+          depth += MaxDepth(batch);
+        EXPECT_EQ(depth, 8 * (circuitLevel ? distance : 1));
+        EXPECT_EQ(memory.noise.localization().GetFaultLocationCount(), circuitLevel
+            ? 8 * distance * (2 * distance * distance - 1) : distance * distance);
+        const double begin = description.preparation.size(), end = begin + depth;
+        std::size_t caps = 0, bodyFaces = 0;
+        for (const auto& face : description.spacetimeDefects) {
+          if (face.temporal) {
+            ++caps;
+            EXPECT_TRUE(face.ideal);
+          }
+          if (face.type != 'X' && face.type != 'Z') continue;
+          for (const auto& point : face.vertices) {
+            if (!face.ideal) {
+              EXPECT_GE(point[2], begin);
+              EXPECT_LE(point[2], end);
+            } else {
+              EXPECT_TRUE(point[2] <= begin || point[2] >= end);
+            }
+          }
+          bodyFaces += !face.ideal;
+        }
+        EXPECT_EQ(caps, state[1] == 'Y' ? 4U : 2U);
+        EXPECT_EQ(bodyFaces, 4U);
+        const auto mesh = BuildCircuitSpacetimeMesh(description);
+        EXPECT_TRUE(std::any_of(mesh.begin(), mesh.end(), [](const auto& triangle) {
+          return triangle.color[3] == 0.28;
+        }));
+        EXPECT_TRUE(std::any_of(mesh.begin(), mesh.end(), [](const auto& triangle) {
+          return triangle.color[3] == 1.0;
+        }));
+      }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Rendering rejects malformed spacetime descriptions before creating artifacts.
+////////////////////////////////////////////////////////////
+TEST(SpacetimeVisualization, InvalidGeometryDoesNotPublish) {
+  RenderScratch scratch;
+  const auto prefix = scratch.directory / "invalid";
+  CircuitDiagramDescription description;
+  description.spacetimeCodeDistance = 3;
+  description.spacetimeReferenceRoundCycles = 8;
+  EXPECT_NO_THROW(RenderCircuitSpacetime(description, prefix, false));
+  EXPECT_FALSE(std::filesystem::exists(prefix.string() + ".pdf"));
+  const double largest = std::numeric_limits<double>::max();
+  for (const CircuitSpacetimeDefect& defect : std::vector<CircuitSpacetimeDefect>{
+           {'Q', {{0, 0, 0}, {1, 1, 1}}, false, {}},
+           {'X', {{0, 0, 0}, {1, 1, 1}}, false, {}},
+           {'Y', {{0, 0, 0}, {1, 1, std::numeric_limits<double>::quiet_NaN()}}, false, {}},
+           {'Y', {{-largest, 0, 0}, {largest, 1, 1}}, false, {}}}) {
+    description.spacetimeDefects = {defect};
+    EXPECT_THROW(RenderCircuitSpacetime(description, prefix, false), std::invalid_argument);
+  }
+  EXPECT_FALSE(std::filesystem::exists(prefix.string() + ".pdf"));
+  EXPECT_FALSE(std::filesystem::exists(prefix.string() + ".png"));
+  EXPECT_FALSE(std::filesystem::exists(prefix.string() + ".usda"));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Vector and raster exports cover surfaces, temporal faces, walls, and twist paths.
+///
+/// This is a renderer fixture, not a claim that the synthetic geometry implements
+/// a fault-tolerant operation. Physical schedules are verified by encoding tests.
+////////////////////////////////////////////////////////////
+TEST(SpacetimeVisualization, BoundaryStylesRenderInBothThemes) {
+  const std::vector<CircuitSpacetimeDefect> defects{
+      {'X', {{0, 0, 0}, {3, 0, 0}, {3, 0, 24}, {0, 0, 24}}, false, "X side"},
+      {'Z', {{0, 0, 0}, {0, 3, 0}, {0, 3, 24}, {0, 0, 24}}, false, "Z side"},
+      {'Z', {{0, 0, 0}, {3, 0, 0}, {3, 3, 0}, {0, 3, 0}}, true, "Preparation"},
+      {'X', {{0, 0, 24}, {3, 0, 24}, {3, 3, 24}, {0, 3, 24}}, true, "Measurement"},
+      {'H', {{0, 0, 12}, {3, 3, 12}, {3, 3, 24}, {0, 0, 24}}, false, "Domain wall"},
+      {'Y', {{0, 0, 0}, {0, 0, 12}, {3, 3, 24}}, false, "Twist"}};
+  const auto directory = RESULTS_PATH / "Visualizations" / "Testing" / "Spacetime";
+  std::filesystem::create_directories(directory);
+  for (bool dark : {false, true}) {
+    const auto prefix = directory / (dark ? "renderer-fixture-dark" : "renderer-fixture-light");
+    CircuitDiagramDescription description;
+    description.spacetimeDefects=defects;
+    description.spacetimeCodeDistance = 3;
+    description.spacetimeReferenceRoundCycles = 8;
+    description.encodingIdentifier = "Renderer fixture - not a compiled logical circuit";
+    ASSERT_NO_THROW(RenderCircuitSpacetime(description, prefix, dark));
+    EXPECT_GT(std::filesystem::file_size(prefix.string() + ".usda"), 1000);
+    std::ifstream pdf(prefix.string() + ".pdf", std::ios::binary);
+    std::string header(5, '\0');
+    pdf.read(header.data(), header.size());
+    EXPECT_EQ(header, "%PDF-");
+    auto* png = cairo_image_surface_create_from_png((prefix.string() + ".png").c_str());
+    ASSERT_EQ(cairo_surface_status(png), CAIRO_STATUS_SUCCESS);
+    EXPECT_EQ(cairo_image_surface_get_width(png), 1200);
+    EXPECT_EQ(cairo_image_surface_get_height(png), 950);
+    cairo_surface_flush(png);
+    const auto* pixels = cairo_image_surface_get_data(png);
+    const auto stride = cairo_image_surface_get_stride(png);
+    std::size_t opaqueRed = 0, opaqueBlue = 0;
+    for (int y = 100; y < 850; ++y)
+      for (int x = 200; x < 1000; ++x) {
+        std::uint32_t pixel;
+        std::memcpy(&pixel, pixels + y * stride + 4 * x, sizeof(pixel));
+        const int red = (pixel >> 16) & 255, green = (pixel >> 8) & 255, blue = pixel & 255;
+        opaqueRed += std::abs(red - 242) <= 1 && std::abs(green - 15) <= 1 && std::abs(blue - 9) <= 1;
+        opaqueBlue += std::abs(red - 41) <= 1 && std::abs(green - 77) <= 1 && std::abs(blue - 255) <= 1;
+      }
+    EXPECT_GT(opaqueRed, 1000U);
+    EXPECT_GT(opaqueBlue, 1000U);
+    cairo_surface_destroy(png);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Real compiled schedules publish spacetime files only when visualization is invoked.
+///
+/// H and idle memory cross the complete conceptual export path. S and Bell exercise the
+/// same native spacetime renderer without duplicating their large wire PDFs.
+/// The fixtures use ordinary encoding descriptions, not handwritten geometry.
+////////////////////////////////////////////////////////////
+TEST(SpacetimeVisualization, SurfaceCompilerExportsDeferredGeometry) {
+  for (const std::string operation : {"H", "S", "Bell", "I"}) {
+    SCOPED_TRACE(operation);
+    const bool bell = operation == "Bell";
+    const CircuitLayout circuit = bell
+        ? CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}}
+        : CircuitLayout{{{operation, {{0}}}}};
+    PauliEigenstate initial{{{0}, {'Z', true}}};
+    if (bell)
+      initial[{1}] = {'Z', true};
+    const PauliOperator observable{false, {{{0}, 'Z'}}};
+    Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
+    noise.localization().UpdateNoiseParameter(0.0, 0);
+    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+    encoding().Initialize({{operation, circuit}}, {{initial, {{observable, operation}}}},
+                          noise, false, false, "StabilizerState");
+    noise.localization().Initialize(encoding, noise);
+    noise.localization().ConstructNoiseMap(encoding, noise);
+    const auto description = encoding().DescribeCircuit(operation, noise, "StabilizerState");
+    EXPECT_EQ(description.circuitConfig, operation);
+    EXPECT_EQ(description.noiseIdentifier, noise.GetNoiseIdentifier());
+    EXPECT_EQ(description.noisePlacementIdentifier, noise.GetNoisePlacementIdentifier());
+    ASSERT_FALSE(description.spacetimeDefects.empty());
+    ASSERT_FALSE(description.spacetimeNotes.empty());
+    if (operation != "I") {
+      EXPECT_TRUE(std::any_of(description.spacetimeNotes.begin(), description.spacetimeNotes.end(),
+          [](const auto& note) { return note.starts_with("Occupied qubit-cycles:"); }));
+      EXPECT_TRUE(std::any_of(description.spacetimeNotes.begin(), description.spacetimeNotes.end(),
+          [](const auto& note) { return note.starts_with("L0 X:"); }));
+    }
+    for (const auto& wire : description.wires)
+      EXPECT_TRUE(description.positions.contains(wire));
+    RenderScratch scratch;
+    const auto directory = scratch.directory / operation;
+    EXPECT_FALSE(std::filesystem::exists(directory));
+    if (operation == "H" || operation == "I") {
+      ASSERT_NO_THROW(RenderConceptualCircuit(description, directory, false));
+      EXPECT_TRUE(std::filesystem::exists(directory / "circuit.pdf"));
+    } else {
+      std::filesystem::create_directories(directory);
+      ASSERT_NO_THROW(RenderCircuitSpacetime(description, directory / "spacetime", false));
+    }
+    EXPECT_GT(std::filesystem::file_size(directory / "spacetime.pdf"), 1000);
+    EXPECT_GT(std::filesystem::file_size(directory / "spacetime.usda"), 1000);
+    auto* png = cairo_image_surface_create_from_png((directory / "spacetime.png").c_str());
+    EXPECT_EQ(cairo_surface_status(png), CAIRO_STATUS_SUCCESS);
+    cairo_surface_destroy(png);
+  }
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Writes current-format synthetic collation, including probabilities and sample counts.
@@ -495,7 +696,7 @@ TEST_F(VisualizationPipelineTest, PhysicalMetricConversionAcceptsEquivalentActiv
   Encoding encoding("None");
   const CircuitLayout layout = {{{"H", {{0}}}, {"CNOT", {{1}, {2}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"MetricConversionCircuit", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}, {{2}, 'Z'}}}, "MetricConversionCircuit"}}}};
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(encoding, noise);
@@ -570,7 +771,7 @@ TEST_F(VisualizationPipelineTest, PhysicalMetricConversionRejectsDifferentActive
   Encoding encoding("None");
   const CircuitLayout layout = {{{"H", {{0}}}, {"X", {{1}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"MetricConversionCircuit", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "MetricConversionCircuit"}}}};
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(encoding, noise);
@@ -624,7 +825,7 @@ TEST_F(VisualizationPipelineTest, PhysicalMetricConversionIgnoresUnusedConfigure
   Encoding encoding("None");
   const CircuitLayout layout = {{{"H", {{0}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"MetricConversionCircuit", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MetricConversionCircuit"}}}};
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(encoding, noise);

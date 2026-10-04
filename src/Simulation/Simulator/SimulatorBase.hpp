@@ -412,7 +412,7 @@ class SimulatorBase {
     ///
     /// @return Recorded measurement outcomes by cycle and logical qubit coordinate.
     ////////////////////////////////////////////////////////////
-    virtual const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t>>& GetMeasurementRegister() const;
+    virtual const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>>& GetMeasurementRegister() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Starts recording measurement probabilities and optionally conditioning branches.
@@ -444,7 +444,7 @@ class SimulatorBase {
     /// @param requiredEigenvalues Check coordinates mapped to required +1 or -1 outcomes.
     ////////////////////////////////////////////////////////////
     void BeginPostselectedMeasurements(
-        const std::unordered_map<QubitCoordinates, std::int8_t>& requiredEigenvalues);
+        const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& requiredEigenvalues);
 
     ////////////////////////////////////////////////////////////
     /// @brief Ends postselection and returns the product of conditional check probabilities.
@@ -849,7 +849,7 @@ class SimulatorBase {
     ///
     /// @param qubits Logical coordinates that should be available in the backend.
     ////////////////////////////////////////////////////////////
-    virtual void AddQubits(const std::unordered_set<QubitCoordinates>& qubits);
+    virtual void AddQubits(const std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>& qubits);
 
   protected:
     ////////////////////////////////////////////////////////////
@@ -1052,7 +1052,7 @@ class SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Maps lattice coordinates to backend qubit IDs.
     ////////////////////////////////////////////////////////////
-    mutable std::unordered_map<QubitCoordinates, std::uint64_t> qubitCoordinateToID;
+    mutable std::unordered_map<QubitCoordinates, std::uint64_t, ProjectHash<QubitCoordinates>> qubitCoordinateToID;
 
     ////////////////////////////////////////////////////////////
     /// @brief Maps backend qubit IDs back to lattice coordinates.
@@ -1062,7 +1062,7 @@ class SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Measurement outcomes recorded per cycle and qubit coordinate.
     ////////////////////////////////////////////////////////////
-    std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t>> measurementRegister;
+    std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> measurementRegister;
 
     ////////////////////////////////////////////////////////////
     /// @brief Current instruction-cycle index.
@@ -1087,7 +1087,7 @@ class SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Required non-reset outcomes keyed by circuit qubit coordinates.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::int8_t> postselectedMeasurementEigenvalues;
+    std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> postselectedMeasurementEigenvalues;
 
     ////////////////////////////////////////////////////////////
     /// @brief Product of selected outcome probabilities in the active session.

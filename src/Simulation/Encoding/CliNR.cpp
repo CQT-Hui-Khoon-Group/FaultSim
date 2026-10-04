@@ -21,6 +21,7 @@
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Utility.hpp>
+#include <Simulation/Utility/Serialization.hpp>
 #include <Simulation/Visualization/CircuitVisualization.hpp>
 
 #include <algorithm>
@@ -256,10 +257,10 @@ std::pair<std::size_t, std::size_t> CliNR::ParseResolvedAttributes(const std::st
       ParsePositiveSize(stabilizerSetText, "CliNR::ParseResolvedAttributes stabilizer set index")};
 }
 
-std::unordered_map<QubitCoordinates, std::int8_t> CliNR::DecodeLogicalRegister(
+std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> CliNR::DecodeLogicalRegister(
     const std::vector<QubitCoordinates>& logicalQubits,
-    const std::unordered_map<QubitCoordinates, std::int8_t>& measurementRegister) {
-  std::unordered_map<QubitCoordinates, std::int8_t> logicalMeasurementRegister;
+    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRegister) {
+  std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> logicalMeasurementRegister;
   logicalMeasurementRegister.reserve(logicalQubits.size());
   for (const QubitCoordinates& logicalQubit : logicalQubits) {
     QubitCoordinates block0Qubit = logicalQubit;
@@ -297,8 +298,7 @@ std::vector<std::vector<double>> CliNR::AggregateData(
       requestedStabilizerSetIndices.begin(), requestedStabilizerSetIndices.end());
   const auto [numLogicalQubits, gateCount] = Circuit::GetLogicalQubitAndGateCount(circuitConfig);
 
-  std::map<std::size_t, std::unordered_map<std::string, std::vector<std::vector<double>>>>
-      componentResultsByNumSubcircuits;
+  std::map<std::size_t, std::unordered_map<std::string, std::vector<std::vector<double>>>> componentResultsByNumSubcircuits;
   std::map<std::size_t, std::set<std::size_t>> observedStabilizerSetsByNumSubcircuits;
   for (const auto& [componentEncoding, componentResults] : componentEncodingResults) {
     const auto [componentType, componentArgs] = ParseParameterizedIdentifier(componentEncoding);
@@ -394,8 +394,7 @@ std::vector<std::vector<double>> CliNR::AggregateData(
 
 void CliNR::Initialize(
     const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>&
-        initializationObservableConfigs,
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initializationObservableConfigs,
     Noise& noise,
     const bool noisyLogicalInitialization,
     const bool noisyLogicalObservables,
@@ -1116,7 +1115,7 @@ std::vector<std::pair<PauliOperator, PauliOperator>> CliNR::ComputePropagatedTel
 
 CircuitLayout CliNR::ConstructCorrectionCircuit(
     std::size_t subcircuitIndex,
-    const std::unordered_map<QubitCoordinates, std::int8_t>& teleportRoundRegister) {
+    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& teleportRoundRegister) {
   CircuitLayout correctionCircuit;
   const auto& propagatedPaulis = propagatedTeleportCorrectionPaulis.at(subcircuitIndex);
 
@@ -1224,7 +1223,8 @@ std::vector<PauliOperator> CliNR::GetRandomStabilizers(std::size_t subcircuitInd
       ClearCachePath(stabilizerFilePath);
     }
     if (std::filesystem::exists(stabilizerFilePath)) {
-      auto randomStabilizers = ReadStabilizersFromFile(stabilizerFilePath);
+      auto randomStabilizers = ReadStabilizersFromFile(
+          stabilizerFilePath, postEntangledStabilizerGenerators.at(subcircuitIndex));
       if (randomStabilizers.size() != numRandomStabilizers) {
         throw std::runtime_error(
             "CliNR::GetRandomStabilizers: cached stabilizer count does not match "
@@ -1237,56 +1237,73 @@ std::vector<PauliOperator> CliNR::GetRandomStabilizers(std::size_t subcircuitInd
     // Corrupt cache; fall through to regenerate.
   }
   const auto randomStabilizers = GenerateRandomStabilizers(subcircuitIndex);
-  WriteStabilizersToFile(stabilizerFilePath, randomStabilizers);
+  WriteStabilizersToFile(stabilizerFilePath, randomStabilizers, postEntangledStabilizerGenerators.at(subcircuitIndex));
   postEntangledRandomStabilizers[subcircuitIndex] = std::move(randomStabilizers);
   return postEntangledRandomStabilizers.at(subcircuitIndex);
 }
 
-std::vector<PauliOperator> CliNR::ReadStabilizersFromFile(const std::filesystem::path& path) {
+std::vector<PauliOperator> CliNR::ReadStabilizersFromFile(
+    const std::filesystem::path& path,
+    const std::vector<PauliOperator>& generators) {
   std::ifstream in(path, std::ios::binary);
   if (!in) {
     return {};
   }
-  uint32_t n = 0;
-  in.read(reinterpret_cast<char*>(&n), sizeof(n));
+  const auto n = ReadBinaryPod<std::uint32_t>(in, path);
+  const auto generatorCount = generators.size();
+  if (generatorCount > n) {
+    throw std::runtime_error("CliNR::ReadStabilizersFromFile: invalid generator count: " + path.string());
+  }
+  ValidateBinaryPayloadSize(in, n, sizeof(std::uint8_t) + sizeof(std::uint32_t), path);
   std::vector<PauliOperator> out;
   out.resize(n);
   for (uint32_t i = 0; i < n; i++) {
     PauliOperator& p = out[i];
-    std::uint8_t signByte = 0;
-    in.read(reinterpret_cast<char*>(&signByte), sizeof(signByte));
+    const auto signByte = ReadBinaryPod<std::uint8_t>(in, path);
+    if (signByte > 1) {
+      throw std::runtime_error("CliNR::ReadStabilizersFromFile: invalid sign: " + path.string());
+    }
     p.first = (signByte != 0);
-    uint32_t m = 0;
-    in.read(reinterpret_cast<char*>(&m), sizeof(m));
+    const auto m = ReadBinaryPod<std::uint32_t>(in, path);
+    ValidateBinaryPayloadSize(in, m, sizeof(std::uint32_t) + sizeof(char), path);
     for (uint32_t j = 0; j < m; j++) {
-      uint32_t d = 0;
-      in.read(reinterpret_cast<char*>(&d), sizeof(d));
+      const auto d = ReadBinaryPod<std::uint32_t>(in, path);
+      ValidateBinaryPayloadSize(in, d, sizeof(std::uint16_t), path);
       QubitCoordinates q;
       q.resize(d);
       for (uint32_t k = 0; k < d; k++) {
-        in.read(reinterpret_cast<char*>(&q[k]), sizeof(std::uint16_t));
+        q[k] = ReadBinaryPod<std::uint16_t>(in, path);
       }
-      char ch = 0;
-      in.read(&ch, 1);
-      p.second[std::move(q)] = ch;
+      const auto ch = ReadBinaryPod<char>(in, path);
+      if ((ch != 'X' && ch != 'Y' && ch != 'Z') || !p.second.emplace(std::move(q), ch).second) {
+        throw std::runtime_error("CliNR::ReadStabilizersFromFile: invalid or duplicate Pauli term: " + path.string());
+      }
     }
   }
-  if (!in.good()) {
+  if (in.peek() != std::char_traits<char>::eof()) {
     throw std::runtime_error("CliNR::ReadStabilizersFromFile: truncated or corrupt: " + path.string());
   }
+  if (!std::equal(generators.begin(), generators.end(), out.begin())) {
+    throw std::runtime_error("CliNR::ReadStabilizersFromFile: circuit basis changed: " + path.string());
+  }
+  out.erase(out.begin(), out.begin() + generatorCount);
   return out;
 }
 
-void CliNR::WriteStabilizersToFile(const std::filesystem::path& path, const std::vector<PauliOperator>& data) {
+void CliNR::WriteStabilizersToFile(
+    const std::filesystem::path& path,
+    const std::vector<PauliOperator>& data,
+    const std::vector<PauliOperator>& generators) {
   std::filesystem::create_directories(path.parent_path());
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   if (!out) {
     throw std::runtime_error("CliNR::WriteStabilizersToFile: could not open " + path.string());
   }
   const std::uint32_t n =
-      CheckedIntegerCast<std::uint32_t>(data.size(), "CliNR::WriteStabilizersToFile stabilizer count");
-  out.write(reinterpret_cast<const char*>(&n), sizeof(n));
-  for (const auto& p : data) {
+      CheckedIntegerCast<std::uint32_t>(data.size() + generators.size(), "CliNR::WriteStabilizersToFile record count");
+  WriteBinaryPod(out, n);
+  for (std::size_t index = 0; index < n; ++index) {
+    const auto& p = index < generators.size() ? generators[index] : data[index - generators.size()];
     const std::uint8_t signByte = (p.first ? 1 : 0);
     out.write(reinterpret_cast<const char*>(&signByte), sizeof(signByte));
     const std::uint32_t m =
@@ -1301,6 +1318,10 @@ void CliNR::WriteStabilizersToFile(const std::filesystem::path& path, const std:
       }
       out.write(&ch, 1);
     }
+  }
+  out.flush();
+  if (!out) {
+    throw std::runtime_error("CliNR::WriteStabilizersToFile: write failed: " + path.string());
   }
 }
 

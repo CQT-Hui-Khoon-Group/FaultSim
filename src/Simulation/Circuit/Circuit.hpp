@@ -91,7 +91,7 @@ class Circuit {
     /// their arguments; unknown type names pass through without construction validation.
     ///
     /// @param circuitConfig Name of the circuit configuration.
-    /// @param filesystemSafe Whether to sanitize the identifier for path usage.
+    /// @param filesystemSafe Whether to sanitize for paths; CircuitFile also includes the current parsed-content fingerprint.
     /// @return Unique circuit layout identifier string.
     ////////////////////////////////////////////////////////////
     static std::string ConstructCircuitIdentifier(const std::string& circuitConfig, bool filesystemSafe = false);

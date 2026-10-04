@@ -103,7 +103,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param observable Requested logical observable.
     /// @param initialization Preparation reference; configured readout metadata determines the axes.
     /// @return Corrected logical registers keyed by decoder.
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
+    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
         const PauliOperator& observable,
@@ -125,7 +125,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param defects Fired detector identities; terminal syndrome is read from @p state.
     /// @param state Simulator containing terminal syndrome measurements.
     /// @return Physical correction coordinates and Pauli letters.
-    std::unordered_map<QubitCoordinates, std::vector<char>> Decode(
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> Decode(
         const std::vector<Detector>& defects,
         const Simulator& state) const;
 
@@ -148,7 +148,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param state State containing logical readout.
     /// @param referenceInitialization Expected logical preparation.
     /// @return Logical Pauli correction labels.
-    std::unordered_map<QubitCoordinates, std::vector<char>> ExtractObservableFlips(
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ExtractObservableFlips(
         const Simulator& state,
         const PauliEigenstate& referenceInitialization) const override;
 
@@ -225,8 +225,8 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
         const std::vector<std::int8_t>& terminalSyndrome) const;
     /// @brief Applies physical or logical Pauli corrections to logical registers.
     void ApplyLogicalCorrections(
-        std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>>& registers,
-        const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>& decodedFlipsByDecoder,
+        std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>>& registers,
+        const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>>& decodedFlipsByDecoder,
         const PauliOperator& observable) const;
 
     /// @brief Number of data qubits per logical block.

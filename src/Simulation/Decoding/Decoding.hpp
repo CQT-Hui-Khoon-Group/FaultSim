@@ -65,7 +65,7 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     void RecordNativeDiagnostic(
         const std::vector<Detector>& defects,
-        const std::unordered_map<QubitCoordinates, std::vector<char>>& corrections);
+        const std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>& corrections);
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the writable native diagnostic, or null when recording is disabled.
@@ -130,15 +130,17 @@ class Decoding {
     Decoding& operator=(const Decoding& other);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Runs all decoders on the given defect list to compute logical flips.
+    /// @brief Runs all decoders on the given defect list to compute logical corrections.
     ///
     /// This method runs all initialized decoders on the given defect vector,
-    /// returning logical observable flips for each decoder in a map.
+    /// returning Pauli correction labels by logical qubit. A readout-specific
+    /// decoder may return an equivalent representative preserving the requested
+    /// observable parities, rather than reconstructing the complete error frame.
     ///
     /// @param defects Structured detector identities observed in a shot.
-    /// @return A map from decoder name to predicted logical observable flips.
+    /// @return Decoder names mapped to logical-qubit Pauli correction labels.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> Decode(
+    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> Decode(
         const std::vector<Detector>& defects);
 
     ////////////////////////////////////////////////////////////
@@ -155,7 +157,7 @@ class Decoding {
     /// @param defects Structured detector identities observed in a shot.
     /// @return Decoder corrections for the requested context.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> DecodeWithContext(
+    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> DecodeWithContext(
         const EncodingBase& encoding,
         const Noise& noise,
         const std::string& circuitIdentifier,

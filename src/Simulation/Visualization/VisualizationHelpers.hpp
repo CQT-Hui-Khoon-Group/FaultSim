@@ -51,7 +51,6 @@
 #include <syncstream>
 #include <thread>
 #include <tuple>
-#include <unistd.h>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -274,12 +273,18 @@ class RenderScratch {
     RenderScratch& operator=(const RenderScratch& other) = delete;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Unique logging-directory scratch owned by this scope.
+    /// @brief Unique scratch directory owned by this scope.
     ////////////////////////////////////////////////////////////
     std::filesystem::path directory;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Publishes already-serialized bytes without a temporary source file or copy.
+    /// @brief Publishes serialized bytes through a uniquely owned destination-side file.
+    ///
+    /// Callers need not create a source file. Each writer owns a staging directory,
+    /// so concurrent writers cannot truncate each other's payload. The last
+    /// successful rename wins.
+    /// Runs requiring stable ownership must use distinct final destinations.
+    /// Missing destination parents are created; unrelated temporary files are preserved.
     ///
     /// @param bytes Complete immutable artifact contents.
     /// @param target Destination published atomically.
@@ -289,7 +294,7 @@ class RenderScratch {
     ////////////////////////////////////////////////////////////
     /// @brief Publishes an artifact without exposing a partially copied destination.
     ///
-    /// Renames within a filesystem, otherwise copies through a destination-side partial file.
+    /// Renames within a filesystem, otherwise copies through a uniquely owned destination-side file.
     /// The source is removed only after successful publication; identical paths are a no-op.
     /// A failure to remove a copied source is reported even though the target was published.
     ///
@@ -297,6 +302,16 @@ class RenderScratch {
     /// @param target Destination published atomically.
     ////////////////////////////////////////////////////////////
     static void Publish(const std::filesystem::path& source, const std::filesystem::path& target);
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Creates an exclusive temporary directory on a selected filesystem.
+    ///
+    /// Destination-side staging permits atomic publication across filesystems.
+    ///
+    /// @param root Parent directory for this scope's temporary directory.
+    ////////////////////////////////////////////////////////////
+    explicit RenderScratch(const std::filesystem::path& root);
 };
 
 ////////////////////////////////////////////////////////////

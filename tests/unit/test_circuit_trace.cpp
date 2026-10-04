@@ -85,7 +85,10 @@ static std::vector<std::filesystem::path> TestCircuitTraceDecoderFrames(const st
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Immutable artwork aliases survive replacement, fallback, and interrupted publication.
+/// @brief Publication replaces complete artifacts without consuming another writer's temporary file.
+///
+/// Destination parents are created on demand. A blocked parent fails without
+/// changing the existing artifact or leaving an owned staging directory behind.
 ////////////////////////////////////////////////////////////
 TEST(CircuitTraceTest, FramePublicationIsAtomic) {
   RenderScratch scratch;
@@ -104,8 +107,15 @@ TEST(CircuitTraceTest, FramePublicationIsAtomic) {
   RenderScratch::PublishBytes("third", target);
   EXPECT_EQ(read(target), "third");
   EXPECT_EQ(read(source), "first");
-  EXPECT_FALSE(std::filesystem::exists(partial));
-  EXPECT_THROW(RenderScratch::PublishBytes("bytes", scratch.directory / "missing/target.png"), std::runtime_error);
+  EXPECT_EQ(read(partial), "unfinished");
+  const auto nested = scratch.directory / "missing/target.png";
+  RenderScratch::PublishBytes("bytes", nested);
+  EXPECT_EQ(read(nested), "bytes");
+  EXPECT_THROW(RenderScratch::PublishBytes("bytes", source / "target.png"), std::filesystem::filesystem_error);
+  EXPECT_EQ(read(source), "first");
+  EXPECT_EQ(read(target), "third");
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(scratch.directory))
+    EXPECT_FALSE(entry.path().filename().string().starts_with("faultsim-render-"));
   RenderScratch::Publish(source, target);
   EXPECT_EQ(read(target), "first");
   EXPECT_FALSE(std::filesystem::exists(source));
@@ -1710,7 +1720,7 @@ TEST(CircuitTraceTest, SharedDecoderBodiesPreserveEveryFrame) {
     EXPECT_THROW(
         ComposePlotFrames(
             {{body, header}},
-            {directory / "missing/raw.png"},
+            {rawOutput / "blocked.png"},
             {},
             &headerCache,
             [](int, int, const PlotFrameProducer&) {}),
@@ -1740,7 +1750,7 @@ TEST(CircuitTraceTest, SharedDecoderBodiesPreserveEveryFrame) {
             &headerCache),
         std::runtime_error);
     EXPECT_FALSE(std::filesystem::exists(composed.string() + ".part"));
-    EXPECT_THROW(ComposePlotFrames({{body, header}}, {directory / "missing" / "frame.png"}), std::runtime_error);
+    EXPECT_THROW(ComposePlotFrames({{body, header}}, {composed / "blocked.png"}), std::runtime_error);
     for (const std::string name : {"first", "second", "changed"}) {
       std::vector<std::string> hashes;
       for (const auto& path : {directory / (name == "changed" ? "changed-baseline" : "baseline"), directory / name}) {

@@ -44,6 +44,10 @@ bool ReadVarUint(std::istream& in, std::uint64_t& value) {
       return false;
     }
     const std::uint8_t byte = static_cast<std::uint8_t>(rawByte);
+    if (shift == 63 && (byte & 0xFEU) != 0) {
+      in.setstate(std::ios::failbit);
+      return false;
+    }
     value |= (static_cast<std::uint64_t>(byte & 0x7FU) << shift);
     if ((byte & 0x80U) == 0) {
       return true;
@@ -65,6 +69,7 @@ void WriteBinaryString(std::ostream& out, const std::string& value) {
 
 std::string ReadBinaryString(std::istream& in, const std::filesystem::path& path) {
   const auto size = ReadBinaryPod<std::uint64_t>(in, path);
+  ValidateBinaryPayloadSize(in, size, 1, path);
   std::string value(size, '\0');
   if (size > 0) {
     in.read(value.data(), static_cast<std::streamsize>(size));
@@ -73,6 +78,25 @@ std::string ReadBinaryString(std::istream& in, const std::filesystem::path& path
     }
   }
   return value;
+}
+
+void ValidateBinaryPayloadSize(
+    std::istream& in,
+    const std::uint64_t count,
+    const std::uint64_t minimumElementBytes,
+    const std::filesystem::path& path) {
+  const auto position = in.tellg();
+  if (position < 0 || minimumElementBytes == 0) {
+    throw std::runtime_error("Binary cache requires a seekable input: " + path.string());
+  }
+  in.seekg(0, std::ios::end);
+  const auto end = in.tellg();
+  in.seekg(position);
+  if (!in || end < position || count > static_cast<std::uint64_t>(end - position) / minimumElementBytes ||
+      count > std::numeric_limits<std::size_t>::max() ||
+      count > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()) / minimumElementBytes) {
+    throw std::runtime_error("Binary cache has an invalid payload length: " + path.string());
+  }
 }
 
 void WriteBinaryQubitCoordinates(std::ostream& out, const QubitCoordinates& qubit) {
@@ -85,6 +109,7 @@ void WriteBinaryQubitCoordinates(std::ostream& out, const QubitCoordinates& qubi
 
 QubitCoordinates ReadBinaryQubitCoordinates(std::istream& in, const std::filesystem::path& path) {
   const auto size = ReadBinaryPod<std::uint64_t>(in, path);
+  ValidateBinaryPayloadSize(in, size, sizeof(std::uint16_t), path);
   QubitCoordinates qubit;
   qubit.reserve(size);
   for (std::uint64_t index = 0; index < size; ++index) {
@@ -108,6 +133,7 @@ CircuitLocation ReadBinaryCircuitLocation(std::istream& in, const std::filesyste
   location.cycleIndex = ReadBinaryPod<std::uint64_t>(in, path);
   location.operationType = ReadBinaryString(in, path);
   const auto qubitCount = ReadBinaryPod<std::uint64_t>(in, path);
+  ValidateBinaryPayloadSize(in, qubitCount, sizeof(std::uint64_t), path);
   location.qubits.reserve(qubitCount);
   for (std::uint64_t qubitIndex = 0; qubitIndex < qubitCount; ++qubitIndex) {
     location.qubits.push_back(ReadBinaryQubitCoordinates(in, path));
@@ -140,9 +166,11 @@ Detector ReadBinaryDetector(std::istream& in, const std::filesystem::path& path)
   Detector detector;
   detector.family = ParseDetectorFamily(ReadBinaryString(in, path));
   const auto entryCount = ReadBinaryPod<std::uint64_t>(in, path);
+  ValidateBinaryPayloadSize(in, entryCount, 2 * sizeof(std::uint64_t), path);
   for (std::uint64_t entryIndex = 0; entryIndex < entryCount; ++entryIndex) {
     QubitCoordinates qubit = ReadBinaryQubitCoordinates(in, path);
     const auto cycleCount = ReadBinaryPod<std::uint64_t>(in, path);
+    ValidateBinaryPayloadSize(in, cycleCount, sizeof(std::uint64_t), path);
     std::vector<std::uint64_t> cycles;
     cycles.reserve(cycleCount);
     for (std::uint64_t cycleIndex = 0; cycleIndex < cycleCount; ++cycleIndex) {

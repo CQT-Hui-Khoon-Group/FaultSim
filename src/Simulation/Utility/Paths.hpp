@@ -88,13 +88,15 @@ std::string ConstructDataCacheClearTargetIdentifier(const std::string& token);
 bool ShouldInvalidateDataCache(const std::string& module, const std::string& identifier);
 
 ////////////////////////////////////////////////////////////
-/// @brief Attempts to clear a cache path at most once during the current process.
+/// @brief Successfully clears a cache path at most once during the current process.
 ///
-/// Paths are tracked by normalized absolute spelling. Removal errors are ignored;
-/// an unsuccessful attempt is still recorded and will not be retried.
+/// Paths are tracked by normalized absolute spelling. Concurrent callers are
+/// serialized through removal. Failed removals are not recorded, so a caller
+/// can retry after resolving the filesystem error. Directory symlinks are not followed.
 ///
 /// @param path Cache file or directory to clear.
-/// @return True for the first attempt, false if the path was previously attempted.
+/// @return True after the first successful removal (including an absent path), false if already cleared.
+/// @throws std::filesystem::filesystem_error If removal or path normalization fails.
 ////////////////////////////////////////////////////////////
 bool ClearCachePath(const std::filesystem::path& path);
 

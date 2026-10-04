@@ -5,6 +5,7 @@
 /// Benchmarks runtime scaling versus number of requested samples for all
 /// combinations of weighted/unweighted, with/without replacement, and
 /// sequential/parallel execution options exposed by `Sample()`.
+/// Also records localization setup costs without hardware-specific pass limits.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -12,6 +13,7 @@
 
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
+#include <Simulation/Noise/Localization/Localization.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
 
 #include <array>
@@ -26,6 +28,32 @@
 #include <test_paths.hpp>
 #include <vector>
 #include <visualization_test_theme.hpp>
+
+////////////////////////////////////////////////////////////
+/// @brief Record localization setup costs without machine-dependent failures.
+///
+/// Correctness remains covered by LocalizationTest. These measurements are
+/// diagnostics, not evidence of an end-to-end simulation speed improvement.
+////////////////////////////////////////////////////////////
+TEST(LocalizationPerformance, ConstructionAndIdentifiers) {
+  const auto start = std::chrono::steady_clock::now();
+  for (std::size_t i = 0; i < 1000; ++i) {
+    Localization circuitLevel("CircuitLevel");
+    Localization gateLevel("GateLevel");
+    Localization codeCapacity("CodeCapacity");
+    Localization phenomenological("Phenomenological");
+  }
+  const auto constructed = std::chrono::steady_clock::now();
+  for (std::size_t i = 0; i < 10000; ++i) {
+    Localization::ConstructLocalizationIdentifier("CircuitLevel");
+    Localization::ConstructLocalizationIdentifier("GateLevel");
+    Localization::ConstructLocalizationIdentifier("CodeCapacity");
+    Localization::ConstructLocalizationIdentifier("Phenomenological");
+  }
+  const auto finished = std::chrono::steady_clock::now();
+  RecordProperty("construction_ms", std::to_string(std::chrono::duration<double, std::milli>(constructed - start).count()));
+  RecordProperty("identifiers_ms", std::to_string(std::chrono::duration<double, std::milli>(finished - constructed).count()));
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Describes one `Sample()` configuration for performance comparison plots.

@@ -140,7 +140,7 @@ TEST(EncodingReadoutRegression, AsymmetricStructuralNoiseSupport) {
     }
     std::size_t correctable = 2;
     for (const char axis : types) correctable = std::min(correctable,
-        static_cast<std::size_t>((code.GetCorrectionCapacities().at(axis) - 1U) / 2U));
+        static_cast<std::size_t>((code.GetCodeDistances().at(axis) - 1U) / 2U));
     EXPECT_EQ(correctable, (types == std::set<char>{'Z'} ? 2U : 0U));
     code.SetAsymmetricSupportFixture({{{"I", {{0}}}}, {{"H", {{0}}}}});
     const auto propagated = code.GetRelevantErrorTypes(noise, "support");
@@ -349,9 +349,13 @@ TEST(EncodingReadoutRegression, SteaneNativeAllDataPaulisAgreeWithAnalyticalReco
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief All preparation axes and seeds survive a physically encoded inverse without new qubits or inverse idles.
+/// @brief All preparation axes retain ideal survival fidelity without new readout qubits or padded idles.
+///
+/// Nontrivial surgery bodies use propagated logical Pauli readout, while idle
+/// memory retains its legacy readout. Verify actual registered support rather
+/// than assuming both paths use the same coordinate representation.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SurfaceFidelityAxesAndPhysicalInverse) {
+TEST(EncodingReadoutRegression, SurfaceFidelityAxesPreservePhysicalRegister) {
   for (char axis : {'X', 'Y', 'Z'})
     for (bool plus : {false, true}) {
       for (const std::string gate : {"I", "H", "X"}) {
@@ -367,19 +371,20 @@ TEST(EncodingReadoutRegression, SurfaceFidelityAxesAndPhysicalInverse) {
             false,
             false,
             "StabilizerState");
-        for (const auto& batch : code.Layout(init, fid))
-          for (const auto& layout : batch)
-            for (const auto& cycle : layout)
-              for (const auto& [operation, targets] : cycle) {
-                EXPECT_NE(operation, "I");
-                for (const auto& target : targets)
-                  EXPECT_EQ(target.size(), 4U);
-              }
         for (std::uint64_t seed = 0; seed < 16; ++seed) {
           auto state = code.Initial(init);
           state.ReseedMeasurementRNG(seed);
           code.Body(state);
           const auto coordinates = state().GetRegisteredQubits();
+          if (seed == 0)
+            for (const auto& batch : code.Layout(init, fid))
+              for (const auto& layout : batch)
+                for (const auto& cycle : layout)
+                  for (const auto& [operation, targets] : cycle) {
+                    EXPECT_NE(operation, "I");
+                    for (const auto& target : targets)
+                      EXPECT_NE(std::find(coordinates.begin(), coordinates.end(), target), coordinates.end());
+                  }
           code.Readout(state, init, fid);
           EXPECT_EQ(state().GetRegisteredQubits(), coordinates);
           Decoding decoding({"NATIVE"});
@@ -391,9 +396,9 @@ TEST(EncodingReadoutRegression, SurfaceFidelityAxesAndPhysicalInverse) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Block-specific readout survives entangling inverse and mixed preparation axes.
+/// @brief Propagated two-block Pauli readout preserves survival fidelity for mixed preparation axes.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SurfaceTwoBlockInverseAndReadout) {
+TEST(EncodingReadoutRegression, SurfaceTwoBlockSignedFidelityReadout) {
   Noise noise("Depolarizing[CodeCapacity]", {1e-5, 1e-3, 3});
   const PauliEigenstate init{{{0}, {'Y', true}}, {{1}, {'X', false}}};
   const PauliOperator fid{false, {}};

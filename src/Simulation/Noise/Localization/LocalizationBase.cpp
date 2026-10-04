@@ -384,8 +384,7 @@ void LocalizationBase::UpdateLocalizedFaultProbabilities(const Noise& noise) {
   localizedAlwaysFaultLocations.clear();
   localizedAlwaysNonFaultCount = 0;
 
-  std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>>
-      cachedFaultProbabilities;
+  std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>> cachedFaultProbabilities;
   std::unordered_map<std::int64_t, std::size_t> localizedGroupIndexByFaultProbabilityLane;
   for (std::size_t i = 0; i < encodedLocalizedInfo.size(); ++i) {
     const auto& [circuitLocation, channelIndex] = encodedLocalizedInfo[i];
@@ -991,8 +990,7 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::CalculateFaultDist
 
   std::vector<double> weights(encodedLocalizedInfo.size());
   bool equalFaultProbabilities = true;
-  std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>>
-      faultProbabilities;
+  std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>> faultProbabilities;
   std::int64_t firstFaultProbabilityLane = 0;
   std::size_t index = 0;
   for (const auto& [circuitLocation, channelIndex] : encodedLocalizedInfo) {
@@ -1186,7 +1184,7 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
   std::size_t minimumSignificantFaultCount = 1;
   // Reference planning has no selected decoder guarantee. Retain the weakest
   // advertised distance here; sector-specific promotion is certified in Experiment.
-  const auto& correctionCapacities = encoding().GetCorrectionCapacities();
+  const auto& correctionCapacities = encoding().GetCodeDistances();
   if (!correctionCapacities.empty()) {
     std::size_t correctionCapacity = std::numeric_limits<std::size_t>::max();
     for (const auto& [errorType, distance] : correctionCapacities) {
@@ -1214,8 +1212,7 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
 
   std::map<
       std::int64_t,
-      std::tuple<std::vector<std::unordered_map<std::string, double>>, std::vector<double>, std::size_t, bool, bool>>
-      parameterData;
+      std::tuple<std::vector<std::unordered_map<std::string, double>>, std::vector<double>, std::size_t, bool, bool>> parameterData;
   const auto EvaluateParameter = [&](double parameter, const auto& GetChannel) {
     std::vector<std::unordered_map<std::string, double>> distributions;
     distributions.reserve(localizedGroups.size());
@@ -2535,8 +2532,7 @@ const LocalizationBase::EventLogProbabilityData& LocalizationBase::GetEventLogPr
   ////////////////////////////////////////////////////////////
   /// @brief Validated sampling distributions keyed by channel, arity, and resolved infidelity lane.
   ////////////////////////////////////////////////////////////
-  std::map<std::tuple<std::size_t, std::size_t, std::int64_t>, std::unordered_map<std::string, double>>
-      samplingDistributions;
+  std::map<std::tuple<std::size_t, std::size_t, std::int64_t>, std::unordered_map<std::string, double>> samplingDistributions;
 
   std::map<std::tuple<std::size_t, std::size_t, std::int64_t>, std::unordered_map<std::string, double>> quasiDistributions;
 

@@ -18,8 +18,10 @@
 /// @class CodeCapacity
 /// @brief Localizes noise to the first cycle of each encoded circuit segment.
 ///
-/// Measurement qubits appearing anywhere in a segment are excluded. During cycle
-/// zero, remaining active operations are localized and all remaining encoded
+/// Measured sites whose first non-idle operation is reset or measurement are
+/// excluded. Unmeasured prepared data remain eligible, as do input data measured
+/// after unitary evolution, as in moving surface patches. During cycle zero,
+/// remaining active operations are localized and all remaining encoded
 /// qubits receive idle locations. Later cycles in that segment are not localized.
 ////////////////////////////////////////////////////////////
 class CodeCapacity : public LocalizationBase {
@@ -45,8 +47,10 @@ class CodeCapacity : public LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Initializes the CodeCapacity localization strategy.
     ///
-    /// For each top-level encoded circuit segment, only cycle zero is inspected.
-    /// Measurement qubits are excluded; remaining active and idle locations are localized.
+    /// For each top-level encoded circuit segment, noise is placed only in cycle zero.
+    /// Measured sites with first-use resets/measurements identify excluded ancillas;
+    /// remaining active and idle locations are localized, including unmeasured
+    /// prepared data and input data measured after unitary evolution.
     ///
     /// @param encoding The Encoding object representing the circuit layout.
     /// @param noise The noise configuration and channel registry used within the localization.

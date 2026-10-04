@@ -2,8 +2,8 @@
 /// @file test_clifford_unitary_circuit_generation_performance.cpp
 /// @brief Native generation benchmarks with no timing-based correctness threshold.
 ///
-/// Measures native Clifford construction over circuit widths and records timing
-/// statistics for comparison. Timing results are diagnostic artifacts, not
+/// Measures identifier parsing and native Clifford construction over circuit widths.
+/// Records timing statistics for comparison. Results are diagnostic artifacts, not
 /// machine-dependent pass/fail thresholds.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -17,6 +17,33 @@
 #include <gtest/gtest.h>
 #include <iostream>
 #include <string>
+
+////////////////////////////////////////////////////////////
+/// @brief Record generic identifier parsing throughput across circuit, encoding and noise inputs.
+///
+/// Checks the parsed values as well as recording elapsed time; there is no
+/// hardware-dependent deadline. Detailed malformed-input cases remain unit tests.
+////////////////////////////////////////////////////////////
+TEST(CliffordUnitaryCircuitGenerationPerformance, IdentifierParsing) {
+  const std::vector<std::pair<std::string, std::pair<std::string, std::string>>> cases = {
+      {"Memory(+X)", {"Memory", "+X"}},
+      {"Random(Unitary|2|1)", {"Random", "Unitary|2|1"}},
+      {"RotatedSurfaceCode(5)", {"RotatedSurfaceCode", "5"}},
+      {"SteaneCode(1|3)", {"SteaneCode", "1|3"}},
+      {"None", {"None", ""}},
+      {"Depolarizing(X:1|Y:1|Z:1)", {"Depolarizing", "X:1|Y:1|Z:1"}}};
+  const auto start = std::chrono::steady_clock::now();
+  for (std::size_t iteration = 0; iteration < 1000; ++iteration) {
+    for (const auto& [input, expected] : cases) {
+      const auto [name, arguments] = ParseParameterizedIdentifier(input);
+      ASSERT_EQ(name, expected.first);
+      ASSERT_EQ(arguments, expected.second);
+    }
+  }
+  RecordProperty("parse_count", 1000 * static_cast<int>(cases.size()));
+  RecordProperty("seconds", std::to_string(
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()));
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Measure native Clifford generation at both optimization levels as register size grows.

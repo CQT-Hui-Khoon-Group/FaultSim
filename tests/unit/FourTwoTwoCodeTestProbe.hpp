@@ -93,7 +93,7 @@ class FourTwoTwoCodeTestProbe : public FourTwoTwoCode {
     ////////////////////////////////////////////////////////////
     /// @brief Attempt counts keyed by logical preparation.
     ////////////////////////////////////////////////////////////
-    mutable std::unordered_map<PauliEigenstate, std::size_t> attemptCounts;
+    mutable std::unordered_map<PauliEigenstate, std::size_t, ProjectHash<PauliEigenstate>> attemptCounts;
 };
 
 #endif

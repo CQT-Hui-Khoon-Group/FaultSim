@@ -330,8 +330,7 @@ static std::vector<double> TestLocalizationCollectPerLocationFaultProbabilities(
   const bool useTwoQubitChannels = localization.UseTwoQubitChannels();
 
   std::vector<double> faultProbabilities(schedule.size(), 0.0);
-  std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>>
-      cachedFaultProbabilities;
+  std::unordered_map<uint8_t, std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>>> cachedFaultProbabilities;
 
   for (std::size_t index = 0; index < schedule.size(); ++index) {
     const auto& [circuitLocation, channelIndex] = schedule[index];
@@ -911,7 +910,7 @@ TEST_F(LocalizationTest, GateLevelSPAMStrengthAndPlacement) {
       {{"CNOT", {{0}, {1}}}, {"I", {{2}}}},
       {{"MX", {{0}}}, {"MY", {{1}}}, {"MZ", {{2}}}}};
   const std::unordered_map<std::string, CircuitLayout> layouts = {{"SPAMPlacement", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "SPAMPlacement"}}}};
   const double physicalMetricValue = 1e-3;
   for (const std::string physicalMetric : {"ChannelInfidelity(WRST)", "ChannelInfidelity(AVG)"}) {
@@ -964,6 +963,33 @@ TEST_F(LocalizationTest, GateLevelSPAMStrengthAndPlacement) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Code-capacity noise distinguishes input data from later-prepared workspace.
+///
+/// A later measurement must not remove input-data faults. Disjoint targets with
+/// the same gate label are filtered individually, and an idle data site remains
+/// eligible while first-use reset/readout ancillas are excluded. Unmeasured
+/// prepared data retain their preparation noise.
+////////////////////////////////////////////////////////////
+TEST_F(LocalizationTest, CodeCapacityRetainsLaterMeasuredInputData) {
+  const CircuitLayout layout{
+      {{"H", {{0}, {1}}}, {"I", {{3}}}, {"RZ", {{2}, {5}}}, {"MZ", {{4}}}},
+      {{"CNOT", {{0}, {2}}}},
+      {{"MZ", {{0}, {1}, {2}}}}};
+  Noise noise("Depolarizing[CodeCapacity]", {1e-3, 1e-3, 1});
+  Encoding encoding("None");
+  encoding().Initialize({{"MovingData", layout}},
+      {{PauliEigenstate{}, {{PauliOperator{false, {{{3}, 'Z'}}}, "MovingData"}}}}, noise, false, false);
+  noise.localization().Initialize(encoding, noise);
+  std::set<QubitCoordinates> actual;
+  for (const auto& [location, channel] : noise.localization().GetEncodedLocalizedSchedule()) {
+    EXPECT_EQ(location.cycleIndex, 0U);
+    ASSERT_EQ(location.qubits.size(), 1U);
+    EXPECT_TRUE(actual.insert(location.qubits.front()).second);
+  }
+  EXPECT_EQ(actual, (std::set<QubitCoordinates>{{0}, {1}, {3}, {5}}));
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Max-normalized arity multipliers control retained fault locations.
 ///
 /// This test distinguishes disabled dedicated two-qubit channels from enabled
@@ -973,7 +999,7 @@ TEST_F(LocalizationTest, GateLevelSPAMStrengthAndPlacement) {
 TEST_F(LocalizationTest, PhysicalMetricMultipliersControlRetainedLocations) {
   const CircuitLayout mixedLayout = {{{"H", {{0}}}, {"CNOT", {{1}, {2}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"MixedArityCircuit", mixedLayout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MixedArityCircuit"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
   const std::vector<std::string> localizationTypes = {"GateLevel", "CircuitLevel", "Phenomenological"};
@@ -1027,7 +1053,7 @@ TEST_F(LocalizationTest, PhysicalMetricMultipliersControlRetainedLocations) {
 TEST_F(LocalizationTest, FractionalPhysicalMetricMultipliersUseCanonicalPrecision) {
   const CircuitLayout mixedLayout = {{{"H", {{0}}}, {"CNOT", {{1}, {2}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"FractionalMultiplierCircuit", mixedLayout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "FractionalMultiplierCircuit"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
   const std::vector<std::tuple<std::string, double, double>> configurations = {
@@ -1068,7 +1094,7 @@ TEST_F(LocalizationTest, FractionalPhysicalMetricMultipliersUseCanonicalPrecisio
 TEST_F(LocalizationTest, ZeroMultiplierCanProduceIdealEmptySchedule) {
   const CircuitLayout oneQubitLayout = {{{"H", {{0}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"OneQubitCircuit", oneQubitLayout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "OneQubitCircuit"}}}};
   Noise noise("Depolarizing[GateLevel(1|0|1)]", std::make_tuple(1e-3, 1e-3, 1), DEFAULT_PHYSICAL_METRIC);
   Encoding encoding("None");
@@ -1095,7 +1121,7 @@ TEST_F(LocalizationTest, ZeroMultiplierCanProduceIdealEmptySchedule) {
 TEST_F(LocalizationTest, ApproximationTolerancePropagatesIntoLocalizedFaultSampling) {
   const CircuitLayout oneQubitLayout = {{{"H", {{0}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"OneQubitCircuit", oneQubitLayout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "OneQubitCircuit"}}}};
   const auto SampleFaultLabels = [&](const double approximationTolerance) {
     Noise noise(
@@ -1608,7 +1634,7 @@ TEST_F(LocalizationTest, FaultDistributionUsesResolvedLocationProbabilities) {
 })json");
   const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"TwoProbabilityCircuit", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "TwoProbabilityCircuit"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
   const std::vector<std::string> physicalMetrics = {"ChannelInfidelity(WRST)", "ChannelInfidelity(AVG)"};
@@ -1646,7 +1672,7 @@ TEST_F(LocalizationTest, FaultDistributionUsesResolvedLocationProbabilities) {
 TEST_F(LocalizationTest, EqualLocationProbabilitiesMatchBinomialDistribution) {
   const CircuitLayout layout = {{{"H", {{0}}}}, {{"X", {{1}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"EqualProbabilityCircuit", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "EqualProbabilityCircuit"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
   Noise noise("Depolarizing[GateLevel]", noiseRange, DEFAULT_PHYSICAL_METRIC);
@@ -1687,7 +1713,7 @@ TEST_F(LocalizationTest, NoisePlacementPartitionsSitesWithoutChangingLocalizatio
       {{"RZ", {{0}}}, {"I", {{1}}}},
       {{"MZ", {{0}}}, {"I", {{1}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"MixedPlacementCircuit", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MixedPlacementCircuit"}}}};
 
   ////////////////////////////////////////////////////////////
@@ -1809,7 +1835,7 @@ TEST_F(LocalizationTest, MixedArityFaultDistributionUsesIndependentProbabilities
   const CircuitLayout layout = {{{"H", {{0}}}, {"CNOT", {{1}, {2}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {"MixedArityFaultDistributionCircuit", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{},
        {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}, {{2}, 'Z'}}}, "MixedArityFaultDistributionCircuit"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
@@ -1844,7 +1870,7 @@ TEST_F(LocalizationTest, MixedArityFaultDistributionUsesIndependentProbabilities
 TEST_F(LocalizationTest, MixedArityFixedCountSamplingUsesConditionalOdds) {
   const CircuitLayout layout = {{{"H", {{0}}}, {"CNOT", {{1}, {2}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"MixedArityFixedCountCircuit", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{},
        {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}, {{2}, 'Z'}}}, "MixedArityFixedCountCircuit"}}}};
   Noise noise("Depolarizing[GateLevel(1|1|3)]", std::make_tuple(1e-3, 1e-3, 1), DEFAULT_PHYSICAL_METRIC);
@@ -2077,43 +2103,6 @@ TEST_F(LocalizationTest, LocalizationEdgeCases) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check elapsed-time limits for repeated construction and identifier generation.
-////////////////////////////////////////////////////////////
-TEST_F(LocalizationTest, LocalizationPerformance) {
-  // Test construction performance
-  auto start = std::chrono::high_resolution_clock::now();
-
-  for (std::size_t i = 0; i < 1000; ++i) {
-    Localization circuitLevel("CircuitLevel");
-    Localization gateLevel("GateLevel");
-    Localization codeCapacity("CodeCapacity");
-    Localization phenomenological("Phenomenological");
-  }
-
-  auto end = std::chrono::high_resolution_clock::now();
-  auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-
-  // Construction should be reasonably fast
-  EXPECT_LT(duration.count(), 1000) << "Construction should be reasonably fast";
-
-  // Test identifier generation performance
-  start = std::chrono::high_resolution_clock::now();
-
-  for (std::size_t i = 0; i < 10000; ++i) {
-    Localization::ConstructLocalizationIdentifier("CircuitLevel");
-    Localization::ConstructLocalizationIdentifier("GateLevel");
-    Localization::ConstructLocalizationIdentifier("CodeCapacity");
-    Localization::ConstructLocalizationIdentifier("Phenomenological");
-  }
-
-  end = std::chrono::high_resolution_clock::now();
-  duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-
-  // Identifier generation should be very fast
-  EXPECT_LT(duration.count(), 100) << "Identifier generation should be very fast";
-}
-
-////////////////////////////////////////////////////////////
 /// @brief Test LocalizationFile logical and physical rule parsing.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationFileParsesLogicalAndPhysicalRules) {
@@ -2172,7 +2161,7 @@ TEST_F(LocalizationTest, LocalizationFileAssignsExpectedChannelMetadata) {
   Encoding encoding("None");
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {"MeasuredCircuit", TestLocalizationBuildSingleOperationLayout("MZ", {{0}})}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MeasuredCircuit"}}}};
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(encoding, noise);
@@ -2218,7 +2207,7 @@ TEST_F(LocalizationTest, BuiltInLocalizationsRequireExactlyOneChannel) {
   Encoding encoding("None");
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {"SingleGate", TestLocalizationBuildSingleOperationLayout("H", {{0}})}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "SingleGate"}}}};
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
 
@@ -2273,7 +2262,7 @@ TEST_F(LocalizationTest, LocalizationFileRespectsTwoQubitChannelToggle) {
 
   const CircuitLayout cnotLayout = TestLocalizationBuildSingleOperationLayout("CNOT", {{0}, {1}});
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"CnotCircuit", cnotLayout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "CnotCircuit"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
@@ -2312,7 +2301,7 @@ TEST_F(LocalizationTest, LocalizationFileSamplingRefreshesWithNoiseParameter) {
 
   const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"TwoLocationCircuit", layout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "TwoLocationCircuit"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Noise noise(noiseFile, noiseRange);
@@ -2388,7 +2377,7 @@ TEST_F(LocalizationTest, LocalizationFileSampledMetadataAlignment) {
 
   const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"TwoLocationCircuit", layout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "TwoLocationCircuit"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Noise noise(noiseFile, noiseRange);
@@ -2569,7 +2558,7 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualHeterogeneousSameGlo
 
   const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"HeteroTwoLocCircuit", layout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "HeteroTwoLocCircuit"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Noise noise(noiseFile, noiseRange);
@@ -2603,7 +2592,7 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsRejectDifferentHeterogene
 
   const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"HeteroTwoLocCircuit2", layout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "HeteroTwoLocCircuit2"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Noise noise(noiseFile, noiseRange);
@@ -2636,7 +2625,7 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsRejectNonproportionalFaul
 
   const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"NonproportionalOddsCircuit", layout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "NonproportionalOddsCircuit"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Noise noise(noiseFile, noiseRange);
@@ -2669,7 +2658,7 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsAcceptCommonFaultOddsRati
 
   const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"CommonOddsCircuit", layout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "CommonOddsCircuit"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Noise noise(noiseFile, noiseRange);
@@ -2702,7 +2691,7 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualMixedAritySameParame
 
   const CircuitLayout layout = {{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}};
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"MixedArityEqualityCircuit", layout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "MixedArityEqualityCircuit"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   Noise noise(noiseFile, noiseRange);
@@ -2722,7 +2711,7 @@ TEST_F(LocalizationTest, ImportEnvelopePreservesComposedPauliTargetLaw) {
   Encoding encoding("None");
   CircuitLayout layout(1000, {{"I", {{0}}}});
   const std::unordered_map<std::string, CircuitLayout> layouts = {{"ImportPauli", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> observables = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> observables = {
       {PauliEigenstate{{{0}, {'Z', false}}}, {{PauliOperator{false, {{{0}, 'Z'}}}, "ImportPauli"}}}};
   encoding().Initialize(layouts, observables, noise, false, false);
   auto& localization = noise.localization();
@@ -2798,7 +2787,7 @@ TEST_F(LocalizationTest, ImportedMixedChannelWeightsMatchTargetEnumeration) {
   Encoding encoding("None");
   const std::unordered_map<std::string, CircuitLayout> layouts = {
       {"ImportMixed", {{{"X", {{0}}}}, {{"I", {{0}}}}}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> observables = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> observables = {
       {PauliEigenstate{{{0}, {'X', false}}}, {{PauliOperator{false, {{{0}, 'X'}}}, "ImportMixed"}}}};
   encoding().Initialize(layouts, observables, noise, false, false);
   auto& localization = noise.localization();

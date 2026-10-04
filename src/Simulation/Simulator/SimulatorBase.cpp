@@ -48,7 +48,7 @@ void SimulatorBase::SetCycleIndex(const std::uint64_t newCycleIndex) {
   cycleIndex = newCycleIndex;
 }
 
-const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t>>& SimulatorBase::GetMeasurementRegister()
+const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>>& SimulatorBase::GetMeasurementRegister()
     const {
   return measurementRegister;
 }
@@ -87,7 +87,7 @@ bool SimulatorBase::ConditionedMeasurementsActive() const {
 }
 
 void SimulatorBase::BeginPostselectedMeasurements(
-    const std::unordered_map<QubitCoordinates, std::int8_t>& requiredEigenvalues) {
+    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& requiredEigenvalues) {
   if (conditionedMeasurementsActive || postselectedMeasurementsActive) {
     throw std::logic_error("SimulatorBase::BeginPostselectedMeasurements: a measurement session is already active.");
   }
@@ -283,7 +283,7 @@ std::uint64_t SimulatorBase::GetQubitID(const QubitCoordinates& qubit) {
   return qubitCoordinateToID.at(qubit);
 }
 
-void SimulatorBase::AddQubits(const std::unordered_set<QubitCoordinates>& qubits) {
+void SimulatorBase::AddQubits(const std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>& qubits) {
   std::uint64_t additionalQubits = 0;
   for (const auto& qubit : qubits) {
     if (!qubitCoordinateToID.contains(qubit)) {
@@ -297,7 +297,7 @@ void SimulatorBase::AddQubits(const std::unordered_set<QubitCoordinates>& qubits
 }
 
 void SimulatorBase::RegisterQubits(const std::vector<QubitCoordinates>& qubits) {
-  std::unordered_set<QubitCoordinates> missing;
+  std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> missing;
   for (const auto& qubit : qubits) {
     if (!qubitCoordinateToID.contains(qubit))
       missing.insert(qubit);

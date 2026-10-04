@@ -14,6 +14,7 @@
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Encoding/ErrorCorrectionCodeBase.hpp>
+#include <Simulation/Encoding/RotatedSurfaceCode.hpp>
 #include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Paths.hpp>
@@ -35,6 +36,54 @@
 #include <utility>
 #include <vector>
 #include <visualization_test_theme.hpp>
+
+////////////////////////////////////////////////////////////
+/// @brief Measures uncached symbolic Clifford/reset calibration for Bell preparation and ZZ readout.
+///
+/// Samples early, middle and late physical sites without building the full graph.
+/// Reports timings rather than imposing machine-dependent speed thresholds.
+////////////////////////////////////////////////////////////
+TEST(DecodingPerformance, SurfaceBellSingleFaultCalibration) {
+  const CircuitLayout circuit{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}};
+  const PauliEigenstate initial{{{0}, {'Z', true}}, {{1}, {'Z', true}}};
+  const PauliOperator observable{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
+  Noise noise("StochasticStabilizer(29|0|1|1|0)[CircuitLevel(0)]", {1e-3, 1e-3, 1});
+  noise.localization().UpdateNoiseParameter(1e-3, 0);
+  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  encoding().Initialize({{"BellCalibrationCost", circuit}},
+                        {{initial, {{observable, "BellCalibrationCost"}}}}, noise, false, false, "StabilizerState");
+  noise.localization().Initialize(encoding, noise);
+  noise.localization().ConstructNoiseMap(encoding, noise);
+  auto& surface = dynamic_cast<RotatedSurfaceCode&>(encoding());
+  const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+  ASSERT_FALSE(schedule.empty());
+  std::size_t layers = 0;
+  for (const auto& batch : encoding().GetEncodedCircuit()) {
+    std::size_t depth = 0;
+    for (const auto& subcircuit : batch) depth = std::max(depth, subcircuit.size());
+    layers += depth;
+  }
+  std::cout << "Bell calibration qubits=" << encoding().GetEncodedQubitCount()
+            << " physical_layers=" << layers << " fault_sites=" << schedule.size()
+            << " literal_faults=" << 29 * schedule.size() << '\n';
+  for (const auto site : {std::size_t{0}, schedule.size() / 2, schedule.size() - 1})
+    for (const std::string label : {"H", "RX"}) {
+      SampledFaultConfiguration faults;
+      auto& cycle = faults[schedule[site].first.cycleIndex];
+      auto& slot = noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before
+          ? cycle.first : cycle.second;
+      slot.first.push_back(site);
+      slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at(label));
+      const auto start = std::chrono::steady_clock::now();
+      const auto outcomes = surface.ComputeFaultConfigurationOutcomes(faults, noise, initial, observable);
+      const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+      double mass = 0;
+      for (const auto& outcome : outcomes) mass += outcome.probability;
+      EXPECT_DOUBLE_EQ(mass, 1.0);
+      std::cout << "Symbolic calibration site=" << site << " fault=" << label << " outcomes=" << outcomes.size()
+                << " seconds=" << seconds << '\n';
+    }
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Per-stage decoder initialization timings and workload sizes.
@@ -185,10 +234,9 @@ static std::size_t TestRotatedDecoderInitializationPerformanceCountFaultOutcomes
 ///
 /// @return Circuit-layout map and initialization-to-observable/circuit map.
 ////////////////////////////////////////////////////////////
-static std::tuple<std::unordered_map<std::string, CircuitLayout>, std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>> TestRotatedDecoderInitializationPerformanceBuildRotatedMemoryBenchmarkCircuits() {
+static std::tuple<std::unordered_map<std::string, CircuitLayout>, std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>> TestRotatedDecoderInitializationPerformanceBuildRotatedMemoryBenchmarkCircuits() {
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs;
 
   const std::string circuitId = "RotatedMemoryDecoderInitializationBenchmark";
   const PauliEigenstate initialization{{{0}, {'Z', true}}};

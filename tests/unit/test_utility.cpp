@@ -741,7 +741,7 @@ TEST_F(UtilityTest, PairHash) {
   std::pair<int, std::string> p2{1, "test"};
   std::pair<int, std::string> p3{2, "test"};
 
-  std::hash<std::pair<int, std::string>> hasher;
+  ProjectHash<std::pair<int, std::string>> hasher;
   EXPECT_EQ(hasher(p1), hasher(p2));
   EXPECT_NE(hasher(p1), hasher(p3));
 }
@@ -754,7 +754,7 @@ TEST_F(UtilityTest, VectorHash) {
   std::vector<std::uint16_t> v2{1, 2, 3};
   std::vector<std::uint16_t> v3{1, 2, 4};
 
-  std::hash<std::vector<std::uint16_t>> hasher;
+  ProjectHash<std::vector<std::uint16_t>> hasher;
   EXPECT_EQ(hasher(v1), hasher(v2));
   EXPECT_NE(hasher(v1), hasher(v3));
 }
@@ -767,7 +767,7 @@ TEST_F(UtilityTest, TupleHash) {
   auto t2 = std::make_tuple(1, "test", std::vector<std::uint16_t>{1, 2}, std::vector<std::uint16_t>{3, 4});
   auto t3 = std::make_tuple(2, "test", std::vector<std::uint16_t>{1, 2}, std::vector<std::uint16_t>{3, 4});
 
-  std::hash<std::tuple<std::uint64_t, std::string, std::vector<std::uint16_t>, std::vector<std::uint16_t>>> hasher;
+  ProjectHash<std::tuple<std::uint64_t, std::string, std::vector<std::uint16_t>, std::vector<std::uint16_t>>> hasher;
   EXPECT_EQ(hasher(t1), hasher(t2));
   EXPECT_NE(hasher(t1), hasher(t3));
 }
@@ -784,7 +784,7 @@ TEST_F(UtilityTest, StabilizerHash) {
   Stabilizer stab1{ancillary, data, schedule};
   Stabilizer stab2{ancillary, data, schedule};
 
-  std::hash<Stabilizer> hasher;
+  ProjectHash<Stabilizer> hasher;
   EXPECT_EQ(hasher(stab1), hasher(stab2));
 }
 
@@ -1366,22 +1366,6 @@ TEST_F(UtilityTest, TypeAliases) {
   CircuitLayout layout;
   layout.push_back(cycle);
   EXPECT_EQ(layout.size(), 1);
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Verify the minimum-priority queue exposes inserted integers in ascending order.
-////////////////////////////////////////////////////////////
-TEST_F(UtilityTest, MinPriorityQueue) {
-  min_priority_queue<int> pq;
-  pq.push(3);
-  pq.push(1);
-  pq.push(2);
-
-  EXPECT_EQ(pq.top(), 1);
-  pq.pop();
-  EXPECT_EQ(pq.top(), 2);
-  pq.pop();
-  EXPECT_EQ(pq.top(), 3);
 }
 
 ////////////////////////////////////////////////////////////

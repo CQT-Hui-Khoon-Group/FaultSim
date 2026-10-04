@@ -182,10 +182,12 @@ void Experiment::Run(std::size_t batchSize, bool parallel) {
 void Experiment::Export() {
   auto [noiseParameter, faultCount] = circuit().noise.localization().GetNoiseParameter();
   const bool storesRejectedConfigurations = Encoding::CheckRejectionSupport(encodingScheme);
+  const auto activePaths = GetExperimentPaths();
 
   for (auto& [decoder, decoderData] : batchData) {
     for (auto& [circuitConfig, batchTrialData] : decoderData) {
       std::filesystem::path exportPath = DATA_PATH /
+          (circuitConfig == circuit().GetCircuitIdentifier() ? activePaths.at(Decoding::ConstructDecoderIdentifier(decoder, true)) :
           GetExperimentPath(circuitConfig,
                             encodingScheme,
                             noiseScheme,
@@ -193,7 +195,7 @@ void Experiment::Export() {
                             GetSimulatorIdentifier(),
                             decoder,
                             GetNoisePlacement(),
-                            circuit().noise.GetDecompositionApproximationTolerance()) /
+                            circuit().noise.GetDecompositionApproximationTolerance())) /
           ToScientificString(noiseParameter);
       if (ShouldInvalidateDataCache("Data", "")) {
         ClearCachePath(exportPath);
@@ -408,8 +410,7 @@ std::pair<bool, ProgressStats> Experiment::Converged(
 
   std::unordered_map<
       std::string,
-      std::unordered_map<std::string, std::unordered_map<std::string, std::tuple<double, double>>>>
-      estimatorDecoderCircuitStats;
+      std::unordered_map<std::string, std::unordered_map<std::string, std::tuple<double, double>>>> estimatorDecoderCircuitStats;
   bool evaluatedStratum = false;
   for (const auto& decoder : circuit().decoding.GetDecoderIdentifiers(true)) {
     if (!batchStatistics.contains(decoder)) {
@@ -618,7 +619,7 @@ std::optional<std::size_t> Experiment::GetCorrectableFaultCount(
     return std::nullopt;
   }
   const auto types = circuit().encoding().GetRelevantErrorTypes(circuit().noise, circuitIdentifier);
-  const auto& distances = circuit().encoding().GetCorrectionCapacities();
+  const auto& distances = circuit().encoding().GetCodeDistances();
   std::optional<std::size_t> count;
   for (const char type : types) {
     const auto found = distances.find(type);
@@ -1823,6 +1824,7 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
   const auto [noiseParameter, faultCount] = circuit().noise.localization().GetNoiseParameter();
   const auto& circuitIdeals = circuit().GetIdealCircuitObservableExpectation();
   const auto decoderIdentifiers = circuit().decoding.GetDecoderIdentifiers(false);
+  const auto activePaths = GetExperimentPaths();
   if (circuitIdeals.empty() || decoderIdentifiers.empty()) {
     return;
   }
@@ -1832,6 +1834,7 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
     for (const auto& [circuitConfig, idealExpectation] : circuitIdeals) {
       (void)(idealExpectation);
       const std::filesystem::path statsFilePath = DATA_PATH /
+          (circuitConfig == circuit().GetCircuitIdentifier() ? activePaths.at(Decoding::ConstructDecoderIdentifier(decoder, true)) :
           GetExperimentPath(circuitConfig,
                             encodingScheme,
                             noiseScheme,
@@ -1839,7 +1842,7 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
                             GetSimulatorIdentifier(),
                             decoder,
                             GetNoisePlacement(),
-                            circuit().noise.GetDecompositionApproximationTolerance()) /
+                            circuit().noise.GetDecompositionApproximationTolerance())) /
           ToScientificString(noiseParameter) /
           TrialStorageFile(GetSimulatorIdentifier(), faultCount, "cumulative_stats.bin");
 

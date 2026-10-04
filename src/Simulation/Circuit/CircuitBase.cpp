@@ -37,6 +37,7 @@ CircuitBase::CircuitBase(
     const NoisePlacement noisePlacement,
     const double decompositionApproximationTolerance)
     : circuitIdentifier(circuitConfig),
+      filesystemCircuitIdentifier(FilesystemPathSanitizer(circuitConfig)),
       quickSimulation(quickSimulation),
       noise(noiseScheme, noiseRange, physicalMetric, noisePlacement, decompositionApproximationTolerance),
       encoding(encodingScheme, simulatorIdentifier),
@@ -45,8 +46,7 @@ CircuitBase::CircuitBase(
 
 void CircuitBase::Setup(
     const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>&
-        initalStateObservableConfigs,
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initalStateObservableConfigs,
     bool noisyLogicalInitialization,
     bool noisyLogicalObservables,
     const std::string& simulatorIdentifier,
@@ -74,7 +74,7 @@ std::string CircuitBase::GetCircuitIdentifier(bool filesystemSafe) const {
   if (!filesystemSafe) {
     return circuitIdentifier;
   }
-  return FilesystemPathSanitizer(circuitIdentifier);
+  return filesystemCircuitIdentifier;
 }
 
 const std::unordered_map<std::string, double>& CircuitBase::GetIdealCircuitObservableExpectation() const {

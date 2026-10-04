@@ -124,32 +124,25 @@ bool ShouldInvalidateDataCache(const std::string& module, const std::string& ide
 
 bool ClearCachePath(const std::filesystem::path& path) {
   ////////////////////////////////////////////////////////////
-  /// @brief Normalized absolute paths already claimed for clearing during this process.
+  /// @brief Normalized absolute paths successfully cleared during this process.
   ////////////////////////////////////////////////////////////
   static std::unordered_set<std::string> clearedCachePaths;
 
   ////////////////////////////////////////////////////////////
-  /// @brief Protects the check-and-insert operation on the cleared-path registry.
+  /// @brief Serializes removal and successful registration for each cache path.
   ////////////////////////////////////////////////////////////
   static std::mutex clearedCachePathsMutex;
 
   const std::string key = std::filesystem::absolute(path).lexically_normal().string();
 
-  {
-    std::lock_guard<std::mutex> lock(clearedCachePathsMutex);
-    if (clearedCachePaths.contains(key)) {
-      return false;
-    }
-    clearedCachePaths.insert(key);
+  std::lock_guard<std::mutex> lock(clearedCachePathsMutex);
+  if (clearedCachePaths.contains(key)) {
+    return false;
   }
-
-  std::error_code ec;
-  if (std::filesystem::is_directory(path, ec)) {
-    std::filesystem::remove_all(path, ec);
-  } else {
-    std::filesystem::remove(path, ec);
-  }
-
+  // remove_all handles files, directories and absent paths without following
+  // directory symlinks. Failed removal must not suppress a later retry.
+  std::filesystem::remove_all(path);
+  clearedCachePaths.insert(key);
   return true;
 }
 

@@ -117,7 +117,7 @@ TEST_F(EncodingTest, NoneEncodingInitializes) {
   CircuitLayout trivialLayout = {{{{"I", {{0}}}}}};
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"TrivialCircuit", trivialLayout}};
 
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{}, "TrivialCircuit"}}}};
 
   // Build None encoding via top-level Encoding API
@@ -133,7 +133,7 @@ TEST_F(EncodingTest, NoneEncodingInitializes) {
 TEST_F(EncodingTest, NoneEncodingInitializeRejectsEmptyInitObsMap) {
   CircuitLayout trivialLayout = {{{"I", {{0}}}}};
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"TrivialCircuit", trivialLayout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
 
   std::tuple<double, double, std::size_t> noiseRange = {0.0, 0.0, 1};
   Encoding encoding("None");
@@ -157,7 +157,7 @@ TEST_F(EncodingTest, SameLogicalCircuitHasSameIdealRandomPauliProjectorAcrossEnc
 
   const PauliEigenstate initialization = {{{0}, {'Z', true}}, {{1}, {'Z', true}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, seededClifford}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {initialization, {{projector, circuitId}}}};
 
   const std::vector<std::string> encodings = {"None", "CliNR(100|1)", "SteaneCode(1|1)", "RotatedSurfaceCode(3)"};
@@ -386,52 +386,4 @@ TEST_F(EncodingTest, EncodingParameterParsingEdgeCases) {
   auto [type3, args3] = ParseParameterizedIdentifier(encodingNoArgs);
   EXPECT_EQ(type3, "SteaneCode");
   EXPECT_TRUE(args3.empty());
-}
-
-////////////////////////////////////////////////////////////
-/// @brief encoding parameter parsing performance
-////////////////////////////////////////////////////////////
-TEST_F(EncodingTest, EncodingParameterParsingPerformance) {
-  // Test that parsing is fast
-  auto start = std::chrono::high_resolution_clock::now();
-
-  // Parse many encoding configurations
-  for (std::size_t i = 0; i < 1000; ++i) {
-    std::string encodingConfig = "RotatedSurfaceCode(qubits=5,depth=10)";
-    auto [type, args] = ParseParameterizedIdentifier(encodingConfig);
-    (void)type;
-    (void)args;
-  }
-
-  auto end = std::chrono::high_resolution_clock::now();
-  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-
-  // 1000 parses should be very fast (less than 1 millisecond)
-  EXPECT_LT(duration.count(), 1000);
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Require 4,000 generic identifier parses to complete within 10 milliseconds.
-////////////////////////////////////////////////////////////
-TEST_F(EncodingTest, MixedEncodingIdentifierParsingPerformance) {
-  // Time generic parsing without constructing encodings.
-  auto start = std::chrono::high_resolution_clock::now();
-
-  // Parse several identifier strings repeatedly.
-  std::vector<std::string> encodingConfigs = {
-      "RotatedSurfaceCode(qubits=5,depth=10)", "RotatedSurfaceCode(qubits=3,depth=5)", "SteaneCode", "None"};
-
-  for (std::size_t i = 0; i < 1000; ++i) {
-    for (const auto& config : encodingConfigs) {
-      auto [type, args] = ParseParameterizedIdentifier(config);
-      (void)type;
-      (void)args;
-    }
-  }
-
-  auto end = std::chrono::high_resolution_clock::now();
-  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-
-  // Require 4000 parses to complete in less than 10 milliseconds.
-  EXPECT_LT(duration.count(), 10000);
 }

@@ -107,9 +107,9 @@ Decoding& Decoding::operator=(const Decoding& other) {
   return *this;
 }
 
-std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> Decoding::Decode(
+std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> Decoding::Decode(
     const std::vector<Detector>& defects) {
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> corrections;
+  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> corrections;
   for (const auto& [decoderIdentifier, decoder] : decoders) {
     corrections[decoderIdentifier] =
         (diagnosticOutput ? decoder->DecodeWithDiagnostics(defects, (*diagnosticOutput)[decoderIdentifier])
@@ -118,7 +118,7 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector
   return corrections;
 }
 
-std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> Decoding::DecodeWithContext(
+std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> Decoding::DecodeWithContext(
     const EncodingBase& encoding,
     const Noise& noise,
     const std::string& circuitIdentifier,
@@ -127,7 +127,7 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector
   // again merely because the encoding uses the context-aware decoding entry point.
   if (circuitIdentifier == initializedCircuitIdentifier && !decoders.empty())
     return Decode(defects);
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> corrections;
+  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> corrections;
   auto& contextDecoderMap = contextDecoders[BuildContextDecoderKey(encoding, circuitIdentifier)];
   for (const auto& decoderIdentifier : decoderIdentifiers) {
     auto [decoderType, decoderArgs] = ParseParameterizedIdentifier(decoderIdentifier);
@@ -151,7 +151,7 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector
 
 void Decoding::RecordNativeDiagnostic(
     const std::vector<Detector>& defects,
-    const std::unordered_map<QubitCoordinates, std::vector<char>>& corrections) {
+    const std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>& corrections) {
   if (!diagnosticOutput) {
     return;
   }

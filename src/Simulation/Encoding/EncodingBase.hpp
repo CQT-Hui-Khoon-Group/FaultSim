@@ -224,7 +224,7 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     virtual void Initialize(
         const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initalStateObservableConfigs,
+        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initalStateObservableConfigs,
         Noise& noise,
         bool noisyLogicalInitialization,
         bool noisyLogicalObservables,
@@ -298,15 +298,15 @@ class EncodingBase {
     virtual bool UsesReadoutParityFaultModel() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Retrieves correction capacity details for the encoding scheme.
+    /// @brief Gets the minimum logical-error weight for each protected Pauli component.
     ///
-    /// Derived classes should implement this function to provide encoding-specific
-    /// correction capacity information.
+    /// Distances are not correctable-fault counts: a distance d code corrects
+    /// floor((d-1)/2) arbitrary errors under a distance-preserving construction.
     ///
     /// @return A map where keys represent Pauli error types (e.g., 'X', 'Z')
-    ///         and values represent their respective correction capacities.
+    ///         and values are the respective code distances; empty for non-code encodings.
     ////////////////////////////////////////////////////////////
-    virtual const std::unordered_map<char, std::uint16_t>& GetCorrectionCapacities() const;
+    virtual const std::unordered_map<char, std::uint16_t>& GetCodeDistances() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Gets physically relevant error components for correction-distance selection.
@@ -394,7 +394,7 @@ class EncodingBase {
     ///
     /// @return Circuit configuration rows grouped by logical initialization.
     ////////////////////////////////////////////////////////////
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& GetCircuitConfigurations() const;
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& GetCircuitConfigurations() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the identifier for the encoding scheme.
@@ -442,7 +442,7 @@ class EncodingBase {
     double ComputeSampleFidelity(
         const PauliEigenstate& initialization,
         const std::vector<QubitCoordinates>& qubitsToCheck,
-        const std::unordered_map<QubitCoordinates, std::int8_t>& measurementRegister) const;
+        const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRegister) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Per-trial signed Pauli-product sample for a noisy observable readout.
@@ -458,7 +458,7 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     double ComputeSampleObservableExpectation(
         const PauliOperator& observable,
-        const std::unordered_map<QubitCoordinates, std::int8_t>& measurementRegister) const;
+        const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRegister) const;
 
   protected:
     ////////////////////////////////////////////////////////////
@@ -519,7 +519,7 @@ class EncodingBase {
     /// Ideal initializations have mapping-specific collections. Noisy initializations
     /// share one collection built against the same fresh-register mapping.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<PauliEigenstate, std::shared_ptr<const PreparedEncodingCircuits>> preparedEncodedCircuits;
+    std::unordered_map<PauliEigenstate, std::shared_ptr<const PreparedEncodingCircuits>, ProjectHash<PauliEigenstate>> preparedEncodedCircuits;
 
     ////////////////////////////////////////////////////////////
     /// @brief Prepares stable batches after layouts and initialization states exist.
@@ -566,7 +566,7 @@ class EncodingBase {
     /// Stores the ideal encoded states for each initialization configuration
     /// when initialization is not noisy.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<PauliEigenstate, Simulator> encodedIdealInitalizationStates;
+    std::unordered_map<PauliEigenstate, Simulator, ProjectHash<PauliEigenstate>> encodedIdealInitalizationStates;
 
     ////////////////////////////////////////////////////////////
     /// @brief Augmented logical layout shared by all component rows after `Initialize`.
@@ -586,7 +586,7 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Map from logical qubit coordinates to their backend ID.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::size_t> logicalQubitID;
+    std::unordered_map<QubitCoordinates, std::size_t, ProjectHash<QubitCoordinates>> logicalQubitID;
 
     ////////////////////////////////////////////////////////////
     /// @brief Number of logical qubits (`logicalQubits.size()` cached for convenience).
@@ -601,7 +601,7 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Ideal readout circuits keyed by initialization and observable.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::pair<PauliEigenstate, PauliOperator>, std::vector<std::vector<CircuitLayout>>> encodedIdealObservableCircuits;
+    std::unordered_map<std::pair<PauliEigenstate, PauliOperator>, std::vector<std::vector<CircuitLayout>>, ProjectHash<std::pair<PauliEigenstate, PauliOperator>>> encodedIdealObservableCircuits;
 
     ////////////////////////////////////////////////////////////
     /// @brief Number of qubits in the encoded register.
@@ -611,7 +611,7 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Initialization label to `(observable, component circuit id)` list.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> circuitConfigurations;
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> circuitConfigurations;
 
     ////////////////////////////////////////////////////////////
     /// @brief Canonical decoder identifiers supported by this encoding.

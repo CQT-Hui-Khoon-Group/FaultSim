@@ -98,10 +98,10 @@ std::uint64_t DecodeFlatQubitIndex(const QubitCoordinates& coords) {
   return flat;
 }
 
-std::size_t std::hash<PauliEigenstate>::operator()(const PauliEigenstate& m) const noexcept {
+std::size_t ProjectHash<PauliEigenstate>::operator()(const PauliEigenstate& m) const noexcept {
   std::size_t seed = m.size();
   for (const auto& [q, axisPlus] : m) {
-    seed ^= std::hash<QubitCoordinates>{}(q) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    seed ^= ProjectHash<QubitCoordinates>{}(q) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
     seed ^= std::hash<char>{}(axisPlus.first) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
     seed ^= std::hash<bool>{}(axisPlus.second) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
   }
@@ -158,11 +158,11 @@ const std::vector<std::uint64_t>& Detector::at(const QubitCoordinates& qubit) co
   return components.at(qubit);
 }
 
-std::size_t std::hash<PauliOperator>::operator()(const PauliOperator& p) const noexcept {
+std::size_t ProjectHash<PauliOperator>::operator()(const PauliOperator& p) const noexcept {
   std::size_t seed = std::hash<bool>{}(p.first);
   seed ^= std::hash<std::size_t>{}(p.second.size()) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
   for (const auto& [q, ch] : p.second) {
-    seed ^= std::hash<QubitCoordinates>{}(q) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    seed ^= ProjectHash<QubitCoordinates>{}(q) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
     seed ^= std::hash<char>{}(ch) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
   }
   return seed;
@@ -247,16 +247,16 @@ bool ReadSampledFaultConfiguration(std::istream& in, SampledFaultConfiguration& 
         in.setstate(std::ios::failbit);
         return false;
       }
-      cycleFaults.first.resize(faultCountSize);
-      cycleFaults.second.resize(faultCountSize);
+      // Grow only after consuming a valid value; a corrupt count must not allocate
+      // an arbitrary amount of memory before the truncated payload is detected.
       for (std::size_t faultIndex = 0; faultIndex < faultCountSize; ++faultIndex) {
         std::uint64_t scheduleIndex = 0;
         if (!ReadVarUint(in, scheduleIndex)) {
           return false;
         }
         try {
-          cycleFaults.first[faultIndex] =
-              CheckedIntegerCast<std::size_t>(scheduleIndex, "ReadSampledFaultConfiguration schedule index");
+          cycleFaults.first.push_back(
+              CheckedIntegerCast<std::size_t>(scheduleIndex, "ReadSampledFaultConfiguration schedule index"));
         } catch (const std::overflow_error&) {
           in.setstate(std::ios::failbit);
           return false;
@@ -268,8 +268,8 @@ bool ReadSampledFaultConfiguration(std::istream& in, SampledFaultConfiguration& 
           return false;
         }
         try {
-          cycleFaults.second[faultIndex] =
-              CheckedIntegerCast<std::uint16_t>(labelIndex, "ReadSampledFaultConfiguration label index");
+          cycleFaults.second.push_back(
+              CheckedIntegerCast<std::uint16_t>(labelIndex, "ReadSampledFaultConfiguration label index"));
         } catch (const std::overflow_error&) {
           in.setstate(std::ios::failbit);
           return false;
@@ -280,7 +280,10 @@ bool ReadSampledFaultConfiguration(std::istream& in, SampledFaultConfiguration& 
     if (!ReadCycleFaults(preCycleFaults) || !ReadCycleFaults(postCycleFaults)) {
       return false;
     }
-    faultConfiguration.emplace(cycleIndex, std::make_pair(std::move(preCycleFaults), std::move(postCycleFaults)));
+    if (!faultConfiguration.emplace(cycleIndex, std::make_pair(std::move(preCycleFaults), std::move(postCycleFaults))).second) {
+      in.setstate(std::ios::failbit);
+      return false;
+    }
   }
   return true;
 }
@@ -322,11 +325,12 @@ std::istream& TrialData::Read(std::istream& in) {
     in.setstate(std::ios::failbit);
     return in;
   }
-  trialFaultConfiguration.resize(outerSizeCount);
-  for (auto& faultConfiguration : trialFaultConfiguration) {
+  for (std::size_t index = 0; index < outerSizeCount; ++index) {
+    SampledFaultConfiguration faultConfiguration;
     if (!ReadSampledFaultConfiguration(in, faultConfiguration)) {
       return in;
     }
+    trialFaultConfiguration.push_back(std::move(faultConfiguration));
   }
   return in;
 }
@@ -359,13 +363,13 @@ bool FaultEdgeData::operator>(const FaultEdgeData& other) const {
   return other < *this;
 }
 
-std::size_t std::hash<std::tuple<std::uint64_t, std::string, std::vector<std::uint16_t>, std::vector<std::uint16_t>>>::operator()(
+std::size_t ProjectHash<std::tuple<std::uint64_t, std::string, std::vector<std::uint16_t>, std::vector<std::uint16_t>>>::operator()(
     const std::tuple<std::uint64_t, std::string, std::vector<std::uint16_t>, std::vector<std::uint16_t>>& t) const {
   const auto& [cycleIndex, opType, qubitA, qubitB] = t;
   std::size_t h1 = std::hash<std::uint64_t>()(cycleIndex);
   std::size_t h2 = std::hash<std::string>()(opType);
-  std::size_t h3 = std::hash<std::vector<std::uint16_t>>()(qubitA);
-  std::size_t h4 = std::hash<std::vector<std::uint16_t>>()(qubitB);
+  std::size_t h3 = ProjectHash<std::vector<std::uint16_t>>()(qubitA);
+  std::size_t h4 = ProjectHash<std::vector<std::uint16_t>>()(qubitB);
   std::size_t seed = h1;
   seed ^= h2 + 0x9e3779b9 + (seed << 6) + (seed >> 2);
   seed ^= h3 + 0x9e3779b9 + (seed << 6) + (seed >> 2);
@@ -373,22 +377,22 @@ std::size_t std::hash<std::tuple<std::uint64_t, std::string, std::vector<std::ui
   return seed;
 }
 
-std::size_t std::hash<Stabilizer>::operator()(const Stabilizer& stab) const {
+std::size_t ProjectHash<Stabilizer>::operator()(const Stabilizer& stab) const {
   const auto& [ancillaryQubits, dataQubits, opScheduleCandidates] = stab;
   std::size_t seed = 0;
   for (const auto& qubit : ancillaryQubits) {
-    seed ^= std::hash<std::vector<std::uint16_t>>()(qubit) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    seed ^= ProjectHash<std::vector<std::uint16_t>>()(qubit) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
   }
   for (const auto& qubit : dataQubits) {
-    seed ^= std::hash<std::vector<std::uint16_t>>()(qubit) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    seed ^= ProjectHash<std::vector<std::uint16_t>>()(qubit) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
   }
   for (const auto& candidate : opScheduleCandidates) {
     for (const auto& gate : candidate) {
       const auto& [cycleIndex, operationType, controlQubits, targetQubits] = gate;
       seed ^= std::hash<std::uint64_t>()(cycleIndex) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
       seed ^= std::hash<char>()(operationType) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-      seed ^= std::hash<std::vector<QubitCoordinates>>()(controlQubits) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-      seed ^= std::hash<std::vector<QubitCoordinates>>()(targetQubits) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+      seed ^= ProjectHash<std::vector<QubitCoordinates>>()(controlQubits) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+      seed ^= ProjectHash<std::vector<QubitCoordinates>>()(targetQubits) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
     }
   }
   return seed;

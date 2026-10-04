@@ -79,7 +79,7 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
     /// @param initialization Logical preparation. Unused in this fixture.
     /// @return Empty decoder/register map; all inputs are unused.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
+    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
         const PauliOperator& observable,
@@ -131,7 +131,7 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
     /// @param referenceInitialization Reference logical preparation; unused by the I/O stub.
     /// @return Empty logical-flip map; inputs are unused.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> ExtractObservableFlips(
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ExtractObservableFlips(
         const Simulator& state,
         const PauliEigenstate& referenceInitialization) const override {
       (void)(state);

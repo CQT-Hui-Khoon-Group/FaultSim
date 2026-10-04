@@ -106,7 +106,7 @@ static double RunSteaneMemoryShot(
   Noise noise = MakeNoiselessDepolarizing();
 
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, BuildSingleQubitIdentityBody()}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {initializationState, {{observable, circuitId}}}};
 
   encoding().Initialize(circuitLayouts, initObs, noise, false, false, simulatorIdentifier);

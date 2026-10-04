@@ -3713,12 +3713,11 @@ TEST_F(MixedUnitaryChannelTest, JointCompositionBackendDecompositionAndNestedInt
 
     const CircuitLayout layout = {
         {{"H", {{0}}}}};
-    const std::unordered_map<std::string, CircuitLayout>
-        circuitLayouts = {
+    const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
             {"JointCompositionBackend", layout}};
     const std::unordered_map<
         PauliEigenstate,
-        std::vector<std::pair<PauliOperator, std::string>>>
+        std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>
         initObs = {
             {PauliEigenstate{},
              {{PauliOperator{false, {{{0}, 'Z'}}},
@@ -4126,7 +4125,7 @@ TEST_F(MixedUnitaryChannelTest, DilutedUnitaryBackendIntegration) {
 
   const CircuitLayout layout = {{{"H", {{0}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"DilutedBackend", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "DilutedBackend"}}}};
 
   for (const std::string& simulatorIdentifier : {std::string("DensityMatrix"), std::string("StateVector")}) {
@@ -4399,7 +4398,7 @@ TEST(StochasticStabilizerTest, BackendIntegration) {
 
   const CircuitLayout layout = {{{"H", {{0}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"StochasticStabilizerBackend", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "StochasticStabilizerBackend"}}}};
 
   for (const std::string& simulatorIdentifier :

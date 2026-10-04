@@ -13,6 +13,7 @@
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Decoding/MWPM.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
+#include <Simulation/Encoding/None.hpp>
 #include <Simulation/Encoding/RotatedSurfaceCode.hpp>
 #include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Noise/Noise.hpp>
@@ -82,7 +83,7 @@ FaultEvent BuildSingleDetectorMwpmFaultEvent(
     const Detector& detector,
     const QubitCoordinates& locationQubit,
     const double outcomeProbability,
-    const std::unordered_map<QubitCoordinates, std::vector<char>>& observables,
+    const std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>& observables,
     const std::uint64_t branchId = 0) {
   FaultEvent faultEvent;
   faultEvent.faultOperationType = "X";
@@ -107,8 +108,7 @@ void InitializeDecoderNoiseSchedule(Encoding& encoding, Noise& noise, const std:
   const PauliEigenstate initialization{{observableQubit, {'Z', true}}};
   const PauliOperator observable{false, {{observableQubit, 'Z'}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitIdentifier, circuitLayout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs = {{initialization, {{observable, circuitIdentifier}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs = {{initialization, {{observable, circuitIdentifier}}}};
 
   encoding().Initialize(circuitLayouts, initializationObservableConfigs, noise, false, false, "StabilizerState");
   noise.localization().Initialize(encoding, noise);
@@ -388,8 +388,7 @@ TEST_F(DecodingTest, MWPMWarmTopologyValidatesSourceOutcomesAndRebuildsStaleLabe
 
   const PauliEigenstate initialization{{QubitCoordinates{0, 0}, {'Z', true}}};
   const PauliOperator observable{false, {{QubitCoordinates{0, 0}, 'Z'}}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs;
   initializationObservableConfigs[initialization].push_back({observable, circuitId});
 
   std::vector<std::filesystem::path> topologyPaths;
@@ -631,8 +630,8 @@ TEST_F(DecodingTest, MWPMCorrelatedMatchingPrefersCommonOriginChannelState) {
         event.outcomes.push_back(
             {1.0,
              detectors,
-             flipsLogical ? std::unordered_map<QubitCoordinates, std::vector<char>>{{logicalQubit, {'X'}}}
-                          : std::unordered_map<QubitCoordinates, std::vector<char>>{},
+             flipsLogical ? std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>{{logicalQubit, {'X'}}}
+                          : std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>{},
              0});
         return event;
       };
@@ -675,8 +674,8 @@ TEST_F(DecodingTest, MWPMSumsMutuallyExclusiveLabelsAtOneLocation) {
     event.outcomes.push_back(
         {1.0,
          producesDetector ? std::vector<Detector>{detector} : std::vector<Detector>{},
-         flipsLogical ? std::unordered_map<QubitCoordinates, std::vector<char>>{{logicalQubit, {'X'}}}
-                      : std::unordered_map<QubitCoordinates, std::vector<char>>{},
+         flipsLogical ? std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>{{logicalQubit, {'X'}}}
+                      : std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>{},
          0});
     return event;
   };
@@ -747,8 +746,7 @@ TEST_F(DecodingTest, MWPMRefreshDecoderWeightsPreservesDecode) {
 
     const PauliEigenstate initialization{{QubitCoordinates{0, 0}, {'Z', true}}};
     const PauliOperator observable{false, {{QubitCoordinates{0, 0}, 'Z'}}};
-    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-        initializationObservableConfigs;
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs;
     initializationObservableConfigs[initialization].push_back({observable, circuitId});
     initializationObservableConfigs[initialization].push_back({observable, otherId});
 
@@ -840,7 +838,7 @@ TEST_F(DecodingTest, MWPMRefreshCoversAmplitudeDampingSupportAcrossConfiguredRan
         {{QubitCoordinates{0, 0}, 'Z'}}};
     const std::unordered_map<
         PauliEigenstate,
-        std::vector<std::pair<PauliOperator, std::string>>>
+        std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>
         initializationObservableConfigs = {
             {initialization, {{observable, circuitIdentifier}}}};
 
@@ -913,8 +911,7 @@ TEST_F(DecodingTest, MWPMUsesActiveLocalizedProbabilitiesAndRejectsIncompleteTop
   const PauliEigenstate initialization{{firstQubit, {'Z', true}}, {secondQubit, {'Z', true}}};
   const PauliOperator observable{false, {{firstQubit, 'Z'}, {secondQubit, 'Z'}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitIdentifier, circuitLayout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs = {{initialization, {{observable, circuitIdentifier}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs = {{initialization, {{observable, circuitIdentifier}}}};
 
   Encoding encoding("None", "StabilizerState");
   Noise noise(noiseFilename, {0.001, 0.1, 2}, "ChannelInfidelity(WRST)");
@@ -962,8 +959,8 @@ TEST_F(DecodingTest, MWPMUsesConfiguredSamplingLikelihoodsForAmplitudeDamping) {
     event.outcomes.push_back(
         {1.0,
          {detector},
-         flipsLogical ? std::unordered_map<QubitCoordinates, std::vector<char>>{{logicalQubit, {'X'}}}
-                      : std::unordered_map<QubitCoordinates, std::vector<char>>{}});
+         flipsLogical ? std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>{{logicalQubit, {'X'}}}
+                      : std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>{}});
     return event;
   };
 
@@ -1039,8 +1036,8 @@ TEST_F(DecodingTest, MWPMUsesLiteralPriorForStochasticCliffordNoise) {
     event.outcomes.push_back(
         {1.0,
          {detector},
-         flipsLogical ? std::unordered_map<QubitCoordinates, std::vector<char>>{{logicalQubit, {'X'}}}
-                      : std::unordered_map<QubitCoordinates, std::vector<char>>{},
+         flipsLogical ? std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>{{logicalQubit, {'X'}}}
+                      : std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>{},
          0});
     return event;
   };
@@ -1130,6 +1127,166 @@ TEST_F(DecodingTest, MWPMPropagatesParallelTopologyErrors) {
   } catch (const std::invalid_argument& error) {
     EXPECT_NE(std::string(error.what()).find("FirstDetectorComponent"), std::string::npos);
   }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Cache-coalesced memory aliases preserve all selected readouts and fidelity frames.
+////////////////////////////////////////////////////////////
+TEST_F(DecodingTest, MWPMSelectsReadoutsBeforeCacheCoalescing) {
+  const ScopedDecodingResourcesRoot resourcesRoot(testDir / "ReadoutSelection");
+  RESET_CACHE = false;
+  LOGGING = Logging::NONE;
+  ////////////////////////////////////////////////////////////
+  /// @brief Supplies known correction labels while exercising production context selection.
+  ////////////////////////////////////////////////////////////
+  struct ReadoutFixture : None {
+      ////////////////////////////////////////////////////////////
+      /// @brief Constructs the unencoded context-selection fixture.
+      ////////////////////////////////////////////////////////////
+      ReadoutFixture() : None("") {}
+      ////////////////////////////////////////////////////////////
+      /// @brief Synthetic branches; no physical fault calibration is needed for this unit test.
+      ////////////////////////////////////////////////////////////
+      std::vector<FaultEvent> events;
+      ////////////////////////////////////////////////////////////
+      /// @brief Returns the fixture's known branches without physical calibration.
+      /// @param noise Unused configured noise.
+      /// @param circuitIdentifier Unused selected circuit identifier.
+      /// @return Owned synthetic fault events.
+      ////////////////////////////////////////////////////////////
+      const std::vector<FaultEvent>& GetFaultOutcomes(const Noise& noise, const std::string& circuitIdentifier) const override {
+        (void)noise;
+        (void)circuitIdentifier;
+        return events;
+      }
+  };
+  const PauliEigenstate initial{{{0}, {'X', true}}};
+  const PauliOperator x{false, {{{0}, 'X'}}}, z{false, {{{0}, 'Z'}}};
+  const std::string xId = "Memory(+X|X)", zId = "Memory(+X|Z)";
+  const CircuitLayout body{{{"I", {{0}}}}};
+  // Reuse the same cache roots as the configured observable set changes. A warm
+  // topology must not retain the previous projection or omit the second alias.
+  for (const bool fidelity : {false, true}) {
+    Encoding encoding("None", "StabilizerState");
+    Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {0.001, 0.001, 1});
+    const PauliOperator second = fidelity ? PauliOperator{false, {}} : z;
+    encoding().Initialize({{xId, body}, {zId, body}},
+                          {{initial, {{x, xId}, {second, zId}}}}, noise, false, false, "StabilizerState");
+    noise.localization().Initialize(encoding, noise);
+    ReadoutFixture code;
+    static_cast<None&>(code) = dynamic_cast<const None&>(encoding());
+    for (const char correction : {'X', 'Z'}) {
+      const std::uint16_t offset = correction == 'X' ? 0 : 3;
+      auto event = BuildSingleDetectorMwpmFaultEvent(Detector{{{offset, 0}, {0}}}, {0}, 0.5,
+                                                   {{{0}, {correction}}}, offset);
+      event.outcomes[0].detectors.push_back(Detector{{{static_cast<std::uint16_t>(offset + 1), 0}, {0}}});
+      event.outcomes[0].detectors.push_back(Detector{{{static_cast<std::uint16_t>(offset + 2), 0}, {0}}});
+      code.events.push_back(std::move(event));
+    }
+    if (!fidelity) {
+      EXPECT_EQ(ResolveFaultOutcomeCacheContexts(code, "Memory").size(), 1U);
+    }
+    for (const std::string& request : {std::string{}, std::string("Memory"), std::string("Memory(AVG)"),
+                                     std::string("Memory(WRST)"), std::string("FallbackCircuit")}) {
+      SCOPED_TRACE(request + (fidelity ? " fidelity" : " Pauli"));
+      EXPECT_EQ(ResolveFaultOutcomeCacheContexts(code, request, false).size(), 2U);
+      MWPM decoder(code, noise, request);
+      MWPM warm(code, noise, request);
+      for (const auto& event : code.events) {
+        const auto& outcome = event.outcomes.front();
+        EXPECT_EQ(decoder.Decode(outcome.detectors), outcome.observables);
+        EXPECT_EQ(warm.Decode(outcome.detectors), outcome.observables);
+      }
+    }
+    // Exact selection must not accidentally include the other alias.
+    EXPECT_EQ(ResolveFaultOutcomeCacheContexts(code, xId, false).size(), 1U);
+    MWPM xOnly(code, noise, xId);
+    EXPECT_TRUE(xOnly.Decode(code.events[0].outcomes[0].detectors).empty());
+    EXPECT_EQ(xOnly.Decode(code.events[1].outcomes[0].detectors), code.events[1].outcomes[0].observables);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Joint readout removes only unobserved frame ambiguity, including after clone/refresh.
+////////////////////////////////////////////////////////////
+TEST_F(DecodingTest, MWPMJointParityResolvesEquivalentBellLabels) {
+  Encoding encoding("None", "StabilizerState");
+  Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {0.001, 0.01, 2});
+  InitializeDecoderNoiseSchedule(encoding, noise, {{0, 0}});
+  const std::vector<Detector> detectors{{{{0, 0}, {0}}}, {{{1, 0}, {0}}}, {{{2, 0}, {0}}}};
+  auto event = BuildSingleDetectorMwpmFaultEvent(detectors[0], {0, 0}, 0.5, {{{0}, {'X'}}});
+  event.outcomes[0].detectors = detectors;
+  event.outcomes.push_back(event.outcomes[0]);
+  event.outcomes[1].branchId = 1;
+  event.outcomes[1].observables = {{{1}, {'X'}}};
+  const PauliOperator zz{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
+  MWPM joint({event}, noise, {zz});
+  DecoderDiagnostic diagnostic;
+  const auto correction = joint.DecodeWithDiagnostics(detectors, diagnostic);
+  EXPECT_TRUE(diagnostic.singleFaultLift);
+  bool flip = false;
+  for (const auto& [q, letters] : correction)
+    for (const char letter : letters) flip ^= letter != 'Z';
+  EXPECT_TRUE(flip);
+  EXPECT_EQ(joint.Decode(detectors), correction);
+  EXPECT_EQ(joint.Clone()->Decode(detectors), correction);
+  noise.localization().UpdateNoiseParameter(0.005, 0);
+  joint.RefreshDecoderWeights(noise);
+  EXPECT_EQ(joint.Decode(detectors), correction);
+  EXPECT_EQ(event.outcomes[0].observables, (decltype(event.outcomes[0].observables){{{0}, {'X'}}}));
+  EXPECT_EQ(event.outcomes[1].observables, (decltype(event.outcomes[1].observables){{{1}, {'X'}}}));
+
+  // Measuring Z0 as well distinguishes the two explanations. Neither full-frame
+  // decoding nor a genuinely conflicting parity context may invent a unique lift.
+  MWPM full({event}, noise);
+  diagnostic = {};
+  full.DecodeWithDiagnostics(detectors, diagnostic);
+  EXPECT_FALSE(diagnostic.singleFaultLift);
+  MWPM distinct({event}, noise, {zz, {false, {{{0}, 'Z'}}}});
+  diagnostic = {};
+  distinct.DecodeWithDiagnostics(detectors, diagnostic);
+  EXPECT_FALSE(diagnostic.singleFaultLift);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Projection preserves a vector of dependent, signed, mixed-axis Pauli parities.
+////////////////////////////////////////////////////////////
+TEST_F(DecodingTest, MWPMJointParityPreservesAllRequestedObservables) {
+  Encoding encoding("None", "StabilizerState");
+  Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {0.001, 0.01, 2});
+  InitializeDecoderNoiseSchedule(encoding, noise, {{0, 0}});
+  const std::vector<PauliOperator> requested{
+      {false, {{{0}, 'Z'}, {{1}, 'Z'}}}, {true, {{{0}, 'X'}, {{1}, 'X'}}},
+      {false, {{{0}, 'Y'}, {{1}, 'Y'}}}, {true, {{{0}, 'Z'}, {{1}, 'Z'}}}};
+  FaultEvent event;
+  event.faultOperationType = "X";
+  event.circuitLocation = {0, "I", {{0, 0}}};
+  for (unsigned mask = 0; mask < 16; ++mask) {
+    FaultOutcome outcome;
+    outcome.branchId = mask;
+    outcome.probability = 1.0 / 16;
+    for (unsigned bit = 0; bit < 4; ++bit)
+      if (mask & (1U << bit)) outcome.observables[{static_cast<std::uint16_t>(bit / 2)}].push_back(bit % 2 ? 'Z' : 'X');
+    for (std::uint16_t i = 0; i < 3; ++i)
+      outcome.detectors.push_back(Detector{{{static_cast<std::uint16_t>(mask), i}, {0}}});
+    event.outcomes.push_back(std::move(outcome));
+  }
+  const auto parity = [](const auto& corrections, const PauliOperator& observable) {
+    bool flip = false;
+    for (const auto& [q, letters] : corrections) {
+      const auto axis = observable.second.find(q);
+      if (axis == observable.second.end() || axis->second == 'I') continue;
+      for (const auto letter : letters) flip ^= letter != 'I' && letter != axis->second;
+    }
+    return flip;
+  };
+  MWPM joint({event}, noise, requested);
+  for (const auto& outcome : event.outcomes) {
+    const auto actual = joint.Decode(outcome.detectors);
+    for (const auto& observable : requested)
+      EXPECT_EQ(parity(actual, observable), parity(outcome.observables, observable)) << outcome.branchId;
+  }
+  EXPECT_THROW((MWPM({event}, noise, {{false, {{{0}, 'Q'}}}})), std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////

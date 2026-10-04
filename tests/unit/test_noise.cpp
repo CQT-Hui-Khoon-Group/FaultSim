@@ -1342,7 +1342,7 @@ TEST_F(NoiseTest, EventProbabilityUsesRecordedChannelIdentity) {
 
   const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"EventProbabilityCircuit", layout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "EventProbabilityCircuit"}}}};
   Encoding encoding("None");
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
@@ -1406,7 +1406,7 @@ TEST_F(NoiseTest, EventProbabilityIncludesUnsampledIdentitySites) {
   layout.back()["I"].push_back(QubitCoordinates{{1}});
   layout.back()["I"].push_back(QubitCoordinates{{2}});
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"ThreeSiteCircuit", layout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}, {{2}, 'Z'}}}, "ThreeSiteCircuit"}}}};
   Encoding encoding("None");
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
@@ -1502,7 +1502,7 @@ TEST_F(NoiseTest, EventProbabilityHandlesZeroIdentityFaultLocations) {
 
   const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"ZeroIdentityCircuit", layout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "ZeroIdentityCircuit"}}}};
   Encoding encoding("None");
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
@@ -1569,7 +1569,7 @@ TEST_F(NoiseTest, EventLogProbabilityRemainsFiniteBelowOrdinaryDoubleRange) {
     cycle["H"].push_back(QubitCoordinates{{0}});
   }
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"UnderflowCircuit", layout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "UnderflowCircuit"}}}};
   Encoding encoding("None");
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
@@ -1631,7 +1631,7 @@ TEST_F(NoiseTest, FaultDistributionHonorsConfiguredInfidelityModeAndSeparatesCac
 
   const CircuitLayout layout = TestNoiseBuildSingleOperationLayout("H", {{0}});
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"SingleGate", layout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "SingleGate"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   const double sampledNoiseParameter = 1e-3;
@@ -1699,7 +1699,7 @@ TEST_F(NoiseTest, LocalizationSamplingMatchesConditionalOddsAfterUpdates) {
 
   const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"TwoLocationCircuit", layout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "TwoLocationCircuit"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 
@@ -1775,7 +1775,7 @@ TEST_F(NoiseTest, LocalizationFaultDistributionCacheInvalidatesOnResetFlag) {
 })json");
   const CircuitLayout layout = TestNoiseBuildSingleOperationLayout("H", {{0}});
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"SingleGate", layout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "SingleGate"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
   const double sampledNoiseParameter = 1e-3;
@@ -1826,7 +1826,7 @@ TEST_F(NoiseTest, LocalizationNoiseParametersCacheInvalidatesOnResetFlag) {
 })json");
   const CircuitLayout layout = TestNoiseBuildSingleOperationLayout("H", {{0}});
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"SingleGate", layout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "SingleGate"}}}};
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
 

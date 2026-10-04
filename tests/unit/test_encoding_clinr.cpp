@@ -434,7 +434,7 @@ TEST_F(CliNREncodingStabilizerFileTest, StabilizerFileReadTruncatedThrows) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief On-disk format: leading `uint32_t` is stabilizer count; count zero yields an empty list.
+/// @brief A zero record count yields an empty list.
 ////////////////////////////////////////////////////////////
 TEST_F(CliNREncodingStabilizerFileTest, StabilizerFileReadEmptyCountNoRecords) {
   const std::filesystem::path path = testDir / "count_zero_only.bin";
@@ -456,28 +456,44 @@ TEST_F(CliNREncodingStabilizerFileTest, ClearCacheLoadsSavedRandomStabilizers) {
   const std::filesystem::path stabilizerPath = GetEncodingsPath() / "CliNR" / FilesystemPathSanitizer(circuitId) /
       "NumSubcircuits_1" / "RandomStabilizerSet_1" / "Subcircuit_0.bin";
 
-  PauliOperator savedStabilizer;
-  savedStabilizer.first = false;
-  savedStabilizer.second[QubitCoordinates{0, 2}] = 'Z';
-  const std::vector<PauliOperator> savedStabilizers = {savedStabilizer};
-  CliNR::WriteStabilizersToFile(stabilizerPath, savedStabilizers);
-
   const CircuitLayout circuitLayout = TestEncodingClinrBuildRegisterWideIdentityBody(1, 2);
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, circuitLayout}};
   PauliEigenstate init;
   init[{0}] = {'Z', true};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {init, {{PauliOperator{false, {}}, circuitId}}}};
 
   const bool priorResetCache = RESET_CACHE;
+  Noise noise("Depolarizing", {1e-3, 1e-3, 1});
+  Encoding initial(encodingScheme, "StabilizerState");
+  initial().Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
+  const auto savedStabilizers = dynamic_cast<const CliNR&>(initial()).GetPostEntangledRandomStabilizers(0);
+  ASSERT_TRUE(std::filesystem::exists(stabilizerPath));
   RESET_CACHE = true;
   Encoding encoding(encodingScheme, "StabilizerState");
-  Noise noise("Depolarizing", {1e-3, 1e-3, 1});
   encoding().Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
   RESET_CACHE = priorResetCache;
 
   const auto& clinr = dynamic_cast<const CliNR&>(encoding());
   EXPECT_EQ(clinr.GetPostEntangledRandomStabilizers(0), savedStabilizers);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Cache identity compares the full signed basis, not merely its size or filename.
+////////////////////////////////////////////////////////////
+TEST_F(CliNREncodingStabilizerFileTest, CircuitBasisMismatchRejectsCachedChecks) {
+  const auto path = testDir / "basis.bin";
+  const std::vector<PauliOperator> basis = {{false, {{{0, 1}, 'X'}, {{0, 2}, 'X'}}}};
+  CliNR::WriteStabilizersToFile(path, basis, basis);
+  EXPECT_EQ(CliNR::ReadStabilizersFromFile(path, basis), basis);
+  auto changed = basis;
+  changed[0].first = true;
+  EXPECT_THROW(CliNR::ReadStabilizersFromFile(path, changed), std::runtime_error);
+  changed = basis;
+  changed[0].second[{0, 2}] = 'Z';
+  EXPECT_THROW(CliNR::ReadStabilizersFromFile(path, changed), std::runtime_error);
+  CliNR::WriteStabilizersToFile(path, basis);
+  EXPECT_TRUE(CliNR::ReadStabilizersFromFile(path, basis).empty());
 }
 
 ////////////////////////////////////////////////////////////
@@ -500,7 +516,7 @@ TEST_F(CliNREncodingStabilizerFileTest, ClearDataCliNRRegeneratesSavedRandomStab
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, circuitLayout}};
   PauliEigenstate init;
   init[{0}] = {'Z', true};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {init, {{PauliOperator{false, {}}, circuitId}}}};
 
   CLEAR_DATA_TARGETS.clear();
@@ -529,7 +545,7 @@ TEST_F(CliNREncodingStabilizerFileTest, WrongCachedStabilizerCountRegenerates) {
 
   const CircuitLayout circuitLayout = TestEncodingClinrBuildRegisterWideIdentityBody(1, 2);
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, circuitLayout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
 
   Encoding encoding(encodingScheme, "StabilizerState");
@@ -692,7 +708,7 @@ TEST(CliNREncoding, InitializeRequiresExactlyOneCircuitLayout) {
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {"First", TestEncodingClinrBuildRegisterWideIdentityBody(1, 1)},
       {"Second", TestEncodingClinrBuildRegisterWideIdentityBody(1, 1)}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObsConfigs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObsConfigs = {
       {PauliEigenstate{}, {{PauliOperator{}, "First"}}}};
 
   EXPECT_THROW(encoding().Initialize(circuitLayouts, initObsConfigs, noise, false, false), std::invalid_argument);
@@ -719,7 +735,7 @@ TEST(CliNREncoding, MultipleCliNRStabilizerSetsIdealCaseAlwaysUnityExpectation) 
         Encoding enc(encodingScheme);
         const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
             {circuitConfig, Random::GenerateRandomUniformCliffordCircuit(qubitCount, qubitCount * 2, true)}};
-        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObsConfigs = {
+        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObsConfigs = {
             {PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
 
         EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObsConfigs, noise, false, false); });
@@ -745,7 +761,7 @@ TEST(CliNREncoding, RejectionsPreserveAllObservableRecipients) {
   Encoding encoding("CliNR(1|93021)");
   const std::unordered_map<std::string, CircuitLayout> layouts = {
       {"CliNRRejectionRecipients", TestEncodingClinrBuildRegisterWideIdentityBody(3, 2)}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> observables = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> observables = {
       {PauliEigenstate{}, {{PauliOperator{}, "First"}, {PauliOperator{}, "Second"}, {PauliOperator{}, "Third"}}}};
   encoding().Initialize(layouts, observables, noise, false, false);
   noise.localization().Initialize(encoding, noise);
@@ -797,7 +813,7 @@ TEST(CliNREncoding, NoisyCaseNotAlwaysUnityExpectation) {
     Encoding enc(encodingScheme);
     const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
         {circuitConfig, Random::GenerateRandomUniformCliffordCircuit(5, 12, true)}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObsConfigs = {
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObsConfigs = {
         {PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
 
     EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObsConfigs, noise, false, false); });
@@ -844,7 +860,7 @@ TEST(CliNREncoding, FaultCountSweepNoBreaks) {
     Encoding enc(encodingScheme);
     const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
         {circuitConfig, Random::GenerateRandomUniformCliffordCircuit(5, 12, true)}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObsConfigs = {
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObsConfigs = {
         {PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
 
     EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObsConfigs, noise, false, false); });
@@ -883,7 +899,7 @@ TEST(CliNREncoding, FaultCountSweepBoundsFinalMeanAndFittedSlope) {
     Encoding enc(encodingScheme);
     const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
         {circuitConfig, TestEncodingClinrBuildRegisterWideIdentityBody(5, 12)}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObsConfigs = {
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObsConfigs = {
         {PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
 
     EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObsConfigs, noise, false, false); });
@@ -985,7 +1001,7 @@ TEST_P(CliNRSimulatorBackendTest, SmallMemoryCircuitAllBackends) {
   const std::string noiseScheme = "Unitary(Z)[GateLevel]";
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
 
@@ -1259,7 +1275,7 @@ static std::size_t TestEncodingClinrCountCliNRSubcircuits(
   Noise noise("Depolarizing", {1e-4, 1e-4, 1});
   Encoding encoding(encodingScheme);
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, circuitLayout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObsConfigs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObsConfigs = {
       {PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
 
   TestEncodingClinrRemoveCliNRStabilizerCacheForEncodingAndCircuitName(encodingScheme, circuitId);
@@ -1448,7 +1464,7 @@ TEST_F(CliNREncodingStabilizerFileTest, RandomizedBellBasesReachGeneratedSets) {
   const std::string circuitId = "CliNRRandomizedBellBasisSelection";
   const CircuitLayout circuitLayout = TestEncodingClinrBuildSequentialGateCountCircuit(numQubits, gateCount);
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, circuitLayout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObsConfigs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObsConfigs = {
       {PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
   std::unordered_set<char> observedBlock1Paulis;
 
@@ -1574,7 +1590,7 @@ TEST(CliNRSubcircuitSizing, ParameterGateCountExcludesInactiveQubits) {
   Noise noise("Depolarizing", {1e-4, 1e-4, 1});
   Encoding encoding(encodingScheme);
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, circuitLayout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObsConfigs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObsConfigs = {
       {PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
 
   TestEncodingClinrRemoveCliNRStabilizerCacheForEncodingAndCircuitName(encodingScheme, circuitId);
@@ -1680,7 +1696,7 @@ TEST(CliNRStabilizerCheck, SignFlipsIffInjectedPauliAnticommutes) {
   const CircuitLayout bodyCircuit = TestEncodingClinrBuildRegisterWideIdentityBody(numQubits, circuitDepth);
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubitsByCircuit;
   std::unordered_map<std::string, int> circuitInfo;
 

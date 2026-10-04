@@ -17,6 +17,7 @@
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Circuit/Circuit.hpp>
+#include <stabilizer_test_helpers.hpp>
 #include <Simulation/Circuit/Random.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Noise/Noise.hpp>
@@ -575,7 +576,7 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
         psi.Evolve(layout);
         auto inv = ConstructInverseCircuit(layout);
         psi.Evolve(inv);
-        double ip = psi.InnerProduct(psi0);
+        double ip = GetStabilizerTestOverlap(psi, psi0);
         EXPECT_NEAR(ip, 1.0, 1e-12) << "Unitary round-trip failed for nq=" << nq;
 
       } else if (c.type == "Uniform") {
@@ -587,7 +588,7 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
             psi.Evolve(layout);
             auto inv = ConstructInverseCircuit(layout);
             psi.Evolve(inv);
-            double ip = psi.InnerProduct(psi0);
+            double ip = GetStabilizerTestOverlap(psi, psi0);
             EXPECT_NEAR(ip, 1.0, 1e-12) << "Uniform round-trip failed for nq=" << nq << ", d=" << d << ", nn=" << nn;
           }
         }
@@ -599,7 +600,7 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
           psi.Evolve(layout);
           auto inv = ConstructInverseCircuit(layout);
           psi.Evolve(inv);
-          double ip = psi.InnerProduct(psi0);
+          double ip = GetStabilizerTestOverlap(psi, psi0);
           EXPECT_NEAR(ip, 1.0, 1e-12) << "Brickwork round-trip failed for nq=" << nq << ", d=" << d;
         }
       }

@@ -520,7 +520,7 @@ void RepetitionCode::EncodeCircuit(
   nextSyndromeMeasurementOrdinal = 0;
 
   std::vector<std::vector<CircuitLayout>> encodedCircuitLocal;
-  std::unordered_set<QubitCoordinates> encodedQubits;
+  std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> encodedQubits;
   std::size_t logicalCycleIndex = noisyInitalization ? 0 : 1;
   for (const InstructionCycle& logicalInstructionCycle : logicalCircuit) {
     encodedCircuitLocal.emplace_back();
@@ -714,14 +714,14 @@ std::vector<std::size_t> RepetitionCode::FindMinimumWeightBitCorrection(
       secondCandidate.end()) ? firstCandidate : secondCandidate;
 }
 
-std::unordered_map<QubitCoordinates, std::vector<char>> RepetitionCode::Decode(
+std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> RepetitionCode::Decode(
     const std::vector<Detector>& defects,
     const Simulator& state) const {
   (void)(defects);
   RepetitionCode* mutableThis = const_cast<RepetitionCode*>(this);
   mutableThis->syndromeCycleBindingComplete = false;
   EnsureSyndromeMeasurementCyclesBound(state);
-  std::unordered_map<QubitCoordinates, std::vector<char>> corrections;
+  std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> corrections;
   for (std::size_t block = 0; block < logicalQubitCount; ++block) {
     std::vector<std::int8_t> terminal(distance - 1, 1);
     std::vector<std::uint64_t> ordinals(distance - 1, 0);
@@ -775,8 +775,8 @@ std::int8_t RepetitionCode::ReadLogicalSign(
 }
 
 void RepetitionCode::ApplyLogicalCorrections(
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>>& registers,
-    const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>& decodedFlipsByDecoder,
+    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>>& registers,
+    const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>>& decodedFlipsByDecoder,
     const PauliOperator& observable) const {
   for (const auto& [decoderIdentifier, corrections] : decodedFlipsByDecoder) {
     if (!registers.contains(decoderIdentifier)) {
@@ -814,22 +814,20 @@ void RepetitionCode::ApplyLogicalCorrections(
   }
 }
 
-std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>>
-RepetitionCode::DecodeLogicalRegisters(
+std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> RepetitionCode::DecodeLogicalRegisters(
     Decoding& decoding,
     const Simulator& state,
     const PauliOperator& observable,
     const PauliEigenstate& initialization) {
   (void)initialization;
   const std::vector<Detector> defects = ExtractDetectorFlips(state);
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>
-      correctionsByDecoder;
+  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> correctionsByDecoder;
   correctionsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(defects, state);
   for (const auto& [decoderIdentifier, corrections] : decoding.Decode(defects)) {
     correctionsByDecoder[decoderIdentifier] = corrections;
   }
 
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> registers;
+  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> registers;
   for (const auto& [decoderIdentifier, corrections] : correctionsByDecoder) {
     (void)(corrections);
     for (const QubitCoordinates& logicalQubit : logicalQubits) {
@@ -848,16 +846,14 @@ RepetitionCode::DecodeLogicalRegisters(
   return registers;
 }
 
-std::unordered_map<std::string, double>
-RepetitionCode::DecodeObservableExpectations(
+std::unordered_map<std::string, double> RepetitionCode::DecodeObservableExpectations(
     Decoding& decoding,
     const Simulator& state,
     const PauliEigenstate& initialization,
     const PauliOperator& observable) {
   (void)(initialization);
   const std::vector<Detector> defects = ExtractDetectorFlips(state);
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>
-      correctionsByDecoder;
+  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> correctionsByDecoder;
   correctionsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(defects, state);
   for (const auto& [decoderIdentifier, corrections] : decoding.Decode(defects)) {
     correctionsByDecoder[decoderIdentifier] = corrections;
@@ -906,11 +902,10 @@ PauliOperator RepetitionCode::EncodeObservable(
   return encoded;
 }
 
-std::unordered_map<QubitCoordinates, std::vector<char>>
-RepetitionCode::ExtractObservableFlips(
+std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> RepetitionCode::ExtractObservableFlips(
     const Simulator& state,
     const PauliEigenstate& referenceInitialization) const {
-  std::unordered_map<QubitCoordinates, std::vector<char>> flips;
+  std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> flips;
   for (const QubitCoordinates& logicalQubit : logicalQubits) {
     char axis = 'Z';
     bool plusEigen = true;

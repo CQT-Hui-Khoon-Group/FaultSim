@@ -38,6 +38,15 @@ constexpr const char* BRICKWORK_CIRCUIT_ID = "BrickworkLogical";
 constexpr std::size_t SHOTS_PER_CASE = 3;
 
 ////////////////////////////////////////////////////////////
+/// @brief Absolute roundoff allowance for direct-backend probability bounds.
+///
+/// Unitary products and Pauli contractions can differ from an exact endpoint
+/// by a few floating-point ulps. This is not a statistical confidence tolerance;
+/// finite-value checks and the independent backend comparison remain separate.
+////////////////////////////////////////////////////////////
+constexpr double QUEST_PROBABILITY_ROUNDOFF_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
 /// @brief Backend, encoding, noise, and circuit dimensions for one QuEST workload.
 ////////////////////////////////////////////////////////////
 struct TestEncodingQuestNoiseQuestEncodingNoiseCase {
@@ -130,7 +139,7 @@ static void TestEncodingQuestNoiseBuildBrickworkInitializeInputs(
     const CircuitLayout& body,
     const std::size_t numQubits,
     std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initObs,
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initObs,
     std::unordered_map<std::string, std::vector<QubitCoordinates>>& logicalQubits,
     std::unordered_map<std::string, int>& circuitInfo) {
   circuitLayouts.clear();
@@ -187,7 +196,7 @@ static void TestEncodingQuestNoiseInitializeEncodingRun(
     const TestEncodingQuestNoiseQuestEncodingNoiseCase& testCase,
     const CircuitLayout& body) {
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
   TestEncodingQuestNoiseBuildBrickworkInitializeInputs(
@@ -238,8 +247,8 @@ TEST_P(QuestEncodingNoiseIntegrationTest, BrickworkEncodingRunCompletesWithValid
     ASSERT_NO_THROW(
         { expectation = TestEncodingQuestNoiseRunNativeExpectation(encoding, noise, testCase.simulatorIdentifier); });
     EXPECT_TRUE(std::isfinite(expectation)) << "Expectation must be finite";
-    EXPECT_GE(expectation, 0.0);
-    EXPECT_LE(expectation, 1.0);
+    EXPECT_GE(expectation, -QUEST_PROBABILITY_ROUNDOFF_TOLERANCE);
+    EXPECT_LE(expectation, 1.0 + QUEST_PROBABILITY_ROUNDOFF_TOLERANCE);
   }
 }
 
@@ -268,6 +277,7 @@ TEST(QuestEncodingNoiseCrossSimulator, NoneUnitaryNoiseExpectationsAgreeAcrossQu
            {false, {{{0}, 'Z'}, {{1}, 'Z'}}}}) {
     std::vector<double> expectations;
     for (const std::string backend : {"StateVector", "DensityMatrix"}) {
+      SCOPED_TRACE(backend);
       Noise noise(noiseScheme, noiseRange);
       Encoding encoding("None", backend);
       encoding().Initialize(
@@ -278,8 +288,8 @@ TEST(QuestEncodingNoiseCrossSimulator, NoneUnitaryNoiseExpectationsAgreeAcrossQu
       noise.localization().ConstructNoiseMap(encoding, noise);
       const double expectation = TestEncodingQuestNoiseRunNativeExpectation(encoding, noise, backend);
       EXPECT_TRUE(std::isfinite(expectation));
-      EXPECT_GE(expectation, 0.0);
-      EXPECT_LE(expectation, 1.0);
+      EXPECT_GE(expectation, -QUEST_PROBABILITY_ROUNDOFF_TOLERANCE);
+      EXPECT_LE(expectation, 1.0 + QUEST_PROBABILITY_ROUNDOFF_TOLERANCE);
       expectations.push_back(expectation);
     }
     ASSERT_EQ(expectations.size(), 2U);

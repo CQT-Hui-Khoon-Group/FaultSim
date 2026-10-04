@@ -2,10 +2,10 @@
 /// @file RotatedSurfaceCode.hpp
 /// @brief Rotated surface-code geometry, circuit construction, and decoder hooks.
 ///
-/// This file declares an ErrorCorrectionCodeBase implementation for
-/// rotated surface-code workflows. The implementation exposes patch geometry,
-/// stabilizer metadata, syndrome records, encoded logical circuits, and decoder
-/// hooks used by FaultSim's MWPM integration.
+/// Declares patch geometry, idle-memory syndrome schedules, nearest-neighbor
+/// Clifford surgery and signed measurement flows. Decoder hooks bind the compiled
+/// detector/readout model to execution, fault calibration and replay. Conceptual
+/// boundary descriptions are generated separately for visualization.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -15,7 +15,9 @@
 #define ROTATED_SURFACE_CODE_HPP
 
 #include <cstddef>
+#include <array>
 #include <Simulation/Numerics/FidelityFitting.hpp>
+#include <Simulation/Visualization/CircuitVisualization.hpp>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -23,6 +25,68 @@
 #include <vector>
 
 #include "ErrorCorrectionCodeBase.hpp"
+
+////////////////////////////////////////////////////////////
+/// @brief Signed measurement product relating the input and output of a surgery primitive.
+///
+/// For a verified Pauli flow, input = sign * output * product(measurements).
+/// Cycle indices are local to the physical primitive, not simulator-global cycles.
+/// These records describe ordinary random outcomes; they do not postselect them.
+////////////////////////////////////////////////////////////
+struct RotatedMeasurementParity {
+    ////////////////////////////////////////////////////////////
+    /// @brief True when the measurement product has a fixed minus sign.
+    ////////////////////////////////////////////////////////////
+    bool negative = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Physical measurement locations as (local cycle, coordinate) pairs.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::pair<std::uint64_t, QubitCoordinates>> measurements;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief One exact Clifford relation used while compiling surgery detectors.
+///
+/// Input and output operators have positive signs; the parity owns any constant
+/// minus sign. A basis of these relations retains surviving products of checks
+/// at merges and moving boundaries, not only individually surviving checks.
+////////////////////////////////////////////////////////////
+struct RotatedSurgeryFlow {
+    ////////////////////////////////////////////////////////////
+    /// @brief Input Pauli support; identity denotes a preparation relation.
+    ////////////////////////////////////////////////////////////
+    PauliOperator input{false, {}};
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Output Pauli support; identity denotes a measurement relation.
+    ////////////////////////////////////////////////////////////
+    PauliOperator output{false, {}};
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Signed measurement product connecting the input and output.
+    ////////////////////////////////////////////////////////////
+    RotatedMeasurementParity parity;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Signed local detector relations and the checks left open at a surgery output.
+///
+/// Detector products are deterministic under the stated ideal input checks.
+/// Output-check products must be compared with a later round or terminal readout;
+/// their measured signs are not silently replaced by plus one.
+////////////////////////////////////////////////////////////
+struct RotatedSurgeryDetectorModel {
+    ////////////////////////////////////////////////////////////
+    /// @brief Independent measurement-only checks, indexed in physical execution order.
+    ////////////////////////////////////////////////////////////
+    std::vector<RotatedMeasurementParity> detectors;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Surviving output Paulis and their signed measurement references.
+    ////////////////////////////////////////////////////////////
+    std::map<PauliOperator, RotatedMeasurementParity> outputChecks;
+};
 
 ////////////////////////////////////////////////////////////
 /// @struct RotatedStabilizerSpec
@@ -61,6 +125,61 @@ struct RotatedStabilizerSpec {
     /// @brief Expected sign for a clean detector round.
     ////////////////////////////////////////////////////////////
     std::int8_t expectedSign = 1;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief One physical deformation stage and its surviving patch checks.
+///
+/// The circuit includes initialization, motion, readout or syndrome extraction.
+/// Output checks describe the code space after the stage, including untouched
+/// checks carried through ancilla preparation; they are not assumptions that
+/// random measurement outcomes equal plus one. The
+/// compiler uses this same geometry for detector construction and visualization.
+////////////////////////////////////////////////////////////
+struct RotatedSurgeryStage {
+    ////////////////////////////////////////////////////////////
+    /// @brief Owning logical cycle for noise localization; zero for standalone primitives.
+    ////////////////////////////////////////////////////////////
+    std::size_t logicalCycle = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Deformation label for diagnostics and the conceptual schedule.
+    ////////////////////////////////////////////////////////////
+    std::string label;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Ordered nearest-neighbor physical layers, with no rendering work.
+    ////////////////////////////////////////////////////////////
+    CircuitLayout circuit;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Extra cycles of the serial idle-check baseline eliminated by concurrent scheduling.
+    ///
+    /// Each disjoint idle patch would otherwise receive its same six-layer check
+    /// round after the active primitive. Overlap preserves both gate order and
+    /// every primitive hold; zero denotes a stage without this optimization.
+    ////////////////////////////////////////////////////////////
+    std::size_t serialIdleCycles = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Data sites retained at the output of this stage.
+    ////////////////////////////////////////////////////////////
+    std::vector<QubitCoordinates> data;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Output stabilizer supports and their final-round measurement sites.
+    ////////////////////////////////////////////////////////////
+    std::vector<RotatedStabilizerSpec> checks;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Primitive-owned domain walls and twist motion during this stage.
+    ///
+    /// Spatial coordinates use the physical doubled grid; time is local to this
+    /// stage. These annotations accompany verified boundary transitions. Ordinary
+    /// CSS side boundaries are obtained from the surviving checks during visualization.
+    /// No images, meshes or output files are constructed during simulation.
+    ////////////////////////////////////////////////////////////
+    std::vector<CircuitSpacetimeDefect> transitions;
 };
 
 ////////////////////////////////////////////////////////////
@@ -166,62 +285,6 @@ struct RotatedMeasurementRecord {
     std::int8_t predictedSign = 1;
 };
 
-////////////////////////////////////////////////////////////
-/// @struct RotatedLogicalFrame
-/// @brief Software frame for one rotated logical patch.
-///
-/// Tracks whether logical X/Z representative supports have been exchanged.
-////////////////////////////////////////////////////////////
-struct RotatedLogicalFrame {
-    ////////////////////////////////////////////////////////////
-    /// @brief True when X/Z representatives have been swapped by the frame.
-    ////////////////////////////////////////////////////////////
-    bool representativesSwapped = false;
-};
-
-////////////////////////////////////////////////////////////
-/// @struct RotatedPatchRouteStep
-/// @brief One scheduled space-time route between logical patches.
-///
-/// Records source/target cells and a diagnostic Manhattan path. This metadata
-/// does not insert physical movement operations into the encoded circuit.
-////////////////////////////////////////////////////////////
-struct RotatedPatchRouteStep {
-    ////////////////////////////////////////////////////////////
-    /// @brief Logical circuit cycle that requested the route.
-    ////////////////////////////////////////////////////////////
-    int logicalCycleIndex = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Source logical block.
-    ////////////////////////////////////////////////////////////
-    std::size_t sourceBlockId = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Target logical block.
-    ////////////////////////////////////////////////////////////
-    std::size_t targetBlockId = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Source router cell.
-    ////////////////////////////////////////////////////////////
-    QubitCoordinates sourceCell;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Target router cell.
-    ////////////////////////////////////////////////////////////
-    QubitCoordinates targetCell;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Manhattan path through code-beat space.
-    ////////////////////////////////////////////////////////////
-    std::vector<QubitCoordinates> spaceTimePath;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Whether the source and target representative-swap flags differ.
-    ////////////////////////////////////////////////////////////
-    bool rotatesDuringMove = false;
-};
 
 ////////////////////////////////////////////////////////////
 /// @struct RotatedFaultEventFingerprint
@@ -304,6 +367,30 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
         const std::string& simulatorIdentifier) const override;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Adds preparation, body and observation surfaces for one concrete experiment.
+    ///
+    /// Uses resolved logical states and observables, including analytical ideal
+    /// readout. Geometry is visualization-only and never alters physical schedules.
+    ///
+    /// @param description Existing circuit description, including recorded ideal layouts.
+    /// @param initialization Concrete logical Pauli eigenstates and signs.
+    /// @param observable Pauli product; empty support denotes the fidelity observable.
+    ////////////////////////////////////////////////////////////
+    void DescribeExperimentSpacetime(CircuitDiagramDescription& description,
+        const PauliEigenstate& initialization, const PauliOperator& observable) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Uses execution-matched readout calibration for compiled surgery circuits.
+    ///
+    /// Preserves the existing idle-memory calibration path. Surgery preparation,
+    /// random parity outcomes and logical output axes require the same prepared
+    /// register and readout boundary as normal execution.
+    ///
+    /// @return True for a compiled Clifford body or noisy Y boundary; false for legacy idle memory.
+    ////////////////////////////////////////////////////////////
+    bool UsesReadoutParityFaultModel() const override;
+
+    ////////////////////////////////////////////////////////////
     /// @copydoc EncodingBase::TraceFaultConfiguration
     /// @note Uses the same noise-dependent decoder context as Run().
     ////////////////////////////////////////////////////////////
@@ -384,7 +471,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param initialization Preparation axes for fidelity readout.
     /// @return Logical measurement registers keyed by decoder id.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
+    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
         const PauliOperator& observable,
@@ -428,7 +515,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param state Unused simulator state.
     /// @return Empty logical-flip map.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> Decode(
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> Decode(
         const std::vector<Detector>& defects,
         const Simulator& state) const;
 
@@ -456,11 +543,152 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     std::size_t GetDistance() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Returns the route schedule produced for two-patch operations.
+    /// @brief Constructs the nearest-neighbor round opening an in-place Y boundary.
     ///
-    /// @return 3D route steps in logical scheduling order.
+    /// Implements the transition schedule of Gidney, arXiv:2302.07395. Coordinates
+    /// are doubled and shifted: data sites are (2*x+1,2*y+1), and check sites are
+    /// even/even. Each interaction joins diagonally adjacent sites on this rotated
+    /// square grid. The input has X checks on its top/bottom edges; the output
+    /// changes its top/right boundary and measures the top-left data qubit in Y.
+    /// This round alone is neither a complete distance-protected Y measurement
+    /// nor an S gate: callers must retain signed measurement flows and append the
+    /// required boundary rounds and final readout before using its parity.
+    ///
+    /// @param codeDistance Odd patch distance, at least three.
+    /// @return Eight physical layers using existing reset, Clifford and measurement gates.
+    /// @throws std::invalid_argument If the distance is even or less than three.
+    /// @throws std::overflow_error If coordinates cannot represent the patch.
     ////////////////////////////////////////////////////////////
-    const std::vector<RotatedPatchRouteStep>& GetRouteSchedule() const;
+    static CircuitLayout BuildYBoundaryTransition(std::size_t codeDistance);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Completes the local Y-boundary transition with protected boundary rounds and readout.
+    ///
+    /// Uses Gidney's in-place Y measurement (arXiv:2302.07395): the transition,
+    /// floor(d/2) boundary rounds and a final round with mixed X/Z data readout.
+    /// Input coordinates/orientation match BuildYBoundaryTransition. All random
+    /// measurement records must enter the signed parity and detector construction.
+    /// This consumes the logical patch; it is not itself a logical S gate.
+    ///
+    /// @param codeDistance Odd patch distance, at least three.
+    /// @return Physical stages, with no surviving data/checks after final readout.
+    /// @throws std::invalid_argument If the distance is even or less than three.
+    /// @throws std::overflow_error If coordinates cannot represent the patch.
+    ////////////////////////////////////////////////////////////
+    static std::vector<RotatedSurgeryStage> BuildYReadoutSurgery(std::size_t codeDistance);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepares the Y basis in place by time reversing the protected Y readout.
+    ///
+    /// Exchanges resets and measurements and inverts each Clifford layer. The
+    /// final patch has the input geometry of BuildYReadoutSurgery. Its logical-Y
+    /// sign is a signed measurement parity, not a postselection condition;
+    /// callers must propagate that parity as a logical Pauli-frame correction.
+    /// No X-prepared resource, logical S gate, or patch extension is required.
+    /// Stages contain physical gate layers; their count is not a count of
+    /// equal-duration syndrome rounds. Ideal memory initialization uses EncodeState
+    /// instead of this noisy-boundary construction.
+    ///
+    /// @param codeDistance Odd patch distance, at least three.
+    /// @return floor(d/2)+2 nearest-neighbor preparation stages.
+    /// @throws std::invalid_argument If the distance is even or less than three.
+    /// @throws std::overflow_error If coordinates cannot represent the patch.
+    ////////////////////////////////////////////////////////////
+    static std::vector<RotatedSurgeryStage> BuildYPreparationSurgery(std::size_t codeDistance);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Builds the local Hadamard deformation with explicit physical return swaps.
+    ///
+    /// Follows the extension, boundary change, contraction and return construction
+    /// of Geher et al. (arXiv:2312.11605), retaining distance rounds at each extended
+    /// boundary. Input/output data occupy odd x in [1,2d-1] and odd y in [2d+1,4d-1]
+    /// on the doubled square grid. X runs along a row, Z along a column. The output
+    /// has the original geometry and the logical axes are exchanged, up to signed
+    /// measurement byproducts. Return motion uses three CNOT layers per swap,
+    /// not an uncounted permutation. Callers must assemble local detector parities
+    /// and propagate logical byproducts; the returned stages do not postselect.
+    ///
+    /// @param codeDistance Odd patch distance, at least three.
+    /// @return Ordered physical stages with their surviving data and output checks.
+    /// @throws std::invalid_argument If the distance is even or less than three.
+    /// @throws std::overflow_error If coordinates cannot represent the construction.
+    ////////////////////////////////////////////////////////////
+    static std::vector<RotatedSurgeryStage> BuildHadamardSurgery(std::size_t codeDistance);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Builds nearest-neighbor CNOT surgery using an L-shaped three-patch layout.
+    ///
+    /// The control occupies [1,2d-1] squared, an X-prepared ancilla sits 2d+2
+    /// columns to its right, and the target sits 2d+2 rows above the ancilla.
+    /// Horizontal ZZ and vertical XX merges retain d syndrome rounds, followed
+    /// by splits and ancilla Z readout. Random parity outcomes must be retained
+    /// as logical Pauli byproducts, not postselected. Output data/check metadata
+    /// excludes the measured ancilla. No direct nonlocal transversal gate is used.
+    ///
+    /// @param codeDistance Odd patch distance, at least three.
+    /// @return Ordered physical preparation, merge, split and readout stages.
+    /// @throws std::invalid_argument If the distance is even or less than three.
+    /// @throws std::overflow_error If coordinates cannot represent the construction.
+    ////////////////////////////////////////////////////////////
+    static std::vector<RotatedSurgeryStage> BuildCnotSurgery(std::size_t codeDistance);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Builds a local logical S by extending, splitting and measuring a Y branch.
+    ///
+    /// Data occupy [1,2d-1] squared. A temporary extension along positive x is
+    /// split off and consumed by protected in-place Y readout; no independent
+    /// Y resource, full logical CNOT or resource reinitialization is required.
+    /// The surviving data retain concurrent syndrome extraction during readout.
+    /// Signed measurement byproducts must be propagated by the caller. Neither
+    /// split parities nor Y-readout outcomes are postselected.
+    ///
+    /// @param codeDistance Odd patch distance, at least three.
+    /// @return Physical S stages, ending with only the original data patch and checks.
+    /// @throws std::invalid_argument If the distance is even or less than three.
+    /// @throws std::overflow_error If coordinates cannot represent the construction.
+    ////////////////////////////////////////////////////////////
+    static std::vector<RotatedSurgeryStage> BuildPhaseSurgery(std::size_t codeDistance);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Compiles local signed detector products across a physical surgery schedule.
+    ///
+    /// Retains surviving products at changing boundaries and shortens the parity
+    /// basis before publication. All indices refer to concatenated physical layers.
+    /// Initial checks are assumptions about ideal code preparation, not conditions
+    /// imposed on noisy outcomes. Pass no initial checks for noisy preparation.
+    /// Each stage's exact basis and endpoint factorization serve all output queries;
+    /// this compile-local reuse preserves the signed measurement references.
+    ///
+    /// @param stages Physical stages and their output check supports.
+    /// @param initialChecks Signed commuting input stabilizers with expectation plus one.
+    /// @return Closed detector parities and open output-check references.
+    /// @throws std::invalid_argument If a stated output check has no physical flow.
+    ////////////////////////////////////////////////////////////
+    static RotatedSurgeryDetectorModel BuildSurgeryDetectorModel(
+        const std::vector<RotatedSurgeryStage>& stages,
+        const std::vector<PauliOperator>& initialChecks);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves a primitive's exact signed Pauli flow into physical measurement records.
+    ///
+    /// Uses Clifford stabilizer elimination at compilation time, not sampled
+    /// outcomes or postselection. The returned parity is deterministic but is not
+    /// promised to have minimum weight; callers choose local input/output checks
+    /// and must separately verify detector geometry and circuit fault distance.
+    /// Supports the physical reset, measurement, H, S/St, SqrtX/SqrtXt, Pauli,
+    /// CNOT/CX, CY, CZ, XCY and SWAP primitives used by surgery schedules.
+    ///
+    /// @param circuit Physical layers; operations within a layer must have disjoint targets.
+    /// @param input Signed input Pauli product; identity requests a preparation flow.
+    /// @param output Signed output Pauli product; identity requests a measurement flow.
+    /// @return Signed product of measurement records implementing the requested flow.
+    /// @throws std::invalid_argument If the circuit is unsupported or the flow does not exist.
+    ////////////////////////////////////////////////////////////
+    static RotatedMeasurementParity GetSurgeryMeasurementParity(
+        const CircuitLayout& circuit,
+        const PauliOperator& input,
+        const PauliOperator& output);
+
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a clone of this encoding.
@@ -470,6 +698,29 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     std::unique_ptr<EncodingBase> Clone() const override;
 
   protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Enables exact single-pass calibration for memory and Clifford surgery.
+    /// @return True for the rotated-code detector/readout model.
+    ////////////////////////////////////////////////////////////
+    bool UsesSymbolicFaultCalibration() const override { return true; }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Reads existing detector and logical parities as shared affine expressions.
+    /// @copydetails ErrorCorrectionCodeBase::ExtractSymbolicFaultParities
+    ////////////////////////////////////////////////////////////
+    std::vector<std::pair<FaultOutcome, AffineBit>> ExtractSymbolicFaultParities(
+        const Simulator& state, const PauliEigenstate& initialization, const FaultOutcome& reference) const override;
+    ////////////////////////////////////////////////////////////
+    /// @brief Compiles nontrivial Clifford bodies before allocating their ideal input states.
+    ///
+    /// Idle memory keeps its original geometry and ideal preparation/readout.
+    /// Surgery reserves all physical sites before simulator construction; rendering
+    /// is deferred to the normal visualization pipeline.
+    ///
+    /// @param noise Configured localization used by encoding initialization.
+    ////////////////////////////////////////////////////////////
+    void Setup(Noise& noise) override;
+
     ////////////////////////////////////////////////////////////
     /// @brief Resolves detector-round identities to bound measurement cycles and the terminal readout boundary.
     ///
@@ -539,11 +790,169 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param referenceInitialization Expected logical eigenstate signs.
     /// @return Logical Pauli flips.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> ExtractObservableFlips(
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ExtractObservableFlips(
         const Simulator& state,
         const PauliEigenstate& referenceInitialization) const override;
 
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Compiles Clifford operations onto reusable nearest-neighbor patch cells.
+    ///
+    /// Logical data occupy consecutive diagonal cells. Workspace is prepared
+    /// and consumed inside each primitive, never maintained as an idle patch.
+    /// Nonadjacent CNOTs use physical surgery SWAPs and restore their placement
+    /// afterwards. Unaffected patches receive
+    /// concurrent syndrome rounds. This conservative schedule preserves primitive
+    /// holds; it does not claim globally minimum space-time volume.
+    ///
+    /// @param codeDistance Odd patch distance, at least three.
+    /// @param circuit Unitary logical Clifford layers in execution order.
+    /// @param qubits Stable logical register order, including idle qubits.
+    /// @return Physical stages with complete surviving checks on the shared grid.
+    /// @throws std::invalid_argument If a logical operation or register is invalid.
+    /// @throws std::overflow_error If physical coordinates exceed their representation.
+    ////////////////////////////////////////////////////////////
+    static std::vector<RotatedSurgeryStage> BuildCliffordSurgery(
+        std::size_t codeDistance,
+        const CircuitLayout& circuit,
+        const std::vector<QubitCoordinates>& qubits);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Describes the finalized physical schedule as boundary sheets and twist worldlines.
+    ///
+    /// Called only when a visualization description is requested. X/Z denote
+    /// missing detection-event parity, not the adjacent check's Pauli letter.
+    /// Preparation/readout faces follow actual reset/measurement bases; primitive
+    /// domain walls follow the corresponding boundary-type exchange; prefix H
+    /// sheets meet the stage interface instead of floating half a cycle above it.
+    /// External ideal boundaries remain open here; DescribeExperimentSpacetime
+    /// adds their caps from the resolved initialization and observation, not a title.
+    /// Destructive branches persist through their readout layer. Resets and
+    /// vacated sites of physical SWAP motion do not create logical temporal caps.
+    /// A rectangular patch's omitted corner sites are suppressed in the conceptual
+    /// outline. Rigid transfers connect old and new footprints with sloped sheets
+    /// over their physical transfer prefix; stationary syndrome holds stay vertical.
+    ///
+    /// @param stages Finalized compiled stages in execution order.
+    /// @param inputPatches Physical patch geometry before the first stage.
+    /// @return Owned geometry in physical layout units and physical circuit cycles.
+    ////////////////////////////////////////////////////////////
+    static std::vector<CircuitSpacetimeDefect> DescribeSurgerySpacetime(
+        const std::vector<RotatedSurgeryStage>& stages,
+        const std::vector<RotatedSurgeryStage>& inputPatches);
+
   private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Finalized physical stages for a Clifford body or noisy Y boundary; empty for legacy idle memory.
+    ////////////////////////////////////////////////////////////
+    std::vector<RotatedSurgeryStage> surgeryStages;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Regular data and reusable routing patches at the compiler's input boundary.
+    ////////////////////////////////////////////////////////////
+    std::vector<RotatedSurgeryStage> surgeryInputPatches;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Deterministic detector products and open terminal checks from the compiled body.
+    ////////////////////////////////////////////////////////////
+    RotatedSurgeryDetectorModel surgeryDetectorModel;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Earliest compiled measurement used to bind local cycles to the execution register.
+    ///
+    /// Ideal preparation may prepend measurements. Replay skips those records on
+    /// this coordinate before locating the body; all parity terms then use the
+    /// same physical-cycle offset. Empty only for a measurement-free schedule.
+    ////////////////////////////////////////////////////////////
+    std::optional<std::pair<std::uint64_t, QubitCoordinates>> surgeryMeasurementAnchor;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Body-generated measurement signs for canonical logical output X/Y/Z operators.
+    ////////////////////////////////////////////////////////////
+    std::map<PauliOperator, RotatedMeasurementParity> surgeryByproducts;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Destructive logical readout products, before applying body byproducts.
+    ////////////////////////////////////////////////////////////
+    std::map<QubitCoordinates, RotatedMeasurementParity> surgeryReadoutParities;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Ideal logical input generators propagated through the requested Clifford body.
+    ////////////////////////////////////////////////////////////
+    std::map<std::pair<QubitCoordinates, char>, PauliOperator> surgeryFidelityImages;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Binds a signed physical measurement product to a concrete simulator execution.
+    ///
+    /// Binding skips the selected ideal preparation's measurements and uses each
+    /// site's ordinal, so differing preparation lengths do not shift detector
+    /// references. Missing required records are errors, not assumed plus outcomes.
+    ///
+    /// @param state Simulator containing body measurements.
+    /// @param parity Compiled signed measurement expression.
+    /// @param initialization Preparation key for the execution or calibration reference.
+    /// @param expression Optional symbolic parity using the same resolved measurement occurrences.
+    /// @return Product of the recorded signs and the expression's constant sign.
+    /// @throws std::runtime_error If a required measurement is absent.
+    ////////////////////////////////////////////////////////////
+    std::int8_t ReadSurgeryParity(
+        const Simulator& state,
+        const RotatedMeasurementParity& parity,
+        const PauliEigenstate& initialization,
+        AffineBit* expression = nullptr) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Gets a complete signed Pauli-flow basis for a physical surgery stage.
+    ///
+    /// Converts existing physical gate labels once and eliminates Clifford flows
+    /// exactly. Explicit untouched sites retain their identity flow, allowing
+    /// checks on idle neighboring patches to pass through resource preparation.
+    ///
+    /// @param circuit Ordered physical layers with disjoint targets in each layer.
+    /// @param untouched Additional coordinates needed by input/output constraints.
+    /// @return Independent input/output relations with local measurement locations.
+    /// @throws std::invalid_argument If a physical instruction or layer is invalid.
+    ////////////////////////////////////////////////////////////
+    static std::vector<RotatedSurgeryFlow> GetSurgeryFlowBasis(
+        const CircuitLayout& circuit,
+        const std::vector<QubitCoordinates>& untouched);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Gets signed measurement parities by factoring a shared flow basis once.
+    ///
+    /// Factors the endpoint Pauli relations once for all supplied queries,
+    /// sharing the exact solver across logical observables or stage output checks.
+    /// A query never changes the factorization used by subsequent queries. Reuse
+    /// is local to compilation; no persistent cache or runtime state is introduced.
+    /// The basis must include identity flows for any untouched input/output sites.
+    ///
+    /// @param basis Complete signed input/output relations for the physical schedule.
+    /// @param queries Ordered pairs of signed input and output Pauli products.
+    /// @return Matching ordered parities; a missing optional denotes a nonexistent flow.
+    /// @throws std::invalid_argument If a requested Pauli axis is invalid.
+    ////////////////////////////////////////////////////////////
+    static std::vector<std::optional<RotatedMeasurementParity>> GetSurgeryParitiesFromBasis(
+        const std::vector<RotatedSurgeryFlow>& basis,
+        const std::vector<std::pair<PauliOperator, PauliOperator>>& queries);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Builds one CSS boundary patch and its six-layer syndrome round.
+    ///
+    /// Bounds give inclusive odd data coordinates; boundary letters name the
+    /// checks retained on left, right, bottom and top edges, not absorbing-boundary
+    /// colors. Sites touching fewer than two checks are removed for Y-boundary
+    /// terminal patches. Used only by physical surgery construction.
+    ///
+    /// @param bounds Inclusive data bounds {minimum x, maximum x, minimum y, maximum y}.
+    /// @param boundaries Check letters on {left, right, bottom, top} edges.
+    /// @param xParity Even checkerboard residue of x+y for X ancillas, zero or two.
+    /// @return Data, checks and one reset/couple/measure round on the doubled grid.
+    ////////////////////////////////////////////////////////////
+    static RotatedSurgeryStage BuildSurgeryBoundaryPatch(
+        const std::array<int, 4>& bounds,
+        const std::array<char, 4>& boundaries,
+        int xParity);
+
     ////////////////////////////////////////////////////////////
     /// @brief Lists logical states used to train decoder observable contexts.
     ///
@@ -610,13 +1019,13 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ///
     /// @param logicalBlockId Logical block index.
     /// @param axis Pauli axis X, Y, or Z.
-    /// @return Frame-adjusted Z support for Z, or frame-adjusted X support otherwise.
+    /// @return Canonical Z support for Z, or canonical X support otherwise.
     /// Y construction uses both supports through BuildLogicalPauliOperator.
     ////////////////////////////////////////////////////////////
     std::vector<QubitCoordinates> GetLogicalRepresentative(std::size_t logicalBlockId, char axis) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Builds the logical Pauli operator for the current frame.
+    /// @brief Builds the canonical physical logical Pauli operator at the patch boundary.
     ///
     /// @param logicalBlockId Logical block index.
     /// @param axis Pauli axis X, Y, or Z.
@@ -662,7 +1071,11 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
         bool registerDetectors);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Builds a logical operation circuit.
+    /// @brief Builds a legacy idle-memory operation or its X/Z preparation/readout.
+    ///
+    /// Nontrivial Clifford bodies and noisy Y boundaries are handled by the
+    /// surgery compiler before this path. Unsupported body operations throw;
+    /// there is no transversal or diagnostic-only routing fallback here.
     ///
     /// @param logicalOperation Logical operation name.
     /// @param logicalQubits Logical qubits touched by the operation.
@@ -695,37 +1108,6 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     CircuitLayout EncodeMeasurement(const std::string& measurementOperation, std::size_t logicalBlockId) const;
 
-    ////////////////////////////////////////////////////////////
-    /// @brief Encodes a transversal single-qubit Clifford.
-    ///
-    /// @param logicalOperation Logical operation.
-    /// @param logicalBlockId Logical block index.
-    /// @return Encoded Clifford circuit.
-    ////////////////////////////////////////////////////////////
-    CircuitLayout EncodeSingleQubitGate(const std::string& logicalOperation, std::size_t logicalBlockId);
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Encodes a pairwise transversal two-qubit Clifford.
-    ///
-    /// @param logicalOperation Logical two-qubit operation.
-    /// @param controlBlockId Control block.
-    /// @param targetBlockId Target block.
-    /// @return Encoded two-qubit circuit.
-    ////////////////////////////////////////////////////////////
-    CircuitLayout EncodeTwoQubitGate(
-        const std::string& logicalOperation,
-        std::size_t controlBlockId,
-        std::size_t targetBlockId);
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Builds diagnostic Manhattan-route metadata without moving physical qubits.
-    ///
-    /// @param sourceBlockId Source patch block.
-    /// @param targetBlockId Target patch block.
-    /// @param logicalCycleIndex Logical cycle being scheduled.
-    /// @return Route metadata.
-    ////////////////////////////////////////////////////////////
-    RotatedPatchRouteStep BuildRouteStep(std::size_t sourceBlockId, std::size_t targetBlockId, int logicalCycleIndex) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds an ideal logical readout circuit.
@@ -783,6 +1165,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param logicalQubit Logical qubit coordinate.
     /// @param axis Pauli readout axis.
     /// @param readout Explicit physical representative after an ideal inverse, or null for the body frame.
+    /// @param initialization Preparation key needed to bind surgery byproducts; absent for idle-memory helpers.
+    /// @param expression Optional symbolic sign, retaining readout and byproduct correlations.
     /// @return Recorded sign, or a deterministic signed Pauli expectation.
     /// @throws std::runtime_error If measurements are absent, or incomplete support has no deterministic fallback.
     ////////////////////////////////////////////////////////////
@@ -790,7 +1174,9 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
         const Simulator& state,
         const QubitCoordinates& logicalQubit,
         char axis,
-        const PauliOperator* readout = nullptr) const;
+        const PauliOperator* readout = nullptr,
+        const PauliEigenstate* initialization = nullptr,
+        AffineBit* expression = nullptr) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves the readout axis from explicit observable or preparation metadata.
@@ -814,8 +1200,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param initialization Preparation axes for fidelity readout.
     ////////////////////////////////////////////////////////////
     void ApplyLogicalCorrections(
-        std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>>& registers,
-        const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>& decodedFlipsByDecoder,
+        std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>>& registers,
+        const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>>& decodedFlipsByDecoder,
         const PauliOperator& observable,
         const PauliEigenstate& initialization) const;
 
@@ -847,15 +1233,15 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::size_t, std::vector<RotatedStabilizerSpec>> stabilizerSpecsByBlock;
 
-    ////////////////////////////////////////////////////////////
-    /// @brief Software logical frame by logical block id.
-    ////////////////////////////////////////////////////////////
-    std::unordered_map<std::size_t, RotatedLogicalFrame> logicalFrames;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Physical fidelity representatives in the restored preparation frame, keyed by preparation.
+    /// @brief Physical fidelity representatives at readout, keyed by logical preparation.
+    ///
+    /// Idle memory uses its original preparation axes. Surgery uses their signed
+    /// images under the requested Clifford body; measurement byproducts are applied
+    /// separately when reading these operators.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<PauliEigenstate, std::unordered_map<QubitCoordinates, PauliOperator>> fidelityReadoutPaulis;
+    std::unordered_map<PauliEigenstate, std::unordered_map<QubitCoordinates, PauliOperator, ProjectHash<QubitCoordinates>>, ProjectHash<PauliEigenstate>> fidelityReadoutPaulis;
 
   protected:
     ////////////////////////////////////////////////////////////
@@ -864,10 +1250,6 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     const Noise* activeDecodeNoise = nullptr;
 
   private:
-    ////////////////////////////////////////////////////////////
-    /// @brief 3D route schedule emitted while compiling two-patch operations.
-    ////////////////////////////////////////////////////////////
-    std::vector<RotatedPatchRouteStep> routeSchedule;
 
     ////////////////////////////////////////////////////////////
     /// @brief Ordered syndrome measurement records.
@@ -1017,7 +1399,7 @@ std::size_t GetRotatedRoundCount(const Noise& noise, std::size_t distance);
 /// @throws std::runtime_error if any support qubit is missing.
 ////////////////////////////////////////////////////////////
 std::int8_t ProductRotatedMeasurementSigns(
-    const std::unordered_map<QubitCoordinates, std::int8_t>& measurementRound,
+    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRound,
     const std::vector<QubitCoordinates>& support);
 
 ////////////////////////////////////////////////////////////
@@ -1028,7 +1410,7 @@ std::int8_t ProductRotatedMeasurementSigns(
 /// @return Whether every support qubit is present.
 ////////////////////////////////////////////////////////////
 bool RotatedRoundContainsSupport(
-    const std::unordered_map<QubitCoordinates, std::int8_t>& measurementRound,
+    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRound,
     const std::vector<QubitCoordinates>& support);
 
 ////////////////////////////////////////////////////////////

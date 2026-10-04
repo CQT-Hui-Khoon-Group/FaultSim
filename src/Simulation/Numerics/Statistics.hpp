@@ -32,6 +32,14 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
+/// @brief Denominator floor for relative estimator precision and convergence checks.
+///
+/// Shared by experiment stopping and fit-endpoint resolution. This protects
+/// division near zero; it does not replace an observed variance or uncertainty.
+////////////////////////////////////////////////////////////
+inline constexpr double CONVERGENCE_RELATIVE_FLOOR = 1e-12;
+
+////////////////////////////////////////////////////////////
 /// @brief Mean, variance, and potentially asymmetric confidence bounds for an estimator.
 ////////////////////////////////////////////////////////////
 struct EstimatorStats {

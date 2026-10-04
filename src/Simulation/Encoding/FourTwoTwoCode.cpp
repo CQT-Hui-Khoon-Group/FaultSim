@@ -643,7 +643,7 @@ void FourTwoTwoCode::EncodeCircuit(
   nextSyndromeMeasurementOrdinal = 0;
 
   std::vector<std::vector<CircuitLayout>> encodedCircuitLocal;
-  std::unordered_set<QubitCoordinates> encodedQubits;
+  std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> encodedQubits;
   std::size_t logicalCycleIndex = noisyInitalization ? 0 : 1;
   for (const InstructionCycle& logicalInstructionCycle : logicalCircuit) {
     encodedCircuitLocal.emplace_back();
@@ -852,15 +852,14 @@ double FourTwoTwoCode::EvaluateDataInitializationProjector(
   return std::clamp(sum / static_cast<double>(termCount), 0.0, 1.0);
 }
 
-std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>>
-FourTwoTwoCode::DecodeLogicalRegisters(
+std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> FourTwoTwoCode::DecodeLogicalRegisters(
     Decoding& decoding,
     const Simulator& state,
     const PauliOperator& observable,
     const PauliEigenstate& initialization) {
   (void)initialization;
   (void)(decoding);
-  std::unordered_map<QubitCoordinates, std::int8_t> logicalRegister;
+  std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> logicalRegister;
   if (observable.second.empty()) {
     for (const QubitCoordinates& logicalQubit : logicalQubits) {
       const std::size_t block = logicalQubitID.at(logicalQubit);
@@ -887,8 +886,7 @@ FourTwoTwoCode::DecodeLogicalRegisters(
   return {{NATIVE_DECODER_IDENTIFIER, std::move(logicalRegister)}};
 }
 
-std::unordered_map<std::string, double>
-FourTwoTwoCode::DecodeObservableExpectations(
+std::unordered_map<std::string, double> FourTwoTwoCode::DecodeObservableExpectations(
     Decoding& decoding,
     const Simulator& state,
     const PauliEigenstate& initialization,
@@ -931,11 +929,10 @@ std::vector<Detector> FourTwoTwoCode::ExtractDetectorFlips(
   return flips;
 }
 
-std::unordered_map<QubitCoordinates, std::vector<char>>
-FourTwoTwoCode::ExtractObservableFlips(
+std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> FourTwoTwoCode::ExtractObservableFlips(
     const Simulator& state,
     const PauliEigenstate& referenceInitialization) const {
-  std::unordered_map<QubitCoordinates, std::vector<char>> flips;
+  std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> flips;
   if (EvaluateDataInitializationProjector(state, referenceInitialization) < 0.5) {
     for (const QubitCoordinates& logicalQubit : logicalQubits) {
       flips[logicalQubit] = {'X', 'Z'};
@@ -950,7 +947,7 @@ double FourTwoTwoCode::EvolveAttemptAndConditionOnAcceptance(
     const SampledFaultConfiguration& faultConfiguration,
     Noise& noise,
     const std::size_t endingCycleIndex) const {
-  std::unordered_map<QubitCoordinates, std::int8_t> requiredEigenvalues;
+  std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> requiredEigenvalues;
   for (std::size_t block = 0; block < logicalQubitCount; ++block) {
     requiredEigenvalues.emplace(GetXAncilla(block), 1);
     requiredEigenvalues.emplace(GetZAncilla(block), 1);
