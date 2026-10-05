@@ -50,8 +50,6 @@ ErrorCorrectionCodeBase::ErrorCorrectionCodeBase(
     const std::string& simulatorIdentifier)
     : EncodingBase(encodingIdentifier) {
   (void)(simulatorIdentifier);
-  supportedDecoderIdentifiers.insert("MWPM");
-  distancePreservingDecoderIdentifiers.insert("MWPM");
 }
 
 std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> ErrorCorrectionCodeBase::DecodeReadoutContext(

@@ -46,6 +46,7 @@ CliNR::CliNR(const std::string& encodingArgs, const std::string& simulatorIdenti
     : EncodingBase(
           ConstructParameterizedIdentifier("CliNR", NormalizeArgumentFormat(encodingArgs)),
           simulatorIdentifier) {
+  supportedDecoderIdentifiers = {NATIVE_DECODER_IDENTIFIER};
   const auto [numSubcircuitsArg, stabilizerSetIndexArg] = ParseResolvedAttributes(encodingArgs);
   numSubcircuits = numSubcircuitsArg;
   stabilizerSetIndex = stabilizerSetIndexArg;

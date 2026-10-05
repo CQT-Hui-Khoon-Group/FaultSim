@@ -2532,6 +2532,31 @@ TEST_F(RotatedSurfaceCodeTest, ConstructsThroughFactoryAndNormalizesArguments) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Surface circuits accept MWPM and reject Native, including mixed decoder lists.
+////////////////////////////////////////////////////////////
+TEST_F(RotatedSurfaceCodeTest, DecoderSupportRejectsNative) {
+  for (const std::string scheme : {"RotatedSurfaceCode(3)", "RotatedSurfaceCode(5)"}) {
+    Encoding encoding(scheme);
+    EXPECT_TRUE(encoding().CheckDecoderSupport({"MWPM"}));
+    EXPECT_TRUE(encoding().DecoderPreservesCodeDistance("MWPM"));
+    EXPECT_THROW(encoding().CheckDecoderSupport({NATIVE_DECODER_IDENTIFIER}), std::invalid_argument);
+    EXPECT_THROW(encoding().CheckDecoderSupport({"MWPM", NATIVE_DECODER_IDENTIFIER}), std::invalid_argument);
+    EXPECT_THROW(encoding().CheckDecoderSupport({NATIVE_DECODER_IDENTIFIER, "MWPM"}), std::invalid_argument);
+  }
+  for (const std::vector<std::string>& decoders :
+       {std::vector<std::string>{"Native"}, {"MWPM", "Native"}, {"Native", "MWPM"}}) {
+    EXPECT_THROW(
+        Memory("Memory(+Z)", "Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE,
+               DEFAULT_PHYSICAL_METRIC, "RotatedSurfaceCode(3)", decoders, "StabilizerState", true),
+        std::invalid_argument);
+  }
+  for (const std::string scheme : {"None", "SteaneCode(1|3)", "FourTwoTwoCode(1)"}) {
+    Encoding encoding(scheme);
+    EXPECT_FALSE(encoding().CheckDecoderSupport({NATIVE_DECODER_IDENTIFIER}));
+  }
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Code-capacity idle memory has one ideal extraction round and data-only fault locations.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, CodeCapacityMemoryRetainsOneRoundAndDataNoise) {
@@ -2851,7 +2876,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMemoryComponentsUseEightCycleSyndrome
           ROTATED_TEST_NOISE_RANGE,
           DEFAULT_PHYSICAL_METRIC,
           "RotatedSurfaceCode(" + std::to_string(distance) + ")",
-          {"Native"},
+          {},  // Schedule-only probe; no recovery or decoder calibration is needed.
           "StabilizerState",
           true);
       EXPECT_EQ(memory.noise.localization().GetEncodedLocalizedSchedule().size(), expectedFaultLocations)
@@ -3916,7 +3941,7 @@ TEST_F(RotatedSurfaceCodeTest, DecodeObservablesIncludesMwpmResults) {
       PauliOperator{false, {}},
       circuitId);
 
-  Decoding decoding({"Native", "MWPM"});
+  Decoding decoding({"MWPM"});
   InitializeRotatedDecoding(encoding, noise, decoding, circuitId);
   const auto results = encoding().Run(noise, decoding);
 

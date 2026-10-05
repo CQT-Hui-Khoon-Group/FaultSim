@@ -385,6 +385,10 @@ const std::unordered_map<char, std::uint16_t>& EncodingBase::GetCodeDistances() 
   return empty;
 }
 
+const std::unordered_set<std::string>& EncodingBase::GetSupportedDecoderIdentifiers() const {
+  return supportedDecoderIdentifiers;
+}
+
 bool EncodingBase::CheckDecoderSupport(const std::vector<std::string>& decoderIdentifiers) const {
   bool supportsNonNativeDecoder = false;
   for (const auto& decoderIdentifier : decoderIdentifiers) {

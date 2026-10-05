@@ -126,11 +126,13 @@ The encoding system implements quantum error correction and mitigation schemes:
 - **`EncodingBase`**: Abstract interface for all encoding schemes
 - **`ErrorCorrectionCodeBase`**: Shared base for QEC code implementations
 - **`CliNR`**: CliNR error-mitigation protocol
-- **`RotatedSurfaceCode`**: Rotated surface code with configurable distances
+- **`RotatedSurfaceCode`**: Rotated surface code with configurable distances; accepts `MWPM`, not `Native`
 - **`SteaneCode`**: 7-qubit Steane code implementation
 - **`None`**: Identity encoding (no error correction)
 
-**Extensibility**: Implement a new scheme by inheriting from `EncodingBase` and implementing its pure virtual circuit/state encoding and cloning interface. Error-correction-specific subclasses may additionally provide syndrome extraction, fault outcomes, and decoder support; mitigation and identity schemes need not do so.
+**Extensibility**: Implement a new scheme by inheriting from `EncodingBase` and implementing its pure virtual circuit/state encoding and cloning interface. Each concrete encoding explicitly registers its supported decoders and any distance-preserving guarantees; neither base class supplies defaults. Error-correction-specific subclasses may additionally provide syndrome extraction and fault outcomes; mitigation and identity schemes need not do so.
+
+Workflow stages skip unsupported encoding–decoder pairs; simulation warns about removed decoders and skips configurations with no supported selections. Direct circuit construction remains strict.
 
 CliNR parent identifiers use `CliNR(overhead)` or `CliNR(overhead|a:b)`. Before simulation, each parent is resolved into reusable concrete `CliNR(t|i)` components, where `t` is the subcircuit count and `i` identifies a selected stabilizer set. CliNR reports correction through the `Native` decoder identifier and may retain rejected fault configurations for rejection-sampling statistics.
 

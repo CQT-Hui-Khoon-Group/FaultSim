@@ -3294,8 +3294,9 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
         for (const auto& circuit : Circuit::GetComponentCircuitConfigurations(resolved)) {
           for (const auto& parentEncoding : cfg.encodings) {
             for (const auto& encoding : Encoding::GetComponentEncodingSchemes(parentEncoding, circuit, range)) {
-              for (const auto& decoder : cfg.decoders) {
-                for (const auto& backend : cfg.simulators)
+              for (const auto& backend : cfg.simulators) {
+                Encoding encodingProbe(encoding, backend);
+                for (const auto& decoder : Encoding::FilterSupportedDecoders(encodingProbe(), cfg.decoders))
                   uniqueJobs.insert({circuit, encoding, noise, decoder, backend});
               }
             }
@@ -3305,6 +3306,7 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
     }
   }
   std::vector<std::array<std::string, 5>> jobs;
+  if (uniqueJobs.empty()) return;
   std::set<std::filesystem::path> experimentPaths;
   for (const auto& job : uniqueJobs) {
     const auto& [circuitConfig, encoding, noise, decoder, backend] = job;

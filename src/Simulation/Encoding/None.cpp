@@ -29,6 +29,7 @@
 
 None::None(const std::string& encodingArgs, const std::string& simulatorIdentifier)
     : EncodingBase("None", simulatorIdentifier) {
+  supportedDecoderIdentifiers = {NATIVE_DECODER_IDENTIFIER};
   (void)None::NormalizeArgumentFormat(encodingArgs);
 }
 

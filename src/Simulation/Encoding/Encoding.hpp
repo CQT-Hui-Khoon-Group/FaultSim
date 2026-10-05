@@ -84,6 +84,22 @@ class Encoding {
     Encoding(const std::string& encodingScheme, const std::string& simulatorIdentifier = "StabilizerState");
 
     ////////////////////////////////////////////////////////////
+    /// @brief Filters requested decoders against an encoding's registered capabilities.
+    ///
+    /// Normalizes names for lookup while retaining the original spelling, order and multiplicity.
+    /// Does not initialize the encoding or construct decoders.
+    ///
+    /// @param encoding Concrete encoding whose registered identifiers are checked.
+    /// @param decoderNames Requested decoder names.
+    /// @param warnUnsupported Whether to report removed names and empty selections, including in quiet mode.
+    /// @return Supported entries in their original order.
+    ////////////////////////////////////////////////////////////
+    static std::vector<std::string> FilterSupportedDecoders(
+        const EncodingBase& encoding,
+        const std::vector<std::string>& decoderNames,
+        bool warnUnsupported = false);
+
+    ////////////////////////////////////////////////////////////
     /// @brief Normalizes a registered encoding identifier through its derived argument formatter.
     ///
     /// Converts an encoding name or configuration into a standardized identifier string used for

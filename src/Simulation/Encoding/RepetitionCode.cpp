@@ -37,7 +37,8 @@ RepetitionCode::RepetitionCode(
   configuredRounds = fields.size() == 3 ?
       ParsePositiveSize(fields[2], "RepetitionCode::RepetitionCode rounds") :
       distance;
-  distancePreservingDecoderIdentifiers.insert(NATIVE_DECODER_IDENTIFIER);
+  supportedDecoderIdentifiers = {NATIVE_DECODER_IDENTIFIER, "MWPM"};
+  distancePreservingDecoderIdentifiers = {NATIVE_DECODER_IDENTIFIER, "MWPM"};
   if (stabilizerCheckType == 'Z') {
     codeDistances = {
         {'X', CheckedIntegerCast<std::uint16_t>(distance, "RepetitionCode X distance")},

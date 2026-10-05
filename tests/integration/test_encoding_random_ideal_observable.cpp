@@ -222,7 +222,7 @@ static double TestEncodingRandomIdealObservableComputeIdealObservableExpectation
       std::tuple<double, double, std::size_t>{0.0, 0.0, 1},
       DEFAULT_PHYSICAL_METRIC,
       encodingScheme,
-      {NATIVE_DECODER_IDENTIFIER},
+      {},  // Ideal-expectation probe; no recovery is performed.
       SIMULATOR_IDENTIFIER,
       true);
   probe.Setup(circuitLayouts, initializationObservableConfigs, false, false, SIMULATOR_IDENTIFIER);

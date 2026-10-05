@@ -49,7 +49,7 @@ TEST(BellPairIntegration, IdealTargetsAcrossDirectBackends) {
 ////////////////////////////////////////////////////////////
 /// @brief Encoded fidelity and YY readout preserve all four signed Bell inputs.
 ///
-/// Checks native recovery on CliNR, Steane, FourTwoTwo and surface d=3 at zero noise.
+/// Checks Native on CliNR, Steane and FourTwoTwo, and MWPM on surface d=3 at zero noise.
 /// Empty-fault Phi+/Psi- MWPM traces test context handling, not correction performance.
 ////////////////////////////////////////////////////////////
 TEST(BellPairIntegration, EncodedSignedTargetsAndSurfaceMwpm) {
@@ -58,13 +58,14 @@ TEST(BellPairIntegration, EncodedSignedTargetsAndSurfaceMwpm) {
       for (const std::string suffix : {"", "|YY"}) {
         const auto id = "BellPair(" + target + suffix + ")";
         SCOPED_TRACE(encoding + " " + id);
+        const std::string decoder = encoding.starts_with("RotatedSurfaceCode") ? "MWPM" : NATIVE_DECODER_IDENTIFIER;
         Circuit circuit(id, "Depolarizing[CodeCapacity]", {0, 0, 1}, "ChannelInfidelity(WRST)",
-                        encoding, {NATIVE_DECODER_IDENTIFIER}, "StabilizerState", false);
+                        encoding, {decoder}, "StabilizerState", false);
         circuit().noise.localization().UpdateNoiseParameter(0, 0);
         circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
         for (int shot = 0; shot < 4; ++shot) {
           const auto result = circuit().Run("StabilizerState");
-          EXPECT_NEAR(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).trialExpectation, 1, 1e-12);
+          EXPECT_NEAR(result.acceptedTrials.at(decoder).at(id).trialExpectation, 1, 1e-12);
         }
       }
   for (const std::string target : {"Phi+", "Psi-"}) {
@@ -143,8 +144,12 @@ TEST(BellPairIntegration, ExplicitPreparationAndAnalysisAcrossBackends) {
       for (const std::string suffix : {"", "|YY"}) {
         const auto id = "BellPair(" + target + suffix + ")";
         SCOPED_TRACE(id + " " + encoding + " " + backend);
+        // Surface preparation/readout is checked through the internal uncorrected
+        // baseline; this zero-fault test does not require decoder calibration.
+        const std::vector<std::string> decoders = encoding.starts_with("RotatedSurfaceCode")
+            ? std::vector<std::string>{} : std::vector<std::string>{NATIVE_DECODER_IDENTIFIER};
         Circuit circuit(id, noiseId, {0, 0, 1}, "ChannelInfidelity(WRST)",
-                        encoding, {NATIVE_DECODER_IDENTIFIER}, backend, false);
+                        encoding, decoders, backend, false);
         circuit().noise.localization().UpdateNoiseParameter(0, 0);
         circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
         const auto result = circuit().Run(backend);

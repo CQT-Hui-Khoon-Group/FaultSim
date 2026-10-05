@@ -11,6 +11,7 @@
 
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Experiment/ExperimentHelpers.hpp>
+#include <Simulation/Experiment/Experiment.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
@@ -193,6 +194,35 @@ class MainTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
+    /// @brief Replaces exact entries in a generated CLI configuration.
+    /// @param path Configuration file to update.
+    /// @param replacements Existing text and replacement pairs; missing entries are errors.
+    ////////////////////////////////////////////////////////////
+    void ReplaceConfigEntries(
+        const std::filesystem::path& path,
+        const std::vector<std::pair<std::string, std::string>>& replacements) const {
+      std::ifstream input(path);
+      std::string contents((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+      input.close();
+      for (const auto& [from, to] : replacements) {
+        const auto position = contents.find(from);
+        if (position == std::string::npos) throw std::logic_error("Missing configuration entry: " + from);
+        contents.replace(position, from.size(), to);
+      }
+      std::ofstream output(path);
+      output << contents;
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Reads the most recent CLI invocation's combined output.
+    /// @return Captured stdout and stderr text.
+    ////////////////////////////////////////////////////////////
+    std::string ReadRunLog() const {
+      std::ifstream input(testDir / "FaultSim.log");
+      return {(std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>()};
+    }
+
+    ////////////////////////////////////////////////////////////
     /// @brief Directory holding per-test fixture files.
     ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
@@ -249,6 +279,99 @@ TEST_F(MainTest, ValidSimulationExitsWithSuccess) {
   }
   EXPECT_EQ(statisticsFiles, 2u);
   EXPECT_EQ(trialFiles, 2u);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Unsupported pairs are skipped once per backend while later valid simulations still execute.
+////////////////////////////////////////////////////////////
+TEST_F(MainTest, UnsupportedDecodersSkipAndContinueAcrossBackends) {
+  const auto config = WriteExecutionConfig("filtered.ini", true, false, true);
+  ReplaceConfigEntries(config, {
+      {"Encodings = None", "Encodings = RotatedSurfaceCode(3), None"},
+      {"CircuitLayouts = Memory(+X)", "CircuitLayouts = Memory(+X), Memory(+Z)"},
+      {"Simulators = StabilizerState", "Simulators = StabilizerState, StateVector"},
+      {"ConvergenceThreshold = 0", "ConvergenceThreshold = 1"}});
+  ASSERT_EQ(RunFaultSim(config), EXIT_SUCCESS);
+  const auto log = ReadRunLog();
+  const std::string warning = "WARNING: RotatedSurfaceCode(3) does not support: NATIVE\n";
+  const auto first = log.find(warning);
+  ASSERT_NE(first, std::string::npos);
+  const auto second = log.find(warning, first + warning.size());
+  ASSERT_NE(second, std::string::npos);
+  EXPECT_EQ(log.find(warning, second + warning.size()), std::string::npos);
+  EXPECT_EQ(log.find("EXCEPTION:"), std::string::npos);
+  for (const auto& backend : {"StabilizerState", "StateVector"}) {
+    const auto path = testDir / "Data" / Experiment::GetExperimentPath(
+        "Memory(+Z)", "None", "Depolarizing[GateLevel(0)]", "ChannelInfidelity(WRST)", backend, "NATIVE");
+    EXPECT_TRUE(std::filesystem::is_directory(path)) << path;
+  }
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(testDir / "Data"))
+    EXPECT_EQ(entry.path().string().find("RotatedSurfaceCode"), std::string::npos);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A mixed list runs simulation and post-processing with only surface-compatible decoders.
+////////////////////////////////////////////////////////////
+TEST_F(MainTest, MixedDecoderListRunsSupportedSurfaceSelection) {
+  const auto config = WriteExecutionConfig("mixed.ini", true, true, true);
+  ReplaceConfigEntries(config, {
+      {"Encodings = None", "Encodings = RotatedSurfaceCode(3)"},
+      {"Decoders = NATIVE", "Decoders = Native, MWPM"},
+      {"Collate = False", "Collate = True"},
+      {"SweepFactors = ChannelStrength", "SweepFactors = ChannelInfidelity, FaultCount, CircuitDiagrams(1)"}});
+  ASSERT_EQ(RunFaultSim(config), EXIT_SUCCESS);
+  const auto log = ReadRunLog();
+  EXPECT_NE(log.find("does not support: Native\nContinuing with: MWPM\n"), std::string::npos);
+  const auto path = testDir / "Data" / Experiment::GetExperimentPath(
+      "Memory(+X)", "RotatedSurfaceCode(3)", "Depolarizing[GateLevel(0)]", "ChannelInfidelity(WRST)",
+      "StabilizerState", "MWPM");
+  EXPECT_TRUE(std::filesystem::is_directory(path));
+  EXPECT_EQ(log.find("EXCEPTION:"), std::string::npos);
+  EXPECT_EQ(log.find("ERROR:"), std::string::npos);
+  std::size_t figures = 0;
+  std::size_t models = 0;
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(testDir / "Results")) {
+    EXPECT_EQ(entry.path().string().find("/NATIVE/"), std::string::npos);
+    if (entry.path().extension() == ".png") ++figures;
+    if (entry.path().extension() == ".usda") ++models;
+  }
+  EXPECT_GT(figures, 0U);
+  EXPECT_GT(models, 0U);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief All-unsupported selections also skip standalone collation and visualization without warnings.
+////////////////////////////////////////////////////////////
+TEST_F(MainTest, UnsupportedSelectionsSkipAllWorkflowStages) {
+  for (const bool simulate : {false, true}) {
+    const auto config = WriteExecutionConfig("skipped.ini", simulate, true, true);
+    ReplaceConfigEntries(config, {
+        {"Encodings = None", "Encodings = RotatedSurfaceCode(3)"},
+        {"Collate = False", "Collate = True"},
+        {"SweepFactors = ChannelStrength", "SweepFactors = ChannelInfidelity, FaultCount, CircuitDiagrams(1)"}});
+    const int status = RunFaultSim(config);
+    ASSERT_EQ(status, EXIT_SUCCESS) << ReadRunLog();
+    const auto log = ReadRunLog();
+    EXPECT_EQ(log.find("ERROR:"), std::string::npos);
+    EXPECT_EQ(log.find("EXCEPTION:"), std::string::npos);
+    EXPECT_EQ(log.find("WARNING:") != std::string::npos, simulate);
+    if (std::filesystem::exists(testDir / "Results")) {
+      for (const auto& entry : std::filesystem::recursive_directory_iterator(testDir / "Results"))
+        EXPECT_FALSE(entry.is_regular_file()) << entry.path();
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Supported decoder selection does not hide a logical compilation failure.
+////////////////////////////////////////////////////////////
+TEST_F(MainTest, SupportedDecoderDoesNotSuppressCircuitErrors) {
+  const auto config = WriteExecutionConfig("bad_circuit.ini", true, false, true);
+  ReplaceConfigEntries(config, {
+      {"Encodings = None", "Encodings = RepetitionCode(Z|3)"},
+      {"CircuitLayouts = Memory(+X)", "CircuitLayouts = BellPair(Phi+)"}});
+  EXPECT_EQ(RunFaultSim(config), EXIT_FAILURE);
+  EXPECT_NE(ReadRunLog().find("EXCEPTION:"), std::string::npos);
 }
 
 ////////////////////////////////////////////////////////////

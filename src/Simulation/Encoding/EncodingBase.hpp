@@ -321,6 +321,13 @@ class EncodingBase {
     virtual std::set<char> GetRelevantErrorTypes(const Noise& noise, const std::string& circuitIdentifier) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Returns the decoder identifiers registered by this encoding.
+    ///
+    /// @return Read-only reference to the supported identifiers, valid for this object's lifetime.
+    ////////////////////////////////////////////////////////////
+    const std::unordered_set<std::string>& GetSupportedDecoderIdentifiers() const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Checks whether this encoding supports the requested decoders.
     ///
     /// Concrete encodings explicitly declare native and algorithmic decoder support.
@@ -614,12 +621,12 @@ class EncodingBase {
     std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> circuitConfigurations;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Canonical decoder identifiers supported by this encoding.
+    /// @brief Canonical decoder identifiers explicitly registered by the concrete encoding.
     ////////////////////////////////////////////////////////////
-    std::unordered_set<std::string> supportedDecoderIdentifiers = {NATIVE_DECODER_IDENTIFIER};
+    std::unordered_set<std::string> supportedDecoderIdentifiers;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Supported decoders guaranteed to preserve the advertised code distance.
+    /// @brief Supported decoders explicitly registered as preserving the advertised code distance.
     ////////////////////////////////////////////////////////////
     std::unordered_set<std::string> distancePreservingDecoderIdentifiers;
 };

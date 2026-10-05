@@ -62,8 +62,9 @@ TEST(SpacetimeVisualization, MemoryLocalizationDeterminesEndpointModes) {
         const std::string config = "Memory(" + state + ")";
         const std::string scheme = circuitLevel ? "Depolarizing[CircuitLevel(0)]" : "Depolarizing[CodeCapacity]";
         SCOPED_TRACE(config + " " + scheme + " d=" + std::to_string(distance));
+        // Geometry-only probe: decoder calibration does not affect the description.
         Memory memory(config, scheme, {.001, .001, 1}, "ChannelInfidelity(WRST)",
-            "RotatedSurfaceCode(" + std::to_string(distance) + ")", {"Native"}, "StabilizerState", true);
+            "RotatedSurfaceCode(" + std::to_string(distance) + ")", {}, "StabilizerState", true);
         memory.noise.localization().ConstructNoiseMap(memory.encoding, memory.noise);
         EXPECT_FALSE(memory.encoding().HasNoisyInitalization());
         EXPECT_FALSE(memory.encoding().HasNoisyObservables());
@@ -1778,7 +1779,7 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelitySingleSimulatorSubtitleInclud
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Estimator markers use collated observations and leave source statistics unchanged.
+/// @brief Markers preserve source statistics and ignore stale data for unsupported decoders.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, ChannelInfidelityMarkersUseCollatedPointsWithoutChangingData) {
   const auto root = std::filesystem::temp_directory_path() / "FaultSimEstimatorMarkers";
@@ -1822,7 +1823,18 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMarkersUseCollatedPointsWitho
       before[path] = TestVisualizationPipelineReadTextFile(path);
     }
   }
+  cfg.decoders.push_back("MWPM");
+  const auto unsupportedExperiment = Experiment::GetExperimentPath(
+      "Memory(+Z)", "None", "Depolarizing", DEFAULT_PHYSICAL_METRIC, "StabilizerState", "MWPM");
+  const auto unsupportedInput = RESULTS_PATH / "CollatedData" / unsupportedExperiment;
+  std::filesystem::create_directories(unsupportedInput);
+  WriteData(unsupportedInput / "NIS_Fit_Data.txt", fit);
+  WriteData(unsupportedInput / "NIS_Collated_Data.txt", observed);
+  testing::internal::CaptureStderr();
   ASSERT_NO_THROW(Visualization(cfg));
+  EXPECT_EQ(testing::internal::GetCapturedStderr().find("WARNING:"), std::string::npos);
+  EXPECT_FALSE(std::filesystem::exists(RESULTS_PATH / "Visualizations" / "ChannelInfidelity" /
+                                      FilesystemPathSanitizer(DEFAULT_PHYSICAL_METRIC) / unsupportedExperiment));
   const auto output = RESULTS_PATH / "Visualizations" / "ChannelInfidelity" /
       FilesystemPathSanitizer(DEFAULT_PHYSICAL_METRIC) / experiment;
   for (const std::string estimator : {"NIS", "IS", "RIS"}) {
@@ -2712,6 +2724,7 @@ TEST_F(VisualizationPipelineTest, FaultCountSweepCliNRPreservesLeavesWithoutInva
                      "Combined_FaultCountExpectation.png";
   std::filesystem::create_directories(stale.parent_path());
   { std::ofstream out(stale); out << "obsolete aggregate"; }
+  cfg.decoders.push_back("MWPM");
   ASSERT_NO_THROW(Visualization(cfg));
   EXPECT_FALSE(std::filesystem::exists(stale));
   for (const auto& image : expected) {

@@ -23,6 +23,11 @@
 #include <optional>
 #include <random>
 #include <sstream>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <unordered_set>
+#include <vector>
 
 ////////////////////////////////////////////////////////////
 /// @brief Worst-case channel-infidelity metric used by this fixture.
@@ -94,19 +99,84 @@ TEST_F(EncodingTest, EncodingConstruction) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Decoder distance preservation is enabled only for registered combinations.
+/// @brief Concrete encodings explicitly register decoder support and distance preservation.
 ////////////////////////////////////////////////////////////
-TEST_F(EncodingTest, DecoderDistancePreservationRequiresExplicitRegistration) {
-  Encoding noneEncoding("None");
-  EXPECT_FALSE(noneEncoding().DecoderPreservesCodeDistance(NATIVE_DECODER_IDENTIFIER));
+TEST_F(EncodingTest, DecoderCapabilitiesRequireExplicitRegistration) {
+  const std::array<std::tuple<const char*, bool, bool, bool, bool>, 7> cases{{
+      // Encoding, Native support, MWPM support, Native distance, MWPM distance.
+      {"None", true, false, false, false},
+      {"CliNR(2|1)", true, false, false, false},
+      {"FourTwoTwoCode(1)", true, false, false, false},
+      {"SteaneCode(1|3)", true, true, true, true},
+      {"RepetitionCode(X|3)", true, true, true, true},
+      {"RepetitionCode(Z|3)", true, true, true, true},
+      {"RotatedSurfaceCode(3)", false, true, false, true}}};
+  for (const auto& [scheme, native, mwpm, nativeDistance, mwpmDistance] : cases) {
+    SCOPED_TRACE(scheme);
+    Encoding encoding(scheme);
+    std::unordered_set<std::string> expected;
+    if (native) expected.insert(NATIVE_DECODER_IDENTIFIER);
+    if (mwpm) expected.insert("MWPM");
+    EXPECT_EQ(encoding().GetSupportedDecoderIdentifiers(), expected);
+    EXPECT_EQ(&encoding().GetSupportedDecoderIdentifiers(), &encoding().GetSupportedDecoderIdentifiers());
+    if (native) {
+      // The return value indicates algorithmic decoder initialization, not support.
+      EXPECT_FALSE(encoding().CheckDecoderSupport({NATIVE_DECODER_IDENTIFIER}));
+    } else {
+      EXPECT_THROW(encoding().CheckDecoderSupport({NATIVE_DECODER_IDENTIFIER}), std::invalid_argument);
+    }
+    if (mwpm) {
+      EXPECT_TRUE(encoding().CheckDecoderSupport({"MWPM"}));
+    } else {
+      EXPECT_THROW(encoding().CheckDecoderSupport({"MWPM"}), std::invalid_argument);
+    }
+    for (const std::vector<std::string>& decoders :
+         {std::vector<std::string>{NATIVE_DECODER_IDENTIFIER, "MWPM"}, {"MWPM", NATIVE_DECODER_IDENTIFIER}}) {
+      if (native && mwpm) {
+        EXPECT_TRUE(encoding().CheckDecoderSupport(decoders));
+      } else {
+        EXPECT_THROW(encoding().CheckDecoderSupport(decoders), std::invalid_argument);
+      }
+    }
+    EXPECT_EQ(encoding().DecoderPreservesCodeDistance(NATIVE_DECODER_IDENTIFIER), nativeDistance);
+    EXPECT_EQ(encoding().DecoderPreservesCodeDistance("MWPM"), mwpmDistance);
+    EXPECT_THROW(encoding().CheckDecoderSupport({"UnknownDecoder"}), std::invalid_argument);
+    EXPECT_FALSE(encoding().DecoderPreservesCodeDistance("UnknownDecoder"));
+  }
+}
 
-  Encoding steaneEncoding("SteaneCode(1|1)");
-  EXPECT_TRUE(steaneEncoding().DecoderPreservesCodeDistance(NATIVE_DECODER_IDENTIFIER));
-  EXPECT_TRUE(steaneEncoding().DecoderPreservesCodeDistance("MWPM"));
+////////////////////////////////////////////////////////////
+/// @brief Filtering retains aliases and ordering, stays silent by default, and reports removed names on request.
+////////////////////////////////////////////////////////////
+TEST_F(EncodingTest, DecoderFilteringPreservesSelectionsAndControlsWarnings) {
+  Encoding surface("RotatedSurfaceCode(3)");
+  Encoding none("None");
+  Encoding steane("SteaneCode(1|3)");
+  const std::vector<std::string> requested{"Native", "MWPM", "Unknown", "Native"};
+  testing::internal::CaptureStderr();
+  EXPECT_EQ(Encoding::FilterSupportedDecoders(surface(), requested), (std::vector<std::string>{"MWPM"}));
+  EXPECT_EQ(Encoding::FilterSupportedDecoders(surface(), requested, false), (std::vector<std::string>{"MWPM"}));
+  EXPECT_EQ(Encoding::FilterSupportedDecoders(none(), {"none", "nAtIvE", "MWPM", "none"}),
+            (std::vector<std::string>{"none", "nAtIvE", "none"}));
+  EXPECT_EQ(Encoding::FilterSupportedDecoders(steane(), {"MWPM", "Native", "MWPM"}, true),
+            (std::vector<std::string>{"MWPM", "Native", "MWPM"}));
+  EXPECT_TRUE(Encoding::FilterSupportedDecoders(surface(), {}).empty());
+  EXPECT_TRUE(Encoding::FilterSupportedDecoders(surface(), {"Native"}).empty());
+  EXPECT_EQ(testing::internal::GetCapturedStderr(), "");
 
-  Encoding rotatedSurfaceCodeEncoding("RotatedSurfaceCode(3)");
-  EXPECT_FALSE(rotatedSurfaceCodeEncoding().DecoderPreservesCodeDistance(NATIVE_DECODER_IDENTIFIER));
-  EXPECT_TRUE(rotatedSurfaceCodeEncoding().DecoderPreservesCodeDistance("MWPM"));
+  testing::internal::CaptureStderr();
+  EXPECT_EQ(Encoding::FilterSupportedDecoders(surface(), requested, true), (std::vector<std::string>{"MWPM"}));
+  EXPECT_EQ(testing::internal::GetCapturedStderr(),
+            "WARNING: RotatedSurfaceCode(3) does not support: Native, Unknown\nContinuing with: MWPM\n\n");
+  testing::internal::CaptureStderr();
+  EXPECT_TRUE(Encoding::FilterSupportedDecoders(surface(), {"Native"}, true).empty());
+  EXPECT_EQ(testing::internal::GetCapturedStderr(),
+            "WARNING: RotatedSurfaceCode(3) does not support: Native\n"
+            "No supported decoders remain; skipping this configuration.\n\n");
+  testing::internal::CaptureStderr();
+  EXPECT_TRUE(Encoding::FilterSupportedDecoders(surface(), {}, true).empty());
+  EXPECT_EQ(testing::internal::GetCapturedStderr(), "No supported decoders remain; skipping this configuration.\n\n");
+  EXPECT_THROW(surface().CheckDecoderSupport({NATIVE_DECODER_IDENTIFIER}), std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
@@ -171,7 +241,7 @@ TEST_F(EncodingTest, SameLogicalCircuitHasSameIdealRandomPauliProjectorAcrossEnc
         noiseRange,
         DEFAULT_PHYSICAL_METRIC,
         encodingName,
-        {"Native"},
+        {},  // Ideal-expectation probe; no recovery is performed.
         "StabilizerState",
         true);
     probe.Setup(circuitLayouts, initObs, false, false, "StabilizerState");

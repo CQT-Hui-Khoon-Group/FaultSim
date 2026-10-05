@@ -46,7 +46,7 @@ TEST(BellPairVisualization, ConceptualAndSurfaceSpacetimeExports) {
   std::filesystem::create_directories(directory);
   for (const std::string encoding : {"None", "RotatedSurfaceCode(3)"}) {
     Circuit circuit("BellPair(Phi+)", "Depolarizing[CodeCapacity]", {0, 0, 1}, "ChannelInfidelity(WRST)",
-                    encoding, {NATIVE_DECODER_IDENTIFIER}, "StabilizerState", false);
+                    encoding, {encoding == "None" ? NATIVE_DECODER_IDENTIFIER : "MWPM"}, "StabilizerState", false);
     const auto description = circuit().encoding().DescribeCircuit(
         circuit().GetCircuitIdentifier(), circuit().noise, "StabilizerState");
     if (encoding == "None") {

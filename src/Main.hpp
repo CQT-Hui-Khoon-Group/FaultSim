@@ -28,6 +28,7 @@ void Welcome(const Configurator& cfg);
 ///
 /// Does nothing when simulation is disabled. Resolves composite circuits and encodings,
 /// and dispatches to stabilizer fault sampling or direct QuEST evolution.
+/// Warns about unsupported decoders and skips configurations with none remaining.
 /// Simulation exceptions propagate to the caller.
 ///
 /// @param cfg Configuration object containing all parameters for the simulation.
@@ -41,6 +42,7 @@ void Simulate(const Configurator& cfg);
 /// to stderr and continues with the remaining configurations.
 /// Reuses fresh concrete results already processed during this invocation across parent
 /// configurations, including when forced regeneration is requested.
+/// Silently excludes decoders unsupported by any required concrete component.
 ///
 /// @param cfg Configuration object containing all parameters for the simulation.
 ////////////////////////////////////////////////////////////

@@ -13,8 +13,47 @@
 #include "Encoding.hpp"
 
 #include <Simulation/Circuit/Circuit.hpp>
+#include <Simulation/Decoding/Decoding.hpp>
 
+#include <algorithm>
+#include <iostream>
 #include <stdexcept>
+
+std::vector<std::string> Encoding::FilterSupportedDecoders(
+    const EncodingBase& encoding,
+    const std::vector<std::string>& decoderNames,
+    bool warnUnsupported) {
+  const auto& identifiers = encoding.GetSupportedDecoderIdentifiers();
+  std::vector<std::string> supported;
+  std::vector<std::string> unsupported;
+  for (const auto& decoder : decoderNames) {
+    if (identifiers.contains(Decoding::ConstructDecoderIdentifier(decoder))) {
+      supported.push_back(decoder);
+    } else if (warnUnsupported &&
+               std::find(unsupported.begin(), unsupported.end(), decoder) == unsupported.end()) {
+      unsupported.push_back(decoder);
+    }
+  }
+  if (warnUnsupported && !unsupported.empty()) {
+    std::cerr << "WARNING: " << encoding.GetEncodingIdentifier() << " does not support: ";
+    for (std::size_t i = 0; i < unsupported.size(); ++i) {
+      if (i != 0) std::cerr << ", ";
+      std::cerr << unsupported[i];
+    }
+    std::cerr << '\n';
+    if (!supported.empty()) {
+      std::cerr << "Continuing with: ";
+      for (std::size_t i = 0; i < supported.size(); ++i) {
+        if (i != 0) std::cerr << ", ";
+        std::cerr << supported[i];
+      }
+      std::cerr << "\n\n";
+    }
+  }
+  if (warnUnsupported && supported.empty())
+    std::cerr << "No supported decoders remain; skipping this configuration.\n\n";
+  return supported;
+}
 
 Encoding::Encoding(const std::string& encodingScheme, const std::string& simulatorIdentifier) {
   auto encodingIdentifier = ConstructEncodingIdentifier(encodingScheme);

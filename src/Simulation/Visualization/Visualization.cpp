@@ -48,6 +48,35 @@
 #include <tuple>
 #include <unordered_map>
 
+////////////////////////////////////////////////////////////
+/// @brief Reuses decoder selections supported by every concrete component of a plot target.
+///
+/// @param cfg Configuration providing requested decoders and the physical-metric range.
+/// @param encoding Encoding identifier, possibly a composite parent.
+/// @param circuit Circuit identifier, possibly a composite parent.
+/// @param backend Simulator identifier used to construct capability probes.
+/// @param selections Selection cache owned by the current visualization invocation.
+/// @return Supported requested entries, without warning output.
+////////////////////////////////////////////////////////////
+static const std::vector<std::string>& GetVisualizationDecoders(
+    const Configurator& cfg,
+    const std::string& encoding,
+    const std::string& circuit,
+    const std::string& backend,
+    std::map<std::tuple<std::string, std::string, std::string>, std::vector<std::string>>& selections) {
+  const auto key = std::make_tuple(encoding, circuit, backend);
+  if (const auto found = selections.find(key); found != selections.end()) return found->second;
+  auto decoders = cfg.decoders;
+  for (const auto& component : Circuit::GetComponentCircuitConfigurations(circuit)) {
+    for (const auto& concrete : Encoding::GetComponentEncodingSchemes(
+             encoding, component, {cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution})) {
+      Encoding probe(concrete, backend);
+      decoders = Encoding::FilterSupportedDecoders(probe(), decoders);
+    }
+  }
+  return selections.emplace(key, std::move(decoders)).first->second;
+}
+
 void Visualization(const Configurator& cfg) {
   for (const auto& sweepFactor : cfg.sweepFactors) {
     const auto [sweepFactorRoot, sweepFactorAttribute] = ParseParameterizedIdentifier(sweepFactor);
@@ -211,6 +240,7 @@ void Visualization(const Configurator& cfg) {
 }
 
 void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::string& requestedPhysicalMetric) {
+  std::map<std::tuple<std::string, std::string, std::string>, std::vector<std::string>> decoderSelections;
   const auto phaseStart = std::chrono::steady_clock::now();
   const auto styles = BuildMetricSeriesStyles(cfg);
 
@@ -537,6 +567,9 @@ void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::s
         for (const auto& encoding : cfg.encodings) {
           for (std::size_t simulatorIndex = 0; simulatorIndex < cfg.simulators.size(); ++simulatorIndex) {
             const auto& simulatorIdentifier = cfg.simulators[simulatorIndex];
+            const auto& decoders = GetVisualizationDecoders(
+                cfg, encoding, circuitConfig, simulatorIdentifier, decoderSelections);
+            if (std::find(decoders.begin(), decoders.end(), decoder) == decoders.end()) continue;
             const std::vector<std::string> estimatorSeries =
                 ((simulatorIdentifier == "StabilizerState") ? cfg.estimators : std::vector<std::string>{""});
             for (std::size_t estimatorIndex = 0; estimatorIndex < estimatorSeries.size(); ++estimatorIndex) {
@@ -1402,6 +1435,8 @@ void VisualizeStratifiedTrialWeight(
 }
 
 void VisualizeRejectionRanges(const Configurator& cfg, const std::string& physicalMetric) {
+  const std::string backend = "StabilizerState";
+  std::map<std::tuple<std::string, std::string, std::string>, std::vector<std::string>> decoderSelections;
   const std::string physicalMetricLabel = PhysicalMetricDisplayLabel(physicalMetric);
   const std::filesystem::path physicalMetricPath = FilesystemPathSanitizer(physicalMetric);
   const std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" / "RejectionRanges" / physicalMetricPath;
@@ -1467,13 +1502,19 @@ void VisualizeRejectionRanges(const Configurator& cfg, const std::string& physic
         }
 
         try {
+          const auto& decoders = GetVisualizationDecoders(
+              cfg, encodingScheme, circuitConfig, backend, decoderSelections);
+          if (decoders.empty()) {
+            progressBar.EndTask();
+            continue;
+          }
           Circuit circuit(
               circuitConfig,
               noiseScheme,
               noiseRange,
               physicalMetric,
               encodingScheme,
-              cfg.decoders,
+              decoders,
               "StabilizerState",
               cfg.quickSimulation,
               cfg.noisePlacement,
@@ -1892,6 +1933,7 @@ void VisualizeSweepFactorCurves(
     const Configurator& cfg,
     const std::string& sweepFactorRoot,
     const std::string& sweepFactorAttribute) {
+  std::map<std::tuple<std::string, std::string, std::string>, std::vector<std::string>> decoderSelections;
   std::filesystem::path outputDir = RESULTS_PATH / "Visualizations" /
       (sweepFactorRoot + "(" + sweepFactorAttribute + ")") / "NoisePlacement" /
       NoisePlacementToString(cfg.noisePlacement);
@@ -2023,6 +2065,15 @@ void VisualizeSweepFactorCurves(
 
           for (const auto& [sweepFactorType, componentSweepFactor] : relevantSweepFactorInfo) {
             for (const auto& simulator : cfg.simulators) {
+              const bool supported = std::any_of(
+                  componentSweepFactor.begin(), componentSweepFactor.end(), [&](const auto& entry) {
+                    const auto& decoders = GetVisualizationDecoders(
+                        cfg, sweepFactorRoot == "Encoding" ? entry.first : outermostFactor,
+                        sweepFactorRoot == "Circuit" ? entry.first : outermostFactor,
+                        simulator, decoderSelections);
+                    return std::find(decoders.begin(), decoders.end(), decoder) != decoders.end();
+                  });
+              if (!supported) continue;
               const std::vector<std::string> estimatorSeries =
                   ((simulator == "StabilizerState") ? cfg.estimators : std::vector<std::string>{""});
               for (const auto& estimator : estimatorSeries) {
@@ -2061,13 +2112,15 @@ void VisualizeSweepFactorCurves(
                     encodingIdentifier = Encoding::ConstructEncodingIdentifier(sweepFactorSubtype, true);
                   }
 
-                  xMin = std::min(xMin, component);
-                  xMax = std::max(xMax, component);
-
                   const std::string& circuitConfig =
                       ((sweepFactorRoot == "Circuit") ? sweepFactorSubtype : outermostFactor);
                   const std::string& encodingScheme =
                       ((sweepFactorRoot == "Encoding") ? sweepFactorSubtype : outermostFactor);
+                  const auto& decoders = GetVisualizationDecoders(
+                      cfg, encodingScheme, circuitConfig, simulator, decoderSelections);
+                  if (std::find(decoders.begin(), decoders.end(), decoder) == decoders.end()) continue;
+                  xMin = std::min(xMin, component);
+                  xMax = std::max(xMax, component);
 
                   const std::filesystem::path experimentPath = Experiment::GetExperimentPath(
                       circuitConfig,
@@ -2669,6 +2722,8 @@ double ConvertChannelPhysicalMetricValue(
 }
 
 void VisualizeFaultCountInternal(const Configurator& cfg, const std::string& sweepFactorAttribute) {
+  const std::string backend = "StabilizerState";
+  std::map<std::tuple<std::string, std::string, std::string>, std::vector<std::string>> decoderSelections;
   if (cfg.estimators.empty())
     throw std::invalid_argument("FaultCount requires an estimator.");
   const auto start = std::chrono::steady_clock::now();
@@ -2700,6 +2755,9 @@ void VisualizeFaultCountInternal(const Configurator& cfg, const std::string& swe
                      {cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution}))
               encodingTargets.insert(leaf);
           for (const auto& encoding : encodingTargets) {
+          const auto& decoders = GetVisualizationDecoders(
+              cfg, encoding, circuit, backend, decoderSelections);
+          if (std::find(decoders.begin(), decoders.end(), decoder) == decoders.end()) continue;
           auto targets = components;
           const bool composite = (components.size() > 1);
           if (composite)

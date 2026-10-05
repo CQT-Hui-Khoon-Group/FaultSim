@@ -38,8 +38,7 @@ FourTwoTwoCode::FourTwoTwoCode(
       configuredSyndromeRounds(ParsePositiveSize(
           NormalizeArgumentFormat(encodingArgs),
           "FourTwoTwoCode::FourTwoTwoCode syndrome rounds")) {
-  supportedDecoderIdentifiers.erase("MWPM");
-  distancePreservingDecoderIdentifiers.erase("MWPM");
+  supportedDecoderIdentifiers = {NATIVE_DECODER_IDENTIFIER};
   codeDistances = {{'X', 2}, {'Z', 2}};
 }
 
