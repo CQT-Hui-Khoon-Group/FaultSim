@@ -102,6 +102,7 @@ The circuit system provides a flexible framework for defining quantum circuits:
 
 - **`CircuitBase`**: Abstract interface for all circuit types
 - **`Memory`**: State preparation and memory experiments
+- **`BellPair`**: Bell-state preparation and fidelity or Pauli-correlation measurements
 - **`Random`**: Random Clifford circuit generation
 - **`CircuitFile`**: File-backed circuit layout loading
 
@@ -539,6 +540,12 @@ ClearCache = False
 # Destructive clearing targets (e.g. Random or CliNR); empty preserves data.
 ClearData =
 ```
+
+For Bell-state experiments, set `CircuitLayouts = BellPair(Phi+)`; supported targets
+are `Phi+`, `Phi-`, `Psi+`, and `Psi-`. Bare `BellPair` defaults to `Phi+`.
+Omitting the observable selects fidelity. Append `|XX`, `|YY`, or `|ZZ`, for example
+`BellPair(Phi+|ZZ)`, to measure target-signed projector success rather than raw
+correlation. See the `BellPair` API documentation for readout and noise semantics.
 
 Ordered channel composition uses alternating relative-WRST ratios and complete
 child identifiers. For example,

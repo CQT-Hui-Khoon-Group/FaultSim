@@ -407,6 +407,103 @@ static std::string TestCircuitNoiseJsonLogical(bool noisyInit, bool noisyMeas, c
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Validate Bell syntax, defaults, metadata and single-component aggregation.
+///
+/// Covers every target/readout pair; fidelity is implicit, never an explicit token.
+////////////////////////////////////////////////////////////
+TEST(BellPairCircuitTest, IdentifiersAndSingleComponentMetadata) {
+  EXPECT_EQ(Circuit::ConstructCircuitIdentifier("BellPair"), "BellPair(Phi+)");
+  EXPECT_EQ(Circuit::ConstructCircuitIdentifier("BellPair()"), "BellPair(Phi+)");
+  EXPECT_EQ(BellPair::NormalizeArgumentFormat(" Phi+ | XX "), "Phi+|XX");
+  for (const std::string target : {"Phi+", "Phi-", "Psi+", "Psi-"}) {
+    for (const std::string suffix : {"", "|XX", "|YY", "|ZZ"}) {
+      const auto id = "BellPair(" + target + suffix + ")";
+      EXPECT_EQ(Circuit::ConstructCircuitIdentifier(id), id);
+      EXPECT_EQ(Circuit::GetComponentCircuitConfigurations(id), std::vector<std::string>{id});
+      EXPECT_EQ(Circuit::GetLogicalQubitAndGateCount(id), (std::pair<std::size_t, std::size_t>{2, 2}));
+      const std::vector<std::vector<double>> data{{0.01, 0.9}};
+      EXPECT_EQ(Circuit::AggregateData(id, {{id, data}}), data);
+      EXPECT_THROW(Circuit::AggregateData(id, {{"wrong", data}}), std::invalid_argument);
+    }
+  }
+  for (const std::string args : {"Phi", "phi+", "Phi+|", "Phi+|Fidelity", "Phi+|XY", "Phi+|XX|ZZ", "|XX"})
+    EXPECT_THROW(Circuit::ConstructCircuitIdentifier("BellPair(" + args + ")"), std::invalid_argument) << args;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Verify the shared H/CNOT body, signed inputs/readouts and independent cloning.
+///
+/// Checks configuration metadata independently of shot execution.
+////////////////////////////////////////////////////////////
+TEST(BellPairCircuitTest, SignedInputsReadoutsAndClone) {
+  for (const std::string target : {"Phi+", "Phi-", "Psi+", "Psi-"}) {
+    const bool plus0 = target.back() == '+', plus1 = target.starts_with("Phi");
+    for (const std::string suffix : {"", "|XX", "|YY", "|ZZ"}) {
+      const auto id = "BellPair(" + target + suffix + ")";
+      Circuit circuit(id, "Depolarizing[CodeCapacity]", {0, 0, 1}, DEFAULT_PHYSICAL_METRIC,
+                      "None", {NATIVE_DECODER_IDENTIFIER}, "StabilizerState", false);
+      const CircuitLayout expected{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}};
+      EXPECT_EQ(circuit().encoding().GetLogicalCircuit(), expected);
+      const auto& configs = circuit().encoding().GetCircuitConfigurations();
+      ASSERT_EQ(configs.size(), 1U);
+      const PauliEigenstate input{{{0}, {'Z', plus0}}, {{1}, {'Z', plus1}}};
+      ASSERT_TRUE(configs.contains(input));
+      const auto& obs = configs.at(input).front().first;
+      if (suffix.empty()) {
+        EXPECT_TRUE(obs.second.empty());
+      } else {
+        const char axis = suffix[1];
+        EXPECT_EQ(obs.second, (std::map<QubitCoordinates, char>{{{0}, axis}, {{1}, axis}}));
+        EXPECT_EQ(obs.first, axis == 'X' ? !plus0 : axis == 'Z' ? !plus1 : plus0 == plus1);
+      }
+      EXPECT_DOUBLE_EQ(circuit().GetIdealCircuitObservableExpectation().at(id), 1.0);
+      Circuit clone(circuit);
+      EXPECT_NE(&clone(), &circuit());
+      EXPECT_EQ(clone().encoding().GetCircuitConfigurations(), configs);
+      EXPECT_EQ(clone().GetCircuitIdentifier(), id);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Localization adds one signed preparation and one analysis sequence, never a duplicated inverse.
+///
+/// Checks all four SPAM flag combinations for Psi- fidelity/YY at zero physical noise.
+////////////////////////////////////////////////////////////
+TEST_F(CircuitTest, BellPairLocalizationBoundaries) {
+  for (const bool noisyInit : {false, true}) for (const bool noisyReadout : {false, true}) {
+    const auto noiseId = RegisterCircuitFileNoiseJson(
+        "bell_boundaries_" + std::to_string(noisyInit) + std::to_string(noisyReadout) + ".json",
+        TestCircuitNoiseJsonLogical(noisyInit, noisyReadout));
+    for (const std::string suffix : {"", "|YY"}) {
+      const std::string id = "BellPair(Psi-" + suffix + ")";
+      Circuit circuit(id, noiseId, {0, 0, 1}, DEFAULT_PHYSICAL_METRIC,
+                      "None", {NATIVE_DECODER_IDENTIFIER}, "StabilizerState", false);
+      const auto& layout = circuit().encoding().GetLogicalCircuit();
+      const std::size_t init = noisyInit ? 1 : 0;
+      EXPECT_EQ(layout.size(), 2U + init + (noisyReadout ? (suffix.empty() ? 3 : 1) : 0));
+      if (noisyInit) {
+        EXPECT_EQ(layout.front().at(INITIALIZATION_OPERATIONS.at("-Z")),
+                  (std::vector<QubitCoordinates>{{0}, {1}}));
+      }
+      EXPECT_EQ(layout.at(init).at("H"), (std::vector<QubitCoordinates>{{0}}));
+      EXPECT_EQ(layout.at(init + 1).at("CNOT"), (std::vector<QubitCoordinates>{{0}, {1}}));
+      if (noisyReadout) {
+        EXPECT_TRUE(layout.back().contains(suffix.empty() ? "MZ" : "MY"));
+        if (suffix.empty()) {
+          EXPECT_TRUE(layout.at(init + 2).contains("CNOT"));
+          EXPECT_TRUE(layout.at(init + 3).contains("H"));
+        }
+      }
+      EXPECT_EQ(circuit().encoding().HasNoisyInitalization(), noisyInit);
+      EXPECT_EQ(circuit().encoding().HasNoisyObservables(), noisyReadout);
+      EXPECT_EQ(Circuit::HasSPAMErrors(id, circuit().noise), noisyInit || noisyReadout);
+      EXPECT_TRUE(Circuit::ComponentsShareCircuitBody(id, circuit().noise));
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Implicit preparation and readout produce empty +Z/fidelity labels.
 ///
 /// CircuitFile scenario tests pair `.stim` and `.qasm` via `WriteStimAndQasm` when the supported QASM subset matches

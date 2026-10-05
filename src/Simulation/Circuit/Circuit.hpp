@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "BellPair.hpp"
 #include "CircuitFile.hpp"
 #include "Memory.hpp"
 #include "Random.hpp"
@@ -33,7 +34,8 @@ class Noise;
 ////////////////////////////////////////////////////////////
 /// @brief Circuit submodule names accepted by dynamic circuit construction.
 ////////////////////////////////////////////////////////////
-inline const std::array<std::string, 3> CIRCUIT_SUBMODULES = {
+inline const std::array<std::string, 4> CIRCUIT_SUBMODULES = {
+    "BellPair",
     "Memory",
     "Random",
     "CircuitFile",
@@ -133,8 +135,8 @@ class Circuit {
     ////////////////////////////////////////////////////////////
     /// @brief Per-type merge hint for keeping a multi-component configuration as one simulation string.
     ///
-    /// Delegates to the registered circuit type after applying the same identifier normalization used
-    /// during composite expansion.
+    /// Uses the circuit type's merge policy after composite identifier normalization.
+    /// BellPair returns true because it has exactly one component.
     ///
     /// @param circuitConfig Full circuit configuration string (same form as `ResolveCompositeCircuitConfigurations`).
     /// @param noise Noise model (passed through for a uniform signature; not all implementations use it).
@@ -167,14 +169,17 @@ class Circuit {
     /// Delegates raw or fitted component results and uncertainty-column indices to
     /// the circuit type's aggregation implementation. Its weighting and uncertainty
     /// rules apply; this facade does not average values or CI endpoints itself.
+    /// BellPair requires its single canonical component and returns the matrix unchanged;
+    /// uncertainty-conversion arguments are unused.
     ///
-    /// @param circuitConfig The name of the composite circuit configuration.
+    /// @param circuitConfig Full single-component or composite circuit configuration.
     /// @param componentResults A map from circuit components to the collated results.
     /// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column};
     ///        use -1 for absent columns. Column 0 is x and column 1 is mean when uncertainty is present.
     /// @param confidenceLevel Confidence level used for CI/variance conversion.
     /// @return A matrix (vector of vectors) representing the aggregated data.
-    /// @throws std::invalid_argument If the circuit type is unknown for aggregation.
+    /// @throws std::invalid_argument If the circuit type is unknown for aggregation, or BellPair
+    ///         is supplied anything other than its single matching component.
     ////////////////////////////////////////////////////////////
     static std::vector<std::vector<double>> AggregateData(
         const std::string& circuitConfig,

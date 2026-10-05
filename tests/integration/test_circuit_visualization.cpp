@@ -1,14 +1,16 @@
 ////////////////////////////////////////////////////////////
 /// @file test_circuit_visualization.cpp
-/// @brief Tests for ExportCircuitDiagram (filesystem + content checks).
+/// @brief Circuit diagram and Bell spacetime export integration tests.
 ///
-/// Artifacts persist under ${CMAKE_BINARY_DIR}/Testing/Results/Visualizations/Testing/
-/// so you can open .tex / .pdf after running FaultSimTests from the build directory.
+/// General diagram artifacts use FAULTSIM_CIRCUIT_VIZ_TEST_ARTIFACT_DIR.
+/// Bell examples use GetTestResultsPath()/BellPair. Outputs persist for inspection;
+/// tests check export structure and files, not visual appearance.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
+#include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Circuit/Random.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
@@ -16,6 +18,7 @@
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/CircuitVisualization.hpp>
+#include <Simulation/Visualization/CircuitTrace.hpp>
 
 #include <TestCircuitVizArtifactDir.hpp>
 #include <cstdint>
@@ -31,6 +34,35 @@
 #include <test_paths.hpp>
 #include <unordered_map>
 #include <visualization_test_theme.hpp>
+
+////////////////////////////////////////////////////////////
+/// @brief Export Bell conceptual and surface-spacetime diagrams through the public circuit API.
+///
+/// Checks a None PDF and surface d=3 mesh/PDF/PNG/USDA outputs using CodeCapacity
+/// with ideal preparation and fidelity readout.
+////////////////////////////////////////////////////////////
+TEST(BellPairVisualization, ConceptualAndSurfaceSpacetimeExports) {
+  const auto directory = std::filesystem::absolute(GetTestResultsPath() / "BellPair");
+  std::filesystem::create_directories(directory);
+  for (const std::string encoding : {"None", "RotatedSurfaceCode(3)"}) {
+    Circuit circuit("BellPair(Phi+)", "Depolarizing[CodeCapacity]", {0, 0, 1}, "ChannelInfidelity(WRST)",
+                    encoding, {NATIVE_DECODER_IDENTIFIER}, "StabilizerState", false);
+    const auto description = circuit().encoding().DescribeCircuit(
+        circuit().GetCircuitIdentifier(), circuit().noise, "StabilizerState");
+    if (encoding == "None") {
+      RenderConceptualCircuit(description, directory / "None", false);
+      EXPECT_TRUE(std::filesystem::exists(directory / "None" / "circuit.pdf"));
+    } else {
+      const auto prefix = directory / "SurfaceBell";
+      EXPECT_FALSE(BuildCircuitSpacetimeMesh(description).empty());
+      RenderCircuitSpacetime(description, prefix, false);
+      for (const std::string extension : {".pdf", ".png", ".usda"}) {
+        ASSERT_TRUE(std::filesystem::exists(prefix.string() + extension));
+        EXPECT_GT(std::filesystem::file_size(prefix.string() + extension), 0U);
+      }
+    }
+  }
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds the path for a circuit-visualization `.tex` artifact under the test artifact root.

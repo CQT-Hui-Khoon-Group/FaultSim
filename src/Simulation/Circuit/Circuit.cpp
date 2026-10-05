@@ -27,7 +27,11 @@ Circuit::Circuit(
   auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitIdentifier);
 
   // Create the corresponding CircuitBase object based on circuitType
-  if (circuitType == "Memory") {
+  if (circuitType == "BellPair") {
+    circuitBase = std::make_unique<BellPair>(
+        circuitIdentifier, noiseScheme, noiseRange, physicalMetric, encodingScheme,
+        decoderNames, simulatorIdentifier, quickSimulation, noisePlacement, decompositionApproximationTolerance);
+  } else if (circuitType == "Memory") {
     circuitBase = std::make_unique<Memory>(
         circuitIdentifier,
         noiseScheme,
@@ -89,6 +93,8 @@ std::string Circuit::ConstructCircuitIdentifier(const std::string& circuitConfig
 
   if (circuitType == "Memory") {
     circuitArgs = Memory::NormalizeArgumentFormat(circuitArgs);
+  } else if (circuitType == "BellPair") {
+    circuitArgs = BellPair::NormalizeArgumentFormat(circuitArgs);
   } else if (circuitType == "Random") {
     circuitArgs = Random::NormalizeArgumentFormat(circuitArgs);
   } else if (circuitType == "CircuitFile") {
@@ -108,6 +114,8 @@ std::vector<std::string> Circuit::GetComponentCircuitConfigurations(const std::s
 
   if (circuitType == "Memory") {
     return Memory::GetComponentCircuitConfigurations(circuitArgs);
+  } else if (circuitType == "BellPair") {
+    return BellPair::GetComponentCircuitConfigurations(circuitArgs);
   } else if (circuitType == "Random") {
     return Random::GetComponentCircuitConfigurations(circuitArgs);
   } else if (circuitType == "CircuitFile") {
@@ -133,6 +141,8 @@ std::pair<std::size_t, std::size_t> Circuit::GetLogicalQubitAndGateCount(const s
 
   if (circuitType == "Memory") {
     return Memory::GetLogicalQubitAndGateCount(circuitArgs);
+  } else if (circuitType == "BellPair") {
+    return BellPair::GetLogicalQubitAndGateCount(circuitArgs);
   } else if (circuitType == "Random") {
     return Random::GetLogicalQubitAndGateCount(circuitArgs);
   } else if (circuitType == "CircuitFile") {
@@ -150,6 +160,11 @@ std::vector<std::vector<double>> Circuit::AggregateData(
 
   if (circuitType == "Memory") {
     return Memory::AggregateData(circuitArgs, componentResults, uncertaintyColumns, confidenceLevel);
+  } else if (circuitType == "BellPair") {
+    const auto component = BellPair::GetComponentCircuitConfigurations(circuitArgs).front();
+    if (componentResults.size() != 1 || !componentResults.contains(component))
+      throw std::invalid_argument("BellPair aggregation requires its single matching component: " + component);
+    return componentResults.at(component);
   } else if (circuitType == "Random") {
     return Random::AggregateData(circuitArgs, componentResults, uncertaintyColumns, confidenceLevel);
   } else if (circuitType == "CircuitFile") {
@@ -242,6 +257,9 @@ bool Circuit::HasSPAMErrors(const std::string& componentCircuitConfig, Noise& no
   if (circuitType == "Memory") {
     return Memory::HasSPAMErrors(circuitArgs, noise);
   }
+  if (circuitType == "BellPair") {
+    return BellPair::HasSPAMErrors(circuitArgs, noise);
+  }
   if (circuitType == "Random") {
     return Random::HasSPAMErrors(circuitArgs, noise);
   }
@@ -257,6 +275,9 @@ bool Circuit::ComponentsShareCircuitBody(const std::string& circuitConfig, Noise
   const auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitIdentifier);
   if (circuitType == "Memory") {
     return Memory::ComponentsShareCircuitBody(circuitArgs, noise);
+  }
+  if (circuitType == "BellPair") {
+    return true;  // Exactly one component; there are no distinct bodies to merge.
   }
   if (circuitType == "Random") {
     return Random::ComponentsShareCircuitBody(circuitArgs, noise);
