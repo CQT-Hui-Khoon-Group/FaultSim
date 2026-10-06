@@ -466,10 +466,42 @@ ExperimentStats SumExperimentStats(const std::vector<ExperimentStats>& stats) {
   return total;
 }
 
+std::string GetTrialDataSourceState(
+    const std::filesystem::path& directory,
+    const std::string& backend,
+    std::size_t faultCount) {
+  std::ostringstream state;
+  for (const auto suffix : {"data.bin.zst", "cumulative_stats.bin", "rejected_configurations.bin.zst"}) {
+    const auto file = directory / TrialStorageFile(backend, faultCount, suffix);
+    state << suffix << ':';
+    if (std::filesystem::exists(file)) {
+      state << std::filesystem::file_size(file) << ':'
+            << std::filesystem::last_write_time(file).time_since_epoch().count();
+      if (std::string_view(suffix) == "cumulative_stats.bin") {
+        std::ifstream input(file, std::ios::binary);
+        if (!input)
+          throw std::runtime_error("GetTrialDataSourceState: cannot read " + file.string());
+        char byte;
+        while (input.get(byte))
+          state << ':' << static_cast<unsigned int>(static_cast<unsigned char>(byte));
+        if (!input.eof())
+          throw std::runtime_error("GetTrialDataSourceState: incomplete read of " + file.string());
+      }
+    } else {
+      state << "missing";
+    }
+    state << ';';
+  }
+  return state.str();
+}
+
 void WriteStratifiedRejectionResults(
     const std::filesystem::path& filename,
     const std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>& allResults) {
-  std::ofstream out(filename, std::ios::binary);
+  if (!filename.parent_path().empty())
+    std::filesystem::create_directories(filename.parent_path());
+  const std::filesystem::path temporaryFile = filename.string() + ".tmp";
+  std::ofstream out(temporaryFile, std::ios::binary);
   if (!out.is_open()) {
     throw std::runtime_error("WriteStratifiedRejectionResults: Failed to open file for writing: " + filename.string());
   }
@@ -498,6 +530,11 @@ void WriteStratifiedRejectionResults(
       out.write(reinterpret_cast<const char*>(&stats.maximumTrialExpectation), sizeof(double));
     }
   }
+  out.close();
+  if (!out) {
+    throw std::runtime_error("WriteStratifiedRejectionResults: failed to write " + temporaryFile.string());
+  }
+  std::filesystem::rename(temporaryFile, filename);
 }
 
 bool StratifiedResultsFileMatchesStatsValueCount(

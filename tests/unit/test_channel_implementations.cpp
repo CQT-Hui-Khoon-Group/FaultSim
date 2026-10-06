@@ -2889,7 +2889,7 @@ TEST_F(ChannelImplementationsTest, GenericSingleQubitStableDistributionsRetainSu
       {"AmplitudeDamping", amplitudeDamping.get()},
       {"Unitary(X)", xRotation.get()},
       {"Nonunitary(5|1)", nonunitary5.get()}};
-  const std::vector<double> targetInfidelities = {1e-8, 1e-5, 1e-3, 1e-1, 2e-1};
+  const std::vector<double> targetInfidelities = {1e-9, 1e-8, 1e-5, 1e-3, 1e-1, 2e-1};
   const auto& stabilizerPTMs = GetStabilizerChannelPTMs(1);
 
   for (const auto& [channelIdentifier, channel] : channels) {
@@ -2898,7 +2898,7 @@ TEST_F(ChannelImplementationsTest, GenericSingleQubitStableDistributionsRetainSu
     ASSERT_NO_THROW(regionsPtr = &channel->GetStableChannelDistributionRegions(1));
     const auto& regions = *regionsPtr;
     ASSERT_FALSE(regions.empty()) << channelIdentifier;
-    EXPECT_EQ(regions.front().minimumChannelInfidelityLane, QuantizeDouble(1e-8));
+    EXPECT_EQ(regions.front().minimumChannelInfidelityLane, QuantizeDouble(1e-9));
     EXPECT_GT(regions.back().maximumChannelInfidelityLaneExclusive, QuantizeDouble(1e-1));
     for (std::size_t regionIndex = 1; regionIndex < regions.size(); ++regionIndex) {
       EXPECT_EQ(

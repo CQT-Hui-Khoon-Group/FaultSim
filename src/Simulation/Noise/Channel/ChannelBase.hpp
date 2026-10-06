@@ -8,6 +8,13 @@
 /// generation, stabilizer decomposition via convex and mixed-integer programming, and optimized sampling
 /// distribution construction for precise quantum noise description and analysis.
 ///
+/// @note Developer maintenance: the cache notes below apply when implementation changes alter
+/// existing results or persisted formats under unchanged cache keys. Clear only affected entries
+/// and recreate live channel/localization objects before reuse. Ordinary parameter changes use
+/// the existing cache keys and validation; they do not require manual clearing. If a reference
+/// sampling law changes, existing raw trials remain valid only with their original generating law;
+/// clearing derived caches does not make those trials compatible with a different law.
+///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
@@ -60,16 +67,19 @@ std::filesystem::path GetChannelDir();
 
 ////////////////////////////////////////////////////////////
 /// @struct StableChannelDistributionRegion
-/// @brief Exact restricted-basis reference for one contiguous
+/// @brief Restricted-basis reference for one contiguous
 ///        range of canonical WRST channel infidelities.
 ///
 /// Bounds are quantized channel-infidelity lanes. The lower
 /// lane is inclusive and the upper lane is exclusive.
-/// `referenceDistribution` is an exact signed quasi-probability decomposition at
+/// `referenceDistribution` is a signed decomposition certified at its cache tolerance and at
 /// `referenceChannelInfidelityLane`. Every retained nonidentity reference coefficient must meet
 /// the loader's normalized-magnitude tolerance at that reference. Construction removes and re-solves
 /// negligible support, selects another reference lane, or splits the region when one numerically
-/// stable reference cannot cover the complete interval.
+/// stable reference cannot cover the complete interval. Target coefficients may
+/// vanish; the selected reference must cover the targets' active operation labels.
+/// Construction ranks sampling envelopes and may enlarge a reconstructing basis
+/// to improve reuse within the conditional-negativity allowance.
 ////////////////////////////////////////////////////////////
 struct StableChannelDistributionRegion {
     ////////////////////////////////////////////////////////////
@@ -126,6 +136,10 @@ class ChannelBase {
     /// This function will check for precomputed Kraus operators; if they are
     /// unavailable, it will compute, cache, and save them for future use.
     ///
+    /// @note If Kraus construction changes the channel at an existing key, clear its Kraus and PTM
+    /// caches (including kraus_cache.bin and ptm_cache.bin), then the dependent caches documented
+    /// by GetQuasiDistribution(). Calibration changes also require the GetStrength() invalidation.
+    ///
     /// @param channelInfidelity Canonical WRST channel infidelity.
     /// @param numQubits The number of qubits in the channel.
     /// @return A vector of Kraus operators as complex matrices.
@@ -138,6 +152,9 @@ class ChannelBase {
     /// This function constructs the PTM for the current channel by applying the
     /// action of each Kraus operator on the Pauli basis vectors and calculating
     /// the resultant matrix in the Pauli basis representation.
+    ///
+    /// @note Changes to PTM construction or basis conventions require clearing affected PTM files
+    /// and ptm_cache.bin, plus the decomposition-dependent caches listed by GetQuasiDistribution().
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity for retrieving
     ///        the appropriate Kraus operators.
@@ -153,7 +170,20 @@ class ChannelBase {
     /// this function selects the unique stable region containing the target and
     /// solves over that region's restricted stabilizer basis. A positive
     /// approximation tolerance instead requests a certified CPTP reconstruction;
-    /// failure to improve safely returns the zero-tolerance incumbent.
+    /// regional sampling profiles are retargeted by identity dilution when certification
+    /// permits, then fitted on the region basis. If regional fitting fails, one- and
+    /// two-qubit channels minimize approximate negativity on the exact incumbent's
+    /// basis. Failed certification retains the exact incumbent. Targets below an existing
+    /// region domain extend its lower boundary only after validation; otherwise
+    /// additional lower regions are constructed without replacing the original references.
+    /// Upper-domain extensions append regions and preserve existing coefficients and bounds.
+    ///
+    /// @note Changes to decomposition constraints, coefficient selection, or certification require
+    /// clearing affected QuasiDistributions, SamplingDistributions, ApproximateQuasiDistributions
+    /// (including .bound sidecars), ApproximateSamplingDistributions, and StableDistributionRegions,
+    /// plus quasi_dist_cache.bin and sampling_dist_cache.bin. Also clear dependent localized
+    /// sampling tables, fault-count distributions, reference coverage, imported statistics, and collation products.
+    /// The same requirement applies to changes in the Calculate*ChannelDistribution helpers.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity for the quasi-distribution.
     /// @param numQubits The number of qubits in the channel.
@@ -172,18 +202,23 @@ class ChannelBase {
     ///
     /// Returns the in-memory regions when available. Otherwise, validates and
     /// loads the persistent region cache or reconstructs and atomically saves it.
+    /// Extending the lower endpoint preserves existing regions and their reference coefficients.
     ///
+    /// @param minimumChannelInfidelity Positive lower WRST endpoint required by localized strengths.
     /// @param numQubits Channel arity.
     /// @param maximumChannelInfidelity Requested WRST upper endpoint, raised to
     ///        at least 0.1 and capped by the generated channel's physical endpoint.
     ///        Existing wider cached regions are reused.
+    /// @param approximationTolerance Relative PTM allowance; zero selects exact regions.
     /// @return Ordered nonoverlapping stable-distribution regions.
     /// @throws std::invalid_argument If @p numQubits is not one or two.
     /// @throws std::runtime_error If valid regions cannot be constructed or saved.
     ////////////////////////////////////////////////////////////
     const std::vector<StableChannelDistributionRegion>& GetStableChannelDistributionRegions(
         std::size_t numQubits,
-        double maximumChannelInfidelity = 1e-1) const;
+        double maximumChannelInfidelity = 1e-1,
+        double approximationTolerance = 0.0,
+        double minimumChannelInfidelity = 1e-9) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the sampling distribution for a specified canonical WRST channel infidelity.
@@ -193,6 +228,10 @@ class ChannelBase {
     /// quasi-distribution is already non-negative, it is returned unchanged;
     /// otherwise non-identity terms are reweighted proportionally to absolute
     /// coefficient magnitude while preserving normalization.
+    ///
+    /// @note Changes to the sampling-probability mapping require clearing affected SamplingDistributions,
+    /// ApproximateSamplingDistributions, and sampling_dist_cache.bin, plus dependent localized
+    /// sampling tables, fault-count distributions, reference coverage, imported statistics, and collation.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity for the sampling distribution.
     /// @param numQubits The number of qubits in the channel.
@@ -379,6 +418,10 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Resolves a configured physical noise parameter to the WRST key used by channel caches.
     ///
+    /// @note Changes to metric conversion require clearing affected PhysicalMetrics mappings
+    /// (resolved_worst_channel_infidelity.bin) and dependent localization and collation caches.
+    /// If canonical WRST calibration changes too, follow GetStrength() invalidation.
+    ///
     /// @param noiseParameter Value in the configured physical metric.
     /// @param numQubits Channel arity.
     /// @param physicalMetric Canonical physical metric identifier.
@@ -395,6 +438,10 @@ class ChannelBase {
     /// This function checks if the channel strength for the given infidelity is already cached.
     /// If not, it computes the channel strength using ComputeChannelStrengthAtTargetInfidelity
     /// and caches the result for future use.
+    ///
+    /// @note Changes to strength calibration or infidelity evaluation require clearing affected
+    /// channel_strength_cache.bin and PhysicalMetrics mappings, Kraus/PTM payloads and their indexes,
+    /// and all decomposition-dependent caches listed by GetQuasiDistribution().
     ///
     /// @param infidelity The desired channel infidelity.
     /// @param numQubits The number of qubits in the channel.
@@ -621,7 +668,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs stable restricted-basis regions for an arity.
     ///
-    /// Builds compact exact supports by normalized candidate pruning, restores
+    /// Builds compact supports by normalized candidate pruning, restores
     /// required witness labels, and partitions the validated WRST domain into
     /// contiguous half-open regions that pass continuation and sampled interior
     /// checks. These are numerical checks, not an exhaustive test of every lane.
@@ -630,18 +677,31 @@ class ChannelBase {
     /// cleanup and region checks. Compact support selection retains only
     /// validated solutions. Restricted solves share CalculateChannelDistribution()
     /// numerical recovery with runtime continuation, amplifying weak-noise
-    /// residuals before solving and rescaling the resulting coefficients.
+    /// residuals before solving and rescaling the resulting coefficients. Positive-tolerance
+    /// regions use certified approximate solves and continuation of the reconstructed PTM.
+    /// Reference selection compares conditional sampling envelopes; approximate candidates
+    /// also test a shared stochastic mixture, accepting it only after physical, WRST,
+    /// gamma-band, and approximation-error certification.
     ///
+    /// @note Changes to region construction, continuation, or validation require clearing affected
+    /// StableDistributionRegions files, including tolerance-specific lanes. Clear derived quasi/sampling
+    /// distributions and downstream caches as documented by GetQuasiDistribution(), since their
+    /// coefficients can depend on the selected region basis.
+    ///
+    /// @param minimumChannelInfidelity Positive lower WRST endpoint required by localized strengths.
     /// @param numQubits Channel arity.
     /// @param maximumChannelInfidelity Requested upper WRST infidelity, capped by
     ///        the generated channel's physical endpoint.
+    /// @param approximationTolerance Relative PTM allowance; zero selects exact regions.
     /// @return Ordered nonoverlapping stable-distribution regions.
     /// @throws std::invalid_argument If @p numQubits is not one or two.
-    /// @throws std::runtime_error If exact contiguous coverage cannot be constructed.
+    /// @throws std::runtime_error If validated contiguous coverage cannot be constructed.
     ////////////////////////////////////////////////////////////
     std::vector<StableChannelDistributionRegion> ConstructStableChannelDistributionRegions(
         std::size_t numQubits,
-        double maximumChannelInfidelity = 1e-1) const;
+        double maximumChannelInfidelity = 1e-1,
+        double approximationTolerance = 0.0,
+        double minimumChannelInfidelity = 1e-9) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads and validates stable regions for an arity from disk.
@@ -650,16 +710,20 @@ class ChannelBase {
     /// and reference-channel reconstruction. It does not repeat interior solves.
     /// The binary layout is documented by SaveStableChannelDistributionRegionsToFile().
     ///
+    /// @param minimumChannelInfidelity Positive lower WRST endpoint required by localized strengths.
     /// @param numQubits Channel arity.
     /// @param minimumMaximumChannelInfidelity Minimum upper endpoint the
     ///        loaded regions must cover.
+    /// @param approximationTolerance Relative PTM allowance; zero selects exact regions.
     /// @return Loaded ordered stable-distribution regions.
     /// @throws std::runtime_error If the file is absent, malformed, incomplete,
     ///         noncontiguous, or contains an invalid reference decomposition.
     ////////////////////////////////////////////////////////////
     std::vector<StableChannelDistributionRegion> LoadStableChannelDistributionRegionsFromFile(
         std::size_t numQubits,
-        double minimumMaximumChannelInfidelity) const;
+        double minimumMaximumChannelInfidelity,
+        double approximationTolerance = 0.0,
+        double minimumChannelInfidelity = 1e-9) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Atomically saves stable regions for an arity to disk.
@@ -671,11 +735,13 @@ class ChannelBase {
     ///
     /// @param numQubits Channel arity.
     /// @param regions Ordered stable-distribution regions.
+    /// @param approximationTolerance Relative PTM allowance identifying the cache lane.
     /// @throws std::runtime_error If the cache file cannot be written or replaced.
     ////////////////////////////////////////////////////////////
     void SaveStableChannelDistributionRegionsToFile(
         std::size_t numQubits,
-        const std::vector<StableChannelDistributionRegion>& regions) const;
+        const std::vector<StableChannelDistributionRegion>& regions,
+        double approximationTolerance = 0.0) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads resolved physical-metric-to-WRST infidelity mappings from a cache file.
@@ -870,12 +936,15 @@ class ChannelBase {
         std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> cachedApproximateSamplingDistributions;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Cached stable quasi-distribution regions keyed by channel arity.
+    /// @brief Cached stable regions keyed by approximation tolerance and channel arity.
     ///
     /// Each vector is ordered by its inclusive lower lane and forms a
     /// nonoverlapping partition of the validated WRST-infidelity domain.
     ////////////////////////////////////////////////////////////
-    mutable std::unordered_map<std::size_t, std::vector<StableChannelDistributionRegion>> cachedStableChannelDistributionRegions;
+    mutable std::unordered_map<
+        std::int64_t,
+        std::unordered_map<std::size_t, std::vector<StableChannelDistributionRegion>>>
+        cachedStableChannelDistributionRegions;
 
     ////////////////////////////////////////////////////////////
     /// @brief Per-instance channel strengths, overriding values in the shared disk snapshot.

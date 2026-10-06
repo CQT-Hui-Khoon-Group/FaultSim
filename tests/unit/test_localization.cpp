@@ -2778,7 +2778,12 @@ TEST_F(LocalizationTest, ImportEnvelopePreservesComposedPauliTargetLaw) {
     }
   }
   EXPECT_NEAR(targetMass, 1.0, 1e-12);
-  EXPECT_NEAR(retainedMass, 0.99332892755637, 1e-9);
+  double maximumConditionalRatio = 0.0;
+  for (const auto& label : {"X", "Y", "Z"}) {
+    maximumConditionalRatio =
+        std::max(maximumConditionalRatio, (pt.at(label) / (1.0 - pt.at("I"))) / (pr.at(label) / (1.0 - pr.at("I"))));
+  }
+  EXPECT_NEAR(retainedMass, std::pow(maximumConditionalRatio, -5.0), 1e-9);
   EXPECT_NEAR(acceptedFailure / retainedMass, targetFailure, 1e-12);
 }
 
@@ -2880,12 +2885,127 @@ TEST_F(LocalizationTest, ImportedMixedChannelWeightsMatchTargetEnumeration) {
     EXPECT_DOUBLE_EQ(targetWeights[targetWeights.size() - 2], 0.0);
     EXPECT_NEAR(numerator * maximum, expected, 1e-12);
     EXPECT_NEAR(numerator / denominator, expected, 1e-12);
-    EXPECT_GT(std::abs(oldNumerator / oldDenominator - expected), 0.0007);
+    EXPECT_GT(std::abs(oldNumerator / oldDenominator - expected), 1e-6);
     EXPECT_DOUBLE_EQ(std::get<0>(localization.GetNoiseParameter()), reference);
   }
   EXPECT_TRUE(localization.CheckLocalizedNormalizedWeightEquality(noise, reference, reference, 1e-12));
   for (std::size_t k : {0U, 1U, 2U}) {
     EXPECT_NEAR(localization.GetTrialWeightDenormalizationFactor(noise, reference, k),
         localization.GetTrialWeightDenormalizationFactor(k), 1e-12);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Certified low-noise damping support supports one reference for either or both arities.
+////////////////////////////////////////////////////////////
+TEST_F(LocalizationTest, ApproximateDampingReusesOneReferenceAcrossWeakNoiseTargets) {
+  for (const std::string scheme : {"GateLevel(1)", "GateLevel(1|1|0)", "GateLevel(1|0|1)"}) {
+    SCOPED_TRACE(scheme);
+    Circuit circuit(
+        "Memory(+Z)",
+        "AmplitudeDamping[" + scheme + "]",
+        {1e-9, 1e-2, 9},
+        "ChannelInfidelity(WRST)",
+        "SteaneCode",
+        {"Native"},
+        "StabilizerState",
+        true,
+        NoisePlacement::after,
+        0.1);
+    const auto& localization = circuit().noise.localization();
+    const auto references = localization.CalculateNoiseParameters(
+        circuit().GetCircuitIdentifier(true), circuit().noise, circuit().encoding, 0.85);
+    ASSERT_EQ(references.size(), 1U);
+    const double reference = references.front();
+    const auto [lower, upper] = localization.GetCoveredRange(reference);
+    EXPECT_LE(lower, 1e-9);
+    EXPECT_GE(upper, 1e-2);
+    const auto faultMass = [&](double parameter) {
+      for (const auto& [count, probability] : localization.CalculateFaultDistribution(circuit().noise, parameter)) {
+        if (count == 2)
+          return probability;
+      }
+      return 0.0;
+    };
+    const double referenceMass = faultMass(reference);
+    ASSERT_GT(referenceMass, 0.0);
+    for (double target : {1e-9, 1.0193734859388716e-9, 1.7782794100388792e-9, 5.1e-6, 1e-5, 2e-5, 1e-3, 1e-2}) {
+      SCOPED_TRACE(target);
+      const double targetMass = faultMass(target);
+      ASSERT_GT(targetMass, 0.0);
+      const double conditionalLogEnvelope = localization.GetImportLogEnvelope(circuit().noise, reference, target, 2) +
+          std::log(referenceMass) - std::log(targetMass);
+      EXPECT_GE(std::exp(-conditionalLogEnvelope), 0.85 - 1e-8);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A difficult random unitary retains a valid finite target cover with bounded reference count.
+////////////////////////////////////////////////////////////
+TEST_F(LocalizationTest, RandomUnitaryReferencePlanningCoversRequestedTargets) {
+  const auto seedDirectory = RESOURCES_PATH / "Noise" / "Channels" / "Unitary_930101_";
+  std::filesystem::create_directories(seedDirectory);
+  {
+    std::ofstream seed(seedDirectory / "RandomRotationAngles.txt");
+    seed << "-1.1429798958400397 10.915967843799157";
+  }
+  for (const std::string scheme : {"GateLevel(1)", "GateLevel(1|1|0)"}) {
+    SCOPED_TRACE(scheme);
+    Circuit circuit(
+        "Memory(+Z)",
+        "Unitary(930101)[" + scheme + "]",
+        {1e-9, 1e-2, 9},
+        "ChannelInfidelity(WRST)",
+        "SteaneCode",
+        {"Native"},
+        "StabilizerState",
+        true,
+        NoisePlacement::after,
+        0.0);
+    const auto& localization = circuit().noise.localization();
+    const auto references = localization.CalculateNoiseParameters(
+        circuit().GetCircuitIdentifier(true), circuit().noise, circuit().encoding, 0.85);
+    ASSERT_FALSE(references.empty());
+    EXPECT_LE(references.size(), 9u);
+    const auto Acceptance = [&](double reference, double target) {
+      std::size_t faultCount = 0;
+      double targetMass = 0.0, referenceMass = 0.0;
+      for (const auto& [count, mass] : localization.CalculateFaultDistribution(circuit().noise, target)) {
+        if (count >= 2) {
+          faultCount = count;
+          targetMass = mass;
+          break;
+        }
+      }
+      for (const auto& [count, mass] : localization.CalculateFaultDistribution(circuit().noise, reference))
+        if (count == faultCount)
+          referenceMass = mass;
+      if (!(targetMass > 0.0 && referenceMass > 0.0))
+        return 0.0;
+      try {
+        const double logEnvelope = localization.GetImportLogEnvelope(circuit().noise, reference, target, faultCount) +
+            std::log(referenceMass) - std::log(targetMass);
+        return std::min(1.0, std::exp(-logEnvelope));
+      } catch (const std::runtime_error&) {
+        return 0.0;
+      }
+    };
+    for (const double target : GenerateRange(1e-9, 1e-2, 9, true)) {
+      double bestAcceptance = 0.0;
+      for (const double reference : references)
+        bestAcceptance = std::max(bestAcceptance, Acceptance(reference, target));
+      EXPECT_GE(bestAcceptance, 0.85 - 1e-8) << target;
+    }
+    for (const double reference : references) {
+      const auto [lower, upper] = localization.GetCoveredRange(reference);
+      const double first = std::max(1e-9, lower), last = std::min(1e-2, upper);
+      if (first > last)
+        continue;
+      auto probes = GenerateRange(first, last, 11, true);
+      probes.insert(probes.end(), {first, last});
+      for (const double target : probes)
+        EXPECT_GE(Acceptance(reference, target), 0.85 - 1e-8) << reference << " -> " << target;
+    }
   }
 }

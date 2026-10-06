@@ -4671,12 +4671,16 @@ TEST_F(ExperimentTest, MassThresholdFaultCountsMatchDistribution) {
       95.0);
 
   const double noiseParameter = experiment.GetNoiseParameters().front();
-  const auto faultDistribution = experiment.GetFaultDistribution(noiseParameter);
-  const auto expectedFaultCounts = TestExperimentExpectedMassThresholdFaultCounts(faultDistribution, 1, 95.0);
   const auto relevantFaultCounts = experiment.GetRelevantFaultCounts(noiseParameter);
+  std::set<std::size_t> expectedFaultCounts;
+  for (const double target : experiment.GetChannelInfidelityList(noiseParameter)) {
+    const auto distribution = experiment.GetFaultDistribution(target);
+    const auto counts = TestExperimentExpectedMassThresholdFaultCounts(distribution, 1, 95.0);
+    expectedFaultCounts.insert(counts.begin(), counts.end());
+    EXPECT_GE(TestExperimentConditionalMassCoverage(distribution, relevantFaultCounts, 1), 0.95);
+  }
   EXPECT_EQ(relevantFaultCounts, expectedFaultCounts);
   EXPECT_FALSE(relevantFaultCounts.contains(0));
-  EXPECT_GE(TestExperimentConditionalMassCoverage(faultDistribution, relevantFaultCounts, 1), 0.95);
 }
 
 ////////////////////////////////////////////////////////////
@@ -4719,17 +4723,19 @@ TEST_F(ExperimentTest, MassThresholdQuickErrorCorrectionSkipsCorrectableFaultCou
       95.0);
 
   const double noiseParameter = experiment.GetNoiseParameters().front();
-  const auto faultDistribution = experiment.GetFaultDistribution(noiseParameter);
   const int minimumNonIdealFaultCount = 2;
-  const auto expectedFaultCounts =
-      TestExperimentExpectedMassThresholdFaultCounts(faultDistribution, minimumNonIdealFaultCount, 95.0);
   const auto relevantFaultCounts = experiment.GetRelevantFaultCounts(noiseParameter);
-
+  std::set<std::size_t> expectedFaultCounts;
+  for (const double target : experiment.GetChannelInfidelityList(noiseParameter)) {
+    const auto distribution = experiment.GetFaultDistribution(target);
+    const auto counts = TestExperimentExpectedMassThresholdFaultCounts(distribution, minimumNonIdealFaultCount, 95.0);
+    expectedFaultCounts.insert(counts.begin(), counts.end());
+    EXPECT_GE(
+        TestExperimentConditionalMassCoverage(distribution, relevantFaultCounts, minimumNonIdealFaultCount), 0.95);
+  }
   EXPECT_EQ(relevantFaultCounts, expectedFaultCounts);
   EXPECT_FALSE(relevantFaultCounts.contains(0));
   EXPECT_FALSE(relevantFaultCounts.contains(1));
-  EXPECT_GE(
-      TestExperimentConditionalMassCoverage(faultDistribution, relevantFaultCounts, minimumNonIdealFaultCount), 0.95);
 }
 
 ////////////////////////////////////////////////////////////
@@ -5283,7 +5289,13 @@ TEST_F(ExperimentTest, RejectionCoverageLoadsMultiplePartitionsAndExtendsOnlyMis
   EXPECT_FALSE(std::filesystem::exists(directory / "2.bin"));
 
   auto expanded = MakeCoverageExperiment({1e-4, 1e-2, 3});
-  EXPECT_EQ(expanded.GetNoiseParameters(), (std::vector<double>{1e-4, 1e-3, 1e-2}));
+  const auto expandedReferences = expanded.GetNoiseParameters();
+  ASSERT_EQ(expandedReferences.size(), 3u);
+  EXPECT_NE(std::find(expandedReferences.begin(), expandedReferences.end(), 1e-4), expandedReferences.end());
+  EXPECT_NE(std::find(expandedReferences.begin(), expandedReferences.end(), 1e-2), expandedReferences.end());
+  EXPECT_EQ(
+      expanded.GetChannelInfidelityList(ExperimentLocalization(expanded).GetReferenceNoiseParameter(1e-3)),
+      std::vector<double>{1e-3});
   EXPECT_TRUE(std::filesystem::exists(directory / "2.bin"));
   auto restored = MakeCoverageExperiment({1e-4, 1e-2, 2});
   EXPECT_EQ(restored.GetNoiseParameters(), (std::vector<double>{1e-4, 1e-2}));
@@ -5337,11 +5349,13 @@ TEST_F(ExperimentTest, RejectionCoverageInvalidationCannotReimportStaleLegacyPar
   const auto legacy = WriteLegacyCoverage(experiment, 1e-4, 1e-3, {{1e-4, 1e-4, 1e-3, 1.0, 1, 1}});
   EXPECT_EQ(experiment.GetNoiseParameters(), std::vector<double>{1e-4});
   RESET_CACHE = true;
-  EXPECT_EQ(experiment.GetNoiseParameters(), std::vector<double>{1e-3});
+  const auto rebuilt = experiment.GetNoiseParameters();
+  ASSERT_EQ(rebuilt.size(), 1u);
+  EXPECT_NE(rebuilt.front(), 1e-4);
   RESET_CACHE = false;
   EXPECT_FALSE(std::filesystem::exists(legacy));
   auto restored = MakeCoverageExperiment({1e-3, 1e-3, 1});
-  EXPECT_EQ(restored.GetNoiseParameters(), std::vector<double>{1e-3});
+  EXPECT_EQ(restored.GetNoiseParameters(), rebuilt);
 }
 
 ////////////////////////////////////////////////////////////
@@ -7230,4 +7244,105 @@ TEST_F(ExperimentTest, ModelDataFaultMassWeightedFitTracksRelevantKnownPoints) {
 
   AssertFitWithinDataCI(1, 0.3378, 1.875e-4);
   AssertFitWithinDataCI(2, 0.1917, 1.422e-4);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Appended targets preserve prior imports and changes in later strata invalidate only those strata.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, ImportAppendsTargetsAndTracksEveryStratum) {
+  ApplyTestPathRedirects();
+  const TestExperimentScopedTestResourcesPath resources("ImportAppend");
+  auto experiment = MakeCoverageExperiment({1e-4, 1e-3, 5});
+  (void)experiment.GetNoiseParameters();
+  const double reference = 1e-4;
+  const auto path = experiment.GetExperimentPaths().at("NATIVE");
+  const auto directory = DATA_PATH / path / ToScientificString(reference);
+  std::filesystem::remove_all(directory);
+  std::filesystem::remove_all(RESULTS_PATH / "CollatedData" / path);
+  std::filesystem::create_directories(directory);
+  for (const std::size_t count : {1u, 2u}) {
+    WriteExperimentStatsToFile(
+        directory / (std::to_string(count) + "_cumulative_stats.bin"), {10.0, 10.0, 8.0, 8.0, 8.0, 10.0, 8.0, 0.0});
+  }
+  const auto first = experiment.Import(reference, {1e-4}, {1, 2}, "Native", 4, false);
+  const auto appended = experiment.Import(reference, {2e-4, 1e-4}, {1, 2}, "Native", 4, false);
+  ASSERT_EQ(appended.size(), 2u);
+  EXPECT_DOUBLE_EQ(
+      appended.at(QuantizeDouble(1e-4)).at(1).totalWeightExpectSum,
+      first.at(QuantizeDouble(1e-4)).at(1).totalWeightExpectSum);
+  WriteExperimentStatsToFile(directory / "2_cumulative_stats.bin", {10.0, 10.0, 3.0, 3.0, 3.0, 10.0, 3.0, 0.0});
+  const auto updated = experiment.Import(reference, {2e-4, 1e-4}, {1, 2}, "Native", 4, false);
+  EXPECT_DOUBLE_EQ(updated.at(QuantizeDouble(1e-4)).at(1).totalWeightExpectSum, 8.0);
+  EXPECT_DOUBLE_EQ(updated.at(QuantizeDouble(1e-4)).at(2).totalWeightExpectSum, 3.0);
+  EXPECT_DOUBLE_EQ(updated.at(QuantizeDouble(2e-4)).at(2).totalWeightExpectSum, 3.0);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A reference outside the output range retains coverage for subsequent grids.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, RejectionCoverageReusesOutsideRangeReference) {
+  ApplyTestPathRedirects();
+  const TestExperimentScopedTestResourcesPath resources("OutsideReference");
+  auto first = MakeCoverageExperiment({1e-4, 1e-3, 5});
+  const auto references = first.GetNoiseParameters();
+  ASSERT_EQ(references.size(), 1u);
+  EXPECT_LT(references.front(), 1e-4);
+  const auto [lower, upper] = ExperimentLocalization(first).GetCoveredRange(references.front());
+  EXPECT_LE(lower, 1e-6);
+  EXPECT_GE(upper, 1e-3);
+  auto second = MakeCoverageExperiment({1e-6, 1e-4, 9});
+  EXPECT_EQ(second.GetNoiseParameters(), references);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Expanding an overlapping grid retains existing point products and fits only new targets.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, CollationAppendsOnlyMissingPoints) {
+  ApplyTestPathRedirects();
+  const TestExperimentScopedTestResourcesPath resources("CollationAppend");
+  auto first = MakeCoverageExperiment({1e-4, 1e-3, 5});
+  const double reference = first.GetNoiseParameters().front();
+  const auto path = first.GetExperimentPaths().at("NATIVE");
+  const auto results = RESULTS_PATH / "CollatedData" / path;
+  std::filesystem::remove_all(DATA_PATH / path);
+  std::filesystem::remove_all(results);
+  for (std::size_t count = 1; count <= 3; ++count) {
+    first.UpdateNoiseParameter(reference, count);
+    first.Run(32, false);
+    first.Export();
+  }
+  CollateData(
+      first,
+      "Random(Brickwork|2|2|2)",
+      "None",
+      "Depolarizing[GateLevel]",
+      {1e-4, 1e-3, 5},
+      "Native",
+      95.0,
+      "None",
+      {"NIS"},
+      "png",
+      32);
+  const auto point = results / ToScientificString(1e-4) / "NIS_Point.txt";
+  ASSERT_TRUE(std::filesystem::exists(point));
+  const auto marker = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24);
+  std::filesystem::last_write_time(point, marker);
+  const auto storedMarker = std::filesystem::last_write_time(point);
+  auto second = MakeCoverageExperiment({1e-5, 1e-3, 9});
+  ASSERT_EQ(second.GetNoiseParameters("Native"), std::vector<double>{reference});
+  CollateData(
+      second,
+      "Random(Brickwork|2|2|2)",
+      "None",
+      "Depolarizing[GateLevel]",
+      {1e-5, 1e-3, 9},
+      "Native",
+      95.0,
+      "None",
+      {"NIS"},
+      "png",
+      32);
+  EXPECT_EQ(std::filesystem::last_write_time(point), storedMarker);
+  EXPECT_TRUE(std::filesystem::exists(results / ToScientificString(1e-5) / "NIS_Point.txt"));
+  EXPECT_EQ(ReadData(results / "NIS_Collated_Data.txt").at(0).size(), 9u);
 }

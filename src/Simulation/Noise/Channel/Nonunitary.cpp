@@ -121,7 +121,7 @@ void Nonunitary::SetKrausOperatorSeed() {
     ClearCachePath(GetChannelDir() / GetChannelIdentifier(true) / "StableDistributionRegions" / "1q.bin");
     GenerateRandomKrausSeed();
     SaveKrausOperatorSeedToFile(filePath);
-    SaveStableChannelDistributionRegionsToFile(1, cachedStableChannelDistributionRegions.at(1));
+    SaveStableChannelDistributionRegionsToFile(1, cachedStableChannelDistributionRegions.at(0).at(1));
   }
   if (alpha3 > 0.0 && std::filesystem::exists(correlatedFilePath)) {
     LoadCorrelatedKrausOperatorSeedFromFile(correlatedFilePath);
@@ -136,7 +136,6 @@ void Nonunitary::GenerateRandomKrausSeed() {
   const std::size_t resolution = 9;
   const double upperBound = 1e-1;
   const double lowerBound = 1e-9;
-  const double minimumStableInfidelity = 1e-8;
   std::vector<double> infidelities = GenerateRange(lowerBound, upperBound, resolution, true);
   std::sort(infidelities.begin(), infidelities.end(), std::greater<double>());
 
@@ -148,7 +147,10 @@ void Nonunitary::GenerateRandomKrausSeed() {
 
   constexpr std::size_t maxAttempts = 200;
   std::string lastValidationFailure = "candidate failed validation without an exception";
-  cachedStableChannelDistributionRegions.erase(1);
+  for (auto& [tolerance, regions] : cachedStableChannelDistributionRegions) {
+    (void)tolerance;
+    regions.erase(1);
+  }
   for (std::size_t attempt = 0; attempt < maxAttempts; ++attempt) {
     try {
       krausSeed.clear();
@@ -201,7 +203,7 @@ void Nonunitary::GenerateRandomKrausSeed() {
       const auto stableRegions = ConstructStableChannelDistributionRegions(1);
 
       for (const auto& infidelity : infidelities) {
-        if (infidelity < minimumStableInfidelity) {
+        if (QuantizeDouble(infidelity) < stableRegions.front().minimumChannelInfidelityLane) {
           continue;
         }
 
@@ -255,7 +257,7 @@ void Nonunitary::GenerateRandomKrausSeed() {
         continue;
       }
 
-      cachedStableChannelDistributionRegions[1] = stableRegions;
+      cachedStableChannelDistributionRegions[0][1] = stableRegions;
       if (Verbose()) {
         std::cout << "\n";
       }
@@ -292,7 +294,10 @@ void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
 
   constexpr std::size_t maxAttempts = 200;
   std::string lastValidationFailure = "candidate failed validation without an exception";
-  cachedStableChannelDistributionRegions.erase(2);
+  for (auto& [tolerance, regions] : cachedStableChannelDistributionRegions) {
+    (void)tolerance;
+    regions.erase(2);
+  }
   for (std::size_t attempt = 0; attempt < maxAttempts; ++attempt) {
     try {
       correlatedKrausSeed.clear();
@@ -344,7 +349,7 @@ void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
         continue;
       }
 
-      cachedStableChannelDistributionRegions[2] = ConstructStableChannelDistributionRegions(2);
+      cachedStableChannelDistributionRegions[0][2] = ConstructStableChannelDistributionRegions(2);
       return;
     } catch (const std::exception& e) {
       lastValidationFailure = e.what();
@@ -382,7 +387,7 @@ std::vector<Eigen::MatrixXcd> Nonunitary::GenerateKrausOperators(double channelS
         ClearCachePath(GetChannelDir() / GetChannelIdentifier(true) / "StableDistributionRegions" / "2q.bin");
         GenerateRandomCorrelatedKrausSeed();
         SaveCorrelatedKrausOperatorSeedToFile(correlatedFilePath);
-        SaveStableChannelDistributionRegionsToFile(2, cachedStableChannelDistributionRegions.at(2));
+        SaveStableChannelDistributionRegionsToFile(2, cachedStableChannelDistributionRegions.at(0).at(2));
       }
     }
 

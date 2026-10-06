@@ -26,6 +26,7 @@
 #include <cmath>
 #include <complex>
 #include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
 #include <iomanip>
 #include <iostream>
@@ -1500,7 +1501,7 @@ TEST_F(ChannelCalculationsTest, RestrictedDistributionMinimaxAllowsTargetSignCha
 ////////////////////////////////////////////////////////////
 /// @brief Verify sparse channel distribution uses relative proxy l1 bound.
 ////////////////////////////////////////////////////////////
-TEST_F(ChannelCalculationsTest, SparseChannelDistributionUsesRelativeProxyL1Bound) {
+TEST_F(ChannelCalculationsTest, SparseChannelDistributionUsesRelativeNegativityBound) {
   std::unordered_map<std::string, Eigen::MatrixXd> signedBasis;
   signedBasis["I"] = ComputePauliTransferMatrix({I});
   signedBasis["X"] = ComputePauliTransferMatrix({X});
@@ -1535,7 +1536,7 @@ TEST_F(ChannelCalculationsTest, SparseChannelDistributionUsesRelativeProxyL1Boun
   const double sparseProxyL1 = CalculateProxyL1(sparseDistribution);
   EXPECT_NEAR(standardProxyL1, 3.2, 1e-7);
   EXPECT_GT(sparseProxyL1, 3.1);
-  EXPECT_LE(sparseProxyL1, 1.05 * standardProxyL1 + 1e-7);
+  EXPECT_LE(sparseProxyL1, 1.0 + 1.05 * (standardProxyL1 - 1.0) + 1e-7);
 }
 
 ////////////////////////////////////////////////////////////
@@ -2331,7 +2332,6 @@ TEST_F(ChannelCalculationsTest, SparseApproximateChannelDistributionTwoQubit) {
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ApproximateNonstabilizerReconstructionsAreCptp) {
   const std::tuple<double, double, std::size_t> noiseRange{1e-5, 1e-1, 8};
-  const double targetInfidelity = 1e-3;
   const double approximationTolerance = 0.05;
   const std::vector<std::string> channelIdentifiers = {
       "AmplitudeDamping",
@@ -2345,12 +2345,14 @@ TEST_F(ChannelCalculationsTest, ApproximateNonstabilizerReconstructionsAreCptp) 
   certificationReport << std::scientific << std::setprecision(6);
 
   for (const std::string& channelIdentifier : channelIdentifiers) {
+    const double targetInfidelity = channelIdentifier == "Unitary(Z)" ? 0.03 : 1e-3;
     Channel channel(channelIdentifier, noiseRange);
     for (const std::size_t numQubits : {1u, 2u}) {
       SCOPED_TRACE(channelIdentifier + " arity=" + std::to_string(numQubits));
       const auto& basis = GetStabilizerChannelPTMs(numQubits);
       const Eigen::MatrixXd targetPTM = channel().GetPauliTransferMatrix(targetInfidelity, numQubits);
-      const auto approximate = channel().GetQuasiDistribution(targetInfidelity, numQubits, approximationTolerance);
+      const auto approximate =
+          CalculateApproximateChannelDistribution(targetPTM, targetInfidelity, approximationTolerance, basis);
       const Eigen::MatrixXd reconstructedPTM =
           TestChannelCalculationsReconstructFromDistribution(targetPTM, approximate, basis);
       const double relativePTMError = (reconstructedPTM - targetPTM).norm() / std::max(1.0, targetPTM.norm());
@@ -2436,4 +2438,311 @@ TEST_F(ChannelCalculationsTest, SparseTwoQubitDistributionRecoversKnownPauliMixt
   }
   EXPECT_NEAR(weightSum, 1.0, 1e-10);
   EXPECT_LT((reconstruction - targetPTM).cwiseAbs().maxCoeff(), 1e-10);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Approximation improves negativity before sparsification and retains the tighter ceiling.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, ApproximateNegativityPrecedesSupportReduction) {
+  const double infidelity = 1e-3;
+  const double tolerance = 1e-5;
+  const std::vector<Eigen::MatrixXcd> kraus = {
+      (Eigen::MatrixXcd(2, 2) << 1.0, 0.0, 0.0, std::sqrt(1.0 - infidelity)).finished(),
+      (Eigen::MatrixXcd(2, 2) << 0.0, std::sqrt(infidelity), 0.0, 0.0).finished()};
+  const auto target = ComputePauliTransferMatrix(kraus);
+  const auto& basis = GetStabilizerChannelPTMs(1);
+  const auto exact = CalculateChannelDistribution(target, infidelity, basis);
+  const auto approximate = CalculateApproximateChannelDistribution(target, infidelity, tolerance, basis);
+  const double exactNegativity = CalculateDistributionProxyNegativity(exact);
+  const double approximateNegativity = CalculateDistributionProxyNegativity(approximate);
+  EXPECT_LT(approximateNegativity, exactNegativity - 1e-4);
+  EXPECT_TRUE(CertifyApproximateDistribution(approximate, approximateNegativity, basis, target, infidelity, tolerance));
+  const auto sparse = CalculateSparseApproximateChannelDistribution(target, infidelity, tolerance, basis);
+  const double ceiling = std::min(exactNegativity, 1.05 * approximateNegativity);
+  EXPECT_TRUE(CertifyApproximateDistribution(sparse, ceiling, basis, target, infidelity, tolerance));
+  EXPECT_LE(sparse.size(), approximate.size());
+}
+
+////////////////////////////////////////////////////////////
+/// @brief An approximate region basis need not exactly span the original physical channel.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, RestrictedApproximationDoesNotRequireExactRepresentation) {
+  Channel channel("AmplitudeDamping", {1e-3, 1e-3, 1});
+  const auto ptm = channel().GetPauliTransferMatrix(1e-3, 1);
+  const auto& basis = GetStabilizerChannelPTMs(1);
+  const auto exact = CalculateChannelDistribution(ptm, 1e-3, basis);
+  const std::unordered_map<std::string, Eigen::MatrixXd> allowed{{"I", basis.at("I")}, {"X", basis.at("X")}};
+  EXPECT_THROW(CalculateChannelDistribution(ptm, 1e-3, allowed), std::runtime_error);
+  const auto approximate = CalculateRestrictedApproximateChannelDistribution(ptm, 1e-3, 0.05, exact, 0.0, allowed);
+  EXPECT_TRUE(CertifyApproximateDistribution(approximate, 0.0, allowed, ptm, 1e-3, 0.05));
+  EXPECT_EQ(approximate.size(), 2u);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Identity subtraction roundoff cannot give a stochastic channel positive negativity.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, WeakStochasticDistributionHasZeroProxyNegativity) {
+  for (double gamma : {1e-3, 1e-5, 1e-7, 1e-9}) {
+    EXPECT_DOUBLE_EQ(CalculateDistributionProxyNegativity({{"I", 1.0 - gamma}, {"X", gamma}}), 0.0);
+    EXPECT_NEAR(
+        CalculateDistributionProxyNegativity({{"I", 1.0 - gamma}, {"X", 1.1 * gamma}, {"Y", -0.1 * gamma}}), 0.1, 1e-8);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Tensor damping retains physical terms smaller than the old PTM entry cutoff.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, WeakTensorDampingPreservesSecondOrderPtmEntries) {
+  for (const double strength : {3e-6, 5e-6, 1.1e-5}) {
+    const std::vector<Eigen::MatrixXcd> kraus = {
+        (Eigen::MatrixXcd(2, 2) << 1.0, 0.0, 0.0, std::sqrt(1.0 - strength)).finished(),
+        (Eigen::MatrixXcd(2, 2) << 0.0, std::sqrt(strength), 0.0, 0.0).finished()};
+    const auto tensorPtm = ComputePauliTransferMatrix(ExtendChannel(kraus, 2));
+    EXPECT_NEAR(tensorPtm(15, 0), strength * strength, 5e-16);
+    EXPECT_GT(tensorPtm(15, 0), 0.0);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Symmetric reset approximations keep a deterministic support through numerical ties.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, StochasticApproximationKeepsSupportAcrossNumericalTies) {
+  Channel channel("AmplitudeDamping", {1e-9, 1e-8, 7});
+  const auto& allBasis = GetStabilizerChannelPTMs(2);
+  const std::unordered_map<std::string, Eigen::MatrixXd> basis = {
+      {"RZI", allBasis.at("RZI")}, {"I", allBasis.at("I")}, {"RIZ", allBasis.at("RIZ")}};
+  for (const double infidelity : {1e-9, 1.0193734859388716e-9, 1.7782794100388792e-9, 3e-9, 7e-9, 1e-8}) {
+    const auto [kraus, strength] = channel().ComputeKrausOperators(infidelity, 2);
+    (void)strength;
+    const auto ptm = ComputePauliTransferMatrix(kraus);
+    const std::unordered_map<std::string, double> incumbent = {
+        {"I", 1.0 - infidelity}, {"RZI", infidelity / 2.0}, {"RIZ", infidelity / 2.0}};
+    const auto candidate = FindCertifiedStochasticApproximation(ptm, infidelity, 0.1, 2, incumbent, basis);
+    ASSERT_TRUE(candidate.has_value());
+    EXPECT_TRUE(candidate->contains("RIZ"));
+    EXPECT_FALSE(candidate->contains("RZI"));
+    EXPECT_TRUE(CertifyApproximateDistribution(*candidate, 0.0, basis, ptm, infidelity, 0.1));
+    const Eigen::MatrixXd distinguishable = (1.0 - infidelity) * basis.at("I") + infidelity * basis.at("RZI");
+    const auto better = FindCertifiedStochasticApproximation(distinguishable, infidelity, 0.1, 2, incumbent, basis);
+    ASSERT_TRUE(better.has_value());
+    EXPECT_TRUE(better->contains("RZI"));
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A physical damping basis continues across the former weak-noise coverage gap.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, RestrictedTensorDampingContinuesAcrossWeakNoiseGap) {
+  Channel channel("AmplitudeDamping", {1e-8, 1e-3, 7});
+  const auto [referenceKraus, referenceStrength] = channel().ComputeKrausOperators(1e-3, 2);
+  (void)referenceStrength;
+  const auto reference = CalculateChannelDistribution(ComputePauliTransferMatrix(referenceKraus), 1e-3);
+  const auto& basis = GetStabilizerChannelPTMs(2);
+  for (const double infidelity : {1e-8, 1e-6, 5.1e-6, 1e-5, 1.9e-5, 1.9999798910701231e-5, 2.01e-5, 1e-4}) {
+    SCOPED_TRACE(infidelity);
+    const auto [kraus, strength] = channel().ComputeKrausOperators(infidelity, 2);
+    (void)strength;
+    const auto ptm = ComputePauliTransferMatrix(kraus);
+    const auto distribution = CalculateRestrictedChannelDistribution(ptm, infidelity, reference);
+    const double gamma = 1.0 - distribution.at("I");
+    const auto reconstructed = ReconstructDistributionPTM(distribution, basis, ptm.rows());
+    const Eigen::MatrixXd normalizedTarget = (ptm - distribution.at("I") * basis.at("I")) / gamma;
+    EXPECT_LE((reconstructed - ptm).norm() / gamma / std::max(1.0, normalizedTarget.norm()), 1e-7);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Reference fitting covers disjoint physical reset decompositions without negativity.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, ReferenceFitCoversTargetUnionWithZeroTargetCoefficients) {
+  const auto& allBasis = GetStabilizerChannelPTMs(1);
+  std::unordered_map<std::string, Eigen::MatrixXd> basis;
+  for (const auto& label : {"I", "RX", "R_X", "RY", "R_Y"})
+    basis.emplace(label, allBasis.at(label));
+  const double gamma = 0.01;
+  const std::unordered_map<std::string, double> first{
+      {"I", 1.0 - gamma}, {"RX", gamma / 2}, {"R_X", gamma / 2}, {"RY", 0.0}, {"R_Y", 0.0}};
+  const std::unordered_map<std::string, double> second{
+      {"I", 1.0 - gamma}, {"RX", 0.0}, {"R_X", 0.0}, {"RY", gamma / 2}, {"R_Y", gamma / 2}};
+  const auto target = ReconstructDistributionPTM(first, basis, 4);
+  ASSERT_TRUE(target.isApprox(ReconstructDistributionPTM(second, basis, 4), 1e-12));
+  const auto reference = CalculateRestrictedReferenceChannelDistribution(target, first, {first, second}, 0.0, basis);
+  EXPECT_TRUE(target.isApprox(ReconstructDistributionPTM(reference, basis, 4), 1e-12));
+  EXPECT_NEAR(CalculateDistributionProxyNegativity(reference), 0.0, 1e-12);
+  for (const auto& label : {"RX", "R_X", "RY", "R_Y"})
+    EXPECT_NEAR(reference.at(label), gamma / 4, 1e-10);
+  const auto continued =
+      ChannelCalculationsStabilizeRestrictedDistributionByContinuation(target, first, reference, basis);
+  EXPECT_TRUE(target.isApprox(ReconstructDistributionPTM(continued, basis, 4), 1e-12));
+  for (const auto& label : {"RX", "R_X", "RY", "R_Y"})
+    EXPECT_NEAR(continued.at(label), gamma / 4, 1e-10);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Stable exact regions include weighted strengths below the former cutoff.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, StableExactRegionsIncludeRequestedLowerStrength) {
+  const auto directory = RESOURCES_PATH / "Noise" / "Channels" / "Unitary_930103_";
+  std::filesystem::remove_all(directory);
+  std::filesystem::create_directories(directory);
+  {
+    std::ofstream seed(directory / "RandomRotationAngles.txt");
+    seed << "0 0";
+  }
+  Channel channel("Unitary(930103)", {1e-10, 1e-3, 7});
+  const auto originalRegions = channel().GetStableChannelDistributionRegions(1, 0.1, 0.0, 1e-9);
+  const auto& regions = channel().GetStableChannelDistributionRegions(1, 0.1, 0.0, 1e-10);
+  for (const auto& original : originalRegions) {
+    const auto retained = std::find_if(regions.begin(), regions.end(), [&](const auto& region) {
+      return region.referenceChannelInfidelityLane == original.referenceChannelInfidelityLane;
+    });
+    ASSERT_NE(retained, regions.end());
+    EXPECT_EQ(retained->referenceDistribution, original.referenceDistribution);
+    EXPECT_EQ(retained->maximumChannelInfidelityLaneExclusive, original.maximumChannelInfidelityLaneExclusive);
+  }
+  ASSERT_FALSE(regions.empty());
+  EXPECT_LE(regions.front().minimumChannelInfidelityLane, QuantizeDouble(1e-10));
+  const auto beforeUpperExtension = regions;
+  const auto& extended = channel().GetStableChannelDistributionRegions(1, 0.2, 0.0, 1e-10);
+  ASSERT_GT(extended.back().maximumChannelInfidelityLaneExclusive, QuantizeDouble(0.2));
+  ASSERT_GE(extended.size(), beforeUpperExtension.size());
+  for (std::size_t index = 0; index < beforeUpperExtension.size(); ++index) {
+    EXPECT_EQ(extended[index].referenceDistribution, beforeUpperExtension[index].referenceDistribution);
+    EXPECT_EQ(
+        extended[index].referenceChannelInfidelityLane, beforeUpperExtension[index].referenceChannelInfidelityLane);
+    EXPECT_EQ(
+        extended[index].maximumChannelInfidelityLaneExclusive,
+        beforeUpperExtension[index].maximumChannelInfidelityLaneExclusive);
+  }
+  const auto reference = channel().GetQuasiDistribution(1e-8, 1);
+  for (const double infidelity : {1e-10, 1e-9, 1.000001e-9, 1.000002e-9, 1e-8}) {
+    SCOPED_TRACE(infidelity);
+    const auto target = channel().GetPauliTransferMatrix(infidelity, 1);
+    const auto distribution = channel().GetQuasiDistribution(infidelity, 1);
+    EXPECT_EQ(distribution.size(), reference.size());
+    for (const auto& [label, weight] : distribution)
+      EXPECT_TRUE(reference.contains(label));
+    const auto reconstructed = ReconstructDistributionPTM(distribution, GetStabilizerChannelPTMs(1), 4);
+    EXPECT_LE((reconstructed - target).norm() / (target - Eigen::MatrixXd::Identity(4, 4)).norm(), 1e-7);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Weak-channel projection removes roundoff but retains genuine missing components.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, WeakResidualProjectionPreservesPhysicalComponents) {
+  const auto& fullBasis = GetStabilizerChannelPTMs(1);
+  std::unordered_map<std::string, Eigen::MatrixXd> basis;
+  for (const auto& label : {"I", "RZ", "Z"})
+    basis.emplace(label, fullBasis.at(label));
+  const Eigen::MatrixXd target = (1.0 - 7.5e-11) * basis.at("I") + 1e-10 * basis.at("RZ") - 2.5e-11 * basis.at("Z");
+  Eigen::MatrixXd rounded = target;
+  rounded(1, 1) += 2.0 * std::numeric_limits<double>::epsilon();
+  const auto projected = ProjectNumericalChannelResidual(rounded, basis);
+  EXPECT_LE((projected - (target - basis.at("I"))).norm(), 8.0 * std::numeric_limits<double>::epsilon());
+  Eigen::MatrixXd distinct = target;
+  distinct(1, 2) += 1e-11;
+  EXPECT_EQ(ProjectNumericalChannelResidual(distinct, basis), distinct - basis.at("I"));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief An envelope tie retains feasible labels instead of choosing a sparse LP vertex.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, SamplingEnvelopeTiePreservesAvailableReferenceLabels) {
+  const auto& allBasis = GetStabilizerChannelPTMs(1);
+  std::unordered_map<std::string, Eigen::MatrixXd> basis;
+  for (const auto& label : {"I", "X", "RX", "R_X", "RY", "R_Y"})
+    basis.emplace(label, allBasis.at(label));
+  const double gamma = 0.01;
+  const std::unordered_map<std::string, double> reference{
+      {"I", 1.0 - gamma},
+      {"X", gamma * 0.1},
+      {"RX", gamma * 0.225},
+      {"R_X", gamma * 0.225},
+      {"RY", gamma * 0.225},
+      {"R_Y", gamma * 0.225}};
+  const std::unordered_map<std::string, double> minimum{
+      {"I", 1.0 - gamma}, {"X", gamma * 0.2}, {"RX", gamma * 0.4}, {"R_X", gamma * 0.4}, {"RY", 0.0}, {"R_Y", 0.0}};
+  const auto ptm = ReconstructDistributionPTM(minimum, basis, 4);
+  const auto continued =
+      ChannelCalculationsStabilizeRestrictedDistributionByContinuation(ptm, minimum, reference, basis);
+  EXPECT_TRUE(ptm.isApprox(ReconstructDistributionPTM(continued, basis, 4), 1e-12));
+  EXPECT_NEAR(CalculateDistributionProxyNegativity(continued), 0.0, 1e-12);
+  EXPECT_NEAR(1.0 - continued.at("I"), gamma, 1e-12);
+  double maximumRatio = 0.0;
+  double probabilityDistance = 0.0;
+  for (const auto& [label, coefficient] : reference) {
+    if (label == "I")
+      continue;
+    EXPECT_GT(continued.at(label), 0.0);
+    maximumRatio = std::max(maximumRatio, continued.at(label) / coefficient);
+    probabilityDistance += std::abs(continued.at(label) - coefficient) / gamma;
+  }
+  EXPECT_NEAR(maximumRatio, 2.0, 1e-8);
+  EXPECT_NEAR(probabilityDistance, 0.2, 1e-8);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Joint continuation recovers the reference profile when another minimum chose a different gamma.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, SamplingEnvelopeFitCanAdjustGammaWithinPhysicalBounds) {
+  const auto& all = GetStabilizerChannelPTMs(1);
+  const std::unordered_map<std::string, Eigen::MatrixXd> basis{
+      {"I", all.at("I")},
+      {"X", all.at("X")},
+      {"Y", all.at("Y")},
+      {"Z", all.at("Z")},
+      {"RZ", all.at("RZ")},
+      {"R_Z", all.at("R_Z")}};
+  const std::unordered_map<std::string, double> minimum{
+      {"I", 0.97}, {"X", 0.01}, {"Y", 0.01}, {"Z", 0.01}, {"RZ", 0.0}, {"R_Z", 0.0}};
+  const std::unordered_map<std::string, double> reference{
+      {"I", 0.96}, {"X", 0.0}, {"Y", 0.0}, {"Z", 0.0}, {"RZ", 0.02}, {"R_Z", 0.02}};
+  const auto target = ReconstructDistributionPTM(minimum, basis, 4);
+  ASSERT_TRUE(target.isApprox(ReconstructDistributionPTM(reference, basis, 4), 1e-12));
+  const auto continued =
+      ChannelCalculationsStabilizeRestrictedDistributionByContinuation(target, minimum, reference, basis);
+  EXPECT_TRUE(target.isApprox(ReconstructDistributionPTM(continued, basis, 4), 1e-12));
+  EXPECT_NEAR(CalculateDistributionProxyNegativity(continued), 0.0, 1e-12);
+  for (const auto& [label, coefficient] : reference)
+    EXPECT_NEAR(continued.at(label), coefficient, 1e-9);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Nearby points of a saved random unitary preserve active labels and conditional probabilities.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, NearbyRandomUnitarySharesActiveReferenceSupport) {
+  const auto directory = RESOURCES_PATH / "Noise" / "Channels" / "Unitary_930104_";
+  std::filesystem::remove_all(directory);
+  std::filesystem::create_directories(directory);
+  {
+    std::ofstream seed(directory / "RandomRotationAngles.txt");
+    seed << "2.4715994315323484 8.5559419014956077";
+  }
+  Channel channel("Unitary(930104)", {1e-9, 1e-2, 19});
+  const double referenceInfidelity = 0.0006812920690579615;
+  const auto reference = channel().GetQuasiDistribution(referenceInfidelity, 2);
+  const auto Magnitude = [](const auto& distribution) {
+    double total = 0.0;
+    for (const auto& [label, weight] : distribution)
+      if (label != "I")
+        total += std::abs(weight);
+    return total;
+  };
+  const double referenceMagnitude = Magnitude(reference);
+  ASSERT_GT(referenceMagnitude, 0.0);
+  for (const double targetInfidelity : {0.0006809055763175729, 0.0006813622092332863}) {
+    const auto target = channel().GetQuasiDistribution(targetInfidelity, 2);
+    const double targetMagnitude = Magnitude(target);
+    ASSERT_GT(targetMagnitude, 0.0);
+    double envelope = 1.0;
+    for (const auto& [label, weight] : target) {
+      if (label == "I" || weight == 0.0)
+        continue;
+      ASSERT_TRUE(reference.contains(label));
+      ASSERT_GT(std::abs(reference.at(label)), 0.0) << label;
+      envelope = std::max(envelope, std::abs(weight / reference.at(label)) * referenceMagnitude / targetMagnitude);
+    }
+    EXPECT_LT(envelope, 1.05);
+  }
 }

@@ -466,6 +466,42 @@ test-generated figures default to dark mode except tests of the light theme.
 `DecompositionApproximationTolerance` defaults to `0`. A positive value in `[0,1]`
 allows a certified relative PTM deviation for stabilizer-channel quasi-distributions;
 the reconstructed channel must remain CPTP and preserve the requested WRST infidelity.
+
+Approximation first searches for a validated reduction in conditional fault-map
+negativity, then reduces support within a 5% relative allowance above that result,
+capped by the exact decomposition's negativity. A zero-negativity result retains
+zero negativity apart from numerical roundoff. Failed support reduction retains
+the approximate incumbent; failed approximation retains the exact decomposition.
+The numerical search reports a validated solution rather than a proof of global
+optimality. The identity coefficient remains in `[0,1]`; its complement `gamma`
+is the sampled fault probability. Exact decomposition retains the PTM-distance
+gamma band. Approximate candidates are checked against that band using their
+reconstructed PTM. Certified zero-negativity region candidates are reused by
+identity dilution where the target checks pass, avoiding another global search.
+
+Requested physical-metric bounds and resolution specify output points. Reference
+selection also searches outside those bounds, down to `1e-9` where channel
+validation permits, using every localized channel, arity, and strength multiplier.
+Parameter-dependent searches use the existing stable-channel construction domain
+(up to at least `0.1` WRST where physical, extended for larger requested values);
+the upper endpoint backs off when decomposition cannot be validated.
+Parameter-independent exact channels can cover their full physical domain. This is a finite numerical
+search, not a proof that the globally smallest reference set has been found.
+Stable channel regions supply reusable operation bases; the simulation reference
+is the single global physical-metric value applied to the whole localized circuit.
+Approximate regions have separate tolerance-specific caches. Saved reference
+coverage retains overlapping validated intervals independently of target assignment.
+Each reference uses its reference-calibrated decoder; rejection-imported trials
+receive target configuration weights. Mass-based stratum selection includes the
+fault counts required by every assigned target. Reuse requires the relevant fault-count data.
+
+Collation appends missing target/fault-count entries and checks every used source
+file's size and modification time, plus cumulative-statistics contents. Existing
+point models are reused when their reference data and analysis settings agree. Fault-count scaling uses a fixed
+reference-centered calibration instead of the requested output grid; expanding an
+output grid therefore does not change that calibration. `ForceCollation` rebuilds
+point models, and the physical curve is refitted for the requested output points.
+
 State-vector evolution applies single-operator unitary channels directly. For general channels it
 samples a Kraus operator with state-dependent probability `||K_j psi||^2`, then normalizes the
 selected branch. The no-jump branch is also applied: amplitude damping is not replaced by a

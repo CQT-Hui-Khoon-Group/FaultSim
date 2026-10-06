@@ -249,6 +249,10 @@ class LocalizationBase {
     /// This function computes the probability of each fault count for the
     /// currently localized circuit layout at the specified noise parameter.
     ///
+    /// @note Changes to this probability calculation or its localized channel/strength mapping
+    /// require clearing affected FaultDistribution_*.bin files and dependent coverage, imported
+    /// statistics, and collation products. Rebuild fixed-count tables too if their probability law changes.
+    ///
     /// @param noise The noise object used to compute sampling distributions.
     /// @param noiseParameter The configured physical noise-parameter value.
     ///
@@ -283,6 +287,8 @@ class LocalizationBase {
     /// This function generates a list of possible noise strengths based on
     /// the encoding scheme and noise channel properties. It selects a subset
     /// of references using greedy interval coverage of the configured physical metric range.
+    /// Candidates can lie outside that range; each selected reference retains its full
+    /// validated interval, including overlaps, for reuse by later output grids.
     ///
     /// @param circuitIdentifier Forwarded to coverage construction; currently unused there.
     /// @param noise The noise object being used.
@@ -343,9 +349,8 @@ class LocalizationBase {
     ///
     /// Reads existing partitions without changing them; earlier partitions retain overlap precedence.
     /// Selection uses the same quantized boundaries as simulation. Within a partition, ranges
-    /// are ordered by lower bound and reference; noninitial, nonsingleton ranges exclude their
-    /// lower endpoint so shared boundaries keep their original owner. Numerically different
-    /// values that quantize to the same endpoint do not exclude a requested singleton target.
+    /// include both endpoints; ordering by lower bound and reference breaks overlaps.
+    /// Target assignment remains unique, independently of the saved overlapping intervals.
     ///
     /// @param circuitIdentifier Circuit key used by the saved coverage partitions.
     /// @param noise Noise model identifying the coverage.
@@ -617,7 +622,21 @@ class LocalizationBase {
 
   protected:
     ////////////////////////////////////////////////////////////
+    /// @brief Resolves a reusable search domain valid for the localized channel strengths.
+    /// @param noise Channels, physical metric, and requested output interval.
+    /// @return Positive bounds, extending beyond the output interval where channels permit.
+    /// Coverage construction further backs off where stable decomposition cannot be validated.
+    ////////////////////////////////////////////////////////////
+    std::pair<double, double> GetReferenceSearchRange(const Noise& noise) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Constructs one rejection partition over an explicitly supplied uncovered range.
+    ///
+    /// @note Changes to the search domain, reference selection, rejection envelope, or coverage
+    /// validation require clearing affected `Acceptance_<lane>/*.bin` partitions and any legacy
+    /// `Range_*_Acceptance_<lane>/NoiseParameters.bin` snapshots. Clear dependent imported statistics
+    /// and collation products when assignments or rejection semantics change. Changing only the
+    /// requested output grid uses the existing incremental coverage workflow.
     ///
     /// @param circuitIdentifier Initialized circuit identifier.
     /// @param noise Noise model used to evaluate sampling distributions.
@@ -625,6 +644,15 @@ class LocalizationBase {
     /// @param minimumRejectionAcceptance Minimum required rejection acceptance.
     /// @param constructionRange Physical-metric bounds and candidate resolution for this partition.
     /// @return References in the constructed partition; replaces coveredRanges.
+    /// Searches use 0.005 acceptance headroom (capped at one) to reduce sensitivity
+    /// to numerical variation at interval endpoints. Near ties between adjacent
+    /// significant fault counts use the worse of their rejection envelopes.
+    /// Selected intervals are checked
+    /// on local interior probes and requested targets; detected acceptance dips shrink
+    /// the interval before the finite target cover is selected again.
+    /// Continuous intervals are preferred. If refinement cannot advance or costs more
+    /// references than the requested grid, cover that grid using validated intervals
+    /// and direct references. Singleton ranges certify only their represented target.
     ////////////////////////////////////////////////////////////
     std::vector<double> CalculateNoiseParameterCoverage(
         const std::string& circuitIdentifier,
@@ -770,6 +798,10 @@ class LocalizationBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Extends exact fixed-count sampling tables for the active fault count.
+    ///
+    /// @note Changes to table recurrence, grouping semantics, or the persisted table layout require
+    /// clearing affected Tables_*.bin files. Probability fingerprints identify inputs, not changes
+    /// to the algorithm. If the sampling law changes, apply the raw-trial restriction in ChannelBase.hpp.
     ///
     /// @param sampledFaultCount Total number of localized faults to sample.
     ////////////////////////////////////////////////////////////

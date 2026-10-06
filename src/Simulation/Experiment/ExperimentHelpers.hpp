@@ -333,6 +333,10 @@ bool ReadCompressedRejectedConfigurationBatch(
 ////////////////////////////////////////////////////////////
 /// @brief Accumulates one trial into experiment statistics.
 ///
+/// @note Changes to moment definitions require rebuilding affected cumulative_stats.bin files
+/// from compatible raw trials, then clearing imported statistics and dependent collation products.
+/// A matching serialized layout alone does not establish that old statistics have the new meaning.
+///
 /// @param stats Statistics record updated in place.
 /// @param trialWeight Importance weight for the trial.
 /// @param trialExpectation Observable expectation recorded for the trial.
@@ -377,6 +381,19 @@ ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path);
 /// @return Elementwise sum of all supplied records.
 ////////////////////////////////////////////////////////////
 ExperimentStats SumExperimentStats(const std::vector<ExperimentStats>& stats);
+
+////////////////////////////////////////////////////////////
+/// @brief Identifies the current raw, cumulative, and rejected data for one stratum.
+/// @param directory Reference trial directory.
+/// @param backend Simulator identifier used to name stored trial files.
+/// @param faultCount Stratum whose source files are inspected.
+/// @return File presence, size, modification time, and cumulative-statistics bytes.
+/// Cumulative bytes detect same-size updates on filesystems with coarse timestamps.
+////////////////////////////////////////////////////////////
+std::string GetTrialDataSourceState(
+    const std::filesystem::path& directory,
+    const std::string& backend,
+    std::size_t faultCount);
 
 ////////////////////////////////////////////////////////////
 /// @brief Writes stratified rejection sampling results to a binary file.

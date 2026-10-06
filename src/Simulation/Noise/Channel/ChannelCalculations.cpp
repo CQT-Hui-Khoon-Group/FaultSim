@@ -65,23 +65,28 @@ double CalculateDistributionProxyNegativity(const std::unordered_map<std::string
   if (std::abs(gamma) <= 1e-15) {
     return 0.0;
   }
-  double conditionalL1 = 0.0;
+  double negativity = 0.0;
   for (const auto& [label, coefficient] : distribution) {
     if (label != "I") {
-      conditionalL1 += std::abs(coefficient / gamma);
+      negativity += std::max(0.0, -coefficient / gamma);
     }
   }
-  return std::max(0.0, 0.5 * (conditionalL1 - 1.0));
+  return negativity;
 }
 
 bool CertifyApproximateDistribution(
     const std::unordered_map<std::string, double>& candidate,
-    const std::unordered_map<std::string, double>& exactIncumbent,
+    double maximumProxyNegativity,
     const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs,
     const Eigen::MatrixXd& targetPTM,
     double targetInfidelity,
     double approximationTolerance) {
   if (candidate.empty()) {
+    return false;
+  }
+  const double identityWeight = candidate.contains("I") ? candidate.at("I") : 0.0;
+  if (!IsFiniteDistributionDouble(maximumProxyNegativity) || maximumProxyNegativity < 0.0 || identityWeight < 0.0 ||
+      identityWeight > 1.0) {
     return false;
   }
   double coefficientSum = 0.0;
@@ -98,6 +103,14 @@ bool CertifyApproximateDistribution(
 
   const Eigen::MatrixXd reconstructedPTM = ReconstructDistributionPTM(candidate, basisChannelPTMs, targetPTM.rows());
   if (!reconstructedPTM.allFinite()) {
+    return false;
+  }
+  const double identityDistance =
+      (reconstructedPTM - Eigen::MatrixXd::Identity(targetPTM.rows(), targetPTM.cols())).norm() /
+      std::sqrt(static_cast<double>(targetPTM.rows()));
+  const double gamma = 1.0 - identityWeight;
+  if (gamma + numericalTolerance < identityDistance / PTM_DISTANCE_BAND_FACTOR ||
+      gamma > PTM_DISTANCE_BAND_FACTOR * identityDistance + numericalTolerance) {
     return false;
   }
   const double relativePTMError = (reconstructedPTM - targetPTM).norm() / std::max(1.0, targetPTM.norm());
@@ -165,11 +178,29 @@ bool CertifyApproximateDistribution(
       std::abs(achievedInfidelity - targetInfidelity) > infidelityTolerance) {
     return false;
   }
-  if (CalculateDistributionProxyNegativity(candidate) >
-      CalculateDistributionProxyNegativity(exactIncumbent) + numericalTolerance) {
+  if (CalculateDistributionProxyNegativity(candidate) > maximumProxyNegativity + numericalTolerance) {
     return false;
   }
   return true;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Reuses WRST infidelity for target-independent stochastic candidate PTMs.
+/// @param conditionalPTM Fixed stabilizer channel or mixture before identity dilution.
+/// @return Its WRST infidelity, keyed by complete PTM values to support restricted dictionaries.
+////////////////////////////////////////////////////////////
+static double CalculateStochasticCandidateInfidelity(const Eigen::MatrixXd& conditionalPTM) {
+  if (!conditionalPTM.allFinite()) {
+    throw std::invalid_argument("CalculateStochasticCandidateInfidelity: nonfinite candidate PTM.");
+  }
+  static thread_local std::map<std::vector<double>, double> candidateInfidelities;
+  const std::vector<double> key(conditionalPTM.data(), conditionalPTM.data() + conditionalPTM.size());
+  if (const auto entry = candidateInfidelities.find(key); entry != candidateInfidelities.end()) {
+    return entry->second;
+  }
+  const double infidelity = CalculateChannelInfidelity(conditionalPTM);
+  candidateInfidelities.emplace(key, infidelity);
+  return infidelity;
 }
 
 std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticApproximation(
@@ -212,7 +243,7 @@ std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticAp
     }
     double conditionalInfidelity = 0.0;
     try {
-      conditionalInfidelity = CalculateChannelInfidelity(conditionalPTM);
+      conditionalInfidelity = CalculateStochasticCandidateInfidelity(conditionalPTM);
     } catch (const std::exception&) {
       return std::nullopt;
     }
@@ -239,23 +270,27 @@ std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticAp
     if (relativePTMError > approximationTolerance) {
       return std::nullopt;
     }
-    if (!CertifyApproximateDistribution(
-            distribution, exactIncumbent, basisChannelPTMs, targetPTM, targetInfidelity, approximationTolerance)) {
-      return std::nullopt;
-    }
     return distribution;
   };
 
   const auto CandidatePTMError = [&](const std::unordered_map<std::string, double>& distribution) {
     return (ReconstructDistributionPTM(distribution, basisChannelPTMs, targetPTM.rows()) - targetPTM).norm();
   };
+  const double numericalTieTolerance = 64.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, targetPTM.norm());
   std::optional<std::unordered_map<std::string, double>> bestCandidate;
   double bestCandidateError = std::numeric_limits<double>::infinity();
   for (const std::string& label : candidateLabels) {
     const std::array<std::pair<std::string, double>, 1> components = {std::pair<std::string, double>{label, 1.0}};
     if (auto candidate = BuildDilutedCandidate(components)) {
       const double candidateError = CandidatePTMError(*candidate);
-      if (candidateError < bestCandidateError) {
+      if (candidateError + numericalTieTolerance < bestCandidateError &&
+          CertifyApproximateDistribution(
+              *candidate,
+              CalculateDistributionProxyNegativity(exactIncumbent),
+              basisChannelPTMs,
+              targetPTM,
+              targetInfidelity,
+              approximationTolerance)) {
         bestCandidate = std::move(candidate);
         bestCandidateError = candidateError;
       }
@@ -277,7 +312,14 @@ std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticAp
             std::pair<std::string, double>{pairLabels[rightIndex], 1.0 - leftWeight}};
         if (auto candidate = BuildDilutedCandidate(components)) {
           const double candidateError = CandidatePTMError(*candidate);
-          if (candidateError < bestCandidateError) {
+          if (candidateError + numericalTieTolerance < bestCandidateError &&
+              CertifyApproximateDistribution(
+                  *candidate,
+                  CalculateDistributionProxyNegativity(exactIncumbent),
+                  basisChannelPTMs,
+                  targetPTM,
+                  targetInfidelity,
+                  approximationTolerance)) {
             bestCandidate = std::move(candidate);
             bestCandidateError = candidateError;
           }
@@ -290,7 +332,7 @@ std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticAp
 
 std::optional<std::unordered_map<std::string, double>> CalibrateApproximateDistributionInfidelity(
     const std::unordered_map<std::string, double>& candidate,
-    const std::unordered_map<std::string, double>& exactIncumbent,
+    double maximumProxyNegativity,
     const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs,
     const Eigen::MatrixXd& targetPTM,
     double targetInfidelity,
@@ -309,7 +351,7 @@ std::optional<std::unordered_map<std::string, double>> CalibrateApproximateDistr
   }
   double conditionalInfidelity = 0.0;
   try {
-    conditionalInfidelity = CalculateChannelInfidelity(conditionalPTM);
+    conditionalInfidelity = CalculateStochasticCandidateInfidelity(conditionalPTM);
   } catch (const std::exception&) {
     return std::nullopt;
   }
@@ -335,7 +377,7 @@ std::optional<std::unordered_map<std::string, double>> CalibrateApproximateDistr
     }
   }
   if (!CertifyApproximateDistribution(
-          calibrated, exactIncumbent, basisChannelPTMs, targetPTM, targetInfidelity, approximationTolerance)) {
+          calibrated, maximumProxyNegativity, basisChannelPTMs, targetPTM, targetInfidelity, approximationTolerance)) {
     return std::nullopt;
   }
   return calibrated;
@@ -978,7 +1020,7 @@ Eigen::MatrixXd ComputePauliTransferMatrix(const std::vector<Eigen::MatrixXcd>& 
     Eigen::MatrixXcd transformed = ApplyChannel(krausOperators, colMat);
     for (std::size_t row = 0; row < pauliBasisSize; ++row) {
       const double elementSum = (pauliBasis[row].second * transformed).trace().real() / dimension;
-      channelPTM(row, col) = ((std::abs(elementSum) < 1e-10) ? 0.0 : elementSum);
+      channelPTM(row, col) = elementSum;
     }
   }
 
@@ -1253,6 +1295,13 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetSingleQubitStabilizer
     ptms["RZ"] = ComputePauliTransferMatrix(RESET_Z_PLUS);
     ptms["R_Z"] = ComputePauliTransferMatrix(RESET_Z_MINUS);
 
+    for (auto& [label, ptm] : ptms) {
+      (void)label;
+      ptm = ptm.unaryExpr([](double value) {
+        return std::abs(value) <= 64.0 * std::numeric_limits<double>::epsilon() ? 0.0 : value;
+      });
+    }
+
     if (ptms.size() != 24 + 6) {
       throw std::runtime_error(
           "GetSingleQubitStabilizerChannelPTMs: Single qubit stabilizer channel PTMs size is not correct. Expected 24 "
@@ -1319,6 +1368,13 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetTwoQubitStabilizerCha
         ptms[resetOperatorPlus] = resetPlus;
         ptms[resetOperatorMinus] = resetMinus;
       }
+    }
+
+    for (auto& [label, ptm] : ptms) {
+      (void)label;
+      ptm = ptm.unaryExpr([](double value) {
+        return std::abs(value) <= 64.0 * std::numeric_limits<double>::epsilon() ? 0.0 : value;
+      });
     }
 
     if (ptms.size() != 11520 + 30) {
@@ -2261,7 +2317,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     standardProxyL1 += standardPositiveProxyWeights[channelIndex] + standardNegativeProxyWeights[channelIndex];
   }
   const double standardScaledAlpha = standardSolution[standardNumVars - 1];
-  const double sparseProxyL1UpperBound = 1.05 * standardProxyL1;
+  const double sparseProxyL1UpperBound = 1.0 + 1.05 * std::max(0.0, standardProxyL1 - 1.0);
 
   SCIP* scip = nullptr;
   SCIP_VAR* alphaVar = nullptr;
@@ -2645,11 +2701,20 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   }
 }
 
-std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistribution(
+////////////////////////////////////////////////////////////
+/// @brief Minimizes conditional negativity or support using the shared CPTP model.
+/// @param standardDistribution Feasible incumbent retained if search or certification fails.
+/// @param maximumProxyNegativity Conditional nonidentity negativity ceiling.
+/// @param minimizeSupport Selects cardinality minimization instead of continuous negativity minimization.
+////////////////////////////////////////////////////////////
+static std::unordered_map<std::string, double> SolveApproximateChannelDistribution(
     const Eigen::MatrixXd& channelPTM,
     const double targetInfidelity,
     double approximationFraction,
-    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs) {
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs,
+    const std::unordered_map<std::string, double>& standardDistribution,
+    double maximumProxyNegativity,
+    bool minimizeSupport) {
   const double TOLERANCE =
       std::max(64.0 * std::numeric_limits<double>::epsilon(), std::min(1e-8, std::max(0.0, targetInfidelity) / 1000.0));
   if (!IsFiniteDistributionDouble(approximationFraction) || approximationFraction < 0.0 ||
@@ -2697,21 +2762,6 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
   }
   const std::unordered_map<std::string, Eigen::MatrixXd>& relevantBasisChannelPTMs = *relevantBasisChannelPTMsPtr;
 
-  const std::unordered_map<std::string, double> standardDistribution =
-      CalculateChannelDistribution(channelPTM, targetInfidelity, relevantBasisChannelPTMs);
-  if (approximationFraction == 0.0 || targetInfidelity == 0.0) {
-    return standardDistribution;
-  }
-  if (const auto stochasticCandidate = FindCertifiedStochasticApproximation(
-          channelPTM,
-          targetInfidelity,
-          approximationFraction,
-          numQubits,
-          standardDistribution,
-          relevantBasisChannelPTMs)) {
-    return *stochasticCandidate;
-  }
-
   std::vector<std::string> channelLabels;
   channelLabels.reserve(relevantBasisChannelPTMs.size());
   for (const auto& [channelLabel, _] : relevantBasisChannelPTMs) {
@@ -2740,7 +2790,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
     }
   }
   const double bigM = std::max(1.0, 2.0 * standardL1Norm + maxStandardWeightMagnitude + 1.0);
-  const double proxyL1UpperBound = 1.0 + 2.0 * CalculateDistributionProxyNegativity(standardDistribution);
+  const double proxyL1UpperBound = 1.0 + 2.0 * maximumProxyNegativity;
   const double targetFrobeniusScale = std::max(1.0, channelPTM.norm());
   const int numRelaxedEntries = solverNumPTMEntries - solverPTMDimension;
   const double entryAllowance =
@@ -2807,7 +2857,8 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
     RequireScipSuccess(SCIPsetIntParam(scip, "display/verblevel", 0), "silencing solver output");
     RequireScipSuccess(
         SCIPsetRealParam(scip, "numerics/feastol", TOLERANCE / 10.0), "setting the feasibility tolerance");
-    RequireScipSuccess(SCIPsetRealParam(scip, "limits/time", 180.0), "setting the solve time limit");
+    RequireScipSuccess(
+        SCIPsetRealParam(scip, "limits/time", minimizeSupport ? 180.0 : 10.0), "setting the solve time limit");
 
     weightVars.reserve(numChannels);
     absoluteWeightVars.reserve(numChannels);
@@ -2821,31 +2872,42 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
       const std::string supportName = "z_" + channelLabels[channelIndex];
 
       RequireScipSuccess(
-          SCIPcreateVarBasic(scip, &weightVar, weightName.c_str(), -bigM, bigM, 0.0, SCIP_VARTYPE_CONTINUOUS),
+          SCIPcreateVarBasic(
+              scip,
+              &weightVar,
+              weightName.c_str(),
+              channelLabels[channelIndex] == "I" ? 0.0 : -bigM,
+              channelLabels[channelIndex] == "I" ? 1.0 : bigM,
+              0.0,
+              SCIP_VARTYPE_CONTINUOUS),
           "creating weight variable " + weightName);
       RequireScipSuccess(
           SCIPcreateVarBasic(
               scip, &absoluteWeightVar, absoluteWeightName.c_str(), 0.0, bigM, 0.0, SCIP_VARTYPE_CONTINUOUS),
           "creating absolute-weight variable " + absoluteWeightName);
-      RequireScipSuccess(
-          SCIPcreateVarBasic(
-              scip,
-              &supportVar,
-              supportName.c_str(),
-              0.0,
-              1.0,
-              (channelLabels[channelIndex] == "I") ? 0.0 : 1.0,
-              (numQubits == 1) ? SCIP_VARTYPE_BINARY : SCIP_VARTYPE_CONTINUOUS),
-          "creating support variable " + supportName);
+      if (minimizeSupport) {
+        RequireScipSuccess(
+            SCIPcreateVarBasic(
+                scip,
+                &supportVar,
+                supportName.c_str(),
+                0.0,
+                1.0,
+                (!minimizeSupport || channelLabels[channelIndex] == "I") ? 0.0 : 1.0,
+                (minimizeSupport && numQubits == 1) ? SCIP_VARTYPE_BINARY : SCIP_VARTYPE_CONTINUOUS),
+            "creating support variable " + supportName);
+      }
       RequireScipSuccess(SCIPaddVar(scip, weightVar), "adding variable " + weightName);
       RequireScipSuccess(SCIPaddVar(scip, absoluteWeightVar), "adding variable " + absoluteWeightName);
-      RequireScipSuccess(SCIPaddVar(scip, supportVar), "adding variable " + supportName);
+      if (minimizeSupport) {
+        RequireScipSuccess(SCIPaddVar(scip, supportVar), "adding variable " + supportName);
+        supportVars.push_back(supportVar);
+      }
       weightVars.push_back(weightVar);
       absoluteWeightVars.push_back(absoluteWeightVar);
-      supportVars.push_back(supportVar);
     }
 
-    {
+    if (minimizeSupport) {
       SCIP_CONS* supportBoundConstraint = nullptr;
       RequireScipSuccess(
           SCIPcreateConsBasicLinear(
@@ -2856,7 +2918,7 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
               nullptr,
               nullptr,
               0.0,
-              static_cast<SCIP_Real>(standardNonidentitySupport)),
+              static_cast<SCIP_Real>(minimizeSupport ? standardNonidentitySupport : numChannels)),
           "creating the support bound constraint");
       for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
         if (channelLabels[channelIndex] == "I") {
@@ -2877,48 +2939,49 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
       SCIP_CONS* absoluteLowerConstraint = nullptr;
       const std::string channelLabel = channelLabels[channelIndex];
 
-      RequireScipSuccess(
-          SCIPcreateConsBasicLinear(
-              scip,
-              &upperLinkConstraint,
-              ("link_pos_" + channelLabel).c_str(),
-              0,
-              nullptr,
-              nullptr,
-              -SCIPinfinity(scip),
-              0.0),
-          "creating the positive linking constraint for " + channelLabel);
-      RequireScipSuccess(
-          SCIPaddCoefLinear(scip, upperLinkConstraint, weightVars[channelIndex], 1.0),
-          "adding a positive linking weight coefficient");
-      RequireScipSuccess(
-          SCIPaddCoefLinear(scip, upperLinkConstraint, supportVars[channelIndex], -bigM),
-          "adding a positive linking support coefficient");
-      RequireScipSuccess(
-          SCIPaddCons(scip, upperLinkConstraint), "adding the positive linking constraint for " + channelLabel);
-      constraints.push_back(upperLinkConstraint);
+      if (minimizeSupport) {
+        RequireScipSuccess(
+            SCIPcreateConsBasicLinear(
+                scip,
+                &upperLinkConstraint,
+                ("link_pos_" + channelLabel).c_str(),
+                0,
+                nullptr,
+                nullptr,
+                -SCIPinfinity(scip),
+                0.0),
+            "creating the positive linking constraint for " + channelLabel);
+        RequireScipSuccess(
+            SCIPaddCoefLinear(scip, upperLinkConstraint, weightVars[channelIndex], 1.0),
+            "adding a positive linking weight coefficient");
+        RequireScipSuccess(
+            SCIPaddCoefLinear(scip, upperLinkConstraint, supportVars[channelIndex], -bigM),
+            "adding a positive linking support coefficient");
+        RequireScipSuccess(
+            SCIPaddCons(scip, upperLinkConstraint), "adding the positive linking constraint for " + channelLabel);
+        constraints.push_back(upperLinkConstraint);
 
-      RequireScipSuccess(
-          SCIPcreateConsBasicLinear(
-              scip,
-              &lowerLinkConstraint,
-              ("link_neg_" + channelLabel).c_str(),
-              0,
-              nullptr,
-              nullptr,
-              -SCIPinfinity(scip),
-              0.0),
-          "creating the negative linking constraint for " + channelLabel);
-      RequireScipSuccess(
-          SCIPaddCoefLinear(scip, lowerLinkConstraint, weightVars[channelIndex], -1.0),
-          "adding a negative linking weight coefficient");
-      RequireScipSuccess(
-          SCIPaddCoefLinear(scip, lowerLinkConstraint, supportVars[channelIndex], -bigM),
-          "adding a negative linking support coefficient");
-      RequireScipSuccess(
-          SCIPaddCons(scip, lowerLinkConstraint), "adding the negative linking constraint for " + channelLabel);
-      constraints.push_back(lowerLinkConstraint);
-
+        RequireScipSuccess(
+            SCIPcreateConsBasicLinear(
+                scip,
+                &lowerLinkConstraint,
+                ("link_neg_" + channelLabel).c_str(),
+                0,
+                nullptr,
+                nullptr,
+                -SCIPinfinity(scip),
+                0.0),
+            "creating the negative linking constraint for " + channelLabel);
+        RequireScipSuccess(
+            SCIPaddCoefLinear(scip, lowerLinkConstraint, weightVars[channelIndex], -1.0),
+            "adding a negative linking weight coefficient");
+        RequireScipSuccess(
+            SCIPaddCoefLinear(scip, lowerLinkConstraint, supportVars[channelIndex], -bigM),
+            "adding a negative linking support coefficient");
+        RequireScipSuccess(
+            SCIPaddCons(scip, lowerLinkConstraint), "adding the negative linking constraint for " + channelLabel);
+        constraints.push_back(lowerLinkConstraint);
+      }
       RequireScipSuccess(
           SCIPcreateConsBasicLinear(
               scip,
@@ -2987,8 +3050,8 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
 
     for (int entryIndex = 0; entryIndex < solverNumPTMEntries; ++entryIndex) {
       SCIP_CONS* reconstructionConstraint = nullptr;
-      const double targetEntry = targetVector(entryIndex);
       const bool isTracePreservationEntry = (entryIndex % solverPTMDimension == 0);
+      const double targetEntry = isTracePreservationEntry ? (entryIndex == 0 ? 1.0 : 0.0) : targetVector(entryIndex);
       const bool isExactEntry = (isTracePreservationEntry || std::abs(targetEntry) <= TOLERANCE);
       const double lowerReconstructionBound = (isExactEntry ? targetEntry : targetEntry - entryAllowance);
       const double upperReconstructionBound = (isExactEntry ? targetEntry : targetEntry + entryAllowance);
@@ -3005,7 +3068,8 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
           "creating approximate reconstruction constraint " + std::to_string(entryIndex));
 
       for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
-        const double coefficient = basisVectors[channelIndex](entryIndex);
+        const double coefficient =
+            isTracePreservationEntry ? (entryIndex == 0 ? 1.0 : 0.0) : basisVectors[channelIndex](entryIndex);
         if (coefficient == 0.0) {
           continue;
         }
@@ -3048,29 +3112,116 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
       RequireScipSuccess(
           SCIPsetSolVal(scip, warmStartSolution, absoluteWeightVars[channelIndex], std::abs(weight)),
           "setting a warm-start absolute-weight value");
-      RequireScipSuccess(
-          SCIPsetSolVal(scip, warmStartSolution, supportVars[channelIndex], support),
-          "setting a warm-start support value");
+      if (minimizeSupport) {
+        RequireScipSuccess(
+            SCIPsetSolVal(scip, warmStartSolution, supportVars[channelIndex], support),
+            "setting a warm-start support value");
+      }
     }
     SCIP_Bool warmStartStored = FALSE;
     RequireScipSuccess(SCIPaddSolFree(scip, &warmStartSolution, &warmStartStored), "adding the warm-start solution");
 
+    std::unique_ptr<ClpSimplex> continuousModel;
+    std::vector<double> continuousOrigin;
+    int reciprocalColumn = -1;
+    const double continuousScale =
+        std::max(1e-12, 1.0 - (standardDistribution.contains("I") ? standardDistribution.at("I") : 0.0));
+    if (!minimizeSupport) {
+      const int variableCount = SCIPgetNOrigVars(scip);
+      reciprocalColumn = variableCount;
+      CoinPackedMatrix matrix(false, 0, 0);
+      matrix.setDimensions(0, variableCount + 1);
+      std::vector<double> lower(variableCount + 1, -COIN_DBL_MAX), upper(variableCount + 1, COIN_DBL_MAX),
+          objective(variableCount + 1, 0.0);
+      std::vector<double> rowLower, rowUpper;
+      continuousOrigin.assign(variableCount, 0.0);
+      lower[reciprocalColumn] = continuousScale;
+      for (const auto variable : absoluteWeightVars)
+        objective[SCIPvarGetProbindex(variable)] = 1.0;
+      for (std::size_t i = 0; i < numChannels; ++i)
+        if (channelLabels[i] == "I") {
+          const auto identityColumn = SCIPvarGetProbindex(weightVars[i]);
+          continuousOrigin[identityColumn] = 1.0;
+          continuousOrigin[SCIPvarGetProbindex(absoluteWeightVars[i])] = 1.0;
+          lower[identityColumn] = upper[identityColumn] = -1.0;
+        }
+      const auto AddHomogeneousRow = [&](const CoinPackedVector& coefficients, double bound, bool isLower) {
+        CoinPackedVector row = coefficients;
+        if (bound != 0.0)
+          row.insert(reciprocalColumn, -bound);
+        matrix.appendRow(row);
+        rowLower.push_back(isLower ? 0.0 : -COIN_DBL_MAX);
+        rowUpper.push_back(isLower ? COIN_DBL_MAX : 0.0);
+      };
+      for (int i = 0; i < variableCount; ++i) {
+        const auto variable = SCIPgetOrigVars(scip)[i];
+        CoinPackedVector row;
+        row.insert(i, 1.0);
+        if (!SCIPisInfinity(scip, -SCIPvarGetLbOriginal(variable)))
+          AddHomogeneousRow(row, (SCIPvarGetLbOriginal(variable) - continuousOrigin[i]) / continuousScale, true);
+        if (!SCIPisInfinity(scip, SCIPvarGetUbOriginal(variable)))
+          AddHomogeneousRow(row, (SCIPvarGetUbOriginal(variable) - continuousOrigin[i]) / continuousScale, false);
+      }
+      for (const auto constraint : constraints) {
+        CoinPackedVector row;
+        const int count = SCIPgetNVarsLinear(scip, constraint);
+        auto variables = SCIPgetVarsLinear(scip, constraint);
+        auto values = SCIPgetValsLinear(scip, constraint);
+        double originActivity = 0.0;
+        for (int i = 0; i < count; ++i) {
+          const int column = SCIPvarGetProbindex(variables[i]);
+          row.insert(column, values[i]);
+          originActivity += values[i] * continuousOrigin[column];
+        }
+        const double lhs = SCIPgetLhsLinear(scip, constraint);
+        const double rhs = SCIPgetRhsLinear(scip, constraint);
+        if (lhs == rhs) {
+          const double bound = (lhs - originActivity) / continuousScale;
+          if (bound != 0.0)
+            row.insert(reciprocalColumn, -bound);
+          matrix.appendRow(row);
+          rowLower.push_back(0.0);
+          rowUpper.push_back(0.0);
+        } else {
+          if (!SCIPisInfinity(scip, -lhs))
+            AddHomogeneousRow(row, (lhs - originActivity) / continuousScale, true);
+          if (!SCIPisInfinity(scip, rhs))
+            AddHomogeneousRow(row, (rhs - originActivity) / continuousScale, false);
+        }
+      }
+      continuousModel = std::make_unique<ClpSimplex>();
+      continuousModel->setLogLevel(0);
+      continuousModel->setMaximumWallSeconds(10.0);
+      continuousModel->setPrimalTolerance(std::max(1e-10, TOLERANCE / 10.0));
+      continuousModel->loadProblem(
+          matrix, lower.data(), upper.data(), objective.data(), rowLower.data(), rowUpper.data());
+    }
     std::unordered_map<std::string, double> distribution;
     std::size_t activeSupportCount = 0;
     bool choiCertified = false;
     constexpr std::size_t MAXIMUM_CHOI_CUT_WAVES = 32;
     for (std::size_t cutWave = 0; cutWave <= MAXIMUM_CHOI_CUT_WAVES; ++cutWave) {
-      RequireScipSuccess(SCIPsolve(scip), "solving the approximate MILP");
-      SCIP_SOL* bestSolution = SCIPgetBestSol(scip);
-      if (bestSolution == nullptr) {
-        break;
+      SCIP_SOL* bestSolution = nullptr;
+      if (continuousModel) {
+        continuousModel->dual();
+        if (!continuousModel->isProvenOptimal())
+          break;
+      } else {
+        RequireScipSuccess(SCIPsolve(scip), "solving the approximate MILP");
+        bestSolution = SCIPgetBestSol(scip);
+        if (bestSolution == nullptr)
+          break;
       }
 
       distribution.clear();
       distribution.reserve(relevantBasisChannelPTMs.size());
       activeSupportCount = 0;
       for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
-        const double weight = SCIPgetSolVal(scip, bestSolution, weightVars[channelIndex]);
+        const double weight = continuousModel ? continuousOrigin[SCIPvarGetProbindex(weightVars[channelIndex])] +
+                continuousScale *
+                    continuousModel->primalColumnSolution()[SCIPvarGetProbindex(weightVars[channelIndex])] /
+                    continuousModel->primalColumnSolution()[reciprocalColumn]
+                                              : SCIPgetSolVal(scip, bestSolution, weightVars[channelIndex]);
         if (std::abs(weight) <= DISTRIBUTION_PRUNE_THRESHOLD) {
           continue;
         }
@@ -3099,31 +3250,51 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
         break;
       }
 
-      const Eigen::VectorXcd witness = choiEigenSolver.eigenvectors().col(minimumEigenvalueIndex);
-      RequireScipSuccess(SCIPfreeTransform(scip), "returning the approximate MILP to the problem stage");
-      SCIP_CONS* choiCutConstraint = nullptr;
-      RequireScipSuccess(
-          SCIPcreateConsBasicLinear(
-              scip,
-              &choiCutConstraint,
-              ("choi_cut_" + std::to_string(cutWave)).c_str(),
-              0,
-              nullptr,
-              nullptr,
-              -choiCutTolerance,
-              SCIPinfinity(scip)),
-          "creating a Choi negative-eigenvector cut");
-      for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
-        const double witnessCoefficient = (witness.adjoint() * basisChoiMatrices[channelIndex] * witness)(0, 0).real();
-        if (std::abs(witnessCoefficient) <= std::numeric_limits<double>::epsilon()) {
-          continue;
+      if (continuousModel) {
+        for (Eigen::Index index = 0; index < choiEigenSolver.eigenvalues().size(); ++index) {
+          if (choiEigenSolver.eigenvalues()(index) >= -choiCutTolerance)
+            continue;
+          const Eigen::VectorXcd witness = choiEigenSolver.eigenvectors().col(index);
+          CoinPackedVector row;
+          for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
+            const double coefficient = (witness.adjoint() * basisChoiMatrices[channelIndex] * witness)(0, 0).real();
+            if (std::abs(coefficient) > std::numeric_limits<double>::epsilon())
+              row.insert(SCIPvarGetProbindex(weightVars[channelIndex]), coefficient);
+          }
+          double originActivity = 0.0;
+          for (int entry = 0; entry < row.getNumElements(); ++entry)
+            originActivity += row.getElements()[entry] * continuousOrigin[row.getIndices()[entry]];
+          row.insert(reciprocalColumn, originActivity / continuousScale);
+          continuousModel->addRow(row.getNumElements(), row.getIndices(), row.getElements(), 0.0, COIN_DBL_MAX);
         }
+      } else {
+        const Eigen::VectorXcd witness = choiEigenSolver.eigenvectors().col(minimumEigenvalueIndex);
+        RequireScipSuccess(SCIPfreeTransform(scip), "returning the approximate MILP to the problem stage");
+        SCIP_CONS* choiCutConstraint = nullptr;
         RequireScipSuccess(
-            SCIPaddCoefLinear(scip, choiCutConstraint, weightVars[channelIndex], witnessCoefficient),
-            "adding a Choi-cut coefficient");
+            SCIPcreateConsBasicLinear(
+                scip,
+                &choiCutConstraint,
+                ("choi_cut_" + std::to_string(cutWave)).c_str(),
+                0,
+                nullptr,
+                nullptr,
+                -choiCutTolerance,
+                SCIPinfinity(scip)),
+            "creating a Choi negative-eigenvector cut");
+        for (std::size_t channelIndex = 0; channelIndex < numChannels; ++channelIndex) {
+          const double witnessCoefficient =
+              (witness.adjoint() * basisChoiMatrices[channelIndex] * witness)(0, 0).real();
+          if (std::abs(witnessCoefficient) <= std::numeric_limits<double>::epsilon()) {
+            continue;
+          }
+          RequireScipSuccess(
+              SCIPaddCoefLinear(scip, choiCutConstraint, weightVars[channelIndex], witnessCoefficient),
+              "adding a Choi-cut coefficient");
+        }
+        RequireScipSuccess(SCIPaddCons(scip, choiCutConstraint), "adding a Choi negative-eigenvector cut");
+        constraints.push_back(choiCutConstraint);
       }
-      RequireScipSuccess(SCIPaddCons(scip, choiCutConstraint), "adding a Choi negative-eigenvector cut");
-      constraints.push_back(choiCutConstraint);
     }
     if (!choiCertified) {
       ReleaseScipState();
@@ -3131,7 +3302,8 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
     }
     PruneDistributionByThreshold(distribution, DISTRIBUTION_PRUNE_THRESHOLD);
 
-    if (activeSupportCount > standardNonidentitySupport || distribution.size() > standardDistribution.size()) {
+    if (minimizeSupport &&
+        (activeSupportCount > standardNonidentitySupport || distribution.size() > standardDistribution.size())) {
       throw std::runtime_error(
           "CalculateSparseApproximateChannelDistribution: MILP returned more nonzero terms than "
           "the standard decomposition.");
@@ -3158,18 +3330,44 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
 
     if (!CertifyApproximateDistribution(
             distribution,
-            standardDistribution,
+            maximumProxyNegativity,
             relevantBasisChannelPTMs,
             channelPTM,
             targetInfidelity,
             approximationFraction)) {
-      const auto calibratedDistribution = CalibrateApproximateDistributionInfidelity(
+      auto calibratedDistribution = CalibrateApproximateDistributionInfidelity(
           distribution,
-          standardDistribution,
+          maximumProxyNegativity,
           relevantBasisChannelPTMs,
           channelPTM,
           targetInfidelity,
           approximationFraction);
+      if (!calibratedDistribution &&
+          CertifyApproximateDistribution(
+              standardDistribution,
+              maximumProxyNegativity,
+              relevantBasisChannelPTMs,
+              channelPTM,
+              targetInfidelity,
+              approximationFraction)) {
+        for (double fraction = 0.5; fraction >= 1.0 / 4096.0; fraction *= 0.5) {
+          auto blended = standardDistribution;
+          for (auto& [label, weight] : blended)
+            weight *= 1.0 - fraction;
+          for (const auto& [label, weight] : distribution)
+            blended[label] += fraction * weight;
+          if (CertifyApproximateDistribution(
+                  blended,
+                  maximumProxyNegativity,
+                  relevantBasisChannelPTMs,
+                  channelPTM,
+                  targetInfidelity,
+                  approximationFraction)) {
+            calibratedDistribution = std::move(blended);
+            break;
+          }
+        }
+      }
       if (!calibratedDistribution) {
         ReleaseScipState();
         return standardDistribution;
@@ -3183,6 +3381,82 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
     ReleaseScipState();
     return standardDistribution;
   }
+}
+
+std::unordered_map<std::string, double> CalculateApproximateChannelDistribution(
+    const Eigen::MatrixXd& channelPTM,
+    double targetInfidelity,
+    double approximationFraction,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs) {
+  if (!IsFiniteDistributionDouble(approximationFraction) || approximationFraction < 0.0 ||
+      approximationFraction > 1.0) {
+    throw std::invalid_argument("CalculateApproximateChannelDistribution: approximation fraction must be in [0, 1].");
+  }
+  auto best = CalculateChannelDistribution(channelPTM, targetInfidelity, basisChannelPTMs);
+  if (approximationFraction == 0.0 || targetInfidelity == 0.0) {
+    return best;
+  }
+  const std::size_t numQubits = std::countr_zero(static_cast<std::size_t>(channelPTM.rows())) / 2;
+  const auto& basis = basisChannelPTMs.empty() ? GetStabilizerChannelPTMs(numQubits) : basisChannelPTMs;
+  if (const auto stochastic = FindCertifiedStochasticApproximation(
+          channelPTM, targetInfidelity, approximationFraction, numQubits, best, basis)) {
+    return *stochastic;
+  }
+  const double bound = CalculateDistributionProxyNegativity(best);
+  auto candidate = SolveApproximateChannelDistribution(
+      channelPTM, targetInfidelity, approximationFraction, basis, best, bound, false);
+  if (CertifyApproximateDistribution(candidate, bound, basis, channelPTM, targetInfidelity, approximationFraction))
+    best = std::move(candidate);
+  return best;
+}
+
+std::unordered_map<std::string, double> CalculateRestrictedApproximateChannelDistribution(
+    const Eigen::MatrixXd& channelPTM,
+    double targetInfidelity,
+    double approximationFraction,
+    const std::unordered_map<std::string, double>& incumbent,
+    double maximumProxyNegativity,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs) {
+  if (!(approximationFraction > 0.0 && approximationFraction <= 1.0) ||
+      !IsFiniteDistributionDouble(maximumProxyNegativity) || maximumProxyNegativity < 0.0 ||
+      !basisChannelPTMs.contains("I")) {
+    throw std::invalid_argument("CalculateRestrictedApproximateChannelDistribution: invalid allowance or basis.");
+  }
+  const std::size_t numQubits = std::countr_zero(static_cast<std::size_t>(channelPTM.rows())) / 2;
+  if (const auto stochastic = FindCertifiedStochasticApproximation(
+          channelPTM, targetInfidelity, approximationFraction, numQubits, incumbent, basisChannelPTMs)) {
+    return *stochastic;
+  }
+  auto candidate = SolveApproximateChannelDistribution(
+      channelPTM, targetInfidelity, approximationFraction, basisChannelPTMs, incumbent, maximumProxyNegativity, false);
+  if (!CertifyApproximateDistribution(
+          candidate, maximumProxyNegativity, basisChannelPTMs, channelPTM, targetInfidelity, approximationFraction)) {
+    throw std::runtime_error(
+        "CalculateRestrictedApproximateChannelDistribution: no certified solution on the allowed basis.");
+  }
+  return candidate;
+}
+
+std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistribution(
+    const Eigen::MatrixXd& channelPTM,
+    double targetInfidelity,
+    double approximationFraction,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs) {
+  auto best =
+      CalculateApproximateChannelDistribution(channelPTM, targetInfidelity, approximationFraction, basisChannelPTMs);
+  if (approximationFraction == 0.0 || targetInfidelity == 0.0 || best.size() <= 2) {
+    return best;
+  }
+  const auto exact = CalculateChannelDistribution(channelPTM, targetInfidelity, basisChannelPTMs);
+  const double bound =
+      std::min(CalculateDistributionProxyNegativity(exact), 1.05 * CalculateDistributionProxyNegativity(best));
+  auto sparse = SolveApproximateChannelDistribution(
+      channelPTM, targetInfidelity, approximationFraction, basisChannelPTMs, best, bound, true);
+  const std::size_t numQubits = std::countr_zero(static_cast<std::size_t>(channelPTM.rows())) / 2;
+  const auto& basis = basisChannelPTMs.empty() ? GetStabilizerChannelPTMs(numQubits) : basisChannelPTMs;
+  return CertifyApproximateDistribution(sparse, bound, basis, channelPTM, targetInfidelity, approximationFraction)
+      ? sparse
+      : best;
 }
 
 ////////////////////////////////////////////////////////////
@@ -3199,6 +3473,244 @@ constexpr double STABLE_DISTRIBUTION_MINIMAX_PRIMAL_TOLERANCE = 1e-14;
 /// @brief Residual tolerance used to validate the continuation solution.
 ////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE = 1e-7;
+
+////////////////////////////////////////////////////////////
+/// @brief Fits conditional sampling probabilities on a fixed signed basis.
+/// Target fits prefer reference signs and a positive shared-support margin before
+/// minimizing the envelope; reference fits maximize common acceptance against
+/// the supplied target distributions.
+/// Signs are proposed by certified decompositions and zeros remain permitted.
+/// With A = sum(abs(c_i)), q_i = abs(c_i)/A and t = initialGamma/A,
+/// sum(sign_i*q_i*(B_i-I)) = t*(C-I)/initialGamma. The signed sum
+/// determines gamma and bounds negativity, allowing gamma to vary inside its PTM band.
+////////////////////////////////////////////////////////////
+static std::optional<std::unordered_map<std::string, double>> ChannelCalculationsFitSamplingEnvelope(
+    const Eigen::MatrixXd& channelPTM,
+    const std::unordered_map<std::string, double>& minimumDistribution,
+    const std::vector<std::unordered_map<std::string, double>>& distributions,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basis,
+    double maximumNegativity,
+    bool fitReference) {
+  const double gamma = 1.0 - minimumDistribution.at("I");
+  if (!(gamma > 0.0) || distributions.empty())
+    return std::nullopt;
+  std::vector<std::string> labels;
+  for (const auto& [label, ptm] : basis)
+    if (label != "I")
+      labels.push_back(label);
+  std::sort(labels.begin(), labels.end());
+  const int n = CheckedIntegerCast<int>(labels.size(), "sampling-envelope labels");
+  if (n == 0)
+    return std::nullopt;
+  const int reciprocalIndex = n;
+  const int envelopeIndex = n + 1;
+  Eigen::VectorXd samplingEnvelope = Eigen::VectorXd::Zero(n);
+  for (const auto& distribution : distributions) {
+    double magnitudeSum = 0.0;
+    for (const auto& [label, weight] : distribution)
+      if (label != "I")
+        magnitudeSum += std::abs(weight);
+    if (!(magnitudeSum > 0.0))
+      return std::nullopt;
+    for (int i = 0; i < n; ++i) {
+      const auto entry = distribution.find(labels[i]);
+      const double probability = entry == distribution.end() ? 0.0 : std::abs(entry->second) / magnitudeSum;
+      samplingEnvelope(i) = std::max(samplingEnvelope(i), probability);
+    }
+  }
+  const Eigen::MatrixXd residual = channelPTM - basis.at("I");
+  const Eigen::MatrixXd conditionalPTM = residual / gamma;
+  const double distance = residual.norm() / std::sqrt(static_cast<double>(channelPTM.rows()));
+  const double minimumGamma = distance / PTM_DISTANCE_BAND_FACTOR;
+  const double maximumGamma = std::min(1.0, PTM_DISTANCE_BAND_FACTOR * distance);
+  if (!(minimumGamma > 0.0 && maximumGamma >= minimumGamma))
+    return std::nullopt;
+  std::vector<Eigen::VectorXd> signChoices;
+  std::vector<std::unordered_map<std::string, double>> signSources = distributions;
+  if (fitReference)
+    signSources.insert(signSources.begin(), minimumDistribution);
+  else
+    signSources.push_back(minimumDistribution);
+  for (const auto& source : signSources) {
+    Eigen::VectorXd signs(n);
+    for (int i = 0; i < n; ++i) {
+      double coefficient = source.contains(labels[i]) ? source.at(labels[i]) : 0.0;
+      if (coefficient == 0.0) {
+        for (const auto& fallback : signSources) {
+          if (fallback.contains(labels[i]) && fallback.at(labels[i]) != 0.0) {
+            coefficient = fallback.at(labels[i]);
+            break;
+          }
+        }
+      }
+      signs(i) = coefficient < 0.0 ? -1.0 : 1.0;
+    }
+    if (signChoices.size() == 3)
+      break;
+    if (std::none_of(signChoices.begin(), signChoices.end(), [&](const auto& existing) { return existing == signs; }))
+      signChoices.push_back(std::move(signs));
+  }
+  std::optional<std::unordered_map<std::string, double>> best;
+  double bestEnvelope = std::numeric_limits<double>::infinity();
+  double bestDistance = std::numeric_limits<double>::infinity();
+  for (const auto& signs : signChoices) {
+    Eigen::MatrixXd equations(channelPTM.size(), n + 1);
+    for (int i = 0; i < n; ++i) {
+      equations.col(i) = signs(i) * (basis.at(labels[i]) - basis.at("I")).reshaped();
+    }
+    equations.col(reciprocalIndex).head(channelPTM.size()) = -conditionalPTM.reshaped();
+    Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(equations.leftCols(n).transpose());
+    qr.setThreshold(1e-13);
+    const auto pivots = qr.colsPermutation().indices();
+    CoinPackedMatrix matrix(false, 0, 0);
+    matrix.setDimensions(0, n + 2);
+    std::vector<double> rowLower, rowUpper;
+    const auto Append = [&](const CoinPackedVector& row, double lower, double upper) {
+      matrix.appendRow(row);
+      rowLower.push_back(lower);
+      rowUpper.push_back(upper);
+    };
+    for (Eigen::Index k = 0; k < qr.rank(); ++k) {
+      const Eigen::Index rowIndex = pivots(k);
+      const double scale = std::max(1.0, equations.row(rowIndex).cwiseAbs().maxCoeff());
+      CoinPackedVector row;
+      for (int i = 0; i <= n; ++i)
+        if (equations(rowIndex, i) != 0.0)
+          row.insert(i, equations(rowIndex, i) / scale);
+      Append(row, 0.0, 0.0);
+    }
+    CoinPackedVector normalization;
+    for (int i = 0; i < n; ++i)
+      normalization.insert(i, 1.0);
+    Append(normalization, 1.0, 1.0);
+    const double minimumSignedSum = maximumNegativity <= 1e-10 ? 1.0 : 1.0 / (1.0 + 2.0 * maximumNegativity);
+    CoinPackedVector signedSum;
+    for (int i = 0; i < n; ++i)
+      signedSum.insert(i, signs(i));
+    Append(signedSum, minimumSignedSum, 1.0);
+    CoinPackedVector lowerGamma = signedSum, upperGamma = signedSum;
+    lowerGamma.insert(reciprocalIndex, -minimumGamma / gamma);
+    upperGamma.insert(reciprocalIndex, -maximumGamma / gamma);
+    Append(lowerGamma, 0.0, COIN_DBL_MAX);
+    Append(upperGamma, -COIN_DBL_MAX, 0.0);
+    for (int i = 0; i < n; ++i) {
+      CoinPackedVector row;
+      row.insert(i, 1.0);
+      if (samplingEnvelope(i) > 0.0)
+        row.insert(envelopeIndex, -samplingEnvelope(i));
+      Append(row, fitReference ? 0.0 : -COIN_DBL_MAX, fitReference ? COIN_DBL_MAX : 0.0);
+    }
+    std::vector<double> lower(n + 2, 0.0), upper(n + 2, 1.0), objective(n + 2, 0.0);
+    lower[reciprocalIndex] = gamma * minimumSignedSum / maximumGamma;
+    upper[reciprocalIndex] = gamma / minimumGamma;
+    upper[envelopeIndex] = fitReference ? 1.0 : COIN_DBL_MAX;
+    objective[envelopeIndex] = fitReference ? -1.0 : 1.0;
+    ClpSimplex model;
+    model.setLogLevel(0);
+    model.setPrimalTolerance(1e-12);
+    model.loadProblem(matrix, lower.data(), upper.data(), objective.data(), rowLower.data(), rowUpper.data());
+    model.dual();
+    if (!model.isProvenOptimal())
+      model.primal();
+    if (!model.isProvenOptimal() || model.primalColumnSolution() == nullptr)
+      continue;
+    Eigen::VectorXd solution = Eigen::Map<const Eigen::VectorXd>(model.primalColumnSolution(), n + 2);
+    double supportMargin = 0.0;
+    if (!fitReference) {
+      model.setObjectiveCoefficient(envelopeIndex, 0.0);
+      const int marginIndex = model.numberColumns();
+      model.addColumn(0, nullptr, nullptr, 0.0, 1.0, -1.0);
+      for (int i = 0; i < n; ++i) {
+        if (samplingEnvelope(i) <= 0.0)
+          continue;
+        const int columns[] = {i, marginIndex};
+        const double coefficients[] = {1.0, -samplingEnvelope(i)};
+        model.addRow(2, columns, coefficients, 0.0, COIN_DBL_MAX);
+      }
+      model.dual();
+      if (!model.isProvenOptimal())
+        model.primal();
+      if (!model.isProvenOptimal())
+        continue;
+      supportMargin = model.primalColumnSolution()[marginIndex];
+      model.setColumnLower(marginIndex, std::max(0.0, supportMargin - 1e-8));
+      model.setObjectiveCoefficient(marginIndex, 0.0);
+      model.setObjectiveCoefficient(envelopeIndex, 1.0);
+      model.dual();
+      if (!model.isProvenOptimal())
+        model.primal();
+      if (!model.isProvenOptimal())
+        continue;
+      const double optimalEnvelope = model.primalColumnSolution()[envelopeIndex];
+      model.setColumnUpper(envelopeIndex, optimalEnvelope + 1e-8 * std::max(1.0, optimalEnvelope));
+      model.setObjectiveCoefficient(envelopeIndex, 0.0);
+      for (int i = 0; i < n; ++i) {
+        const int deviationIndex = model.numberColumns();
+        model.addColumn(0, nullptr, nullptr, 0.0, COIN_DBL_MAX, 1.0 / std::max(1e-4, samplingEnvelope(i)));
+        const int columns[] = {i, deviationIndex};
+        const double positive[] = {1.0, -1.0};
+        const double negative[] = {-1.0, -1.0};
+        model.addRow(2, columns, positive, -COIN_DBL_MAX, samplingEnvelope(i));
+        model.addRow(2, columns, negative, -COIN_DBL_MAX, -samplingEnvelope(i));
+      }
+      model.setPrimalTolerance(1e-10);
+      model.setDualTolerance(1e-8);
+      model.setMaximumIterations(2000);
+      model.dual();
+      if (!model.isProvenOptimal())
+        model.primal();
+      if (model.isProvenOptimal())
+        solution = Eigen::Map<const Eigen::VectorXd>(model.primalColumnSolution(), n + 2);
+      else
+        continue;
+    }
+    const double reciprocal = solution(reciprocalIndex);
+    if (!solution.allFinite() || !(reciprocal > 0.0))
+      continue;
+    Eigen::VectorXd probabilities = solution.head(n).cwiseMax(0.0);
+    for (int i = 0; i < n; ++i)
+      if (probabilities(i) < 1e-12)
+        probabilities(i) = 0.0;
+    Eigen::VectorXd proxy = signs.cwiseProduct(probabilities) / reciprocal;
+    const double fittedGamma = gamma * proxy.sum();
+    std::unordered_map<std::string, double> candidate{{"I", 1.0 - fittedGamma}};
+    Eigen::MatrixXd reconstructed = (1.0 - fittedGamma) * basis.at("I");
+    for (int i = 0; i < n; ++i) {
+      candidate[labels[i]] = gamma * proxy(i);
+      reconstructed += gamma * proxy(i) * basis.at(labels[i]);
+    }
+    if (!(fittedGamma > 0.0 && fittedGamma <= 1.0) || fittedGamma < minimumGamma * (1.0 - 1e-8) ||
+        fittedGamma > maximumGamma * (1.0 + 1e-8) ||
+        CalculateDistributionProxyNegativity(candidate) > maximumNegativity + 1e-8 ||
+        (reconstructed - channelPTM).norm() / fittedGamma >
+            1e-7 * std::max(1.0, (basis.at("I") + residual / fittedGamma).norm()))
+      continue;
+    const double sum = probabilities.sum();
+    if (!(sum > 0.0))
+      continue;
+    probabilities /= sum;
+    double envelope = 0.0;
+    for (int i = 0; i < n; ++i) {
+      const double numerator = fitReference ? samplingEnvelope(i) : probabilities(i);
+      const double denominator = fitReference ? probabilities(i) : samplingEnvelope(i);
+      if (numerator > 0.0)
+        envelope = std::max(envelope, denominator > 0.0 ? numerator / denominator : COIN_DBL_MAX);
+    }
+    const double distance =
+        ((probabilities - samplingEnvelope).array().abs() / samplingEnvelope.array().max(1e-4)).sum();
+    const double tieTolerance = best ? 1e-8 * std::max(1.0, bestEnvelope) : 0.0;
+    if (envelope < COIN_DBL_MAX &&
+        (!best || envelope < bestEnvelope - tieTolerance ||
+         (!fitReference && std::abs(envelope - bestEnvelope) <= tieTolerance && distance < bestDistance))) {
+      bestEnvelope = envelope;
+      bestDistance = distance;
+      best = std::move(candidate);
+      if (!fitReference)
+        return best;
+    }
+  }
+  return best;
+}
 
 std::unordered_map<std::string, double> ChannelCalculationsStabilizeRestrictedDistributionByContinuation(
     const Eigen::MatrixXd& channelPTM,
@@ -3245,21 +3757,24 @@ std::unordered_map<std::string, double> ChannelCalculationsStabilizeRestrictedDi
   target.head(entryCount) = normalizedResidual.reshaped(entryCount, 1);
   target(entryCount) = 1.0;
 
-  Eigen::VectorXd minimumProxyWeights = Eigen::VectorXd::Zero(labelCount);
   Eigen::VectorXd referenceProxyWeights(labelCount);
   for (Eigen::Index labelIndex = 0; labelIndex < labelCount; ++labelIndex) {
     const std::string& label =
         labels[CheckedIntegerCast<std::size_t>(labelIndex, "restricted continuation label index")];
     affineMatrix.col(labelIndex).head(entryCount) = restrictedBasis.at(label).reshaped(entryCount, 1);
     affineMatrix(entryCount, labelIndex) = 1.0;
-    if (minimumNegativityDistribution.contains(label)) {
-      minimumProxyWeights(labelIndex) = minimumNegativityDistribution.at(label) / gamma;
-    }
     referenceProxyWeights(labelIndex) = referenceDistribution.at(label) / referenceGamma;
   }
-  const double minimumProxyL1 = minimumProxyWeights.lpNorm<1>();
-  const double minimumProxyNegativity = std::max(0.0, 0.5 * (minimumProxyL1 - 1.0));
+  const double minimumProxyNegativity = CalculateDistributionProxyNegativity(minimumNegativityDistribution);
   const double maximumProxyL1 = 1.0 + 2.0 * STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * minimumProxyNegativity + 1e-10;
+  if (auto fitted = ChannelCalculationsFitSamplingEnvelope(
+          channelPTM,
+          minimumNegativityDistribution,
+          {referenceDistribution},
+          restrictedBasis,
+          (maximumProxyL1 - 1.0) / 2.0,
+          false))
+    return *fitted;
 
   Eigen::ColPivHouseholderQR<Eigen::MatrixXd> independentRowDecomposition(affineMatrix.transpose());
   independentRowDecomposition.setThreshold(STABLE_DISTRIBUTION_MINIMAX_PRIMAL_TOLERANCE);
@@ -3385,48 +3900,46 @@ std::unordered_map<std::string, double> ChannelCalculationsStabilizeRestrictedDi
     return true;
   };
 
-  // The region records a compact exact basis, not a fixed quasi-probability
-  // sign branch. A target coefficient may cross zero because rejection only
-  // requires the target sampling support to be contained in the selected
-  // reference support. Stored region references are validated separately to
-  // contain no numerically zero nonidentity coefficient. If the minimax
-  // continuation fails, the restricted minimum remains an exact fallback;
-  // zero-valued reference labels are retained to preserve that support.
+  const auto IsValidProxyWeights = [&](const Eigen::VectorXd& proxyWeights) {
+    const double equationResidual = (affineMatrix * proxyWeights - target).norm();
+    return proxyWeights.allFinite() && std::isfinite(equationResidual) &&
+        equationResidual <= STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE * std::max(1.0, target.norm()) &&
+        std::abs(proxyWeights.sum() - 1.0) <= STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE &&
+        proxyWeights.lpNorm<1>() <= maximumProxyL1 + STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE;
+  };
+
+  Eigen::VectorXd proxyWeights(numLabels);
+  bool validContinuation = false;
+  if (independentRowCount == labelCount) {
+    for (int labelIndex = 0; labelIndex < numLabels; ++labelIndex) {
+      const auto entry = minimumNegativityDistribution.find(labels[labelIndex]);
+      proxyWeights(labelIndex) = entry == minimumNegativityDistribution.end() ? 0.0 : entry->second / gamma;
+    }
+    validContinuation = IsValidProxyWeights(proxyWeights);
+  }
+  if (!validContinuation && SolveContinuationModel()) {
+    const Eigen::Map<const Eigen::VectorXd> solution(solvedColumns.data(), variableCount);
+    proxyWeights = solution.head(numLabels);
+    validContinuation = IsValidProxyWeights(proxyWeights);
+  }
+  if (!validContinuation) {
+    for (int labelIndex = 0; labelIndex < numLabels; ++labelIndex) {
+      const auto& label = labels[CheckedIntegerCast<std::size_t>(labelIndex, "restricted fallback label")];
+      const auto entry = minimumNegativityDistribution.find(label);
+      proxyWeights(labelIndex) = entry == minimumNegativityDistribution.end() ? 0.0 : entry->second / gamma;
+    }
+    if (!IsValidProxyWeights(proxyWeights)) {
+      throw std::runtime_error(
+          "CalculateRestrictedChannelDistribution: neither continuation nor restricted minimum passed validation.");
+    }
+  }
+
   std::unordered_map<std::string, double> stabilized;
   stabilized.reserve(referenceDistribution.size());
-  if (SolveContinuationModel()) {
-    const Eigen::Map<const Eigen::VectorXd> solution(solvedColumns.data(), variableCount);
-    const Eigen::VectorXd proxyWeights = solution.head(numLabels);
-    const double equationResidual = (affineMatrix * proxyWeights - target).norm();
-    const double proxyWeightSum = proxyWeights.sum();
-    const double proxyL1 = proxyWeights.lpNorm<1>();
-    if (!proxyWeights.allFinite() || !std::isfinite(equationResidual) ||
-        equationResidual > STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE * std::max(1.0, target.norm()) ||
-        std::abs(proxyWeightSum - 1.0) > STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE ||
-        proxyL1 > maximumProxyL1 + STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE) {
-      throw std::runtime_error(
-          "CalculateRestrictedChannelDistribution: compact continuation LP failed validation; residual=" +
-          ToScientificString(equationResidual) + ", proxy_sum_error=" +
-          ToScientificString(std::abs(proxyWeightSum - 1.0)) + ", proxy_l1=" + ToScientificString(proxyL1) +
-          ", maximum_proxy_l1=" + ToScientificString(maximumProxyL1) + ".");
-    }
-
-    stabilized["I"] = identityWeight;
-    for (int labelIndex = 0; labelIndex < numLabels; ++labelIndex) {
-      const double coefficient = gamma * proxyWeights(labelIndex);
-      if (!std::isfinite(coefficient)) {
-        throw std::runtime_error(
-            "CalculateRestrictedChannelDistribution: continuation produced a nonfinite coefficient.");
-      }
-      stabilized[labels[CheckedIntegerCast<std::size_t>(labelIndex, "restricted continuation output label")]] =
-          coefficient;
-    }
-  } else {
-    stabilized = minimumNegativityDistribution;
-    for (const auto& [label, coefficient] : referenceDistribution) {
-      (void)coefficient;
-      stabilized.try_emplace(label, 0.0);
-    }
+  stabilized["I"] = identityWeight;
+  for (int labelIndex = 0; labelIndex < numLabels; ++labelIndex) {
+    stabilized[labels[CheckedIntegerCast<std::size_t>(labelIndex, "restricted continuation output label")]] =
+        gamma * proxyWeights(labelIndex);
   }
 
   double coefficientSum = 0.0;
@@ -3454,6 +3967,116 @@ std::unordered_map<std::string, double> ChannelCalculationsStabilizeRestrictedDi
         "CalculateRestrictedChannelDistribution: restricted sampling distribution is not normalized.");
   }
   return stabilized;
+}
+
+Eigen::MatrixXd ProjectNumericalChannelResidual(
+    const Eigen::MatrixXd& channelPTM,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basis) {
+  const auto& identity = basis.at("I");
+  const Eigen::MatrixXd delta = channelPTM - identity;
+  if (delta.norm() >= 1e-8 * std::max(1.0, identity.norm()) || basis.size() <= 1)
+    return delta;
+  Eigen::MatrixXd columns(channelPTM.size(), basis.size() - 1);
+  Eigen::Index index = 0;
+  for (const auto& [label, ptm] : basis)
+    if (label != "I")
+      columns.col(index++) = (ptm - identity).reshaped();
+  const Eigen::VectorXd projected = columns * columns.completeOrthogonalDecomposition().solve(delta.reshaped());
+  if ((projected - delta.reshaped()).norm() >
+      8.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, channelPTM.norm()))
+    return delta;
+  return projected.reshaped(channelPTM.rows(), channelPTM.cols());
+}
+
+std::unordered_map<std::string, double> CalculateRestrictedReferenceChannelDistribution(
+    const Eigen::MatrixXd& referencePTM,
+    const std::unordered_map<std::string, double>& initialDistribution,
+    const std::vector<std::unordered_map<std::string, double>>& targetDistributions,
+    double maximumProxyNegativity,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& allowedBasis) {
+  if (!IsFiniteDistributionDouble(maximumProxyNegativity) || maximumProxyNegativity < 0.0 ||
+      !initialDistribution.contains("I") || !allowedBasis.contains("I") || targetDistributions.empty() ||
+      !(initialDistribution.at("I") >= 0.0 && initialDistribution.at("I") < 1.0)) {
+    throw std::invalid_argument("CalculateRestrictedReferenceChannelDistribution: invalid reference fit inputs.");
+  }
+  auto interior = initialDistribution;
+  std::vector<std::string> labels;
+  for (const auto& [label, ptm] : allowedBasis)
+    if (label != "I")
+      labels.push_back(label);
+  std::sort(labels.begin(), labels.end());
+  Eigen::MatrixXd residualBasis(referencePTM.size(), labels.size());
+  Eigen::VectorXd direction(labels.size());
+  for (std::size_t i = 0; i < labels.size(); ++i) {
+    residualBasis.col(i) = (allowedBasis.at(labels[i]) - allowedBasis.at("I")).reshaped();
+    direction(i) = std::sin(1.618033988749895 * static_cast<double>(i + 1));
+  }
+  auto decomposition = residualBasis.completeOrthogonalDecomposition();
+  decomposition.setThreshold(1e-12);
+  direction -= decomposition.solve(residualBasis * direction).eval();
+  const double directionNorm = direction.lpNorm<1>();
+  if (directionNorm > 1e-10 && maximumProxyNegativity > 0.0) {
+    direction /= directionNorm;
+    const double initialGamma = 1.0 - initialDistribution.at("I");
+    const double distance = (referencePTM - allowedBasis.at("I")).norm() / std::max(1.0, allowedBasis.at("I").norm());
+    const auto Perturb = [&](double step) {
+      auto candidate = initialDistribution;
+      double gamma = 0.0;
+      for (std::size_t i = 0; i < labels.size(); ++i) {
+        candidate[labels[i]] += initialGamma * step * direction(i);
+        gamma += candidate.at(labels[i]);
+      }
+      candidate["I"] = 1.0 - gamma;
+      return candidate;
+    };
+    double lower = 0.0, upper = 1.0;
+    for (std::size_t iteration = 0; iteration < 40; ++iteration) {
+      const double midpoint = 0.5 * (lower + upper);
+      const auto candidate = Perturb(midpoint);
+      const double gamma = 1.0 - candidate.at("I");
+      if (gamma > 0.0 && gamma <= 1.0 && gamma >= distance / PTM_DISTANCE_BAND_FACTOR &&
+          gamma <= PTM_DISTANCE_BAND_FACTOR * distance &&
+          CalculateDistributionProxyNegativity(candidate) <= maximumProxyNegativity)
+        lower = midpoint;
+      else
+        upper = midpoint;
+    }
+    if (lower > 1e-10)
+      interior = Perturb(0.5 * lower);
+  }
+  const double interiorGamma = 1.0 - interior.at("I");
+  const auto reconstructed = ReconstructDistributionPTM(interior, allowedBasis, referencePTM.rows());
+  if (!(interiorGamma > 0.0) ||
+      (reconstructed - referencePTM).norm() > 1e-7 * interiorGamma *
+              std::max(1.0, ((referencePTM - (1.0 - interiorGamma) * allowedBasis.at("I")) / interiorGamma).norm()) ||
+      CalculateDistributionProxyNegativity(interior) > maximumProxyNegativity + 1e-10)
+    interior = initialDistribution;
+  if (auto fitted = ChannelCalculationsFitSamplingEnvelope(
+          referencePTM, interior, targetDistributions, allowedBasis, maximumProxyNegativity, true)) {
+    const auto Envelope = [&](const auto& reference) {
+      double referenceSum = 0.0;
+      for (const auto& [label, weight] : reference)
+        if (label != "I")
+          referenceSum += std::abs(weight);
+      double worst = 1.0;
+      for (const auto& target : targetDistributions) {
+        double targetSum = 0.0;
+        for (const auto& [label, weight] : target)
+          if (label != "I")
+            targetSum += std::abs(weight);
+        for (const auto& [label, weight] : target)
+          if (label != "I" && weight != 0.0) {
+            if (!reference.contains(label) || reference.at(label) == 0.0)
+              return std::numeric_limits<double>::infinity();
+            worst = std::max(worst, std::abs(weight / reference.at(label)) * referenceSum / targetSum);
+          }
+      }
+      return worst;
+    };
+    if (Envelope(*fitted) <= Envelope(interior))
+      return *fitted;
+  }
+  return interior;
 }
 
 std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
@@ -3497,7 +4120,8 @@ std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
     const double relativeIdentityDistance = (channelPTM - identityPTM).norm() / std::max(1.0, identityPTM.norm());
     if (relativeIdentityDistance < 1e-5 && relativeIdentityDistance > 0.0) {
       const double residualScale = 1e-3 / relativeIdentityDistance;
-      Eigen::MatrixXd amplifiedPTM = identityPTM + residualScale * (channelPTM - identityPTM);
+      Eigen::MatrixXd amplifiedPTM =
+          identityPTM + residualScale * ProjectNumericalChannelResidual(channelPTM, restrictedBasis);
       amplifiedPTM(0, 0) = 1.0;
       for (Eigen::Index columnIndex = 1; columnIndex < amplifiedPTM.cols(); ++columnIndex) {
         amplifiedPTM(0, columnIndex) = 0.0;

@@ -363,8 +363,8 @@ void Unitary::SetRandomRotation() {
     if (!file) {
       throw std::runtime_error("Error writing rotation angles to file.");
     }
-    SaveStableChannelDistributionRegionsToFile(1, cachedStableChannelDistributionRegions.at(1));
-    SaveStableChannelDistributionRegionsToFile(2, cachedStableChannelDistributionRegions.at(2));
+    SaveStableChannelDistributionRegionsToFile(1, cachedStableChannelDistributionRegions.at(0).at(1));
+    SaveStableChannelDistributionRegionsToFile(2, cachedStableChannelDistributionRegions.at(0).at(2));
   }
 }
 
@@ -376,7 +376,6 @@ void Unitary::GenerateRandomRotation() {
   const std::size_t resolution = 9;
   const double upperBound = 1e-1;
   const double lowerBound = 1e-9;
-  const double minimumStableInfidelity = 1e-8;
   std::vector<double> infidelities = GenerateRange(lowerBound, upperBound, resolution, true);
   std::sort(infidelities.begin(), infidelities.end());
 
@@ -386,8 +385,14 @@ void Unitary::GenerateRandomRotation() {
 
   constexpr std::size_t maxAttempts = 200;
   std::string lastValidationFailure = "candidate failed validation without an exception";
-  cachedStableChannelDistributionRegions.erase(1);
-  cachedStableChannelDistributionRegions.erase(2);
+  for (auto& [tolerance, regions] : cachedStableChannelDistributionRegions) {
+    (void)tolerance;
+    regions.erase(1);
+  }
+  for (auto& [tolerance, regions] : cachedStableChannelDistributionRegions) {
+    (void)tolerance;
+    regions.erase(2);
+  }
   for (std::size_t attempt = 0; attempt < maxAttempts; ++attempt) {
     try {
       theta = M_PI * dist(gen);
@@ -431,7 +436,7 @@ void Unitary::GenerateRandomRotation() {
       for (const std::size_t numQubits : {std::size_t{1}, std::size_t{2}}) {
         const auto& stableRegions = ((numQubits == 1) ? oneQubitStableRegions : twoQubitStableRegions);
         for (const auto& infidelity : infidelities) {
-          if (infidelity < minimumStableInfidelity) {
+          if (QuantizeDouble(infidelity) < stableRegions.front().minimumChannelInfidelityLane) {
             continue;
           }
 
@@ -501,8 +506,8 @@ void Unitary::GenerateRandomRotation() {
         continue;
       }
 
-      cachedStableChannelDistributionRegions[1] = oneQubitStableRegions;
-      cachedStableChannelDistributionRegions[2] = twoQubitStableRegions;
+      cachedStableChannelDistributionRegions[0][1] = oneQubitStableRegions;
+      cachedStableChannelDistributionRegions[0][2] = twoQubitStableRegions;
       if (Verbose()) {
         std::cout << "\n";
       }

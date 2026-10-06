@@ -25,7 +25,7 @@ constexpr double STABLE_DISTRIBUTION_REFERENCE_INFIDELITY = 1e-3;
 ////////////////////////////////////////////////////////////
 /// @brief Lower WRST infidelity bound for stable-region construction.
 ////////////////////////////////////////////////////////////
-constexpr double MINIMUM_STABLE_DISTRIBUTION_INFIDELITY = 1e-8;
+constexpr double MINIMUM_STABLE_DISTRIBUTION_INFIDELITY = 1e-9;
 
 ////////////////////////////////////////////////////////////
 /// @brief Number of initial logarithmic validation points.
@@ -529,56 +529,14 @@ std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
     }
     const auto exactIncumbent = this->GetQuasiDistribution(channelInfidelity, numQubits, 0.0);
     const Eigen::MatrixXd channelPTM = GetPauliTransferMatrix(channelInfidelity, numQubits);
-    const auto CalculateProxyNegativity = [](const std::unordered_map<std::string, double>& quasiDistribution) {
-      const auto identityIt = quasiDistribution.find("I");
-      const double identityWeight = ((identityIt == quasiDistribution.end()) ? 0.0 : identityIt->second);
-      const double gamma = 1.0 - identityWeight;
-      if (std::abs(gamma) <= 1e-15) {
-        return 0.0;
-      }
-      double conditionalL1 = 0.0;
-      for (const auto& [label, coefficient] : quasiDistribution) {
-        if (label != "I") {
-          conditionalL1 += std::abs(coefficient / gamma);
-        }
-      }
-      return std::max(0.0, 0.5 * (conditionalL1 - 1.0));
-    };
     const auto ValidateApproximateDistribution = [&](const std::unordered_map<std::string, double>& quasiDistribution) {
-      try {
-        const auto& basisChannelPTMs = GetStabilizerChannelPTMs(numQubits);
-        Eigen::MatrixXd reconstructedPTM = Eigen::MatrixXd::Zero(channelPTM.rows(), channelPTM.cols());
-        double coefficientSum = 0.0;
-        for (const auto& [label, coefficient] : quasiDistribution) {
-          if (!ChannelBaseIsFiniteChannelDouble(coefficient) || !basisChannelPTMs.contains(label)) {
-            return false;
-          }
-          coefficientSum += coefficient;
-          reconstructedPTM += coefficient * basisChannelPTMs.at(label);
-        }
-        if (std::abs(coefficientSum - 1.0) > 1e-12 ||
-            (reconstructedPTM - channelPTM).norm() / std::max(1.0, channelPTM.norm()) >
-                approximationTolerance + 1e-12) {
-          return false;
-        }
-        const auto krausOperators = ConstructKrausFromChoi(ConstructChoiFromPTM(reconstructedPTM));
-        const Eigen::Index hilbertDimension = krausOperators.front().rows();
-        Eigen::MatrixXcd completeness = Eigen::MatrixXcd::Zero(hilbertDimension, hilbertDimension);
-        for (const auto& krausOperator : krausOperators) {
-          completeness += krausOperator.adjoint() * krausOperator;
-        }
-        if ((completeness - Eigen::MatrixXcd::Identity(hilbertDimension, hilbertDimension)).norm() > 1e-10) {
-          return false;
-        }
-        const double achievedInfidelity = CalculateChannelInfidelity(krausOperators);
-        const double infidelityTolerance =
-            std::max(64.0 * std::numeric_limits<double>::epsilon(), 1e-3 * channelInfidelity);
-        return ChannelBaseIsFiniteChannelDouble(achievedInfidelity) &&
-            std::abs(achievedInfidelity - channelInfidelity) <= infidelityTolerance &&
-            CalculateProxyNegativity(quasiDistribution) <= CalculateProxyNegativity(exactIncumbent) + 1e-12;
-      } catch (const std::exception&) {
-        return false;
-      }
+      return CertifyApproximateDistribution(
+          quasiDistribution,
+          CalculateDistributionProxyNegativity(exactIncumbent),
+          GetStabilizerChannelPTMs(numQubits),
+          channelPTM,
+          channelInfidelity,
+          approximationTolerance);
     };
     try {
       auto storedDistribution =
@@ -591,11 +549,104 @@ std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
     }
 
     std::unordered_map<std::string, double> distribution;
+    if (numQubits <= 2 && infidelityLane > 0) {
+      try {
+        const auto& regions = GetStableChannelDistributionRegions(
+            numQubits,
+            std::max(1e-1, channelInfidelity),
+            approximationTolerance,
+            std::min(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY, channelInfidelity));
+        const auto region = std::find_if(regions.begin(), regions.end(), [infidelityLane](const auto& entry) {
+          return infidelityLane >= entry.minimumChannelInfidelityLane &&
+              infidelityLane < entry.maximumChannelInfidelityLaneExclusive;
+        });
+        if (region != regions.end()) {
+          const auto& allBasis = GetStabilizerChannelPTMs(numQubits);
+          std::unordered_map<std::string, Eigen::MatrixXd> basis;
+          for (const auto& [label, coefficient] : region->referenceDistribution)
+            basis.emplace(label, allBasis.at(label));
+          const double bound = CalculateDistributionProxyNegativity(exactIncumbent);
+          auto scaledReference = region->referenceDistribution;
+          const double scale = channelInfidelity / RepresentativeDouble(region->referenceChannelInfidelityLane);
+          double nonidentitySum = 0.0;
+          for (auto& [label, weight] : scaledReference)
+            if (label != "I") {
+              weight *= scale;
+              nonidentitySum += weight;
+            }
+          scaledReference["I"] = 1.0 - nonidentitySum;
+          if (ValidateApproximateDistribution(scaledReference)) {
+            SaveApproximateQuasiDistributionToFile(
+                channelInfidelity, numQubits, approximationTolerance, scaledReference);
+            approximateCache[infidelityLane] = scaledReference;
+            return scaledReference;
+          }
+          distribution = CalculateRestrictedApproximateChannelDistribution(
+              channelPTM, channelInfidelity, approximationTolerance, region->referenceDistribution, bound, basis);
+          if (ValidateApproximateDistribution(distribution)) {
+            const auto approximatePTM = ReconstructDistributionPTM(distribution, basis, channelPTM.rows());
+            auto continued = ChannelCalculationsStabilizeRestrictedDistributionByContinuation(
+                approximatePTM, distribution, region->referenceDistribution, basis);
+            if (ValidateApproximateDistribution(continued))
+              distribution = std::move(continued);
+            SaveApproximateQuasiDistributionToFile(channelInfidelity, numQubits, approximationTolerance, distribution);
+            approximateCache[infidelityLane] = distribution;
+            return distribution;
+          }
+        }
+      } catch (const std::runtime_error&) {
+      }
+    }
     try {
-      distribution =
-          CalculateSparseApproximateChannelDistribution(channelPTM, channelInfidelity, approximationTolerance);
+      if (numQubits <= 2) {
+        const auto& allBasis = GetStabilizerChannelPTMs(numQubits);
+        std::unordered_map<std::string, Eigen::MatrixXd> basis;
+        for (const auto& [label, coefficient] : exactIncumbent)
+          basis.emplace(label, allBasis.at(label));
+        distribution =
+            CalculateApproximateChannelDistribution(channelPTM, channelInfidelity, approximationTolerance, basis);
+      } else {
+        distribution =
+            CalculateSparseApproximateChannelDistribution(channelPTM, channelInfidelity, approximationTolerance);
+      }
     } catch (const std::exception&) {
       distribution = exactIncumbent;
+    }
+    try {
+      if (numQubits <= 2 && QuantizeDouble(channelInfidelity) > 0) {
+        const auto& regions = GetStableChannelDistributionRegions(
+            numQubits,
+            std::max(1e-1, channelInfidelity),
+            approximationTolerance,
+            std::min(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY, channelInfidelity));
+        const auto region = std::find_if(regions.begin(), regions.end(), [infidelityLane](const auto& entry) {
+          return infidelityLane >= entry.minimumChannelInfidelityLane &&
+              infidelityLane < entry.maximumChannelInfidelityLaneExclusive;
+        });
+        if (region != regions.end()) {
+          const auto& stabilizerPTMs = GetStabilizerChannelPTMs(numQubits);
+          std::unordered_map<std::string, Eigen::MatrixXd> basis;
+          for (const auto& [label, coefficient] : region->referenceDistribution) {
+            (void)coefficient;
+            basis.emplace(label, stabilizerPTMs.at(label));
+          }
+          const double bound = CalculateDistributionProxyNegativity(distribution) + 1e-10;
+          auto restricted = CalculateRestrictedApproximateChannelDistribution(
+              channelPTM, channelInfidelity, approximationTolerance, distribution, bound, basis);
+          if (CertifyApproximateDistribution(
+                  restricted, bound, stabilizerPTMs, channelPTM, channelInfidelity, approximationTolerance)) {
+            distribution = std::move(restricted);
+            const auto approximatePTM = ReconstructDistributionPTM(distribution, stabilizerPTMs, channelPTM.rows());
+            auto continued = ChannelCalculationsStabilizeRestrictedDistributionByContinuation(
+                approximatePTM, distribution, region->referenceDistribution, basis);
+            if (CertifyApproximateDistribution(
+                    continued, bound, stabilizerPTMs, channelPTM, channelInfidelity, approximationTolerance)) {
+              distribution = std::move(continued);
+            }
+          }
+        }
+      }
+    } catch (const std::exception&) {
     }
     if (!ValidateApproximateDistribution(distribution)) {
       distribution = exactIncumbent;
@@ -609,10 +660,13 @@ std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
     return {{"I", 1.0}};
   }
 
-  const std::int64_t minimumLane = QuantizeDouble(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY);
   const std::vector<StableChannelDistributionRegion>* stableRegions = nullptr;
-  if (numQubits <= 2 && infidelityLane >= minimumLane) {
-    stableRegions = &GetStableChannelDistributionRegions(numQubits, std::max(1e-1, channelInfidelity));
+  if (numQubits <= 2 && infidelityLane > 0) {
+    stableRegions = &GetStableChannelDistributionRegions(
+        numQubits,
+        std::max(1e-1, channelInfidelity),
+        0.0,
+        std::min(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY, channelInfidelity));
   }
   const bool usesStableRegion =
       (stableRegions != nullptr && infidelityLane < stableRegions->back().maximumChannelInfidelityLaneExclusive);
@@ -691,14 +745,17 @@ std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
 
 const std::vector<StableChannelDistributionRegion>& ChannelBase::GetStableChannelDistributionRegions(
     std::size_t numQubits,
-    double maximumChannelInfidelity) const {
+    double maximumChannelInfidelity,
+    double approximationTolerance,
+    double minimumChannelInfidelity) const {
   if (numQubits == 0 || numQubits > 2) {
     throw std::invalid_argument(
         "ChannelBase::GetStableChannelDistributionRegions: stable regions are supported only for one- and two-qubit "
         "channels.");
   }
   if (!ChannelBaseIsFiniteChannelDouble(maximumChannelInfidelity) ||
-      maximumChannelInfidelity < MINIMUM_STABLE_DISTRIBUTION_INFIDELITY) {
+      !ChannelBaseIsFiniteChannelDouble(minimumChannelInfidelity) || QuantizeDouble(minimumChannelInfidelity) <= 0 ||
+      maximumChannelInfidelity < minimumChannelInfidelity) {
     throw std::invalid_argument(
         "ChannelBase::GetStableChannelDistributionRegions: maximum channel infidelity must be finite and at least the "
         "stable-domain minimum.");
@@ -707,30 +764,95 @@ const std::vector<StableChannelDistributionRegion>& ChannelBase::GetStableChanne
 
   const std::int64_t requiredMaximumLane = QuantizeDouble(maximumChannelInfidelity);
 
-  const auto cachedIt = cachedStableChannelDistributionRegions.find(numQubits);
-  if (cachedIt != cachedStableChannelDistributionRegions.end() &&
+  if (!ChannelBaseIsFiniteChannelDouble(approximationTolerance) || approximationTolerance < 0.0 ||
+      approximationTolerance > 1.0) {
+    throw std::invalid_argument("ChannelBase::GetStableChannelDistributionRegions: invalid approximation tolerance.");
+  }
+  auto& cache = cachedStableChannelDistributionRegions[QuantizeDouble(approximationTolerance)];
+  const auto cachedIt = cache.find(numQubits);
+  if (cachedIt != cache.end() &&
+      cachedIt->second.front().minimumChannelInfidelityLane <= QuantizeDouble(minimumChannelInfidelity) &&
       cachedIt->second.back().maximumChannelInfidelityLaneExclusive > requiredMaximumLane) {
     return cachedIt->second;
   }
 
   std::vector<StableChannelDistributionRegion> regions;
   try {
-    regions = LoadStableChannelDistributionRegionsFromFile(numQubits, maximumChannelInfidelity);
+    regions = cachedIt != cache.end() ? cachedIt->second
+                                      : LoadStableChannelDistributionRegionsFromFile(
+                                            numQubits,
+                                            0.0,
+                                            approximationTolerance,
+                                            std::max(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY, minimumChannelInfidelity));
   } catch (const std::runtime_error&) {
-    ClearCachePath(
-        GetChannelDir() / GetChannelIdentifier(true) / "StableDistributionRegions" /
-        (std::to_string(numQubits) + "q.bin"));
-    regions = ConstructStableChannelDistributionRegions(numQubits, maximumChannelInfidelity);
-    SaveStableChannelDistributionRegionsToFile(numQubits, regions);
+    regions = ConstructStableChannelDistributionRegions(
+        numQubits, maximumChannelInfidelity, approximationTolerance, minimumChannelInfidelity);
+    SaveStableChannelDistributionRegionsToFile(numQubits, regions, approximationTolerance);
   }
 
-  return cachedStableChannelDistributionRegions.insert_or_assign(numQubits, std::move(regions)).first->second;
+  if (regions.back().maximumChannelInfidelityLaneExclusive <= requiredMaximumLane) {
+    const auto firstNewLane = regions.back().maximumChannelInfidelityLaneExclusive;
+    auto upperRegions = ConstructStableChannelDistributionRegions(
+        numQubits, maximumChannelInfidelity, approximationTolerance, RepresentativeDouble(firstNewLane));
+    regions.insert(regions.end(), upperRegions.begin(), upperRegions.end());
+    SaveStableChannelDistributionRegionsToFile(numQubits, regions, approximationTolerance);
+  }
+
+  if (regions.front().minimumChannelInfidelityLane > QuantizeDouble(minimumChannelInfidelity)) {
+    const auto oldLowerLane = regions.front().minimumChannelInfidelityLane;
+    const auto& reference = regions.front().referenceDistribution;
+    bool extends = true;
+    for (const double infidelity :
+         GenerateRange(minimumChannelInfidelity, RepresentativeDouble(oldLowerLane), 17, true)) {
+      try {
+        const auto ptm = GetPauliTransferMatrix(infidelity, numQubits);
+        if (approximationTolerance == 0.0) {
+          (void)CalculateRestrictedChannelDistribution(ptm, infidelity, reference);
+        } else {
+          auto candidate = reference;
+          const double scale = infidelity / RepresentativeDouble(regions.front().referenceChannelInfidelityLane);
+          double nonidentitySum = 0.0;
+          for (auto& [label, coefficient] : candidate)
+            if (label != "I") {
+              coefficient *= scale;
+              nonidentitySum += coefficient;
+            }
+          candidate["I"] = 1.0 - nonidentitySum;
+          if (!CertifyApproximateDistribution(
+                  candidate,
+                  CalculateDistributionProxyNegativity(reference) + 1e-10,
+                  GetStabilizerChannelPTMs(numQubits),
+                  ptm,
+                  infidelity,
+                  approximationTolerance))
+            extends = false;
+        }
+      } catch (const std::runtime_error&) {
+        extends = false;
+      }
+      if (!extends)
+        break;
+    }
+    if (extends) {
+      regions.front().minimumChannelInfidelityLane = QuantizeDouble(minimumChannelInfidelity);
+    } else {
+      auto lowerRegions = ConstructStableChannelDistributionRegions(
+          numQubits, RepresentativeDouble(oldLowerLane - 1), approximationTolerance, minimumChannelInfidelity);
+      lowerRegions.back().maximumChannelInfidelityLaneExclusive = oldLowerLane;
+      regions.insert(regions.begin(), lowerRegions.begin(), lowerRegions.end());
+    }
+    SaveStableChannelDistributionRegionsToFile(numQubits, regions, approximationTolerance);
+  }
+  return cache.insert_or_assign(numQubits, std::move(regions)).first->second;
 }
 
 std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistributionRegionsFromFile(
     std::size_t numQubits,
-    double minimumMaximumChannelInfidelity) const {
+    double minimumMaximumChannelInfidelity,
+    double approximationTolerance,
+    double minimumChannelInfidelity) const {
   const std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "StableDistributionRegions" /
+      (approximationTolerance > 0.0 ? "Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance)) : "") /
       (std::to_string(numQubits) + "q.bin");
   std::ifstream file(filePath, std::ios::binary);
   if (!file) {
@@ -796,10 +918,13 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
       GetMaximumStrength(numQubits),
       [&](double channelStrength) { return GenerateKrausOperators(channelStrength, numQubits); });
   const std::int64_t physicalMaximumLaneExclusive = QuantizeDouble(maximumStableDistributionInfidelity) + 1;
-  const std::int64_t minimumLane = QuantizeDouble(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY);
+  const std::int64_t minimumLane = QuantizeDouble(minimumChannelInfidelity);
   const std::int64_t requiredMaximumLaneExclusive =
       std::min(QuantizeDouble(minimumMaximumChannelInfidelity) + 1, physicalMaximumLaneExclusive);
-  std::int64_t expectedMinimumLane = minimumLane;
+  std::int64_t expectedMinimumLane = regions.front().minimumChannelInfidelityLane;
+  if (expectedMinimumLane <= 0 || expectedMinimumLane > minimumLane) {
+    throw std::runtime_error("ChannelBase::LoadStableChannelDistributionRegionsFromFile: incomplete lower domain.");
+  }
   for (const auto& region : regions) {
     if (region.minimumChannelInfidelityLane != expectedMinimumLane ||
         region.maximumChannelInfidelityLaneExclusive <= region.minimumChannelInfidelityLane ||
@@ -839,7 +964,15 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
     const auto [krausOperators, channelStrength] = ComputeKrausOperators(referenceInfidelity, numQubits);
     (void)(channelStrength);
     const Eigen::MatrixXd referencePTM = ComputePauliTransferMatrix(krausOperators);
-    if (!reconstructedPTM.isApprox(referencePTM, 1e-8)) {
+    if ((approximationTolerance == 0.0 && !reconstructedPTM.isApprox(referencePTM, 1e-8)) ||
+        (approximationTolerance > 0.0 &&
+         !CertifyApproximateDistribution(
+             region.referenceDistribution,
+             CalculateDistributionProxyNegativity(region.referenceDistribution) + 1e-10,
+             stabilizerPTMs,
+             referencePTM,
+             referenceInfidelity,
+             approximationTolerance))) {
       throw std::runtime_error(
           "ChannelBase::LoadStableChannelDistributionRegionsFromFile: reference distribution does not reconstruct its "
           "channel.");
@@ -864,8 +997,11 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
 
 void ChannelBase::SaveStableChannelDistributionRegionsToFile(
     std::size_t numQubits,
-    const std::vector<StableChannelDistributionRegion>& regions) const {
+    const std::vector<StableChannelDistributionRegion>& regions,
+    double approximationTolerance) const {
+  std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
   const std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "StableDistributionRegions" /
+      (approximationTolerance > 0.0 ? "Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance)) : "") /
       (std::to_string(numQubits) + "q.bin");
   std::filesystem::create_directories(filePath.parent_path());
   const std::filesystem::path temporaryPath = filePath.string() + ".tmp";
@@ -914,7 +1050,9 @@ void ChannelBase::SaveStableChannelDistributionRegionsToFile(
 
 std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannelDistributionRegions(
     std::size_t numQubits,
-    double maximumChannelInfidelity) const {
+    double maximumChannelInfidelity,
+    double approximationTolerance,
+    double minimumChannelInfidelity) const {
   if (numQubits == 0 || numQubits > 2) {
     throw std::invalid_argument(
         "ChannelBase::ConstructStableChannelDistributionRegions: stable regions are supported only for one- and "
@@ -947,6 +1085,77 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       return cachedIt->second;
     }
     const Eigen::MatrixXd& channelPTM = GetChannelPTM(infidelity);
+    if (approximationTolerance > 0.0) {
+      std::vector<std::int64_t> zeroNegativityLanes;
+      for (const auto& [cachedLane, cachedDistribution] : unrestrictedDistributions) {
+        if (CalculateDistributionProxyNegativity(cachedDistribution) <= 1e-12)
+          zeroNegativityLanes.push_back(cachedLane);
+      }
+      std::sort(zeroNegativityLanes.begin(), zeroNegativityLanes.end(), [lane](auto left, auto right) {
+        const auto leftDistance = std::abs(left - lane);
+        const auto rightDistance = std::abs(right - lane);
+        return leftDistance == rightDistance ? left < right : leftDistance < rightDistance;
+      });
+      for (const auto cachedLane : zeroNegativityLanes) {
+        auto candidate = unrestrictedDistributions.at(cachedLane);
+        const double scale = infidelity / RepresentativeDouble(cachedLane);
+        double nonidentitySum = 0.0;
+        for (auto& [label, weight] : candidate) {
+          if (label != "I") {
+            weight *= scale;
+            nonidentitySum += weight;
+          }
+        }
+        candidate["I"] = 1.0 - nonidentitySum;
+        if (CertifyApproximateDistribution(
+                candidate, 0.0, stabilizerPTMs, channelPTM, infidelity, approximationTolerance)) {
+          return unrestrictedDistributions.emplace(lane, std::move(candidate)).first->second;
+        }
+      }
+      const auto exact = CalculateChannelDistribution(channelPTM, infidelity, stabilizerPTMs);
+      const double exactNegativity = CalculateDistributionProxyNegativity(exact);
+      std::vector<std::int64_t> continuationLanes;
+      for (const auto& [cachedLane, cachedDistribution] : unrestrictedDistributions)
+        if (CalculateDistributionProxyNegativity(cachedDistribution) <= exactNegativity)
+          continuationLanes.push_back(cachedLane);
+      std::sort(continuationLanes.begin(), continuationLanes.end(), [lane](auto left, auto right) {
+        const auto leftDistance = std::abs(left - lane), rightDistance = std::abs(right - lane);
+        return leftDistance == rightDistance ? left < right : leftDistance < rightDistance;
+      });
+      for (const auto cachedLane : continuationLanes) {
+        auto candidate = unrestrictedDistributions.at(cachedLane);
+        const double scale = infidelity / RepresentativeDouble(cachedLane);
+        double nonidentitySum = 0.0;
+        for (auto& [label, weight] : candidate)
+          if (label != "I") {
+            weight *= scale;
+            nonidentitySum += weight;
+          }
+        candidate["I"] = 1.0 - nonidentitySum;
+        if (CertifyApproximateDistribution(
+                candidate, exactNegativity, stabilizerPTMs, channelPTM, infidelity, approximationTolerance))
+          return unrestrictedDistributions.emplace(lane, std::move(candidate)).first->second;
+      }
+      std::unordered_map<std::string, Eigen::MatrixXd> candidateBasis;
+      for (const auto& [label, coefficient] : exact)
+        candidateBasis.emplace(label, stabilizerPTMs.at(label));
+      for (const auto& [cachedLane, cachedDistribution] : unrestrictedDistributions) {
+        for (const auto& [label, coefficient] : cachedDistribution)
+          candidateBasis.emplace(label, stabilizerPTMs.at(label));
+      }
+      auto distribution =
+          CalculateApproximateChannelDistribution(channelPTM, infidelity, approximationTolerance, candidateBasis);
+      if (!CertifyApproximateDistribution(
+              distribution,
+              CalculateDistributionProxyNegativity(exact),
+              stabilizerPTMs,
+              channelPTM,
+              infidelity,
+              approximationTolerance))
+        distribution = exact;
+      distribution.try_emplace("I", 0.0);
+      return unrestrictedDistributions.emplace(lane, std::move(distribution)).first->second;
+    }
     const Eigen::MatrixXd& identityPTM = stabilizerPTMs.at("I");
     const double relativeIdentityDistance = (channelPTM - identityPTM).norm() / std::max(1.0, identityPTM.norm());
     const bool amplifyWeakResidual = (relativeIdentityDistance > 0.0 && relativeIdentityDistance < 1e-5);
@@ -997,16 +1206,30 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
   const auto CalculateRestrictedMinimum = [&](const Eigen::MatrixXd& channelPTM,
                                               double infidelity,
                                               const std::unordered_map<std::string, Eigen::MatrixXd>& basis) {
+    if (approximationTolerance > 0.0) {
+      const auto& incumbent = GetUnrestrictedDistribution(infidelity);
+      const double bound = CalculateDistributionProxyNegativity(incumbent);
+      auto distribution = CalculateRestrictedApproximateChannelDistribution(
+          channelPTM, infidelity, approximationTolerance, incumbent, bound + 1e-10, basis);
+      if (!CertifyApproximateDistribution(
+              distribution, bound + 1e-10, stabilizerPTMs, channelPTM, infidelity, approximationTolerance)) {
+        throw std::runtime_error("Restricted approximation exceeds the unrestricted negativity allowance.");
+      }
+      for (const auto& [label, ptm] : basis)
+        distribution.try_emplace(label, 0.0);
+      return distribution;
+    }
     const Eigen::MatrixXd& identityPTM = basis.at("I");
     const double relativeIdentityDistance = (channelPTM - identityPTM).norm() / std::max(1.0, identityPTM.norm());
     if (!(relativeIdentityDistance > 0.0) || relativeIdentityDistance >= 1e-5) {
       auto distribution = CalculateChannelDistribution(channelPTM, infidelity, basis);
-      distribution.try_emplace("I", 0.0);
+      for (const auto& [label, ptm] : basis)
+        distribution.try_emplace(label, 0.0);
       return distribution;
     }
 
     const double residualScale = 1e-3 / relativeIdentityDistance;
-    Eigen::MatrixXd amplifiedPTM = identityPTM + residualScale * (channelPTM - identityPTM);
+    Eigen::MatrixXd amplifiedPTM = identityPTM + residualScale * ProjectNumericalChannelResidual(channelPTM, basis);
     amplifiedPTM(0, 0) = 1.0;
     for (Eigen::Index columnIndex = 1; columnIndex < amplifiedPTM.cols(); ++columnIndex) {
       amplifiedPTM(0, columnIndex) = 0.0;
@@ -1021,6 +1244,8 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       }
     }
     distribution["I"] = 1.0 - nonidentityWeightSum;
+    for (const auto& [label, ptm] : basis)
+      distribution.try_emplace(label, 0.0);
     return distribution;
   };
 
@@ -1036,6 +1261,11 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
   };
   const auto NormalizedReconstructionError = [&](const std::unordered_map<std::string, double>& distribution,
                                                  const Eigen::MatrixXd& channelPTM) {
+    if (approximationTolerance > 0.0) {
+      const auto reconstructed = ReconstructDistributionPTM(distribution, stabilizerPTMs, channelPTM.rows());
+      return (reconstructed - channelPTM).norm() / std::max(1.0, channelPTM.norm()) / approximationTolerance *
+          STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE;
+    }
     const double gamma = 1.0 - distribution.at("I");
     if (!(gamma > 0.0) || !ChannelBaseIsFiniteChannelDouble(gamma)) {
       return std::numeric_limits<double>::infinity();
@@ -1047,18 +1277,17 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       }
     }
     const Eigen::MatrixXd targetResidual = (channelPTM - distribution.at("I") * stabilizerPTMs.at("I")) / gamma;
-    return (reconstructedResidual - targetResidual).norm() / std::max(1.0, targetResidual.norm());
+    const double roundoff = 8.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, channelPTM.norm()) / gamma;
+    return std::max(0.0, (reconstructedResidual - targetResidual).norm() - roundoff) /
+        std::max(1.0, targetResidual.norm());
   };
 
-  // Remove numerical-zero support only through a fresh restricted solve. This
-  // preserves labels that are actually required for exact reconstruction.
   const auto TryRemoveNumericallyZeroReferenceLabels = [&](double infidelity,
                                                            std::unordered_map<std::string, double> distribution)
       -> std::optional<std::unordered_map<std::string, double>> {
     const Eigen::MatrixXd& channelPTM = GetChannelPTM(infidelity);
     const auto& unrestricted = GetUnrestrictedDistribution(infidelity);
-    const double unrestrictedNegativity =
-        std::max(0.0, 0.5 * (ChannelBaseCalculateDistributionProxyL1(unrestricted) - 1.0));
+    const double unrestrictedNegativity = CalculateDistributionProxyNegativity(unrestricted);
 
     while (!ChannelBaseHasStableReferenceCoefficientMagnitudes(distribution)) {
       const double gamma = 1.0 - distribution.at("I");
@@ -1081,12 +1310,54 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
           return std::nullopt;
         }
         try {
-          auto reducedDistribution = CalculateRestrictedMinimum(channelPTM, infidelity, BuildBasis(reducedSupport));
-          const double reducedNegativity =
-              std::max(0.0, 0.5 * (ChannelBaseCalculateDistributionProxyL1(reducedDistribution) - 1.0));
+          if (NormalizedReconstructionError(reducedSupport, channelPTM) <=
+                  STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE &&
+              CalculateDistributionProxyNegativity(reducedSupport) <=
+                  STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10 &&
+              (approximationTolerance == 0.0 ||
+               CertifyApproximateDistribution(
+                   reducedSupport,
+                   STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10,
+                   stabilizerPTMs,
+                   channelPTM,
+                   infidelity,
+                   approximationTolerance)))
+            return reducedSupport;
+          if (approximationTolerance > 0.0) {
+            auto normalized = reducedSupport;
+            double nonidentitySum = 0.0;
+            for (const auto& [label, coefficient] : normalized)
+              if (label != "I")
+                nonidentitySum += coefficient;
+            normalized["I"] = 1.0 - nonidentitySum;
+            if (auto calibrated = CalibrateApproximateDistributionInfidelity(
+                    normalized,
+                    STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10,
+                    stabilizerPTMs,
+                    channelPTM,
+                    infidelity,
+                    approximationTolerance))
+              return *calibrated;
+          }
+          auto reducedDistribution = approximationTolerance > 0.0
+              ? CalculateRestrictedChannelDistribution(
+                    ReconstructDistributionPTM(distribution, stabilizerPTMs, channelPTM.rows()),
+                    infidelity,
+                    reducedSupport,
+                    stabilizerPTMs)
+              : CalculateRestrictedMinimum(channelPTM, infidelity, BuildBasis(reducedSupport));
+          const double reducedNegativity = CalculateDistributionProxyNegativity(reducedDistribution);
           if (NormalizedReconstructionError(reducedDistribution, channelPTM) <=
                   STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE &&
-              reducedNegativity <= STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10) {
+              reducedNegativity <= STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10 &&
+              (approximationTolerance == 0.0 ||
+               CertifyApproximateDistribution(
+                   reducedDistribution,
+                   STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10,
+                   stabilizerPTMs,
+                   channelPTM,
+                   infidelity,
+                   approximationTolerance))) {
             return reducedDistribution;
           }
         } catch (const std::runtime_error&) {
@@ -1124,6 +1395,10 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
 
   const auto ConstructCompactReference = [&](double infidelity) {
     const auto& unrestricted = GetUnrestrictedDistribution(infidelity);
+    if (approximationTolerance > 0.0) {
+      if (auto reference = TryRemoveNumericallyZeroReferenceLabels(infidelity, unrestricted))
+        return *reference;
+    }
     const double gamma = 1.0 - unrestricted.at("I");
     if (!(gamma > 0.0) || !ChannelBaseIsFiniteChannelDouble(gamma)) {
       throw std::runtime_error(
@@ -1179,10 +1454,8 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       }
       try {
         auto solvedCandidate = CalculateRestrictedMinimum(channelPTM, infidelity, BuildBasis(candidate));
-        const double unrestrictedNegativity =
-            std::max(0.0, 0.5 * (ChannelBaseCalculateDistributionProxyL1(unrestricted) - 1.0));
-        const double candidateNegativity =
-            std::max(0.0, 0.5 * (ChannelBaseCalculateDistributionProxyL1(solvedCandidate) - 1.0));
+        const double unrestrictedNegativity = CalculateDistributionProxyNegativity(unrestricted);
+        const double candidateNegativity = CalculateDistributionProxyNegativity(solvedCandidate);
         const double normalizedReconstructionError = NormalizedReconstructionError(solvedCandidate, channelPTM);
         if (normalizedReconstructionError <= STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE &&
             candidateNegativity <= STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10) {
@@ -1212,8 +1485,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       ++rankedLabelIndex;
     }
 
-    const double unrestrictedNegativity =
-        std::max(0.0, 0.5 * (ChannelBaseCalculateDistributionProxyL1(unrestricted) - 1.0));
+    const double unrestrictedNegativity = CalculateDistributionProxyNegativity(unrestricted);
     bool removedLabel = true;
     while (removedLabel) {
       removedLabel = false;
@@ -1240,8 +1512,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
         reduced.erase(label);
         try {
           const auto reducedDistribution = CalculateRestrictedMinimum(channelPTM, infidelity, BuildBasis(reduced));
-          const double reducedNegativity =
-              std::max(0.0, 0.5 * (ChannelBaseCalculateDistributionProxyL1(reducedDistribution) - 1.0));
+          const double reducedNegativity = CalculateDistributionProxyNegativity(reducedDistribution);
           if (NormalizedReconstructionError(reducedDistribution, channelPTM) <=
                   STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE &&
               reducedNegativity <= STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10) {
@@ -1263,10 +1534,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
   };
 
   std::vector<double> validationInfidelities = GenerateRange(
-      MINIMUM_STABLE_DISTRIBUTION_INFIDELITY,
-      maximumStableDistributionInfidelity,
-      STABLE_DISTRIBUTION_VALIDATION_RESOLUTION,
-      true);
+      minimumChannelInfidelity, maximumStableDistributionInfidelity, STABLE_DISTRIBUTION_VALIDATION_RESOLUTION, true);
   for (double& infidelity : validationInfidelities) {
     infidelity = RepresentativeDouble(QuantizeDouble(infidelity));
   }
@@ -1278,7 +1546,8 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       break;
     }
   }
-  if (!containsReference) {
+  if (!containsReference && STABLE_DISTRIBUTION_REFERENCE_INFIDELITY >= minimumChannelInfidelity &&
+      STABLE_DISTRIBUTION_REFERENCE_INFIDELITY <= maximumStableDistributionInfidelity) {
     validationInfidelities.push_back(STABLE_DISTRIBUTION_REFERENCE_INFIDELITY);
     std::sort(validationInfidelities.begin(), validationInfidelities.end());
   }
@@ -1303,17 +1572,51 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       std::unordered_map<std::string, double> referenceDistribution;
   };
   const auto SolveWithReference = [&](double infidelity, const std::unordered_map<std::string, double>& reference) {
-    try {
-      return CalculateRestrictedChannelDistribution(GetChannelPTM(infidelity), infidelity, reference, stabilizerPTMs);
-    } catch (const std::runtime_error&) {
-      const auto minimumDistribution =
-          CalculateRestrictedMinimum(GetChannelPTM(infidelity), infidelity, BuildBasis(reference));
-      if (NormalizedReconstructionError(minimumDistribution, GetChannelPTM(infidelity)) >
-          STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE) {
-        throw;
+    if (approximationTolerance > 0.0) {
+      try {
+        const double referenceNegativity = CalculateDistributionProxyNegativity(reference);
+        const auto reconstructed =
+            ReconstructDistributionPTM(reference, stabilizerPTMs, GetChannelPTM(infidelity).rows());
+        const double referenceInfidelity = CalculateChannelInfidelity(reconstructed);
+        if (referenceInfidelity > 0.0) {
+          auto candidate = reference;
+          double nonidentity = 0.0;
+          for (auto& [label, weight] : candidate)
+            if (label != "I") {
+              weight *= infidelity / referenceInfidelity;
+              nonidentity += weight;
+            }
+          candidate["I"] = 1.0 - nonidentity;
+          const double bound = referenceNegativity == 0.0
+              ? 0.0
+              : CalculateDistributionProxyNegativity(GetUnrestrictedDistribution(infidelity)) + 1e-10;
+          if (CertifyApproximateDistribution(
+                  candidate, bound, stabilizerPTMs, GetChannelPTM(infidelity), infidelity, approximationTolerance))
+            return candidate;
+        }
+      } catch (const std::exception&) {
       }
-      return minimumDistribution;
+      auto distribution = CalculateRestrictedMinimum(GetChannelPTM(infidelity), infidelity, BuildBasis(reference));
+      try {
+        const auto approximatePTM =
+            ReconstructDistributionPTM(distribution, stabilizerPTMs, GetChannelPTM(infidelity).rows());
+        auto continued = ChannelCalculationsStabilizeRestrictedDistributionByContinuation(
+            approximatePTM, distribution, reference, BuildBasis(reference));
+        const double bound = CalculateDistributionProxyNegativity(GetUnrestrictedDistribution(infidelity));
+        if (CertifyApproximateDistribution(
+                continued,
+                bound + 1e-10,
+                stabilizerPTMs,
+                GetChannelPTM(infidelity),
+                infidelity,
+                approximationTolerance)) {
+          return continued;
+        }
+      } catch (const std::runtime_error&) {
+      }
+      return distribution;
     }
+    return CalculateRestrictedChannelDistribution(GetChannelPTM(infidelity), infidelity, reference, stabilizerPTMs);
   };
   const auto SolveTarget = [&](std::size_t validationIndex,
                                std::int64_t continuationReferenceLane,
@@ -1339,19 +1642,6 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
     }
 
     const double targetInfidelity = validationInfidelities.at(validationIndex);
-    // If the compact basis still reconstructs the target, close this region
-    // without expanding its basis. Failed continuation alone does not establish
-    // that additional witness labels are needed.
-    try {
-      const auto exactTargetDistribution = CalculateRestrictedMinimum(
-          GetChannelPTM(targetInfidelity), targetInfidelity, BuildBasis(continuationReferenceDistribution));
-      if (NormalizedReconstructionError(exactTargetDistribution, GetChannelPTM(targetInfidelity)) <=
-          STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE) {
-        return false;
-      }
-    } catch (const std::runtime_error&) {
-    }
-
     auto expandedLabels = draft.referenceDistribution;
     const auto& witnessDistribution = GetUnrestrictedDistribution(targetInfidelity);
     const double witnessGamma = 1.0 - witnessDistribution.at("I");
@@ -1453,6 +1743,8 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
           "stable region reference index");
       seedIndex = ((lastUncovered < referenceIndex) ? lastUncovered : firstUncovered);
     }
+    if (drafts.empty() && approximationTolerance > 0.0)
+      seedIndex = firstUncovered;
     const double seedInfidelity = validationInfidelities.at(seedIndex);
     std::unordered_map<std::string, double> seedDistribution;
     if (!drafts.empty()) {
@@ -1519,6 +1811,11 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       double minimumMagnitude = 0.0;
 
       ////////////////////////////////////////////////////////////
+      /// @brief Worst conditional sampling ratio over the regional target grid.
+      ////////////////////////////////////////////////////////////
+      double samplingEnvelope = 1.0;
+
+      ////////////////////////////////////////////////////////////
       /// @brief Conditional nonidentity quasiprobability negativity.
       ////////////////////////////////////////////////////////////
       double negativity = 0.0;
@@ -1528,21 +1825,144 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       ////////////////////////////////////////////////////////////
       std::unordered_map<std::string, double> distribution;
   };
+  const auto SamplingEnvelope = [](const auto& reference, const auto& target) {
+    double referenceSum = 0.0, targetSum = 0.0;
+    for (const auto& [label, weight] : reference)
+      if (label != "I")
+        referenceSum += std::abs(weight);
+    for (const auto& [label, weight] : target)
+      if (label != "I")
+        targetSum += std::abs(weight);
+    double envelope = 1.0;
+    for (const auto& [label, weight] : target) {
+      if (label == "I" || weight == 0.0)
+        continue;
+      const double referenceWeight = reference.contains(label) ? std::abs(reference.at(label)) : 0.0;
+      if (!(referenceWeight > 0.0))
+        return std::numeric_limits<double>::infinity();
+      envelope = std::max(envelope, std::abs(weight) / targetSum * referenceSum / referenceWeight);
+    }
+    return envelope;
+  };
+  const auto ImproveRegionalSampling = [&](RegionDraft& draft) {
+    if (approximationTolerance > 0.0)
+      return;
+    try {
+      std::vector<std::unordered_map<std::string, double>> originalTargets;
+      double originalEnvelope = 1.0;
+      for (const auto index : draft.validationIndices) {
+        originalTargets.push_back(SolveTarget(index, draft.referenceLane, draft.referenceDistribution));
+        originalEnvelope =
+            std::max(originalEnvelope, SamplingEnvelope(draft.referenceDistribution, originalTargets.back()));
+      }
+      if (originalEnvelope <= 1.05)
+        return;
+      auto expanded = draft.referenceDistribution;
+      const auto count = draft.validationIndices.size();
+      for (const auto offset : {std::size_t{0}, count / 2, count - 1}) {
+        const auto& witness =
+            GetUnrestrictedDistribution(validationInfidelities.at(draft.validationIndices.at(offset)));
+        double maximumMagnitude = 0.0;
+        for (const auto& [label, coefficient] : witness)
+          if (label != "I")
+            maximumMagnitude = std::max(maximumMagnitude, std::abs(coefficient));
+        for (const auto& [label, coefficient] : witness)
+          if (label == "I" ||
+              std::abs(coefficient) >= STABLE_DISTRIBUTION_RELATIVE_CANDIDATE_THRESHOLD * maximumMagnitude)
+            expanded.try_emplace(label, coefficient);
+      }
+      const auto basis = BuildBasis(expanded);
+      const double referenceInfidelity = RepresentativeDouble(draft.referenceLane);
+      const auto& referencePTM = GetChannelPTM(referenceInfidelity);
+      auto minimum = CalculateRestrictedMinimum(referencePTM, referenceInfidelity, basis);
+      const double bound = STABLE_DISTRIBUTION_NEGATIVITY_FACTOR *
+              CalculateDistributionProxyNegativity(GetUnrestrictedDistribution(referenceInfidelity)) +
+          1e-10;
+      if (CalculateDistributionProxyNegativity(minimum) > bound)
+        return;
+      std::vector<std::unordered_map<std::string, double>> targets;
+      for (std::size_t offset = 0; offset < count; ++offset) {
+        const double infidelity = validationInfidelities.at(draft.validationIndices.at(offset));
+        auto distribution = CalculateRestrictedMinimum(GetChannelPTM(infidelity), infidelity, basis);
+        if (CalculateDistributionProxyNegativity(distribution) >
+            STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * CalculateDistributionProxyNegativity(originalTargets[offset]) +
+                1e-10)
+          return;
+        targets.push_back(std::move(distribution));
+      }
+      auto reference = CalculateRestrictedReferenceChannelDistribution(referencePTM, minimum, targets, bound, basis);
+      std::erase_if(reference, [&](const auto& entry) {
+        return entry.first != "I" && entry.second == 0.0 &&
+            std::all_of(targets.begin(), targets.end(), [&](const auto& target) {
+                 return !target.contains(entry.first) || target.at(entry.first) == 0.0;
+               });
+      });
+      if (!ChannelBaseHasStableReferenceCoefficientMagnitudes(reference))
+        return;
+      double candidateEnvelope = 1.0;
+      for (std::size_t offset = 0; offset < count; ++offset) {
+        const auto target = SolveTarget(draft.validationIndices[offset], draft.referenceLane, reference);
+        if (CalculateDistributionProxyNegativity(target) >
+            STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * CalculateDistributionProxyNegativity(originalTargets[offset]) +
+                1e-10)
+          return;
+        candidateEnvelope = std::max(candidateEnvelope, SamplingEnvelope(reference, target));
+      }
+      if (candidateEnvelope + 1e-6 < originalEnvelope)
+        draft.referenceDistribution = std::move(reference);
+    } catch (const std::runtime_error&) {
+    }
+  };
   const auto TrySelectStableReference = [&](RegionDraft& draft) {
     std::vector<ReferenceCandidate> candidates;
     for (const std::size_t index : draft.validationIndices) {
       try {
         auto distribution = SolveTarget(index, draft.referenceLane, draft.referenceDistribution);
-        const double proxyL1 = ChannelBaseCalculateDistributionProxyL1(distribution);
         candidates.push_back(
             {QuantizeDouble(validationInfidelities.at(index)),
              MinimumNormalizedMagnitude(distribution),
-             std::max(0.0, 0.5 * (proxyL1 - 1.0)),
+             1.0,
+             CalculateDistributionProxyNegativity(distribution),
              std::move(distribution)});
       } catch (const std::runtime_error&) {
       }
     }
+    if (approximationTolerance > 0.0 && !candidates.empty()) {
+      std::unordered_map<std::string, double> sharedProbabilities;
+      for (const auto& candidate : candidates) {
+        double total = 0.0;
+        for (const auto& [label, weight] : candidate.distribution)
+          if (label != "I")
+            total += std::abs(weight);
+        for (const auto& [label, weight] : candidate.distribution)
+          if (label != "I")
+            sharedProbabilities[label] += std::abs(weight) / total / static_cast<double>(candidates.size());
+      }
+      for (auto& candidate : candidates) {
+        const double gamma = 1.0 - candidate.distribution.at("I");
+        std::unordered_map<std::string, double> mixture{{"I", 1.0 - gamma}};
+        for (const auto& [label, probability] : sharedProbabilities)
+          if (probability > 0.0)
+            mixture[label] = gamma * probability;
+        const double infidelity = RepresentativeDouble(candidate.lane);
+        if (auto calibrated = CalibrateApproximateDistributionInfidelity(
+                mixture, 0.0, stabilizerPTMs, GetChannelPTM(infidelity), infidelity, approximationTolerance)) {
+          candidate.distribution = std::move(*calibrated);
+          candidate.minimumMagnitude = MinimumNormalizedMagnitude(candidate.distribution);
+          candidate.negativity = 0.0;
+        }
+      }
+    }
+    for (auto& candidate : candidates) {
+      for (const auto& target : candidates) {
+        candidate.samplingEnvelope =
+            std::max(candidate.samplingEnvelope, SamplingEnvelope(candidate.distribution, target.distribution));
+      }
+    }
     std::sort(candidates.begin(), candidates.end(), [](const ReferenceCandidate& lhs, const ReferenceCandidate& rhs) {
+      if (lhs.samplingEnvelope != rhs.samplingEnvelope) {
+        return lhs.samplingEnvelope < rhs.samplingEnvelope;
+      }
       if (lhs.minimumMagnitude != rhs.minimumMagnitude) {
         return lhs.minimumMagnitude > rhs.minimumMagnitude;
       }
@@ -1578,6 +1998,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
   };
 
   for (std::size_t draftIndex = 0; draftIndex < drafts.size();) {
+    ImproveRegionalSampling(drafts[draftIndex]);
     if (TrySelectStableReference(drafts[draftIndex])) {
       ++draftIndex;
       continue;
@@ -1620,7 +2041,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
   while (true) {
     boundaries.clear();
     boundaries.reserve(drafts.size() + 1);
-    boundaries.push_back(QuantizeDouble(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY));
+    boundaries.push_back(QuantizeDouble(minimumChannelInfidelity));
     bool insertedBridge = false;
     for (std::size_t draftIndex = 0; draftIndex + 1 < drafts.size(); ++draftIndex) {
       std::int64_t compatibleLane =
@@ -1865,8 +2286,12 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
   }
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
   const std::vector<StableChannelDistributionRegion>* stableRegions = nullptr;
-  if (numQubits <= 2 && infidelityLane >= QuantizeDouble(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY)) {
-    stableRegions = &GetStableChannelDistributionRegions(numQubits, std::max(1e-1, channelInfidelity));
+  if (numQubits <= 2 && infidelityLane > 0) {
+    stableRegions = &GetStableChannelDistributionRegions(
+        numQubits,
+        std::max(1e-1, channelInfidelity),
+        0.0,
+        std::min(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY, channelInfidelity));
   }
   const bool usesStableRegion =
       (stableRegions != nullptr && infidelityLane < stableRegions->back().maximumChannelInfidelityLaneExclusive);
@@ -2234,7 +2659,20 @@ std::unordered_map<std::string, double> ChannelBase::LoadApproximateQuasiDistrib
   const std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) /
       "ApproximateQuasiDistributions" / ("Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance))) /
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
-  return ChannelBaseLoadDistributionMap(filePath);
+  const auto distribution = ChannelBaseLoadDistributionMap(filePath);
+  std::ifstream boundIn(filePath.string() + ".bound", std::ios::binary);
+  double negativityBound;
+  if (!boundIn.read(reinterpret_cast<char*>(&negativityBound), sizeof(negativityBound)) ||
+      !CertifyApproximateDistribution(
+          distribution,
+          negativityBound,
+          GetStabilizerChannelPTMs(numQubits),
+          GetPauliTransferMatrix(channelInfidelity, numQubits),
+          channelInfidelity,
+          approximationTolerance)) {
+    throw std::runtime_error("Invalid cached approximate negativity bound: " + filePath.string());
+  }
+  return distribution;
 }
 
 void ChannelBase::SaveApproximateQuasiDistributionToFile(
@@ -2247,6 +2685,14 @@ void ChannelBase::SaveApproximateQuasiDistributionToFile(
       "ApproximateQuasiDistributions" / ("Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance))) /
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   ChannelBaseSaveDistributionMap(filePath, distribution);
+  const double negativityBound = CalculateDistributionProxyNegativity(distribution);
+  const auto temporaryBound = filePath.string() + ".bound.tmp";
+  std::ofstream boundOut(temporaryBound, std::ios::binary);
+  boundOut.write(reinterpret_cast<const char*>(&negativityBound), sizeof(negativityBound));
+  boundOut.close();
+  if (!boundOut)
+    throw std::runtime_error("Failed to store approximate negativity bound.");
+  std::filesystem::rename(temporaryBound, filePath.string() + ".bound");
 }
 
 std::unordered_map<std::string, double> ChannelBase::LoadSamplingDistributionFromFile(

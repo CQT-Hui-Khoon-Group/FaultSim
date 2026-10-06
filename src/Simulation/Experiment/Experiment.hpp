@@ -196,7 +196,8 @@ class Experiment {
     ///   @c [minFaultCount, maxFaultCount] (clamped to fault locations), with quick
     ///   simulation starting at the first non-ideal fault count.
     /// - Mass mode: highest-mass non-ideal @c k until conditional non-ideal mass reaches
-    ///   @c confidenceLevel / 100.
+    ///   @c confidenceLevel / 100, taking the union required by assigned output targets
+    ///   when rejection sampling uses an off-grid reference.
     /// - Interpolate mode: @c {kLow, kHigh}; @c kLow starts at the first non-ideal
     ///   fault count and is clamped by @c UseFaultCountRange when enabled.
     ///
@@ -437,16 +438,14 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Checks whether the collated experiment data is up-to-date.
     ///
-    /// For each reference, compares a saved timestamp against the lowest available fault-count
-    /// file, using the later accepted/rejected-file timestamp when rejection is supported.
-    /// Missing coverage, strata, rejection files, or mismatched timestamps return false.
-    /// This is a representative-file check, not a check of every stratum or output file.
+    /// For each selected reference, compares every available stratum against its saved
+    /// source state. Missing coverage, strata, source metadata, or changed sources return false.
     ///
     /// @param circuitConfig The circuit configuration string (e.g., "Memory(AVG)").
     /// @param encodingScheme The quantum encoding scheme used in the experiment.
     /// @param noiseScheme The noise model applied during simulation.
     /// @param decoderName The decoder applied to simulation outputs.
-    /// @return Whether all representative-file timestamps match.
+    /// @return Whether every stored stratum matches its current source state.
     ////////////////////////////////////////////////////////////
     bool CollationUpToDate(
         const std::string& circuitConfig,
@@ -512,9 +511,15 @@ class Experiment {
     /// Reuses cumulative statistics when localized conditional distributions and normalized
     /// importance weights agree. Otherwise reads accepted and, when supported, rejected configurations,
     /// applies rejection sampling with a bound for each fault-count stratum, and accumulates
-    /// target weights with saved reference-calibrated decoder expectations. Results are cached per reference, with a
-    /// representative timestamp from the first requested stratum. Cache reuse does not separately
-    /// validate the requested target or fault-count sets.
+    /// target weights with saved reference-calibrated decoder expectations. Appends missing target/stratum
+    /// entries to the per-reference cache. Changed source files invalidate that stratum for all cached
+    /// targets; the returned map contains only the requested targets and fault counts.
+    ///
+    /// @note Changes to rejection, target weighting, or import-statistics semantics require clearing
+    /// affected per-reference `<reference>_data.bin`, `.sources` sidecars, and `<reference>_timestamp.bin`
+    /// under CollatedData, together with dependent point models and aggregate products. Source
+    /// freshness checks detect input changes, not changes to this implementation. Reuse raw trials
+    /// only when their original generating distributions and recorded expectations remain applicable.
     ///
     /// @param referanceNoiseParameter  Reference noise parameter at which the original trials were simulated.
     /// @param targetNoiseParameters    A list of noise parameters for which to reweight the reference data.
@@ -532,6 +537,12 @@ class Experiment {
         const std::string& decoder,
         std::size_t trialBatchSize,
         bool showProgress = true) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Identifies analysis settings independent of the requested output grid.
+    /// @return Settings controlling endpoint assumptions and fault-count selection.
+    ////////////////////////////////////////////////////////////
+    std::string GetCollationContext() const;
 
   private:
     ////////////////////////////////////////////////////////////

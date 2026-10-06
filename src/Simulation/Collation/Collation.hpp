@@ -211,6 +211,11 @@ std::vector<std::vector<double>> GetCollatedData(
 /// directory. Fault-count modeling is performed independently of @p curveFittingMode;
 /// @c None disables only the subsequent physical-metric curve fit.
 ///
+/// @note Changes to estimator, endpoint, scaling, or fitting semantics require clearing affected
+/// `<estimator>_Point.txt` models and derived series/aggregate products, or forcing their rebuild
+/// through @p forceCollation. Settings/source freshness does not detect implementation changes.
+/// If imported statistics also change, follow Experiment::Import() invalidation first.
+///
 /// @param experiment Mutable experiment context; collation selects the appropriate physical
 ///        parameter before importing importance-sampling statistics.
 /// @param circuitConfig The configuration string for the circuit.
@@ -223,6 +228,7 @@ std::vector<std::vector<double>> GetCollatedData(
 /// @param estimators Fault-count estimators to compute.
 /// @param plotExtension Unused; this function exports data, not plots.
 /// @param batchSize Batch size forwarded when importing experiment data.
+/// @param forceCollation Rebuild point models even when their source metadata matches.
 /// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
 /// @throws std::runtime_error If no accepted trials are available for endpoint selection or a
 ///         selected endpoint is missing without a verified zero-weight assumption.
@@ -240,7 +246,8 @@ void CollateData(
     const std::vector<std::string>& estimators,
     const std::string& plotExtension,
     std::size_t batchSize,
-    double convergenceThreshold = 0.01);
+    double convergenceThreshold = 0.01,
+    bool forceCollation = false);
 
 ////////////////////////////////////////////////////////////
 /// @brief Applies a statistical predictor to input values and computes confidence intervals.

@@ -20,11 +20,13 @@
 #include <cmath>
 #include <execution>
 #include <filesystem>
+#include <iomanip>
 #include <iterator>
 #include <limits>
 #include <numeric>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 
 Experiment::Experiment(
@@ -67,6 +69,13 @@ Experiment::Experiment(
       minFaultCount(minFaultCount),
       maxFaultCount(maxFaultCount),
       confidenceLevel(confidenceLevel) {
+}
+
+std::string Experiment::GetCollationContext() const {
+  std::ostringstream context;
+  context << circuit().CheckQuickSimulation() << ':' << useRejectionSampling << ':' << interpolateFaultCounts << ':'
+          << useFaultCountRange << ':' << minFaultCount << ':' << maxFaultCount;
+  return context.str();
 }
 
 void Experiment::Run(std::size_t batchSize, bool parallel) {
@@ -668,34 +677,45 @@ std::set<std::size_t> Experiment::GetRelevantFaultCounts(double noiseParameter) 
       faultCounts.insert(faultCount);
     }
   } else if (!interpolateFaultCounts) {
-    const auto faultDistribution = GetFaultDistribution(noiseParameter);
-    std::vector<std::pair<std::size_t, double>> sortedByMass = faultDistribution;
-    std::sort(sortedByMass.begin(), sortedByMass.end(), [](const auto& left, const auto& right) {
-      if (left.second == right.second) {
-        return left.first < right.first;
-      }
-      return left.second > right.second;
-    });
-    double massCoverage = 0.0;
-    const double massThreshold = std::clamp(confidenceLevel / 100.0, 0.0, 1.0);
-    const std::size_t minimumNonIdealFaultCount = GetMinimumSampledFaultCount();
-    double nonIdealMass = 0.0;
-    for (const auto& [faultCount, probability] : sortedByMass) {
-      if (faultCount >= minimumNonIdealFaultCount) {
-        nonIdealMass += probability;
+    std::vector<double> targets{noiseParameter};
+    if (useRejectionSampling) {
+      try {
+        const auto assigned = GetChannelInfidelityList(noiseParameter);
+        if (!assigned.empty())
+          targets = assigned;
+      } catch (const std::out_of_range&) {
       }
     }
-    if (!(nonIdealMass > 0.0)) {
-      return faultCounts;
-    }
-    for (const auto& [faultCount, probability] : sortedByMass) {
-      if (faultCount < minimumNonIdealFaultCount) {
+    for (const double target : targets) {
+      const auto faultDistribution = GetFaultDistribution(target);
+      std::vector<std::pair<std::size_t, double>> sortedByMass = faultDistribution;
+      std::sort(sortedByMass.begin(), sortedByMass.end(), [](const auto& left, const auto& right) {
+        if (left.second == right.second) {
+          return left.first < right.first;
+        }
+        return left.second > right.second;
+      });
+      double massCoverage = 0.0;
+      const double massThreshold = std::clamp(confidenceLevel / 100.0, 0.0, 1.0);
+      const std::size_t minimumNonIdealFaultCount = GetMinimumSampledFaultCount();
+      double nonIdealMass = 0.0;
+      for (const auto& [faultCount, probability] : sortedByMass) {
+        if (faultCount >= minimumNonIdealFaultCount) {
+          nonIdealMass += probability;
+        }
+      }
+      if (!(nonIdealMass > 0.0)) {
         continue;
       }
-      faultCounts.insert(faultCount);
-      massCoverage += probability / nonIdealMass;
-      if (massCoverage >= massThreshold) {
-        break;
+      for (const auto& [faultCount, probability] : sortedByMass) {
+        if (faultCount < minimumNonIdealFaultCount) {
+          continue;
+        }
+        faultCounts.insert(faultCount);
+        massCoverage += probability / nonIdealMass;
+        if (massCoverage >= massThreshold) {
+          break;
+        }
       }
     }
   } else {
@@ -1405,7 +1425,6 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
   const bool hasRejectTargets = (!rejectTargets.empty());
   const std::filesystem::path referenceDataDirectory =
       DATA_PATH / experimentPaths.at(normalizedDecoderIdentifier) / ToScientificString(referanceNoiseParameter);
-  const std::string firstFaultCount = std::to_string(*relevantFaultCounts.begin());
   const std::filesystem::path cumulativeTimestampReference = referenceDataDirectory /
       TrialStorageFile(GetSimulatorIdentifier(), *relevantFaultCounts.begin(), "cumulative_stats.bin");
   const std::filesystem::path rawTimestampReference =
@@ -1431,27 +1450,44 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
   const std::filesystem::path collatedFaultDataFile = RESULTS_PATH / "CollatedData" /
       experimentPaths.at(normalizedDecoderIdentifier) / (ToScientificString(referanceNoiseParameter) + "_data.bin");
 
-  if (hasRejectTargets && FileTimestampMatches(timestampReferenceDataFile, timeStampFile) &&
-      std::filesystem::exists(collatedFaultDataFile)) {
-    return ReadStratifiedRejectionResults(collatedFaultDataFile);
+  const std::filesystem::path sourceStateFile = collatedFaultDataFile.string() + ".sources";
+  std::map<std::size_t, std::string> sourceStates;
+  if (std::filesystem::exists(collatedFaultDataFile) && std::filesystem::exists(sourceStateFile)) {
+    std::ifstream sourceIn(sourceStateFile);
+    std::size_t count;
+    std::string state;
+    while (sourceIn >> count >> std::quoted(state)) {
+      sourceStates[count] = state;
+    }
+    if (sourceIn.eof()) {
+      allResults = ReadStratifiedRejectionResults(collatedFaultDataFile);
+    } else {
+      sourceStates.clear();
+    }
+  }
+  bool changed = false;
+  for (const auto faultCount : relevantFaultCounts) {
+    const auto state = GetTrialDataSourceState(referenceDataDirectory, GetSimulatorIdentifier(), faultCount);
+    if (!sourceStates.contains(faultCount) || sourceStates.at(faultCount) != state) {
+      for (auto& [target, results] : allResults) {
+        (void)target;
+        results.erase(faultCount);
+      }
+      sourceStates[faultCount] = state;
+      changed = true;
+    }
   }
 
   std::size_t readBatchSize = trialBatchSize;
   if (readBatchSize == 0) {
     readBatchSize = 1;
   }
-  for (const auto targetNoiseParameter : targetNoiseParameters) {
-    for (const auto faultCount : relevantFaultCounts) {
-      allResults[QuantizeDouble(targetNoiseParameter)][faultCount] = ExperimentStats{};
-    }
-  }
-  const std::size_t rejectCount = rejectTargets.size();
   const auto& localization = circuit().noise.localization();
   const auto& noise = circuit().noise;
 
   if (hasRejectTargets) {
     std::vector<double> noiseParametersForWarmup;
-    noiseParametersForWarmup.reserve(rejectCount + 1);
+    noiseParametersForWarmup.reserve(rejectTargets.size() + 1);
     noiseParametersForWarmup.push_back(referanceNoiseParameter);
     noiseParametersForWarmup.insert(noiseParametersForWarmup.end(), rejectTargets.begin(), rejectTargets.end());
     localization.WarmSamplingDistributionsForNoiseParameters(noise, noiseParametersForWarmup);
@@ -1459,6 +1495,25 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
 
   ProgressBar progressBar(relevantFaultCounts.size());
   for (const auto faultCount : relevantFaultCounts) {
+    std::vector<double> rejectTargets;
+    std::set<double> pendingAlwaysAcceptTargets;
+    for (const double target : uniqueTargets) {
+      const auto lane = QuantizeDouble(target);
+      if (allResults.contains(lane) && allResults.at(lane).contains(faultCount)) {
+        continue;
+      }
+      if (alwaysAcceptTargetNoiseParameters.contains(target)) {
+        pendingAlwaysAcceptTargets.insert(target);
+      } else {
+        rejectTargets.push_back(target);
+      }
+    }
+    if (rejectTargets.empty() && pendingAlwaysAcceptTargets.empty()) {
+      continue;
+    }
+    changed = true;
+    const bool hasRejectTargets = !rejectTargets.empty();
+    const std::size_t rejectCount = rejectTargets.size();
     if (showProgress) {
       progressBar.StartTask(ToScientificString(referanceNoiseParameter) + " | " + std::to_string(faultCount));
     }
@@ -1471,7 +1526,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
         TrialStorageFile(GetSimulatorIdentifier(), faultCount, "rejected_configurations.bin.zst");
     ExperimentStats alwaysAcceptStats;
     bool loadedAlwaysAcceptStats = false;
-    if (!alwaysAcceptTargetNoiseParameters.empty()) {
+    if (!pendingAlwaysAcceptTargets.empty()) {
       const std::filesystem::path cumulativeStatsFile = DATA_PATH / experimentPaths.at(normalizedDecoderIdentifier) /
           ToScientificString(referanceNoiseParameter) /
           TrialStorageFile(GetSimulatorIdentifier(), faultCount, "cumulative_stats.bin");
@@ -1482,7 +1537,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
     }
 
     const bool needsRawTrialData =
-        (hasRejectTargets || (!alwaysAcceptTargetNoiseParameters.empty() && !loadedAlwaysAcceptStats));
+        (hasRejectTargets || (!pendingAlwaysAcceptTargets.empty() && !loadedAlwaysAcceptStats));
     std::ifstream fin;
     if (needsRawTrialData) {
       fin.open(faultCountDataFile, std::ios::binary);
@@ -1503,7 +1558,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
     std::vector<TrialData> compressedTrialBatch;
     while (needsRawTrialData && ReadCompressedTrialDataBatch(fin, compressedTrialBatch)) {
       for (auto& trialData : compressedTrialBatch) {
-        if (!alwaysAcceptTargetNoiseParameters.empty() && !loadedAlwaysAcceptStats) {
+        if (!pendingAlwaysAcceptTargets.empty() && !loadedAlwaysAcceptStats) {
           AccumulateExperimentStats(
               alwaysAcceptStats,
               trialData.trialWeight,
@@ -1553,7 +1608,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
     }
 
     if (tracksConfigurationAcceptance &&
-        (hasRejectTargets || (!alwaysAcceptTargetNoiseParameters.empty() && !loadedAlwaysAcceptStats))) {
+        (hasRejectTargets || (!pendingAlwaysAcceptTargets.empty() && !loadedAlwaysAcceptStats))) {
       std::ifstream rejectedIn(rejectedConfigurationDataFile, std::ios::binary);
       if (!rejectedIn.is_open()) {
         throw std::runtime_error(
@@ -1562,7 +1617,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
       }
       std::vector<RejectedTrialData> configurations;
       while (ReadCompressedRejectedConfigurationBatch(rejectedIn, configurations)) {
-        if (!alwaysAcceptTargetNoiseParameters.empty() && !loadedAlwaysAcceptStats) {
+        if (!pendingAlwaysAcceptTargets.empty() && !loadedAlwaysAcceptStats) {
           alwaysAcceptStats.totalConfigurationAttempts += configurations.size();
         }
         if (hasRejectTargets) {
@@ -1583,7 +1638,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
       }
     }
 
-    for (const auto targetNoiseParameter : alwaysAcceptTargetNoiseParameters) {
+    for (const auto targetNoiseParameter : pendingAlwaysAcceptTargets) {
       allResults[QuantizeDouble(targetNoiseParameter)][faultCount] = alwaysAcceptStats;
     }
 
@@ -1614,10 +1669,28 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
     }
   }
 
-  WriteStratifiedRejectionResults(collatedFaultDataFile, allResults);
+  if (changed) {
+    WriteStratifiedRejectionResults(collatedFaultDataFile, allResults);
+    const std::filesystem::path temporaryStateFile = sourceStateFile.string() + ".tmp";
+    std::ofstream sourceOut(temporaryStateFile);
+    for (const auto& [faultCount, state] : sourceStates) {
+      sourceOut << faultCount << ' ' << std::quoted(state) << '\n';
+    }
+    sourceOut.close();
+    if (!sourceOut) {
+      throw std::runtime_error("Experiment::Import: failed to write source metadata.");
+    }
+    std::filesystem::rename(temporaryStateFile, sourceStateFile);
+  }
   WriteFileTimestamp(timestampReferenceDataFile, timeStampFile);
-
-  return allResults;
+  decltype(allResults) requestedResults;
+  for (const double target : uniqueTargets) {
+    const auto lane = QuantizeDouble(target);
+    for (const auto faultCount : relevantFaultCounts) {
+      requestedResults[lane][faultCount] = allResults.at(lane).at(faultCount);
+    }
+  }
+  return requestedResults;
 }
 
 std::unordered_map<std::string, std::filesystem::path> Experiment::GetExperimentPaths() const {
@@ -1684,23 +1757,21 @@ bool Experiment::CollationUpToDate(
       return false;
     }
 
-    std::filesystem::path dataFile = DATA_PATH / experimentPath / ToScientificString(referenceChannelInfidelity) /
-        TrialStorageFile(GetSimulatorIdentifier(), *relevantFaultCounts.begin(), "data.bin.zst");
-    if (Encoding::CheckRejectionSupport(encodingScheme)) {
-      const std::filesystem::path rejectedDataFile = DATA_PATH / experimentPath /
-          ToScientificString(referenceChannelInfidelity) /
-          TrialStorageFile(GetSimulatorIdentifier(), *relevantFaultCounts.begin(), "rejected_configurations.bin.zst");
-      if (!std::filesystem::exists(rejectedDataFile)) {
-        return false;
-      }
-      if (std::filesystem::last_write_time(rejectedDataFile) > std::filesystem::last_write_time(dataFile)) {
-        dataFile = rejectedDataFile;
-      }
-    }
-    std::filesystem::path timestampFile =
-        collatedDataDir / experimentPath / (ToScientificString(referenceChannelInfidelity) + "_timestamp.bin");
-    if (!FileTimestampMatches(dataFile, timestampFile)) {
+    const auto referenceDirectory = DATA_PATH / experimentPath / ToScientificString(referenceChannelInfidelity);
+    const auto sourceFile =
+        collatedDataDir / experimentPath / (ToScientificString(referenceChannelInfidelity) + "_data.bin.sources");
+    std::ifstream sourceIn(sourceFile);
+    std::map<std::size_t, std::string> sources;
+    std::size_t count;
+    std::string state;
+    while (sourceIn >> count >> std::quoted(state))
+      sources[count] = state;
+    if (!sourceIn.eof())
       return false;
+    for (const auto faultCount : relevantFaultCounts) {
+      if (!sources.contains(faultCount) ||
+          sources.at(faultCount) != GetTrialDataSourceState(referenceDirectory, GetSimulatorIdentifier(), faultCount))
+        return false;
     }
   }
 

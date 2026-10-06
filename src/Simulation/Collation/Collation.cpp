@@ -577,8 +577,11 @@ CollatedEstimatorData GetCollatedDataByEstimator(
       confidenceLevel,
       noisePlacement,
       decompositionApproximationTolerance);
+  std::ifstream settingsIn(collatedDataDir / "CollationSettings.txt");
+  const std::string storedSettings((std::istreambuf_iterator<char>(settingsIn)), std::istreambuf_iterator<char>());
   const bool collationUpToDate =
       (!completedThisRun && !ShouldInvalidateDataCache("Collation", "") && !forceCollation && requiredOutputsExist &&
+       storedSettings == settings &&
        experiment.CollationUpToDate(circuitConfig, encodingScheme, noiseScheme, decoderName));
 
   if (!collationUpToDate) {
@@ -594,7 +597,14 @@ CollatedEstimatorData GetCollatedDataByEstimator(
         estimators,
         plotExtension,
         batchSize,
-        convergenceThreshold);
+        convergenceThreshold,
+        forceCollation);
+    std::ofstream settingsOut(collatedDataDir / "CollationSettings.txt.tmp");
+    settingsOut << settings;
+    settingsOut.close();
+    if (!settingsOut)
+      throw std::runtime_error("Failed to save collation settings.");
+    std::filesystem::rename(collatedDataDir / "CollationSettings.txt.tmp", collatedDataDir / "CollationSettings.txt");
   }
 
   auto dataByEstimator = ReadOutputs();
@@ -649,7 +659,8 @@ void CollateData(
     const std::vector<std::string>& estimators,
     const std::string& plotExtension,
     const std::size_t batchSize,
-    const double convergenceThreshold) {
+    const double convergenceThreshold,
+    bool forceCollation) {
   (void)noiseScheme;
   (void)plotExtension;
   const bool useIS = (std::find(estimators.begin(), estimators.end(), "IS") != estimators.end());
@@ -743,6 +754,9 @@ void CollateData(
     std::map<std::string, std::set<std::int64_t>> assumedEndpointsByEstimator;
 
     std::map<std::string, std::map<std::int64_t, CollatedSeries>> exactSeriesByEstimator;
+    std::map<std::int64_t, std::string> pointSourceStates;
+    std::map<std::int64_t, double> pointScalingExponents;
+    std::map<std::string, std::set<std::int64_t>> reusedPoints;
 
     if (!encodingSupportsRejection) {
       for (const double channelInfidelity : channelInfidelities) {
@@ -761,6 +775,32 @@ void CollateData(
       }
       if (useIS || useRIS) {
         experiment.UpdateNoiseParameter(noiseParameter, *relevantFaultCounts.begin());
+      }
+      const auto referenceDirectory = DATA_PATH /
+          experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName, true)) /
+          ToScientificString(noiseParameter);
+      std::ostringstream sourceState;
+      sourceState << std::setprecision(17) << noiseParameter << ':' << confidenceLevel << ':' << convergenceThreshold
+                  << ':' << experiment.GetCollationContext() << ':';
+      for (const auto count : relevantFaultCounts) {
+        sourceState << count << ':'
+                    << GetTrialDataSourceState(referenceDirectory, experiment.GetSimulatorIdentifier(), count);
+      }
+      std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> calibrationDistributions;
+      for (const double multiplier : {0.5, 1.0, 2.0}) {
+        const double strength = noiseParameter * multiplier;
+        try {
+          calibrationDistributions.emplace_back(strength, experiment.GetFaultDistribution(strength));
+        } catch (const std::exception&) {
+          if (multiplier == 1.0)
+            throw;
+        }
+      }
+      const double referenceScalingExponent = GetFaultProbabilityScalingExponent(calibrationDistributions);
+      sourceState << ':' << referenceScalingExponent;
+      for (const double target : coveredChannelInfidelities) {
+        pointSourceStates[QuantizeDouble(target)] = sourceState.str();
+        pointScalingExponents[QuantizeDouble(target)] = referenceScalingExponent;
       }
       const auto allResults = experiment.Import(
           noiseParameter, coveredChannelInfidelities, relevantFaultCounts, decoderName, batchSize);
@@ -893,20 +933,6 @@ void CollateData(
       }
     }
 
-    std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> projectedFaultDistributions;
-    projectedFaultDistributions.reserve(channelInfidelities.size());
-    for (const double channelInfidelity : channelInfidelities) {
-      const std::int64_t quantizedChannelInfidelity = QuantizeDouble(channelInfidelity);
-      if (!faultDistributionsByChannel.contains(quantizedChannelInfidelity)) {
-        continue;
-      }
-      projectedFaultDistributions.emplace_back(
-          channelInfidelity, faultDistributionsByChannel.at(quantizedChannelInfidelity));
-    }
-
-    // Share only distribution-derived scaling metadata, never constituent observations or fitted curves.
-    const double faultScalingExponent = GetFaultProbabilityScalingExponent(projectedFaultDistributions);
-
     const std::size_t maximumEvaluationFaultCount = experiment.GetFaultLocationCount();
     std::vector<std::size_t> faultCounts(maximumEvaluationFaultCount + 1);
     std::iota(faultCounts.begin(), faultCounts.end(), std::size_t{0});
@@ -918,12 +944,8 @@ void CollateData(
     std::map<std::string, std::map<std::int64_t, EstimatorStats>> logicalEstimatorStatsByEstimator;
     std::map<std::string, std::map<std::int64_t, FitSeries>> fitSeriesByEstimator;
 
-    const bool sharedConditionalFaultDistribution =
-        experiment.HasSharedConditionalFaultDistribution(channelInfidelities);
-    // Reusing one F(k) predictor is valid only when conditioning on k removes all dependence on
-    // the physical parameter. Parameter-dependent channel decompositions instead require one
-    // fitted predictor per point so each fit uses the appropriate conditional distribution.
-    const auto ModelEstimator = [&](const auto& faultDataByChannel,
+    const auto ModelEstimator = [&](const std::string& estimator,
+                                    const auto& faultDataByChannel,
                                     const auto& endpointsByChannel,
                                     const auto& assumedChannelEndpoints,
                                     auto& estimatorStatsByPhysicalMetric,
@@ -932,31 +954,22 @@ void CollateData(
         return;
       }
 
-      if (sharedConditionalFaultDistribution) {
-        const auto& [fitChannelKey, fitChannelData] = *faultDataByChannel.begin();
-        const auto endpointFaultCount = endpointsByChannel.at(fitChannelKey);
-        auto [logicalEstimatorStats, parameterInfo, fittedSeries] = experiment.ModelData(
-            fitChannelData,
-            confidenceLevel,
-            circuitConfig,
-            decoderName,
-            faultCounts,
-            {},
-            {endpointFaultCount, true},
-            projectedFaultDistributions,
-            convergenceThreshold,
-            faultScalingExponent,
-            assumedChannelEndpoints.contains(fitChannelKey));
-        (void)parameterInfo;
-        estimatorStatsByPhysicalMetric = std::move(logicalEstimatorStats);
-        for (const auto& [channelKey, channelData] : faultDataByChannel) {
-          (void)channelData;
-          fitSeriesByChannel[channelKey] = fittedSeries;
-        }
-        return;
-      }
-
       for (const auto& [channelKey, channelData] : faultDataByChannel) {
+        const auto pointDirectory = collatedDataDir / ToScientificString(RepresentativeDouble(channelKey));
+        const auto pointFile = pointDirectory / (estimator + "_Point.txt");
+        std::ifstream pointIn(pointFile);
+        std::string storedSource;
+        EstimatorStats storedStats;
+        if (!forceCollation &&
+            (pointIn >> std::quoted(storedSource) >> storedStats.mean >> storedStats.variance >> storedStats.lowerCI >>
+             storedStats.upperCI) &&
+            storedSource == pointSourceStates.at(channelKey) &&
+            FaultCountDataMatches(pointDirectory / (estimator + "_FaultCount.bin"), confidenceLevel)) {
+          estimatorStatsByPhysicalMetric[channelKey] = storedStats;
+          reusedPoints[estimator].insert(channelKey);
+          continue;
+        }
+
         const auto endpointFaultCount = endpointsByChannel.at(channelKey);
         const double channelInfidelity = RepresentativeDouble(channelKey);
         const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> targetFaultDistribution = {
@@ -971,7 +984,7 @@ void CollateData(
             {endpointFaultCount, true},
             targetFaultDistribution,
             convergenceThreshold,
-            faultScalingExponent,
+            pointScalingExponents.at(channelKey),
             assumedChannelEndpoints.contains(channelKey));
         (void)parameterInfo;
         for (auto& [physicalMetricKey, estimatorStats] : logicalEstimatorStats) {
@@ -983,7 +996,8 @@ void CollateData(
 
     for (const auto& estimator : estimators) {
       ModelEstimator(
-          faultDataByEstimator.at(estimator),
+          estimator,
+          faultDataByEstimator[estimator],
           endpointsByEstimator.at(estimator),
           assumedEndpointsByEstimator[estimator],
           logicalEstimatorStatsByEstimator[estimator],
@@ -1001,19 +1015,19 @@ void CollateData(
       const std::string channelInfidelityString = ToScientificString(channelInfidelity);
       const std::int64_t quantizedChannelInfidelity = QuantizeDouble(channelInfidelity);
 
-      if (useIS) {
+      if (useIS && !reusedPoints["IS"].contains(quantizedChannelInfidelity)) {
         WriteData(
             collatedDataDir / channelInfidelityString / "IS_Data_Fit.txt",
             fitSeriesByEstimator.at("IS").at(quantizedChannelInfidelity));
       }
 
-      if (useNIS) {
+      if (useNIS && !reusedPoints["NIS"].contains(quantizedChannelInfidelity)) {
         WriteData(
             collatedDataDir / channelInfidelityString / "NIS_Data_Fit.txt",
             fitSeriesByEstimator.at("NIS").at(quantizedChannelInfidelity));
       }
 
-      if (useRIS) {
+      if (useRIS && !reusedPoints["RIS"].contains(quantizedChannelInfidelity)) {
         WriteData(
             collatedDataDir / channelInfidelityString / "RIS_Data_Fit.txt",
             fitSeriesByEstimator.at("RIS").at(quantizedChannelInfidelity));
@@ -1025,20 +1039,29 @@ void CollateData(
         probability[1].push_back(p);
       }
       for (const auto& estimator : estimators) {
-        const bool shareFit =
-            (sharedConditionalFaultDistribution &&
-             channelInfidelityString != ToScientificString(channelInfidelities.front()));
-        WriteFaultCountData(
-            collatedDataDir / channelInfidelityString / (estimator + "_FaultCount.bin"),
-            {exactSeriesByEstimator.at(estimator).at(quantizedChannelInfidelity),
-             shareFit ? CollatedSeries(5) : fitSeriesByEstimator.at(estimator).at(quantizedChannelInfidelity),
-             probability,
-             confidenceLevel,
-             encodingSupportsRejection,
-             shareFit ? "../" + ToScientificString(channelInfidelities.front()) + "/" + estimator + "_FaultCount.bin"
-                      : "",
-             encodingSupportsRejection ? acceptanceByChannel.at(quantizedChannelInfidelity) : CollatedSeries(3),
-             encodingSupportsRejection ? acceptanceObservationsByChannel.at(quantizedChannelInfidelity) : CollatedSeries(3)});
+        if (!reusedPoints[estimator].contains(quantizedChannelInfidelity)) {
+          WriteFaultCountData(
+              collatedDataDir / channelInfidelityString / (estimator + "_FaultCount.bin"),
+              {exactSeriesByEstimator.at(estimator).at(quantizedChannelInfidelity),
+               fitSeriesByEstimator.at(estimator).at(quantizedChannelInfidelity),
+               probability,
+               confidenceLevel,
+               encodingSupportsRejection,
+               "",
+               encodingSupportsRejection ? acceptanceByChannel.at(quantizedChannelInfidelity) : CollatedSeries(3),
+               encodingSupportsRejection ? acceptanceObservationsByChannel.at(quantizedChannelInfidelity)
+                                         : CollatedSeries(3)});
+          const auto& pointStats = logicalEstimatorStatsByEstimator.at(estimator).at(quantizedChannelInfidelity);
+          const auto pointFile = collatedDataDir / channelInfidelityString / (estimator + "_Point.txt");
+          std::ofstream pointOut(pointFile.string() + ".tmp");
+          pointOut << std::setprecision(17) << std::quoted(pointSourceStates.at(quantizedChannelInfidelity)) << '\n'
+                   << pointStats.mean << ' ' << pointStats.variance << ' ' << pointStats.lowerCI << ' '
+                   << pointStats.upperCI << '\n';
+          pointOut.close();
+          if (!pointOut)
+            throw std::runtime_error("Failed to save collated point.");
+          std::filesystem::rename(pointFile.string() + ".tmp", pointFile);
+        }
         const auto& logicalStats = logicalEstimatorStatsByEstimator.at(estimator).at(quantizedChannelInfidelity);
         xValuesByEstimator[estimator].push_back(channelInfidelity);
         yValuesByEstimator[estimator].push_back(1.0 - logicalStats.mean);

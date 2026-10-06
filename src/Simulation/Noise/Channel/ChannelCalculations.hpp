@@ -8,6 +8,13 @@
 /// channel infidelity calculations. Fidelity optimization callbacks receive the
 /// Kraus operators defining the channel.
 ///
+/// @note Developer maintenance: changes to numerical semantics can leave persisted results valid
+/// in format but stale in meaning. For decomposition, support, negativity, or certification changes,
+/// follow ChannelBase::GetQuasiDistribution() cache invalidation; for sampling-law changes, follow
+/// ChannelBase::GetSamplingDistribution(). PTM/basis changes follow ChannelBase::GetPauliTransferMatrix();
+/// infidelity/calibration changes follow ChannelBase::GetStrength(). These apply to affected cached
+/// results when implementation changes, not to routine use of these functions.
+///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
@@ -330,7 +337,10 @@ Eigen::MatrixXcd ApplyChannel(const std::vector<Eigen::MatrixXcd>& krausOperator
 ///
 /// The PTM is computed by evaluating the conjugation action of each Kraus operator on the
 /// full Pauli basis and accumulating the resulting real-valued coefficients.
-/// Entries with magnitude below 1e-10 are set to zero.
+/// Preserves small physical entries, including products of weak two-qubit noise strengths.
+/// Numerical reconstruction tolerances are applied by decomposition validation, not entry pruning.
+/// @note Changes to this mapping require clearing affected PTM and dependent decomposition caches
+/// as documented by ChannelBase::GetPauliTransferMatrix().
 ///
 /// @param krausOperators The set of Kraus operators defining the channel with dimension d x d.
 /// @return A real matrix representing the channel's Pauli Transfer Matrix with dimension d^2 x d^2.
@@ -414,6 +424,8 @@ std::vector<std::pair<std::unordered_map<std::string, std::complex<double>>, dou
 /// and accumulating the resulting real-valued coefficients.
 ///
 /// @return Reference to a process-lifetime map of stabilizer channel names to their PTM.
+/// Known stabilizer-basis zeros are canonicalized within a machine-roundoff allowance
+/// to retain sparse solver matrices. Physical target PTMs retain their small entries.
 ////////////////////////////////////////////////////////////
 const std::unordered_map<std::string, Eigen::MatrixXd>& GetSingleQubitStabilizerChannelPTMs();
 
@@ -433,6 +445,8 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetSingleQubitStabilizer
 /// These are local resets, not joint parity projections preserving an eigenspace.
 ///
 /// @return Reference to a process-lifetime map of stabilizer channel names to their PTM.
+/// Known stabilizer-basis zeros are canonicalized within a machine-roundoff allowance
+/// to retain sparse solver matrices. Physical target PTMs retain their small entries.
 ////////////////////////////////////////////////////////////
 const std::unordered_map<std::string, Eigen::MatrixXd>& GetTwoQubitStabilizerChannelPTMs();
 
@@ -559,7 +573,8 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
 /// linear program (MILP) with SCIP to minimize the number of nonzero channel
 /// coefficients while enforcing exact PTM reconstruction and normalization.
 /// It warm-starts from the standard LP decomposition and also constrains support
-/// size and L1 norm so sparse solutions remain comparable to the standard result.
+/// size and conditional negativity to at most 1.05 times the standard result.
+/// In conditional L1 form the ceiling is 1 + 1.05 * (minimumL1 - 1).
 /// A PTM that matches a nonidentity basis channel within a target-relative
 /// fraction of the solver's per-entry primal tolerance returns that basis
 /// channel directly with coefficient one. A positive-infidelity channel is
@@ -581,28 +596,65 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     bool forceIdentityDominantChannel = true);
 
 ////////////////////////////////////////////////////////////
-/// @brief Decomposes a PTM into a certified approximate stabilizer-channel quasi-distribution.
+/// @brief Finds a validated low-negativity approximate channel before sparsification.
 ///
-/// The search first certifies sparse identity-diluted stochastic stabilizer
-/// candidates, which attain the global zero-proxy-negativity endpoint when
-/// feasible. Otherwise, a deterministic SCIP outer approximation minimizes
-/// support subject to the exact incumbent's proxy-negativity bound, relative
-/// Frobenius distance, normalization, and iteratively generated Choi
-/// negative-eigenvector cuts. Identity dilution is recalibrated when needed
-/// without changing conditional ratios. The returned map is independently
-/// certified as CPTP and checked against the requested WRST infidelity. When no
-/// approximate candidate passes certification, the exact minimum-negativity
-/// incumbent is returned unchanged.
+/// Retains the exact incumbent when no improvement is certified. A stochastic
+/// candidate establishes zero negativity; otherwise a normalized continuous LP
+/// directly minimizes conditional proxy negativity with Choi positivity cuts.
+/// The variables divide the identity-centered coefficients by gamma; the linear
+/// objective is twice the proxy negativity. Physical certification and WRST
+/// calibration remain independent checks, so global physical optimality is not claimed.
+/// Trace-preservation rows are imposed exactly to avoid amplifying redundant-row
+/// roundoff. Certified blends with the incumbent recover improvements when direct
+/// WRST calibration fails.
+/// The continuous solve has a ten-second budget; failure retains the incumbent.
+/// Support reduction remains in the sparse-search solver with its existing limit.
+/// @param channelPTM Target channel PTM.
+/// @param targetInfidelity Required WRST channel infidelity.
+/// @param approximationFraction Maximum relative Frobenius reconstruction error.
+/// @param basisChannelPTMs Allowed stabilizer dictionary; empty uses the full dictionary.
+/// @return Validated approximate coefficients or the exact incumbent.
+////////////////////////////////////////////////////////////
+std::unordered_map<std::string, double> CalculateApproximateChannelDistribution(
+    const Eigen::MatrixXd& channelPTM,
+    double targetInfidelity,
+    double approximationFraction,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs = {});
+
+////////////////////////////////////////////////////////////
+/// @brief Finds an approximate channel on a region's allowed basis at a fixed negativity ceiling.
 ///
-/// Input trace preservation permits absolute roundoff of at most 1e-10 per
-/// first-row entry; the returned approximation must still pass its CPTP certification.
+/// The allowed basis need not represent the original channel exactly. The unrestricted
+/// incumbent supplies solver bounds, but is never returned unless it satisfies the basis.
+/// @param channelPTM Original physical channel PTM.
+/// @param targetInfidelity Required WRST infidelity.
+/// @param approximationFraction Positive relative PTM allowance.
+/// @param incumbent Unrestricted certified distribution used to initialize the search.
+/// @param maximumProxyNegativity Allowed conditional nonidentity negativity.
+/// @param basisChannelPTMs Region's allowed basis, including identity.
+/// @return Certified distribution using only the allowed basis.
+/// @throws std::runtime_error If no restricted approximation passes certification.
+////////////////////////////////////////////////////////////
+std::unordered_map<std::string, double> CalculateRestrictedApproximateChannelDistribution(
+    const Eigen::MatrixXd& channelPTM,
+    double targetInfidelity,
+    double approximationFraction,
+    const std::unordered_map<std::string, double>& incumbent,
+    double maximumProxyNegativity,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs);
+
+////////////////////////////////////////////////////////////
+/// @brief Reduces support within five percent of the approximate negativity found first.
 ///
-/// @param channelPTM The Pauli Transfer Matrix (PTM) for the channel.
-/// @param targetInfidelity The target infidelity for the channel.
-/// @param approximationFraction Relative Frobenius reconstruction allowance in `[0, 1]`.
-/// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer Matrix (PTM) representations.
-/// @return Signed quasi-probability coefficients keyed by stabilizer operation.
-/// @throws std::invalid_argument If the PTM, basis, target, or approximation allowance is invalid.
+/// Uses CalculateApproximateChannelDistribution as its incumbent. The conditional
+/// negativity ceiling also cannot exceed the exact baseline. Retains the incumbent
+/// if support reduction or independent physical certification fails. One-qubit
+/// support is binary; the large two-qubit dictionary uses the existing relaxation.
+/// @param channelPTM Target channel PTM.
+/// @param targetInfidelity Required WRST infidelity.
+/// @param approximationFraction Maximum relative Frobenius reconstruction error.
+/// @param basisChannelPTMs Allowed stabilizer dictionary; empty uses the full dictionary.
+/// @return Validated sparse approximation, the approximate incumbent, or exact fallback.
 ////////////////////////////////////////////////////////////
 std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistribution(
     const Eigen::MatrixXd& channelPTM,
@@ -872,6 +924,8 @@ Eigen::MatrixXd ReconstructDistributionPTM(
 /// distribution has zero proxy negativity.
 ///
 /// @param distribution Labeled basis-channel coefficients.
+/// Sums negative conditional coefficients directly, avoiding cancellation in L1 - 1
+/// for weak stochastic channels.
 /// @return Conditional nonidentity negativity proxy.
 ////////////////////////////////////////////////////////////
 double CalculateDistributionProxyNegativity(const std::unordered_map<std::string, double>& distribution);
@@ -881,10 +935,11 @@ double CalculateDistributionProxyNegativity(const std::unordered_map<std::string
 ///
 /// Certification checks finite known coefficients, normalization, relative PTM error,
 /// Hermiticity, complete positivity, trace preservation, Kraus completeness, target
-/// infidelity, and non-increasing proxy negativity relative to the exact incumbent.
+/// infidelity, identity coefficient in [0, 1], the reconstructed PTM-distance gamma
+/// band, and the supplied conditional-negativity ceiling.
 ///
 /// @param candidate Approximate labeled channel distribution to certify.
-/// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
+/// @param maximumProxyNegativity Maximum permitted conditional nonidentity negativity.
 /// @param basisChannelPTMs PTM representation of every supported basis label.
 /// @param targetPTM Channel PTM being approximated.
 /// @param targetInfidelity Required worst-case channel infidelity.
@@ -893,7 +948,7 @@ double CalculateDistributionProxyNegativity(const std::unordered_map<std::string
 ////////////////////////////////////////////////////////////
 bool CertifyApproximateDistribution(
     const std::unordered_map<std::string, double>& candidate,
-    const std::unordered_map<std::string, double>& exactIncumbent,
+    double maximumProxyNegativity,
     const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs,
     const Eigen::MatrixXd& targetPTM,
     double targetInfidelity,
@@ -915,7 +970,8 @@ bool CertifyApproximateDistribution(
 /// @param basisChannelPTMs PTM representation of every supported basis label.
 /// @return Best certified candidate in the searched set, preferring one term to
 ///         two. Pair weights are searched on a fixed 0.1 grid, not optimized continuously.
-///         Returns @c std::nullopt if no candidate passes.
+///         Numerically tied reconstruction errors retain sorted-label order, using a
+///         matrix-scale roundoff allowance. Returns @c std::nullopt if no candidate passes.
 ////////////////////////////////////////////////////////////
 std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticApproximation(
     const Eigen::MatrixXd& targetPTM,
@@ -933,7 +989,7 @@ std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticAp
 /// resulting distribution must pass the independent approximation certifier.
 ///
 /// @param candidate Approximate distribution whose conditional ratios are retained.
-/// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
+/// @param maximumProxyNegativity Maximum permitted conditional nonidentity negativity.
 /// @param basisChannelPTMs PTM representation of every supported basis label.
 /// @param targetPTM Channel PTM being approximated.
 /// @param targetInfidelity Required worst-case channel infidelity.
@@ -942,7 +998,7 @@ std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticAp
 ////////////////////////////////////////////////////////////
 std::optional<std::unordered_map<std::string, double>> CalibrateApproximateDistributionInfidelity(
     const std::unordered_map<std::string, double>& candidate,
-    const std::unordered_map<std::string, double>& exactIncumbent,
+    double maximumProxyNegativity,
     const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs,
     const Eigen::MatrixXd& targetPTM,
     double targetInfidelity,
@@ -951,13 +1007,22 @@ std::optional<std::unordered_map<std::string, double>> CalibrateApproximateDistr
 ////////////////////////////////////////////////////////////
 /// @brief Selects a restricted reconstruction close to the normalized reference coefficients.
 ///
-/// Minimizes the maximum relative coefficient deviation under reconstruction and
-/// conditional-negativity constraints. Signs may change or coefficients become zero.
-/// If the LP cannot be solved, validates and returns the restricted minimum with
-/// zero entries inserted for missing reference labels.
+/// Prefers the reference sign pattern whenever it admits a certified fit. Within that
+/// pattern, first maximizes the minimum relative weight of active reference labels,
+/// then minimizes the conditional sampling envelope while retaining that margin,
+/// and finally minimizes weighted absolute distance to the reference probabilities.
+/// Successive objectives retain preceding optima within 1e-8. Reconstruction,
+/// conditional-negativity and PTM-distance gamma bounds remain active; gamma is fitted
+/// jointly with the coefficients. The final linear solve is limited to 2000 iterations.
+/// Alternative signs and signed coefficient continuation are validated recovery paths.
+/// Target coefficients may become zero when a positive shared-support margin is infeasible.
+/// If the LP fails to solve or certify, returns the restricted minimum only if it
+/// passes the same normalized reconstruction, normalization, and negativity checks.
+/// Missing reference labels are retained with zero coefficients. Region construction
+/// and runtime decomposition use this same recovery path.
 ///
 /// @param channelPTM Target channel PTM.
-/// @param minimumNegativityDistribution Restricted minimum establishing identity weight and L1 bound.
+/// @param minimumNegativityDistribution Restricted minimum establishing numerical scale and negativity bound.
 /// @param referenceDistribution Signed support and normalized coefficients to continue from.
 /// @param restrictedBasis PTMs for all retained labels, including identity.
 /// @return Validated signed reconstruction on the retained support.
@@ -968,5 +1033,38 @@ std::unordered_map<std::string, double> ChannelCalculationsStabilizeRestrictedDi
     const std::unordered_map<std::string, double>& minimumNegativityDistribution,
     const std::unordered_map<std::string, double>& referenceDistribution,
     const std::unordered_map<std::string, Eigen::MatrixXd>& restrictedBasis);
+
+////////////////////////////////////////////////////////////
+/// @brief Removes only machine-precision components outside a restricted weak-channel span.
+/// @param channelPTM Physical PTM; channels farther than 1e-8 from identity are unchanged.
+/// @param basis Allowed dictionary including identity.
+/// @return Channel-minus-identity residual, projected only when its change is at most
+/// eight machine epsilons times the PTM norm; otherwise returns the original residual.
+/// Keeping the residual separate from identity avoids renewed cancellation and amplifying roundoff
+/// into new fault labels when resolving very weak localized strengths.
+////////////////////////////////////////////////////////////
+Eigen::MatrixXd ProjectNumericalChannelResidual(
+    const Eigen::MatrixXd& channelPTM,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basis);
+
+////////////////////////////////////////////////////////////
+/// @brief Fits a reference to the active operation probabilities of regional targets.
+/// @param referencePTM Physical or certified approximate PTM represented at the reference.
+/// @param initialDistribution Valid decomposition establishing the reference identity coefficient.
+/// @param targetDistributions Signed target decompositions; target coefficients may be zero.
+/// @param maximumProxyNegativity Fixed conditional-negativity ceiling for this reference.
+/// @param allowedBasis Shared allowed operation PTMs, including identity.
+/// @return Certified reference fit, or the initial distribution when fitting is unsuccessful.
+/// A bounded null-space perturbation exposes otherwise inactive redundant labels
+/// without changing the represented PTM, followed by a linear sampling-envelope fit.
+/// Fits proposed coefficient signs and retains
+/// allowed zero coefficients; callers select references positive on the targets' union.
+////////////////////////////////////////////////////////////
+std::unordered_map<std::string, double> CalculateRestrictedReferenceChannelDistribution(
+    const Eigen::MatrixXd& referencePTM,
+    const std::unordered_map<std::string, double>& initialDistribution,
+    const std::vector<std::unordered_map<std::string, double>>& targetDistributions,
+    double maximumProxyNegativity,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& allowedBasis);
 
 #endif  // CHANNEL_CALCULATIONS_HPP
