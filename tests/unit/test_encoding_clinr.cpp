@@ -1031,12 +1031,12 @@ TEST_P(CliNRSimulatorBackendTest, SmallMemoryCircuitAllBackends) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Register StabilizerState, StateVector, and DensityMatrix backend cases.
+/// @brief Register all selectable simulator backends for the CliNR contract.
 ////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(
     AllSimulatorBackends,
     CliNRSimulatorBackendTest,
-    ::testing::Values("StabilizerState", "StateVector", "DensityMatrix"));
+    ::testing::Values("StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"));
 
 ////////////////////////////////////////////////////////////
 /// @brief Serialize sorted coordinate/axis terms while deliberately ignoring the global sign.

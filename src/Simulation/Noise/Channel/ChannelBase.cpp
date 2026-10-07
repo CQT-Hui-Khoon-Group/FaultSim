@@ -389,6 +389,18 @@ double ChannelBase::GetMaximumStrength(std::size_t numQubits) const {
   return IsUnitary() ? M_PI : 1.0;
 }
 
+std::shared_ptr<const KrausPauliExpansion> ChannelBase::GetKrausPauliExpansion(
+    const double channelInfidelity, const std::size_t numQubits) const {
+  auto& entries = cachedKrausPauliExpansions[numQubits];
+  const auto key = QuantizeDouble(channelInfidelity);
+  if (const auto it = entries.find(key); it != entries.end())
+    return it->second;
+  auto expansion = std::make_shared<const KrausPauliExpansion>(
+      ExpandKrausOperators(GetKrausOperators(channelInfidelity, numQubits), numQubits));
+  entries.emplace(key, expansion);
+  return expansion;
+}
+
 bool ChannelBase::IsUnitary() const {
   return false;
 }
@@ -448,25 +460,7 @@ const std::vector<std::shared_ptr<CompMatr>>& ChannelBase::GetQuestKrausMatrices
   const int questNumQubits = CheckedIntegerCast<int>(numQubits, "QuEST Kraus target count");
   const int dimension = 1 << questNumQubits;
   const auto krausOperators = GetKrausOperators(channelInfidelity, numQubits);
-  if (krausOperators.empty()) {
-    throw std::runtime_error("ChannelBase::GetQuestKrausMatrices: empty channel");
-  }
-  Eigen::MatrixXcd completeness = Eigen::MatrixXcd::Zero(dimension, dimension);
-  for (const auto& op : krausOperators) {
-    if (op.rows() != dimension || op.cols() != dimension) {
-      throw std::runtime_error("ChannelBase::GetQuestKrausMatrices: operator dimension mismatch");
-    }
-    for (Eigen::Index i = 0; i < op.size(); ++i) {
-      if (!IsFiniteDistributionDouble(op.data()[i].real()) || !IsFiniteDistributionDouble(op.data()[i].imag())) {
-        throw std::runtime_error("ChannelBase::GetQuestKrausMatrices: nonfinite operator");
-      }
-    }
-    completeness.noalias() += op.adjoint() * op;
-  }
-  const double residual = (completeness - Eigen::MatrixXcd::Identity(dimension, dimension)).norm();
-  if (!IsFiniteDistributionDouble(residual) || residual > 1e-10) {
-    throw std::runtime_error("ChannelBase::GetQuestKrausMatrices: channel is not trace preserving");
-  }
+  ValidateKrausOperators(krausOperators, numQubits);
   std::vector<QuestCompMatrPtr> matrices;
   matrices.reserve(krausOperators.size());
   for (const auto& op : krausOperators) {
@@ -510,6 +504,7 @@ const CompMatr& ChannelBase::GetQuestCompMatr(const double channelInfidelity, co
 
 void ChannelBase::ClearKrausCaches() const {
   cachedKrausOperators.clear();
+  cachedKrausPauliExpansions.clear();
   cachedQuestKrausMaps.clear();
   cachedQuestKrausMatrices.clear();
 }

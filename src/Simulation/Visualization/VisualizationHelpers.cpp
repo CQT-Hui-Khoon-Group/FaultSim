@@ -774,7 +774,7 @@ MetricSeriesStyle MetricSeriesStyles::Get(
   const std::array<int, 6> markers{7, 5, 9, 13, 11, 3};
   const auto encodingIndex = static_cast<std::size_t>(std::distance(encodings.begin(), encodings.find(family)));
   int marker = markers[encodingIndex % markers.size()];
-  if ((simulator == "StateVector" || simulator == "DensityMatrix") && marker != 3)
+  if ((simulator == "StateVector" || simulator == "DensityMatrix" || simulator == "FrameFactoredStateVector") && marker != 3)
     --marker;
   return {color, dash, marker};
 }

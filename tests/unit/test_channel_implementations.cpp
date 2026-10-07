@@ -60,9 +60,11 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <iomanip>
 #include <limits>
 #include <numeric>
 #include <random>
+#include <sstream>
 #include <string>
 #include <test_paths.hpp>
 #include <unordered_map>
@@ -3813,6 +3815,7 @@ TEST_F(MixedUnitaryChannelTest, JointCompositionMetricVerificationAcrossComponen
 
     constexpr double requestedWrst = 1e-3;
     for (const auto& [identifier, expectedUnitary] : cases) {
+        SCOPED_TRACE(identifier);
         Channel composition(identifier, noiseRange);
         EXPECT_EQ(
             composition().IsUnitary(),
@@ -3820,6 +3823,7 @@ TEST_F(MixedUnitaryChannelTest, JointCompositionMetricVerificationAcrossComponen
             << identifier;
         for (const std::size_t numQubits :
              {std::size_t{1}, std::size_t{2}}) {
+            SCOPED_TRACE(::testing::Message() << "qubits=" << numQubits);
             const auto krausOperators =
                 composition().GetKrausOperators(
                     requestedWrst,
@@ -3843,12 +3847,21 @@ TEST_F(MixedUnitaryChannelTest, JointCompositionMetricVerificationAcrossComponen
             const double independentWrst = numQubits == 1
                 ? IndependentOneQubitWrst(krausOperators)
                 : IndependentTwoQubitWrst(krausOperators);
+            const double tolerance = numQubits == 1
+                ? std::max(2e-8, directWrst * 2e-3)
+                : std::max(2e-6, directWrst * 2e-2);
+            std::ostringstream diagnostic;
+            if (!std::isfinite(directWrst) || !std::isfinite(independentWrst) ||
+                std::abs(directWrst - independentWrst) > tolerance) {
+                diagnostic << std::setprecision(17);
+                for (std::size_t k = 0; k < krausOperators.size(); ++k) {
+                    diagnostic << "\nKraus " << k << ":\n" << krausOperators[k] << '\n';
+                }
+            }
             EXPECT_NEAR(
                 directWrst,
                 independentWrst,
-                numQubits == 1
-                    ? std::max(2e-8, directWrst * 2e-3)
-                    : std::max(2e-6, directWrst * 2e-2));
+                tolerance) << diagnostic.str();
         }
     }
 }
@@ -4041,6 +4054,65 @@ TEST_F(MixedUnitaryChannelTest, DilutedUnitaryDirectMetricsAndResolverRoundTrips
           std::max(1e-10, directAverage * 1e-3));
     }
   }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Retain a fixed CPTP map underestimated by the former 75-evaluation local search.
+////////////////////////////////////////////////////////////
+TEST_F(MixedUnitaryChannelTest, FixedDifficultChannelWrstRegression) {
+  using Complex = std::complex<double>;
+  std::vector<Eigen::MatrixXcd> kraus(2, Eigen::MatrixXcd(4, 4));
+  kraus[0] <<
+      Complex(0.99938841569848191, -0.019990433776219608),
+      Complex(6.8709283789122365e-05, -0.00017298919560554122),
+      Complex(-0.00028124532656649711, -2.0316453827757922e-05),
+      Complex(-1.5267817998558843e-06, -4.7654980204345908e-05),
+      Complex(6.8709283789111157e-05, 0.00017298919560557714),
+      Complex(0.99954970470306459, 0.019993659986484114),
+      Complex(3.628080002372521e-05, 9.3813465644059042e-05),
+      Complex(0.00014672892255674538, 7.1958779259395934e-05),
+      Complex(-0.00028020791884160711, 3.1547016184184155e-05),
+      Complex(3.6280800023715743e-05, -9.3813465644097477e-05),
+      Complex(0.9992945789005514, -0.019988556789989499),
+      Complex(0.00018920231373926273, -1.3322422631401051e-05),
+      Complex(-1.5267817998307431e-06, 4.7654980204319582e-05),
+      Complex(0.00014948913874035006, -6.6033627992180348e-05),
+      Complex(0.00018920231373918364, 1.3322422631390837e-05),
+      Complex(0.9994671389430887, 0.019992008451074);
+  kraus[1] <<
+      Complex(0.00075585365187698914, -0.022777849317273412),
+      Complex(0.0057899934281861682, 0.0047784390757484932),
+      Complex(-0.005336212529680316, -0.0048054655639839057),
+      Complex(0.011887156206765042, -0.0036143544422882839),
+      Complex(0.00065840018950440876, 0.0075043895795403812),
+      Complex(0.0052398902271112106, -0.011046553665041446),
+      Complex(-0.0031043396817239492, 0.019065014162308384),
+      Complex(-0.0069951402216017504, 0.0023823731676675679),
+      Complex(0.0003128792669823026, 0.0064512018847627797),
+      Complex(-0.011308560681244664, 0.0013341631641885191),
+      Complex(-0.0047479591691323361, -0.00076815458826910081),
+      Complex(0.011861321971641128, 0.0085729690396237571),
+      Complex(0.0015367715342489196, 0.014241911384791289),
+      Complex(-0.012286764700454558, 0.0037551954981302842),
+      Complex(-0.0052841656781467171, 0.023128805319150833),
+      Complex(0.0093971541424376862, -0.012418688450941916);
+  ExpectKrausCompletenessIdentity(kraus, "fixed_difficult_channel", 1e-12);
+  const double calculated = CalculateChannelInfidelity(kraus);
+  const double independent = IndependentTwoQubitWrst(kraus);
+  Eigen::VectorXcd witness(4);
+  witness << Complex(-0.37222207288645331, -0.31622870644381151),
+      Complex(-0.3110863325122093, 0.37953193846482364),
+      Complex(-0.58072843341284042, -0.26968902859677363),
+      Complex(0.236661687638102, -0.23376162039758402);
+  witness.normalize();
+  // A retained feasible state proves the old estimate (0.0017778894) was too small.
+  const double witnessedInfidelity = PureStateInfidelity(kraus, witness);
+  EXPECT_NEAR(witnessedInfidelity, 0.0018709053248309182, 2e-14);
+  EXPECT_GE(calculated + 2e-10, witnessedInfidelity);
+  EXPECT_GE(calculated + 2e-10, independent);
+  EXPECT_NEAR(calculated, independent, 2e-6);
+  EXPECT_NEAR(CalculateChannelInfidelity(ComputePauliTransferMatrix(kraus)), calculated, 2e-10);
+  EXPECT_DOUBLE_EQ(CalculateChannelInfidelity(kraus), calculated);
 }
 
 ////////////////////////////////////////////////////////////

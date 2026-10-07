@@ -38,6 +38,49 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
+/// @brief Cached complex expansions reconstruct damping without twirling or stale ownership.
+////////////////////////////////////////////////////////////
+TEST(ChannelCoherentExpansion, ReconstructionAndCacheLifetime) {
+  Channel channel("AmplitudeDamping", {0.0, 0.3, 2}, "ChannelInfidelity(WRST)");
+  for (const std::size_t arity : {1U, 2U}) {
+    for (const double strength : {0.0, 0.07, 0.21}) {
+      const auto operators = channel().GetKrausOperators(strength, arity);
+      const auto expansion = channel().GetKrausPauliExpansion(strength, arity);
+      EXPECT_EQ(expansion, channel().GetKrausPauliExpansion(strength, arity));
+      ASSERT_EQ(expansion->size(), operators.size());
+      for (std::size_t j = 0; j < operators.size(); ++j) {
+        Eigen::MatrixXcd reconstructed = Eigen::MatrixXcd::Zero(operators[j].rows(), operators[j].cols());
+        for (const auto& term : expansion->at(j).terms) {
+          Eigen::MatrixXcd matrix = Eigen::MatrixXcd::Ones(1, 1);
+          for (std::size_t q = arity; q-- > 0;) {
+            const auto bit = std::size_t{1} << q;
+            const Eigen::MatrixXcd factor = (term.x & bit) ? ((term.z & bit) ? Y : X) : ((term.z & bit) ? Z : I);
+            matrix = Eigen::kroneckerProduct(matrix, factor).eval();
+          }
+          reconstructed += term.coefficient * matrix;
+        }
+        EXPECT_LT((reconstructed - operators[j]).norm(), 1e-13);
+      }
+      channel().ClearKrausCaches();
+      EXPECT_EQ(expansion->size(), operators.size());
+      EXPECT_NE(expansion, channel().GetKrausPauliExpansion(strength, arity));
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Validation rejects mismatched large dimensions before allocating a completeness matrix.
+////////////////////////////////////////////////////////////
+TEST(ChannelCoherentExpansion, InvalidInputsFailBeforeAllocation) {
+  EXPECT_THROW(ValidateKrausOperators({I}, 32), std::runtime_error);
+  EXPECT_THROW(ExpandKrausOperators({}, 1), std::runtime_error);
+  EXPECT_THROW(ExpandKrausOperators({0.5 * I}, 1), std::runtime_error);
+  Eigen::MatrixXcd invalid = I;
+  invalid(0, 0) = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW(ExpandKrausOperators({invalid}, 1), std::runtime_error);
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Test fixture for ChannelBase tests
 ///
 /// This fixture provides a controlled testing environment with:
@@ -1170,6 +1213,40 @@ TEST_F(ChannelBaseTest, ConstructorInvalidatesCacheOnResetFlag) {
   EXPECT_FALSE(std::filesystem::exists(stableDistributionDir));
   EXPECT_FALSE(std::filesystem::exists(stableRegionDir));
   EXPECT_TRUE(std::filesystem::exists(sentinelFile));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Recalibrate derived channel data without changing the persisted random channel seed.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelBaseTest, CacheResetPreservesRandomSeedAndRecalibratesStrength) {
+  constexpr double target = 1e-3;
+  const auto originalKraus = nonunitaryChannel->GetKrausOperators(target, 1);
+  const auto seedPath = GetChannelDir() / ConstructParameterizedIdentifier("Nonunitary", "2|0", "()", true) / "KrausSeed.bin";
+  const auto ReadSeed = [&]() {
+    std::ifstream file(seedPath, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+  };
+  const std::string originalSeed = ReadSeed();
+  ASSERT_FALSE(originalSeed.empty());
+  const bool priorResetCache = RESET_CACHE;
+  std::unique_ptr<Nonunitary> recalibrated;
+  RESET_CACHE = true;
+  try {
+    recalibrated = std::make_unique<Nonunitary>("2|0", testNoiseRange);
+  } catch (...) {
+    RESET_CACHE = priorResetCache;
+    throw;
+  }
+  RESET_CACHE = priorResetCache;
+  EXPECT_EQ(ReadSeed(), originalSeed);
+  const auto regenerated = recalibrated->GetKrausOperators(target, 1);
+  EXPECT_NEAR(CalculateChannelInfidelity(regenerated), target, std::max(1e-10, target * 1e-3));
+  ASSERT_EQ(regenerated.size(), originalKraus.size());
+  for (std::size_t k = 0; k < regenerated.size(); ++k) EXPECT_LT((regenerated[k] - originalKraus[k]).norm(), 1e-10);
+  Nonunitary warm("2|0", testNoiseRange);
+  const auto cached = warm.GetKrausOperators(target, 1);
+  ASSERT_EQ(cached.size(), regenerated.size());
+  for (std::size_t k = 0; k < cached.size(); ++k) EXPECT_LT((cached[k] - regenerated[k]).norm(), 1e-14);
 }
 
 ////////////////////////////////////////////////////////////

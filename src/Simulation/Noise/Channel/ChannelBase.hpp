@@ -133,6 +133,20 @@ class ChannelBase {
     virtual std::vector<Eigen::MatrixXcd> GetKrausOperators(double channelInfidelity, std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Retrieves immutable coherent Kraus expansions, without QuEST allocation.
+    ///
+    /// Cache construction is per-instance, as for the QuEST caches; concurrent first
+    /// construction on a shared instance is unsupported. Clearing the cache does not
+    /// invalidate shared expansions already held by callers.
+    ///
+    /// @param channelInfidelity Canonical WRST channel infidelity.
+    /// @param numQubits Channel arity.
+    /// @return Shared expansions retaining their lifetime across cache clearing.
+    /// @throws std::runtime_error If the generated Kraus operators fail validation.
+    ////////////////////////////////////////////////////////////
+    std::shared_ptr<const KrausPauliExpansion> GetKrausPauliExpansion(double channelInfidelity, std::size_t numQubits) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Computes the Pauli Transfer Matrix (PTM) for a quantum channel.
     ///
     /// This function constructs the PTM for the current channel by applying the
@@ -297,7 +311,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Clears in-memory Kraus-derived caches.
     ///
-    /// Drops Eigen Kraus payloads and QuEST Kraus/matrix payloads. Disk cache
+    /// Drops Eigen, coherent Pauli-expansion, and QuEST Kraus/matrix payloads. Disk cache
     /// markers, PTM caches, and sampling/quasi-distribution caches are preserved.
     ////////////////////////////////////////////////////////////
     void ClearKrausCaches() const;
@@ -840,6 +854,11 @@ class ChannelBase {
     /// Maps qubit count -> infidelity lane -> Kraus operators.
     ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::vector<Eigen::MatrixXcd>>> cachedKrausOperators;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Immutable coherent expansions indexed by arity and canonical infidelity lane.
+    ////////////////////////////////////////////////////////////
+    mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::shared_ptr<const KrausPauliExpansion>>> cachedKrausPauliExpansions;
 
     ////////////////////////////////////////////////////////////
     /// @brief Cached QuEST KrausMap payloads.

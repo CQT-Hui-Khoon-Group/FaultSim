@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file Simulator.cpp
-/// @brief Runtime facade over stabilizer, statevector, and density-matrix backends.
+/// @brief Runtime facade over registered quantum-simulation backends.
 ///
 /// Selects the configured backend and forwards state, gate, measurement and
 /// noise operations through SimulatorBase. Copying the facade clones its backend
@@ -15,6 +15,7 @@
 #include <Simulation/Simulator/DensityMatrix.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Simulator/StateVector.hpp>
+#include <Simulation/Simulator/FrameFactoredStateVector.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
 #include <stdexcept>
@@ -27,10 +28,12 @@ Simulator::Simulator(const std::string& simulatorIdentifier, const uint64_t numQ
     backend = std::make_unique<StateVector>(numQubits, std::move(rng));
   } else if (simulatorIdentifier == "DensityMatrix") {
     backend = std::make_unique<DensityMatrix>(numQubits, std::move(rng));
+  } else if (simulatorIdentifier == "FrameFactoredStateVector") {
+    backend = std::make_unique<FrameFactoredStateVector>(numQubits, std::move(rng));
   } else {
     throw std::invalid_argument(
         "Simulator: unknown simulator identifier '" + simulatorIdentifier +
-        "' (expected StabilizerState, StateVector, or DensityMatrix)");
+        "' (expected StabilizerState, StateVector, DensityMatrix, or FrameFactoredStateVector)");
   }
 }
 

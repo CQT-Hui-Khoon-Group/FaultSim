@@ -94,7 +94,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// Registers the matching decoder as supported and distance preserving alongside native support.
     ///
     /// @param encodingIdentifier The identifier for the encoding scheme.
-    /// @param simulatorIdentifier Quantum simulator backend (@c StabilizerState, @c StateVector, @c DensityMatrix).
+    /// @param simulatorIdentifier Quantum simulator backend identifier (see Simulator).
     ////////////////////////////////////////////////////////////
     ErrorCorrectionCodeBase(
         const std::string& encodingIdentifier,

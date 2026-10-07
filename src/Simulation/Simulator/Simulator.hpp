@@ -84,7 +84,8 @@ class Simulator {
     ////////////////////////////////////////////////////////////
     /// @brief Replaces the active backend's stochastic-evolution random stream.
     ///
-    /// StateVector uses this stream for both measurements and Kraus trajectories.
+    /// StateVector and FrameFactoredStateVector use this stream for both measurements
+    /// and Kraus trajectories; StabilizerState uses it for measurements.
     ///
     /// @param seed Optional explicit seed; omit it to use fresh entropy.
     /// @throws std::logic_error If no backend is owned.

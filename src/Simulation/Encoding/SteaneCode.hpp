@@ -229,7 +229,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// (defaults @c 1|3 when empty). Example identifier: @c SteaneCode(1|3).
     ///
     /// @param encodingArgs Text inside the SteaneCode parentheses.
-    /// @param simulatorIdentifier Quantum simulator backend (@c StabilizerState, @c StateVector, @c DensityMatrix).
+    /// @param simulatorIdentifier Quantum simulator backend identifier (see Simulator).
     ////////////////////////////////////////////////////////////
     SteaneCode(const std::string& encodingArgs, const std::string& simulatorIdentifier = "StabilizerState");
 

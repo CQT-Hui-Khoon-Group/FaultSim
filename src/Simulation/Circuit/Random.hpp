@@ -81,7 +81,7 @@ class Random : public CircuitBase {
     /// @param physicalMetric Physical metric represented by values in @p noiseRange.
     /// @param encodingScheme The encoding scheme for the logical qubits.
     /// @param decoderNames The list of decoders to be used in the simulation.
-    /// @param simulatorIdentifier Quantum simulator backend (@c StabilizerState, @c StateVector, @c DensityMatrix).
+    /// @param simulatorIdentifier Quantum simulator backend identifier (see Simulator).
     /// @param quickSimulation Whether to use noise, decoding, and encoding properties to
     ///        speed up the simulation without loss of accuracy.
     /// @param noisePlacement Placement used for ordinary noisy operations.

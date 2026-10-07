@@ -22,6 +22,25 @@
 #include <stdexcept>
 #include <utility>
 
+SimulatorBase::LocalizedChannel SimulatorBase::ResolveLocalizedChannel(
+    const Noise& noise,
+    const double strength,
+    const std::size_t index) {
+  const auto& [location, channelIndex] = noise.localization().GetEncodedLocalizedSchedule().at(index);
+  const auto multiplier = noise.localization().GetEncodedLocalizedMultipliers().at(index);
+  const auto physicalMetric = noise.RelativePhysicalMetricValues() ? multiplier * strength : multiplier;
+  AddQubits(
+      std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>(
+          location.qubits.begin(), location.qubits.end()));
+  LocalizedChannel result{&noise.GetChannel(channelIndex)(), {}, 0.0};
+  result.targets.reserve(location.qubits.size());
+  for (const auto& coordinate : location.qubits)
+    result.targets.push_back(qubitCoordinateToID.at(coordinate));
+  result.infidelity =
+      result.channel->ResolveChannelInfidelity(physicalMetric, result.targets.size(), noise.GetPhysicalMetric());
+  return result;
+}
+
 std::uint64_t SimulatorBase::ReseedRandomEngine(
     std::mt19937& engine,
     const std::optional<std::uint64_t> requestedSeed) {

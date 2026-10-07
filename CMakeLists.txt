@@ -352,6 +352,7 @@ target_include_directories(FaultSimLib PRIVATE ${CMAKE_SOURCE_DIR}/cmake)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
   set_source_files_properties(
     "${CMAKE_SOURCE_DIR}/src/Simulation/Utility/Numeric.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Simulator/FrameFactoredStateVector.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Noise/Channel/ChannelCalculations.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Noise/Channel/ChannelBase.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Noise/Channel/Unitary.cpp"

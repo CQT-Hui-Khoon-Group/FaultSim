@@ -2,7 +2,7 @@
 /// @file test_encoding_quest_noise.cpp
 /// @brief Integration tests: None encoding runs with localized noise on QuEST simulators.
 ///
-/// Exercises StateVector and DensityMatrix (not StabilizerState) under multiple noise schemes
+/// Exercises StateVector, FrameFactoredStateVector, and DensityMatrix under multiple noise schemes
 /// with random brickwork logical bodies at qubit budgets suited to each backend.
 /// Those larger-register cases are execution smoke tests. A separate fixed-circuit comparison
 /// checks deterministic Pauli expectations across the two direct backends under unitary noise.
@@ -89,7 +89,7 @@ struct TestEncodingQuestNoiseQuestEncodingNoiseCase {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Enumerate direct-encoding workloads supported by each QuEST backend.
+/// @brief Enumerate direct-encoding workloads supported by the dense and factored backends.
 ///
 /// @return Unitary and Kraus-trajectory statevector cases and matching density-matrix channels.
 ////////////////////////////////////////////////////////////
@@ -103,6 +103,7 @@ static std::vector<TestEncodingQuestNoiseQuestEncodingNoiseCase> TestEncodingQue
 
   for (const auto& noiseScheme : stateVectorNoiseSchemes) {
     cases.push_back({"None", "StateVector", noiseScheme, 11, 4});
+    cases.push_back({"None", "FrameFactoredStateVector", noiseScheme, 11, 4});
   }
   for (const auto& noiseScheme : densityMatrixNoiseSchemes) {
     cases.push_back({"None", "DensityMatrix", noiseScheme, 8, 4});
@@ -276,7 +277,7 @@ TEST(QuestEncodingNoiseCrossSimulator, NoneUnitaryNoiseExpectationsAgreeAcrossQu
            {false, {{{0}, 'X'}, {{1}, 'Y'}}}, {false, {{{0}, 'Y'}, {{1}, 'X'}}},
            {false, {{{0}, 'Z'}, {{1}, 'Z'}}}}) {
     std::vector<double> expectations;
-    for (const std::string backend : {"StateVector", "DensityMatrix"}) {
+    for (const std::string backend : {"StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
       SCOPED_TRACE(backend);
       Noise noise(noiseScheme, noiseRange);
       Encoding encoding("None", backend);
@@ -292,7 +293,8 @@ TEST(QuestEncodingNoiseCrossSimulator, NoneUnitaryNoiseExpectationsAgreeAcrossQu
       EXPECT_LE(expectation, 1.0 + QUEST_PROBABILITY_ROUNDOFF_TOLERANCE);
       expectations.push_back(expectation);
     }
-    ASSERT_EQ(expectations.size(), 2U);
+    ASSERT_EQ(expectations.size(), 3U);
     EXPECT_NEAR(expectations[0], expectations[1], 1e-10);
+    EXPECT_NEAR(expectations[0], expectations[2], 1e-10);
   }
 }

@@ -273,10 +273,11 @@ Encodings that assemble complementary ideal-memory probes join them by physical 
 
 ### 5. Simulator System (`src/Simulation/Simulator/`)
 
-The simulator system provides three selectable quantum state representations:
+The simulator system provides four selectable quantum state representations:
 
 - **`SimulatorBase`**: Shared simulator interface
 - **`StateVector`**: Dense pure-state simulation with direct unitary evolution and physical Kraus trajectories for general trace-preserving noise
+- **`FrameFactoredStateVector`**: Exact pure-state trajectories using a Clifford frame and a dynamically sized active vector; useful when non-Clifford effects occupy few virtual coordinates
 - **`DensityMatrix`**: Dense mixed-state simulation supporting general Kraus channels
 - **`StabilizerState`**: Efficient stabilizer simulation suitable for larger Clifford circuits
 - **`PauliFrame`**: Internal Pauli-frame tracking helper; it is not a `Simulators` configuration identifier
@@ -284,6 +285,11 @@ The simulator system provides three selectable quantum state representations:
 
 Simulators accept readable circuit layouts and reusable prepared circuits. Encodings
 retain prepared instructions across trials to reduce repeated gate and target preparation.
+
+Select `Simulators = FrameFactoredStateVector` to use the same direct-channel workflow
+without allocating amplitudes for every physical qubit. General Kraus operators are
+expanded coherently, not Pauli-twirled. Memory scales exponentially with peak active width,
+which measurements can reduce but general noise can grow to the full register size.
 
 In the low-level simulator API, batched gate and reset targets are ordered occurrences.
 Repeated targets and overlapping pairs execute sequentially; disjoint batches retain
@@ -622,7 +628,7 @@ samples a Kraus operator with state-dependent probability `||K_j psi||^2`, then 
 selected branch. The no-jump branch is also applied: amplitude damping is not replaced by a
 Pauli error or an identity operation. Trajectories have weight one; their averaged observables
 reproduce the density-matrix channel up to sampling and numerical error. DensityMatrix instead
-sums the Kraus branches explicitly. Neither direct backend uses the stabilizer-channel approximation.
+sums the Kraus branches explicitly. Direct backends do not use the stabilizer-channel approximation.
 For a multi-qubit channel, the first localized physical target corresponds to the leftmost
 matrix tensor factor. Both QuEST adapters convert this convention to QuEST's reversed target
 significance order; native gates keep their existing explicit control/target order.
@@ -630,10 +636,10 @@ This corrects asymmetric multi-qubit channels. Swap-symmetric channel maps retai
 predictions, but individual seeded multi-Kraus trajectories can change. Regenerate affected
 replay baselines rather than expecting bit-for-bit agreement with older trials.
 
-Use the existing `Simulators = StateVector` setting for amplitude damping, mixtures, and direct
+Use `Simulators = StateVector` or `FrameFactoredStateVector` for amplitude damping, mixtures, and direct
 compositions; no trajectory flag is required. Direct runs use ordinary trials, not fault-count strata
 or stabilizer rejection sampling. Saved trial seeds reproduce Kraus draws and measurements together.
-The historical `ReseedMeasurementRNG` API reseeds both kinds of StateVector decisions; unitary-only
+The historical `ReseedMeasurementRNG` API reseeds both kinds of pure-state trajectory decisions; unitary-only
 runs consume no additional random draws. Direct circuit diagrams label the applied channel, not a
 sampled Pauli substitute or a particular Kraus index.
 

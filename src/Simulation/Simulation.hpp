@@ -96,7 +96,7 @@ void FaultSimulation(
 /// disabled, sweeps the full configured physical-metric grid returned by
 /// @c GetNoiseParameters, and runs batches at @c k = 0 until convergence at each
 /// noise parameter, with at least one new batch even when imported data already converges.
-/// Intended for @c StateVector and @c DensityMatrix backends
+/// Intended for @c StateVector, @c FrameFactoredStateVector, and @c DensityMatrix backends
 /// where fault-count stratification is not used.
 ///
 /// @param circuitName Circuit configuration string passed to @c Experiment.
@@ -105,7 +105,7 @@ void FaultSimulation(
 /// @param noiseRange `(min physical metric, max physical metric, resolution)` tuple.
 /// @param physicalMetric Physical metric represented by values in @p noiseRange.
 /// @param decoderNames Decoder backends to run.
-/// @param simulatorIdentifier Backend id (@c StateVector or @c DensityMatrix).
+/// @param simulatorIdentifier Direct-channel simulator backend identifier.
 /// @param batchSize Trials per batch in @c Experiment::Run.
 /// @param convergenceThreshold Relative CI threshold for @c Experiment::Converged.
 /// @param confidenceLevel Statistical confidence level for convergence and collation.

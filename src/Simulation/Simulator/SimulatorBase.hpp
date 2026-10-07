@@ -31,6 +31,7 @@
 #include <vector>
 
 class Noise;
+class ChannelBase;
 
 ////////////////////////////////////////////////////////////
 /// @class SimulatorBase
@@ -46,6 +47,40 @@ class Noise;
 ////////////////////////////////////////////////////////////
 class SimulatorBase {
   protected:
+    ////////////////////////////////////////////////////////////
+    /// @struct LocalizedChannel
+    /// @brief One resolved direct-channel application in canonical tensor order.
+    ////////////////////////////////////////////////////////////
+    struct LocalizedChannel {
+        ////////////////////////////////////////////////////////////
+        /// @brief Borrowed channel; the supplied Noise object owns its lifetime.
+        ////////////////////////////////////////////////////////////
+        const ChannelBase* channel;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Physical targets, leftmost tensor factor first.
+        ////////////////////////////////////////////////////////////
+        std::vector<std::uint64_t> targets;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Canonical WRST channel strength after physical-metric conversion.
+        ////////////////////////////////////////////////////////////
+        double infidelity;
+    };
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves one scheduled direct channel and registers its targets.
+    ///
+    /// Applies the configured relative/absolute multiplier and physical-metric
+    /// conversion. Target order is retained for each backend's tensor convention.
+    ///
+    /// @param noise Channel and localization configuration.
+    /// @param strength Configured physical noise parameter.
+    /// @param index Entry in the encoded localization schedule.
+    /// @return Borrowed channel, canonical target order, and resolved strength.
+    ////////////////////////////////////////////////////////////
+    LocalizedChannel ResolveLocalizedChannel(const Noise& noise, double strength, std::size_t index);
+
     ////////////////////////////////////////////////////////////
     /// @brief Gate function resolved during circuit preparation.
     ///

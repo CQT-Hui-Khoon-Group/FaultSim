@@ -30,7 +30,7 @@
 /// Uses None encoding, including target-signed negative-parity projectors.
 ////////////////////////////////////////////////////////////
 TEST(BellPairIntegration, IdealTargetsAcrossDirectBackends) {
-  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"})
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"})
     for (const std::string target : {"Phi+", "Phi-", "Psi+", "Psi-"})
       for (const std::string suffix : {"", "|XX", "|YY", "|ZZ"}) {
         const auto id = "BellPair(" + target + suffix + ")";
@@ -139,7 +139,10 @@ TEST(BellPairIntegration, ExplicitPreparationAndAnalysisAcrossBackends) {
   for (const auto& [encoding, backend] : std::vector<std::pair<std::string, std::string>>{
            {"None", "StabilizerState"}, {"None", "StateVector"}, {"None", "DensityMatrix"},
            {"CliNR(2|1)", "StabilizerState"}, {"SteaneCode(1|3)", "StabilizerState"},
-           {"FourTwoTwoCode(1)", "StabilizerState"}, {"RotatedSurfaceCode(3)", "StabilizerState"}})
+           {"FourTwoTwoCode(1)", "StabilizerState"}, {"RotatedSurfaceCode(3)", "StabilizerState"},
+           {"None", "FrameFactoredStateVector"}, {"CliNR(2|1)", "FrameFactoredStateVector"},
+           {"SteaneCode(1|3)", "FrameFactoredStateVector"}, {"FourTwoTwoCode(1)", "FrameFactoredStateVector"},
+           {"RotatedSurfaceCode(3)", "FrameFactoredStateVector"}})
     for (const std::string target : {"Phi+", "Phi-", "Psi+", "Psi-"})
       for (const std::string suffix : {"", "|YY"}) {
         const auto id = "BellPair(" + target + suffix + ")";
@@ -179,7 +182,7 @@ TEST(BellPairIntegration, DepolarizingFidelityMatchesDensityReference) {
     }
     ASSERT_GT(reference, 0.25);
     ASSERT_LT(reference, 1.0);
-    for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+    for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
       SCOPED_TRACE(target + " " + backend + " p=" + std::to_string(strength));
       const auto id = "BellPair(" + target + ")";
       Circuit circuit(id, "Depolarizing[CircuitLevel(0)]", {strength, strength, 1}, "ChannelInfidelity(WRST)",

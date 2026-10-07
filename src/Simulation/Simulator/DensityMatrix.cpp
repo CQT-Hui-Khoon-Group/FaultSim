@@ -122,30 +122,20 @@ void DensityMatrix::ApplyLocalizedChannels(
     const Noise& noise,
     const double channelInfidelity,
     const std::vector<std::size_t>& localizedIndices) {
-  const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
-  const auto& localizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
   for (const auto localizedIndex : localizedIndices) {
-    const auto& [location, channelIndex] = schedule.at(localizedIndex);
-    const double configuredPhysicalMetricValue = localizedMultipliers.at(localizedIndex);
-    const double effectivePhysicalMetricValue =
-        (noise.RelativePhysicalMetricValues() ? configuredPhysicalMetricValue * channelInfidelity
-                                              : configuredPhysicalMetricValue);
-    AddQubits(std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>(location.qubits.begin(), location.qubits.end()));
+    const auto resolved = ResolveLocalizedChannel(noise, channelInfidelity, localizedIndex);
     std::vector<int> targets;
-    targets.reserve(location.qubits.size());
-    // Channel matrices use the first target as their leftmost tensor factor; QuEST orders targets least-significant first.
-    for (auto coordinate = location.qubits.rbegin(); coordinate != location.qubits.rend(); ++coordinate) {
-      const std::uint64_t target = qubitCoordinateToID.at(*coordinate);
-      targets.push_back(CheckedIntegerCast<int>(target, "DensityMatrix::ApplyLocalizedChannels target qubit"));
-    }
-    const auto& channel = noise.GetChannel(channelIndex);
+    targets.reserve(resolved.targets.size());
+    // QuEST orders targets least-significant first; channel matrices use leftmost first.
+    for (auto target = resolved.targets.rbegin(); target != resolved.targets.rend(); ++target)
+      targets.push_back(CheckedIntegerCast<int>(*target, "DensityMatrix::ApplyLocalizedChannels target qubit"));
+    const auto& channel = *resolved.channel;
     const std::size_t numChannelQubits = targets.size();
-    const double channelInfidelity =
-        channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, numChannelQubits, noise.GetPhysicalMetric());
-    if (channel().IsUnitary()) {
-      applyCompMatr(qureg, targets, channel().GetQuestCompMatr(channelInfidelity, numChannelQubits));
+    const double channelInfidelity = resolved.infidelity;
+    if (channel.IsUnitary()) {
+      applyCompMatr(qureg, targets, channel.GetQuestCompMatr(channelInfidelity, numChannelQubits));
     } else {
-      mixKrausMap(qureg, targets, channel().GetQuestKrausMap(channelInfidelity, numChannelQubits));
+      mixKrausMap(qureg, targets, channel.GetQuestKrausMap(channelInfidelity, numChannelQubits));
     }
   }
 }
