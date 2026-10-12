@@ -17,7 +17,9 @@
 #include <Simulation/Encoding/RotatedSurfaceCode.hpp>
 #include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Paths.hpp>
+#include <Simulation/Utility/Operations.hpp>
 #include <Simulation/Utility/Serialization.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
@@ -552,6 +554,161 @@ TEST_F(DecodingTest, MWPMValidatedTopologySkipsOutcomeRetrieval) {
   code.requests = 0;
   MWPM warmAgain(code, noise, id);
   EXPECT_EQ(code.requests, 0U);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Surface calibration and warm MWPM graphs are independent of the execution backend.
+///
+/// Covers noisy/ideal preparation and readout, Z/Y preparations, and fidelity/projector
+/// contexts. Cold outcomes, graph weights and corrections must match the stabilizer
+/// baseline; calibration must preserve the live circuit and preparation identity.
+////////////////////////////////////////////////////////////
+TEST_F(DecodingTest, SurfaceCalibrationIsIndependentOfExecutionBackend) {
+  const ScopedDecodingResourcesRoot resourcesRoot(
+      std::filesystem::temp_directory_path() / "FaultSimCrossBackendCalibrationTest");
+  LOGGING = Logging::NONE;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Exposes calibration reference construction and counts warm-cache provider calls.
+  ////////////////////////////////////////////////////////////
+  struct CalibrationSurface : RotatedSurfaceCode {
+      ////////////////////////////////////////////////////////////
+      /// @brief Constructs the distance-three regression code.
+      ////////////////////////////////////////////////////////////
+      CalibrationSurface() : RotatedSurfaceCode("3") {}
+
+      using ErrorCorrectionCodeBase::MakeFaultCalibrationReference;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Number of fault-outcome provider requests.
+      ////////////////////////////////////////////////////////////
+      mutable std::size_t requests = 0;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Counts provider calls without changing the returned calibration.
+      /// @param noise Initialized localized noise model.
+      /// @param id Circuit/readout identifier.
+      /// @return Ordinary calibrated fault outcomes.
+      ////////////////////////////////////////////////////////////
+      const std::vector<FaultEvent>& GetFaultOutcomes(const Noise& noise, const std::string& id) const override {
+        ++requests;
+        return RotatedSurfaceCode::GetFaultOutcomes(noise, id);
+      }
+  };
+
+  for (const bool noisy : {false, true}) {
+    for (const char axis : {'Z', 'Y'}) {
+      for (const bool fidelity : {false, true}) {
+        const std::string id = "BackendCalibration" + std::string(1, axis) +
+            (noisy ? "Noisy" : "Ideal") + (fidelity ? "Fidelity" : "Projector");
+        const PauliEigenstate init{{{0, 0}, {axis, true}}};
+        const PauliOperator observable = fidelity ? PauliOperator{false, {}} : PauliOperator{false, {{{0, 0}, axis}}};
+        std::vector<FaultEvent> baselineEvents;
+        DecoderDiagnostic baselineGraph;
+        std::vector<std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> baselineFlips;
+        std::vector<FaultOutcome> baselineClean;
+        std::filesystem::path baselineRoot;
+        for (const std::string backend : {"StabilizerState", "FrameFactoredStateVector", "StateVector"}) {
+          SCOPED_TRACE(id + "/" + backend);
+          RESET_CACHE = true;
+          Encoding encoding("RotatedSurfaceCode(3)", backend);
+          Noise noise("Depolarizing[CircuitLevel(1)]", {0.001, 0.001, 1}, "ChannelInfidelity(WRST)");
+          CircuitLayout layout{{{"I", {{0, 0}}}}};
+          if (noisy) {
+            layout.insert(layout.begin(), InstructionCycle{
+                {INITIALIZATION_OPERATIONS.at("+" + std::string(1, axis)), {QubitCoordinates{0, 0}}}});
+            layout.push_back(InstructionCycle{{"M" + std::string(1, axis), {QubitCoordinates{0, 0}}}});
+          }
+          encoding().Initialize({{id, layout}}, {{init, {{observable, id}}}}, noise, noisy, noisy, backend);
+          noise.localization().Initialize(encoding, noise);
+          noise.localization().ConstructNoiseMap(encoding, noise);
+          CalibrationSurface code;
+          static_cast<RotatedSurfaceCode&>(code) = dynamic_cast<const RotatedSurfaceCode&>(encoding());
+          const auto body = code.GetEncodedCircuit();
+          const auto identity = code.GetFaultCalibrationIdentity(noise);
+          const auto reference = code.MakeFaultCalibrationReference(noise, init);
+          EXPECT_EQ(typeid(reference()), typeid(StabilizerState));
+          EXPECT_EQ(code.GetEncodedCircuit(), body);
+          EXPECT_EQ(code.GetFaultCalibrationIdentity(noise), identity);
+
+          if (backend != "StabilizerState") {
+            RESET_CACHE = false;
+            MWPM crossBackendWarm(code, noise, id);
+            EXPECT_EQ(code.requests, 0U) << "A different execution backend must reuse the calibrated graph";
+            EXPECT_TRUE(crossBackendWarm.Decode({}).empty());
+            RESET_CACHE = true;
+          }
+
+          const auto root = BuildMWPMTopologyCacheRoot(code, noise, id, init, observable);
+          // Exercise ordinary decoder construction before diagnostic calibration
+          // calls bind additional reference probes or measurement metadata.
+          std::filesystem::remove(root / "Topology.bin");
+          std::filesystem::remove(root / "Topology.validation");
+          MWPM cold(code, noise, id);
+          RESET_CACHE = false;
+          const auto events = code.GetFaultOutcomes(noise, id);
+          ASSERT_FALSE(events.empty());
+          DecoderDiagnostic graph;
+          EXPECT_TRUE(cold.DecodeWithDiagnostics({}, graph).empty());
+          std::vector<std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> flips;
+          for (const auto& event : events)
+            for (const auto& outcome : event.outcomes)
+              flips.push_back(cold.Decode(outcome.detectors));
+
+          code.requests = 0;
+          MWPM warm(code, noise, id);
+          EXPECT_EQ(code.requests, 0U);
+          std::size_t index = 0;
+          for (const auto& event : events)
+            for (const auto& outcome : event.outcomes)
+              EXPECT_EQ(warm.Decode(outcome.detectors), flips[index++]);
+          const auto clean = code.ComputeFaultConfigurationOutcomes({}, noise, init, observable);
+
+          if (backend == "StabilizerState") {
+            baselineEvents = events;
+            baselineGraph = graph;
+            baselineFlips = flips;
+            baselineClean = clean;
+            baselineRoot = root;
+          } else {
+            EXPECT_EQ(root, baselineRoot);
+            ASSERT_EQ(events.size(), baselineEvents.size());
+            for (std::size_t i = 0; i < events.size(); ++i) {
+              EXPECT_EQ(events[i].circuitLocation, baselineEvents[i].circuitLocation);
+              EXPECT_EQ(events[i].faultOperationType, baselineEvents[i].faultOperationType);
+              ASSERT_EQ(events[i].outcomes.size(), baselineEvents[i].outcomes.size());
+              for (std::size_t j = 0; j < events[i].outcomes.size(); ++j) {
+                const auto& actual = events[i].outcomes[j];
+                const auto& expected = baselineEvents[i].outcomes[j];
+                EXPECT_DOUBLE_EQ(actual.probability, expected.probability);
+                EXPECT_EQ(actual.detectors, expected.detectors);
+                EXPECT_EQ(actual.observables, expected.observables);
+                EXPECT_EQ(actual.branchId, expected.branchId);
+              }
+            }
+            EXPECT_EQ(graph.detectors, baselineGraph.detectors);
+            ASSERT_EQ(graph.edges.size(), baselineGraph.edges.size());
+            for (std::size_t i = 0; i < graph.edges.size(); ++i) {
+              EXPECT_EQ(graph.edges[i].first, baselineGraph.edges[i].first);
+              EXPECT_EQ(graph.edges[i].second, baselineGraph.edges[i].second);
+              EXPECT_DOUBLE_EQ(graph.edges[i].weight, baselineGraph.edges[i].weight);
+              EXPECT_EQ(graph.edges[i].operationLabels, baselineGraph.edges[i].operationLabels);
+              EXPECT_EQ(graph.edges[i].syntheticBoundary, baselineGraph.edges[i].syntheticBoundary);
+            }
+            EXPECT_EQ(flips, baselineFlips);
+            ASSERT_EQ(clean.size(), baselineClean.size());
+            for (std::size_t i = 0; i < clean.size(); ++i) {
+              EXPECT_DOUBLE_EQ(clean[i].probability, baselineClean[i].probability);
+              EXPECT_EQ(clean[i].detectors, baselineClean[i].detectors);
+              EXPECT_EQ(clean[i].observables, baselineClean[i].observables);
+            }
+          }
+
+          EXPECT_EQ(code.GetEncodedCircuit(), body);
+        }
+      }
+    }
+  }
 }
 
 ////////////////////////////////////////////////////////////

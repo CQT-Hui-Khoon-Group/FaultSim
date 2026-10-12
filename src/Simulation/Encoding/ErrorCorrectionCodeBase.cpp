@@ -503,6 +503,16 @@ std::string ErrorCorrectionCodeBase::GetDecoderCacheIdentity() const {
 }
 
 std::string ErrorCorrectionCodeBase::GetFaultCalibrationIdentity(const Noise& noise) const {
+  std::string modelIdentity = GetDecoderCacheIdentity();
+  if (modelIdentity.empty() && !encodedIdealInitalizationStates.empty()) {
+    // Describe ideal preparation in the calibration backend, not the execution
+    // backend. Keep the existing identity format and leave live states untouched.
+    auto copy = Clone();
+    auto& calibration = dynamic_cast<ErrorCorrectionCodeBase&>(*copy);
+    for (auto& [initialization, state] : calibration.encodedIdealInitalizationStates)
+      state = calibration.MakeFaultCalibrationReference(noise, initialization);
+    modelIdentity = calibration.GetDecoderCacheIdentity();
+  }
   nlohmann::json sites = nlohmann::json::array();
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& multipliers = noise.localization().GetEncodedLocalizedMultipliers();
@@ -519,7 +529,7 @@ std::string ErrorCorrectionCodeBase::GetFaultCalibrationIdentity(const Noise& no
             {"placement", NoisePlacementToString(noise.localization().GetEncodedLocalizedNoisePlacement(i))},
             {"operations", FaultOutcomeOperationLabels(noise, location, channel, multipliers.at(i), reference)}});
   }
-  return nlohmann::json{{"model", GetDecoderCacheIdentity()}, {"sites", sites}}.dump();
+  return nlohmann::json{{"model", modelIdentity}, {"sites", sites}}.dump();
 }
 
 const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomes(
@@ -637,6 +647,7 @@ FaultEvent ErrorCorrectionCodeBase::BuildFaultOutcomeBranch(
     const std::string& simulatorIdentifier,
     const Simulator& referenceState,
     std::mutex& extractionMutex,
+    const PreparedEncodingCircuits* calibrationCircuits,
     const Simulator* cleanReadoutReference) {
   FaultEvent faultEvent;
   faultEvent.faultOperationType = branch.operationLabel;
@@ -655,6 +666,7 @@ FaultEvent ErrorCorrectionCodeBase::BuildFaultOutcomeBranch(
       simulatorIdentifier,
       referenceState,
       extractionMutex,
+      calibrationCircuits,
       cleanReadoutReference);
   return faultEvent;
 }
@@ -740,17 +752,15 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
     const std::string& simulatorIdentifier,
     const Simulator& referenceState,
     std::mutex& extractionMutex,
+    const PreparedEncodingCircuits* calibrationCircuits,
     const Simulator* cleanReadoutReference) {
   const auto MakeReferenceState = [&]() {
-    if (!noisyInitalization)
+    if (!noisyInitalization || !UsesReadoutParityFaultModel())
       return referenceState;
-    if (UsesReadoutParityFaultModel()) {
-      // Noisy preparation is already part of encodedCircuit, just as in RunImpl.
-      Simulator state(simulatorIdentifier, encodedQubitCount);
-      state().RegisterQubits(preparedEncodedCircuits.at(initialization)->coordinates);
-      return state;
-    }
-    return EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier);
+    // Noisy parity-model preparation is already part of encodedCircuit.
+    Simulator state(simulatorIdentifier, encodedQubitCount);
+    state().RegisterQubits(preparedEncodedCircuits.at(initialization)->coordinates);
+    return state;
   };
 
   // Calibrate observable flips in the requested output basis, not the input basis.
@@ -770,11 +780,6 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
 
   const bool symbolic = UsesSymbolicFaultCalibration() &&
       (noisyInitalization || dynamic_cast<const StabilizerState*>(&referenceState()) != nullptr);
-  const auto prepared = preparedEncodedCircuits.find(initialization);
-  // Complementary memory probes may only have an ideal readout, not a prepared
-  // body. Noisy memory also uses a differently registered preparation prelude.
-  const bool usePrepared = symbolic && prepared != preparedEncodedCircuits.end() &&
-      (!noisyInitalization || UsesReadoutParityFaultModel());
   std::vector<std::pair<FaultOutcome, AffineBit>> symbolicParities;
   const auto SimulateBranch = [&](const std::vector<bool>& forcedOutcomes) {
     Simulator state = MakeReferenceState();
@@ -800,8 +805,8 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
       endingCycleIndex--;
     }
     for (std::size_t cycle = 0; cycle < endingCycleIndex; ++cycle) {
-      if (usePrepared)
-        state().Evolve(*prepared->second->batches[cycle], faultConfiguration, noise);
+      if (calibrationCircuits)
+        state().Evolve(*calibrationCircuits->batches[cycle], faultConfiguration, noise);
       else
         state().Evolve(encodedCircuit[cycle], faultConfiguration, noise);
     }
@@ -1042,6 +1047,46 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
   return outcomes;
 }
 
+Simulator ErrorCorrectionCodeBase::MakeFaultCalibrationReference(
+    const Noise& noise, const PauliEigenstate& initialization) {
+  if (noisyInitalization && UsesReadoutParityFaultModel())
+    return Simulator("StabilizerState", encodedQubitCount);
+  if (!noisyInitalization) {
+    const auto& executionReference = encodedIdealInitalizationStates.at(initialization);
+    if (dynamic_cast<const StabilizerState*>(&executionReference()))
+      return executionReference;
+  }
+
+  // EncodeState may update projection-round metadata. Reproduce the same ideal
+  // preparation on a copy, leaving the live execution circuit and model intact.
+  auto calibrationEncoding = Clone();
+  auto calibrationNoise = noise;
+  auto reference = calibrationEncoding->EncodeState(initialization, calibrationNoise, "StabilizerState");
+  if (!noisyInitalization)
+    reference().RegisterQubits(encodedIdealInitalizationStates.at(initialization)().GetRegisteredQubits());
+  return reference;
+}
+
+std::shared_ptr<const EncodingBase::PreparedEncodingCircuits>
+ErrorCorrectionCodeBase::PrepareFaultCalibrationCircuits(
+    const Simulator& referenceState, const PauliEigenstate& initialization) const {
+  // Noisy non-parity codes have an independently encoded preparation prelude.
+  // Complementary probes can lack an execution body and retain layout execution.
+  const auto execution = preparedEncodedCircuits.find(initialization);
+  if (!UsesSymbolicFaultCalibration() || execution == preparedEncodedCircuits.end() ||
+      (noisyInitalization && !UsesReadoutParityFaultModel()))
+    return nullptr;
+  Simulator preparation = referenceState;
+  auto prepared = std::make_shared<PreparedEncodingCircuits>();
+  if (noisyInitalization) {
+    prepared->coordinates = execution->second->coordinates;
+    preparation().RegisterQubits(prepared->coordinates);
+  }
+  for (const auto& batch : encodedCircuit)
+    prepared->batches.push_back(preparation().PrepareCircuit(batch));
+  return prepared;
+}
+
 std::vector<FaultOutcome> ErrorCorrectionCodeBase::ComputeFaultConfigurationOutcomes(
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise,
@@ -1077,14 +1122,8 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::ComputeFaultConfigurationOutc
     }
   }
   const std::string simulatorIdentifier = "StabilizerState";
-  Simulator referenceState(simulatorIdentifier, encodedQubitCount);
-  if (!noisyInitalization) {
-    // Reuse the execution preparation: rebuilding it can change projection-round
-    // metadata and the number of trailing correction cycles.
-    referenceState =
-        (UsesReadoutParityFaultModel() ? encodedIdealInitalizationStates.at(initialization)
-                                       : EncodeState(initialization, const_cast<Noise&>(noise), simulatorIdentifier));
-  }
+  const Simulator referenceState = MakeFaultCalibrationReference(noise, initialization);
+  const auto calibrationCircuits = PrepareFaultCalibrationCircuits(referenceState, initialization);
   std::mutex extractionMutex;
   return BuildFaultConfigurationOutcomes(
       faultConfiguration,
@@ -1094,7 +1133,8 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::ComputeFaultConfigurationOutc
       observable,
       simulatorIdentifier,
       referenceState,
-      extractionMutex);
+      extractionMutex,
+      calibrationCircuits.get());
 }
 
 std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
@@ -1103,13 +1143,8 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
     const PauliOperator& observable) {
   const std::string simulatorIdentifier = "StabilizerState";
   PauliEigenstate referenceInitialization = initialization;
-  Simulator referenceState(simulatorIdentifier, encodedQubitCount);
-  if (!noisyInitalization) {
-    referenceState =
-        (UsesReadoutParityFaultModel()
-             ? encodedIdealInitalizationStates.at(referenceInitialization)
-             : EncodeState(referenceInitialization, const_cast<Noise&>(noise), simulatorIdentifier));
-  }
+  const Simulator referenceState = MakeFaultCalibrationReference(noise, referenceInitialization);
+  const auto calibrationCircuits = PrepareFaultCalibrationCircuits(referenceState, initialization);
 
   const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& localizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
@@ -1173,6 +1208,7 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
           simulatorIdentifier,
           referenceState,
           extractionMutex,
+          calibrationCircuits.get(),
           cleanReadout ? &*cleanReadout : nullptr);
       progressBar.EndTask(progressTag);
     }
@@ -1197,6 +1233,7 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
             simulatorIdentifier,
             referenceState,
             extractionMutex,
+            calibrationCircuits.get(),
             cleanReadout ? &*cleanReadout : nullptr);
       } catch (...) {
         {

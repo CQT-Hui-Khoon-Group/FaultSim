@@ -511,6 +511,19 @@ class LocalizationBase {
         const Noise& noise, double referenceParameter, double targetParameter, std::size_t faultCount) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Serializes the effective localized probability/weight context used by import.
+    /// Includes ordered schedule, serialized fault-label meanings, exact parameter bits/lanes,
+    /// identity probabilities, event log ratios and normalized weights. Unordered factors are
+    /// sorted; floating-point bit patterns are preserved. Populates the existing probability
+    /// cache as needed; does not independently certify physical channel decomposition.
+    /// @param noise Active noise model for the initialized localization.
+    /// @param noiseParameters Parameters to describe; exact duplicates and ordering are normalized.
+    /// @return Deterministic versioned identity of the effective import context.
+    /// @throws std::runtime_error If native probability/context construction fails.
+    ////////////////////////////////////////////////////////////
+    std::string GetImportContextIdentity(const Noise& noise, const std::vector<double>& noiseParameters) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Recalculates the saved configuration's normalized signed weight at a target parameter.
     /// @return Product of target c/p factors divided by the target maximum per fault.
     ////////////////////////////////////////////////////////////

@@ -523,8 +523,9 @@ std::vector<double> DiscoverDirectNoiseParametersAtPath(
 /// @param noisePlacement Noise placement relative to circuit operations.
 /// @param decompositionApproximationTolerance Channel decomposition approximation tolerance.
 /// @param convergenceThreshold Endpoint confidence threshold.
-/// @param completedCollations Optional same-invocation concrete-result reuse registry. Reuse requires
+/// @param completedCollations Optional same-invocation direct-backend result reuse registry. Reuse requires
 ///        matching settings, unchanged input metadata and expected files; the caller serializes access.
+///        Stratified results bypass this registry and final-output timestamps so Import can validate its inputs.
 /// @return Separate raw and fitted series for each requested estimator. Direct backends use an empty key.
 ////////////////////////////////////////////////////////////
 CollatedEstimatorData GetCollatedDataByEstimator(

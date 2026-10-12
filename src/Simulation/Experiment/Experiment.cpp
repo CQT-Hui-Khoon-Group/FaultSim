@@ -15,16 +15,20 @@
 #include <Simulation/Visualization/CircuitTrace.hpp>
 
 #include <alglib/optimization.h>
+#include <nlohmann/json.hpp>
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <execution>
 #include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <limits>
 #include <numeric>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 
 Experiment::Experiment(
@@ -1388,6 +1392,42 @@ std::set<std::size_t> Experiment::AdaptiveSamples(double confidenceLevel, double
   return newFaultCounts;
 }
 
+std::string Experiment::BuildImportCacheIdentity(
+    double referenceNoiseParameter,
+    const std::vector<double>& targetNoiseParameters,
+    const std::set<std::size_t>& relevantFaultCounts,
+    const std::string& decoderIdentifier) const {
+  const auto experimentPath = GetExperimentPaths().at(decoderIdentifier);
+  const auto sourceRoot = std::filesystem::weakly_canonical(DATA_PATH);
+  nlohmann::json identity = {{"version", 1}, {"sourceRoot", sourceRoot.string()}, {"experiment", experimentPath.string()},
+                            {"decoder", decoderIdentifier}, {"referenceBits", std::bit_cast<std::uint64_t>(referenceNoiseParameter)},
+                            {"referenceLane", QuantizeDouble(referenceNoiseParameter)}, {"strata", relevantFaultCounts},
+                            {"tracksAcceptance", Encoding::CheckRejectionSupport(encodingScheme)}};
+  std::set<std::uint64_t> targetBits;
+  for (double target : targetNoiseParameters) targetBits.insert(std::bit_cast<std::uint64_t>(target));
+  identity["targets"] = nlohmann::json::array();
+  for (const auto bits : targetBits) identity["targets"].push_back({bits, QuantizeDouble(std::bit_cast<double>(bits))});
+  auto parameters = targetNoiseParameters;
+  parameters.push_back(referenceNoiseParameter);
+  identity["localization"] = circuit().noise.localization().GetImportContextIdentity(circuit().noise, parameters);
+  identity["files"] = nlohmann::json::array();
+  for (const auto faultCount : relevantFaultCounts) {
+    for (const auto* suffix : {"data.bin.zst", "rejected_configurations.bin.zst", "cumulative_stats.bin"}) {
+      const auto path = sourceRoot / experimentPath / ToScientificString(referenceNoiseParameter) /
+                        TrialStorageFile(GetSimulatorIdentifier(), faultCount, suffix);
+      const bool present = std::filesystem::exists(path);
+      nlohmann::json file = {{"path", path.string()}, {"present", present}};
+      if (present) {
+        std::ifstream input(path, std::ios::binary);
+        if (!input) throw std::runtime_error("Experiment::Import: cannot read source " + path.string());
+        file["checksum"] = CalculateImportCacheChecksum(input);
+      }
+      identity["files"].push_back(std::move(file));
+    }
+  }
+  return identity.dump();
+}
+
 std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Import(
     const double& referanceNoiseParameter,
     const std::vector<double>& targetNoiseParameters,
@@ -1454,9 +1494,19 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
   const std::filesystem::path collatedFaultDataFile = RESULTS_PATH / "CollatedData" /
       experimentPaths.at(normalizedDecoderIdentifier) / (ToScientificString(referanceNoiseParameter) + "_data.bin");
 
-  if (hasRejectTargets && FileTimestampMatches(timestampReferenceDataFile, timeStampFile) &&
-      std::filesystem::exists(collatedFaultDataFile)) {
-    return ReadStratifiedRejectionResults(collatedFaultDataFile);
+  std::string cacheIdentity;
+  std::filesystem::path cacheDirectory;
+  if (hasRejectTargets) {
+    std::set<std::int64_t> targetLanes;
+    for (double target : targetNoiseParameters) targetLanes.insert(QuantizeDouble(target));
+    cacheIdentity = BuildImportCacheIdentity(
+        referanceNoiseParameter,
+        targetNoiseParameters,
+        relevantFaultCounts,
+        normalizedDecoderIdentifier);
+    std::istringstream identityStream(cacheIdentity);
+    cacheDirectory = collatedFaultDataFile.parent_path() / "ImportCache-v1" / std::to_string(CalculateImportCacheChecksum(identityStream));
+    if (auto cached = ReadMatchingImportCache(cacheDirectory, cacheIdentity, targetLanes, relevantFaultCounts)) return *cached;
   }
 
   std::size_t readBatchSize = trialBatchSize;
@@ -1643,8 +1693,19 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
     }
   }
 
-  WriteStratifiedRejectionResults(collatedFaultDataFile, allResults);
-  WriteFileTimestamp(timestampReferenceDataFile, timeStampFile);
+  if (hasRejectTargets) {
+    if (cacheIdentity != BuildImportCacheIdentity(
+            referanceNoiseParameter,
+            targetNoiseParameters,
+            relevantFaultCounts,
+            normalizedDecoderIdentifier)) {
+      throw std::runtime_error("Experiment::Import: source inputs changed during import.");
+    }
+    WriteImportCache(cacheDirectory, cacheIdentity, allResults);
+  } else {
+    WriteStratifiedRejectionResults(collatedFaultDataFile, allResults);
+    WriteFileTimestamp(timestampReferenceDataFile, timeStampFile);
+  }
 
   return allResults;
 }
@@ -1691,6 +1752,8 @@ bool Experiment::CollationUpToDate(
     const std::string& encodingScheme,
     const std::string& noiseScheme,
     const std::string& decoderName) const {
+  // Final stratified outputs have no complete request/content receipt. Validate import instead.
+  if (GetSimulatorIdentifier() == "StabilizerState") return false;
   std::filesystem::path collatedDataDir = RESULTS_PATH / "CollatedData";
   std::filesystem::path experimentPath = Experiment::GetExperimentPath(
       circuitConfig,

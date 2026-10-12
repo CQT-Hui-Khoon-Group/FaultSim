@@ -14,6 +14,8 @@
 #include <Simulation/Experiment/Experiment.hpp>
 #include <Simulation/Experiment/ExperimentHelpers.hpp>
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -494,6 +496,131 @@ void WriteStratifiedRejectionResults(
       out.write(reinterpret_cast<const char*>(&stats.minimumTrialExpectation), sizeof(double));
       out.write(reinterpret_cast<const char*>(&stats.maximumTrialExpectation), sizeof(double));
     }
+  }
+}
+
+std::uint64_t CalculateImportCacheChecksum(std::istream& input) {
+  std::uint64_t checksum = 14695981039346656037ULL;
+  char buffer[65536];
+  while (input.read(buffer, sizeof(buffer)) || input.gcount()) {
+    for (std::streamsize index = 0; index < input.gcount(); ++index) {
+      checksum ^= static_cast<unsigned char>(buffer[index]);
+      checksum *= 1099511628211ULL;
+    }
+  }
+  if (input.bad() || !input.eof()) throw std::runtime_error("Cannot finish import-cache checksum.");
+  return checksum;
+}
+
+std::optional<std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>> ReadMatchingImportCache(
+    const std::filesystem::path& directory,
+    const std::string& expectedIdentity,
+    const std::set<std::int64_t>& targetLanes,
+    const std::set<std::size_t>& faultCounts) {
+  const auto metadataPath = directory / "identity.json";
+  const auto payloadPath = directory / "results.bin";
+  if (!std::filesystem::exists(metadataPath) || !std::filesystem::exists(payloadPath)) return std::nullopt;
+  if (std::filesystem::file_size(metadataPath) > 6 * expectedIdentity.size() + 4096) return std::nullopt;
+  std::ifstream metadataInput(metadataPath);
+  if (!metadataInput) throw std::runtime_error("Cannot open import-cache metadata: " + metadataPath.string());
+  nlohmann::json metadata;
+  try {
+    metadata = nlohmann::json::parse(metadataInput);
+    if (metadata.at("version") != 1 || metadata.at("identity").get<std::string>() != expectedIdentity ||
+        !metadata.at("checksum").is_number_unsigned()) return std::nullopt;
+  } catch (const nlohmann::json::exception&) {
+    if (metadataInput.bad()) throw std::runtime_error("Cannot read import-cache metadata.");
+    return std::nullopt;
+  }
+  if (metadataInput.bad()) throw std::runtime_error("Cannot read import-cache metadata.");
+  constexpr std::uintmax_t recordSize = sizeof(std::size_t) + 10 * sizeof(double);
+  constexpr std::uintmax_t targetHeaderSize = sizeof(double) + sizeof(std::size_t);
+  const auto maximumSize = std::numeric_limits<std::uintmax_t>::max();
+  if (faultCounts.size() > (maximumSize - targetHeaderSize) / recordSize) return std::nullopt;
+  const auto targetSize = targetHeaderSize + recordSize * faultCounts.size();
+  if (targetLanes.size() > (maximumSize - sizeof(std::size_t)) / targetSize) return std::nullopt;
+  const auto expectedSize = sizeof(std::size_t) + targetLanes.size() * targetSize;
+  if (std::filesystem::file_size(payloadPath) != expectedSize) return std::nullopt;
+  std::ifstream input(payloadPath, std::ios::binary);
+  if (!input) throw std::runtime_error("Cannot open import-cache payload: " + payloadPath.string());
+  if (CalculateImportCacheChecksum(input) != metadata.at("checksum").get<std::uint64_t>()) return std::nullopt;
+  input.clear();
+  input.seekg(0);
+  std::size_t count = 0;
+  input.read(reinterpret_cast<char*>(&count), sizeof(count));
+  if (count != targetLanes.size()) return std::nullopt;
+  for (const auto lane : targetLanes) {
+    double target = 0.;
+    std::size_t strata = 0;
+    input.read(reinterpret_cast<char*>(&target), sizeof(target));
+    input.read(reinterpret_cast<char*>(&strata), sizeof(strata));
+    // Bit tests remain valid under the release build's fast-math flags.
+    if ((std::bit_cast<std::uint64_t>(target) & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL ||
+        target != RepresentativeDouble(lane) || strata != faultCounts.size()) return std::nullopt;
+    for (const auto faultCount : faultCounts) {
+      std::size_t storedFaultCount = 0;
+      input.read(reinterpret_cast<char*>(&storedFaultCount), sizeof(storedFaultCount));
+      if (storedFaultCount != faultCount) return std::nullopt;
+      input.seekg(10 * sizeof(double), std::ios::cur);
+    }
+  }
+  if (!input) throw std::runtime_error("Cannot read complete import-cache payload.");
+  // Counts, ordered keys, length and checksum have been checked before the legacy parser runs.
+  return ReadStratifiedRejectionResults(payloadPath);
+}
+
+void WriteImportCache(
+    const std::filesystem::path& directory,
+    const std::string& identity,
+    const std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>& results) {
+  std::set<std::int64_t> targets;
+  std::set<std::size_t> strata;
+  if (!results.empty()) for (const auto& [faultCount, stats] : results.begin()->second) strata.insert(faultCount);
+  for (const auto& [lane, values] : results) {
+    targets.insert(lane);
+    std::set<std::size_t> keys;
+    for (const auto& [faultCount, stats] : values) keys.insert(faultCount);
+    if (keys != strata) throw std::runtime_error("Import-cache targets must have identical strata.");
+  }
+  if (ReadMatchingImportCache(directory, identity, targets, strata)) return;
+  std::filesystem::create_directories(directory.parent_path());
+  std::random_device random;
+  std::filesystem::path staging;
+  do {
+    staging = directory.string() + ".staging-" + std::to_string(random()) + "-" + std::to_string(random());
+  } while (!std::filesystem::create_directory(staging));
+  const auto payload = staging / "results.bin";
+  WriteStratifiedRejectionResults(payload, results);
+  std::ifstream payloadInput(payload, std::ios::binary);
+  if (!payloadInput) throw std::runtime_error("Cannot verify written import-cache payload.");
+  const auto checksum = CalculateImportCacheChecksum(payloadInput);
+  std::ofstream metadataOutput(staging / "identity.json");
+  metadataOutput << nlohmann::json{{"version", 1}, {"identity", identity}, {"checksum", checksum}}.dump();
+  metadataOutput.flush();
+  if (!metadataOutput) throw std::runtime_error("Cannot write import-cache metadata.");
+  metadataOutput.close();
+  if (!metadataOutput || !ReadMatchingImportCache(staging, identity, targets, strata)) {
+    throw std::runtime_error("Cannot validate written import-cache entry.");
+  }
+  if (std::filesystem::exists(directory)) {
+    if (ReadMatchingImportCache(directory, identity, targets, strata)) return;
+    const auto metadataPath = directory / "identity.json";
+    if (std::filesystem::exists(metadataPath)) {
+      std::ifstream input(metadataPath);
+      if (!input) throw std::runtime_error("Cannot inspect existing import-cache identity.");
+      const auto previous = nlohmann::json::parse(input, nullptr, false);
+      if (input.bad()) throw std::runtime_error("Cannot read existing import-cache identity.");
+      if (previous.is_object() && previous.contains("identity") && previous["identity"] != identity) {
+        throw std::runtime_error("Import-cache identity collision; existing entry preserved.");
+      }
+    }
+    // Preserve unusable evidence rather than deleting it or overwriting its files.
+    std::filesystem::rename(directory, staging.string() + ".previous");
+  }
+  std::error_code error;
+  std::filesystem::rename(staging, directory, error);
+  if (error && !ReadMatchingImportCache(directory, identity, targets, strata)) {
+    throw std::filesystem::filesystem_error("Cannot publish import-cache entry", staging, directory, error);
   }
 }
 

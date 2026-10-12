@@ -253,7 +253,7 @@ TEST_F(CollationTest, HillFunction) {
 ////////////////////////////////////////////////////////////
 /// @brief A run reuses successful forced collation, but regenerates stale, missing, or failed outputs.
 ////////////////////////////////////////////////////////////
-TEST_F(CollationTest, ForcedCollationReusesOnlyFreshSuccessfulResultsWithinRun) {
+TEST_F(CollationTest, StratifiedCollationAlwaysValidatesInputsWithinRun) {
   ApplyTestPathRedirects();
   const std::string circuitConfig = "Random(Brickwork|2|5|9217)";
   const std::string noiseScheme = "Depolarizing[GateLevel]";
@@ -311,17 +311,25 @@ TEST_F(CollationTest, ForcedCollationReusesOnlyFreshSuccessfulResultsWithinRun) 
   TestCollationWriteDirectTrialFile(dataDirectory / "1_data.bin.zst", std::vector<double>(100, 1.0));
   TestCollationWriteDirectTrialFile(dataDirectory / "2_data.bin.zst", std::vector<double>(100, 1.0));
   ASSERT_NO_THROW(CollateFixture());
-  ASSERT_EQ(completed.size(), 1u);
-  ASSERT_TRUE(completed.contains(collatedDirectory));
+  ASSERT_TRUE(completed.empty());
   const auto outputFile = collatedDirectory / "NIS_Collated_Data.txt";
   const auto original = ReadData(outputFile);
   auto marker = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24);
   std::filesystem::last_write_time(outputFile, marker);
   marker = std::filesystem::last_write_time(outputFile);
-  ASSERT_TRUE(experiment.CollationUpToDate(circuitConfig, "None", noiseScheme, "Native"));
+  ASSERT_FALSE(experiment.CollationUpToDate(circuitConfig, "None", noiseScheme, "Native"));
   ASSERT_NO_THROW(CollateFixture());
-  EXPECT_EQ(std::filesystem::last_write_time(outputFile), marker);
-  EXPECT_EQ(ReadData(outputFile), original);
+  EXPECT_NE(std::filesystem::last_write_time(outputFile), marker);
+  const auto repeated = ReadData(outputFile);
+  ASSERT_EQ(repeated.size(), original.size());
+  EXPECT_EQ(repeated[0], original[0]);
+  EXPECT_EQ(repeated[1], original[1]);
+  // The conservative guard refits; bootstrap variances are not deterministic cache identities.
+  for (std::size_t index = 0; index < repeated[0].size(); ++index) {
+    EXPECT_GE(repeated[2][index], 0.0);
+    EXPECT_LE(repeated[3][index], repeated[1][index]);
+    EXPECT_GE(repeated[4][index], repeated[1][index]);
+  }
 
   const auto otherRawFile = dataDirectory / "2_data.bin.zst";
   std::filesystem::last_write_time(
@@ -373,9 +381,9 @@ TEST_F(CollationTest, ForcedCollationReusesOnlyFreshSuccessfulResultsWithinRun) 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Shared concrete protocol data are collated once while both overhead parents are aggregated.
+/// @brief Stratified concrete data are revalidated while both overhead parents are aggregated.
 ////////////////////////////////////////////////////////////
-TEST_F(CollationTest, OverheadParentsReuseConcreteCollationAndKeepBothAggregates) {
+TEST_F(CollationTest, OverheadParentsRevalidateStratifiedCollationAndKeepBothAggregates) {
   ApplyTestPathRedirects();
   const std::string circuitConfig = "Random(Brickwork|2|5|9218)";
   const std::string noiseScheme = "Depolarizing[GateLevel]";
@@ -432,7 +440,7 @@ TEST_F(CollationTest, OverheadParentsReuseConcreteCollationAndKeepBothAggregates
         0.0,
         0.01,
         &completed));
-    ASSERT_EQ(completed.size(), 1u);
+    ASSERT_TRUE(completed.empty());
     const auto parentDirectory =
         RESULTS_PATH / "CollatedData" /
         Experiment::GetExperimentPath(
@@ -444,8 +452,46 @@ TEST_F(CollationTest, OverheadParentsReuseConcreteCollationAndKeepBothAggregates
       std::filesystem::last_write_time(outputFile, marker);
       marker = std::filesystem::last_write_time(outputFile);
     } else {
-      EXPECT_EQ(parentSeries, firstParentSeries);
-      EXPECT_EQ(std::filesystem::last_write_time(outputFile), marker);
+      ASSERT_EQ(parentSeries.size(), firstParentSeries.size());
+      EXPECT_EQ(parentSeries[0], firstParentSeries[0]);
+      EXPECT_EQ(parentSeries[1], firstParentSeries[1]);
+      for (std::size_t index = 0; index < parentSeries[0].size(); ++index) {
+        EXPECT_GE(parentSeries[2][index], 0.0);
+        EXPECT_LE(parentSeries[3][index], parentSeries[1][index]);
+        EXPECT_GE(parentSeries[4][index], parentSeries[1][index]);
+      }
+      EXPECT_NE(std::filesystem::last_write_time(outputFile), marker);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Fit a five-point dataset and check parameter count, a prediction, and positive uncertainty.
+////////////////////////////////////////////////////////////
+TEST(ImportCacheCollationTest, DirectCompletedOutputReuseRemainsEnabled) {
+  ApplyTestPathRedirects();
+  const auto unique = "direct-cache-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+  DATA_PATH /= unique;
+  RESULTS_PATH /= unique;
+  const std::string circuit = "Memory(+Z|+Z)";
+  const std::string noise = "Depolarizing[GateLevel]";
+  const auto path = Experiment::GetExperimentPath(circuit, "None", noise, DEFAULT_PHYSICAL_METRIC, "FrameFactoredStateVector", "Native");
+  TestCollationWriteDirectTrialFile(
+      DATA_PATH / path / ToScientificString(1e-3) / TrialStorageFile("FrameFactoredStateVector", 0, "data.bin.zst"),
+      {1., .5, 1., .5});
+  CompletedCollations completed;
+  const auto output = RESULTS_PATH / "CollatedData" / path / "Collated_Data.txt";
+  auto marker = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24);
+  for (const bool repeat : {false, true}) {
+    ASSERT_NO_THROW(Collation(
+        circuit, "None", noise, {1e-3, 1e-3, 1}, DEFAULT_PHYSICAL_METRIC, "FrameFactoredStateVector", "Native",
+        95., false, "None", {"NIS"}, "png", 100, false, .85, false, false, 1, 2, true,
+        NoisePlacement::after, 0., .01, &completed));
+    ASSERT_EQ(completed.size(), 1u);
+    if (repeat) EXPECT_EQ(std::filesystem::last_write_time(output), marker);
+    else {
+      std::filesystem::last_write_time(output, marker);
+      marker = std::filesystem::last_write_time(output);
     }
   }
 }

@@ -134,6 +134,52 @@ struct ExperimentStats {
 std::optional<double> GetConstantTrialExpectation(const ExperimentStats& stats);
 
 ////////////////////////////////////////////////////////////
+/// @brief Checksums bytes from the current stream position to EOF using FNV-1a.
+/// This detects accidental changes, not adversarial collisions or tampering.
+/// @param input Stream whose remaining bytes are consumed.
+/// @return Noncryptographic checksum of the consumed bytes.
+/// @throws std::runtime_error If reading fails before EOF.
+////////////////////////////////////////////////////////////
+std::uint64_t CalculateImportCacheChecksum(std::istream& input);
+
+////////////////////////////////////////////////////////////
+/// @brief Reads a complete import-cache entry with exact request membership.
+/// Missing, malformed, legacy, incomplete, checksum-mismatched or differently
+/// identified entries are cache misses. Filesystem/open/read failures propagate.
+/// Payload sizes and counts are bounded by the requested key sets before parsing.
+/// @param directory Immutable published entry containing identity.json and results.bin.
+/// @param expectedIdentity Full serialized request and source identity, not only its hash.
+/// @param targetLanes Exact required outer keys.
+/// @param faultCounts Exact required inner keys for every target.
+/// @return Validated statistics, or std::nullopt for an unusable derived entry.
+/// @throws std::runtime_error On operational stream failures.
+/// @throws std::filesystem::filesystem_error On filesystem access failures.
+////////////////////////////////////////////////////////////
+std::optional<std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>> ReadMatchingImportCache(
+    const std::filesystem::path& directory,
+    const std::string& expectedIdentity,
+    const std::set<std::int64_t>& targetLanes,
+    const std::set<std::size_t>& faultCounts);
+
+////////////////////////////////////////////////////////////
+/// @brief Publishes a complete, versioned import-cache directory atomically.
+/// Uses the existing stratified serializer, verifies the written payload, then
+/// renames a unique sibling staging directory. A valid same-identity entry wins;
+/// conflicting identities are never replaced. Unusable same-identity/incomplete
+/// entries are moved to unique preserved siblings before publication. Staging
+/// and displaced evidence are retained on failure; legacy files are untouched.
+/// @param directory Destination entry, on the same filesystem as its staging sibling.
+/// @param identity Full serialized request/source identity.
+/// @param results Target-lane and fault-count keyed statistics to persist.
+/// @throws std::runtime_error On write/validation failure or an identity conflict.
+/// @throws std::filesystem::filesystem_error On filesystem publication failures.
+////////////////////////////////////////////////////////////
+void WriteImportCache(
+    const std::filesystem::path& directory,
+    const std::string& identity,
+    const std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>& results);
+
+////////////////////////////////////////////////////////////
 /// @brief Computes NIS statistics, resolving constant retained observations before dividing by weights.
 ///
 /// @param stats Retained-trial moments and expectation extrema.

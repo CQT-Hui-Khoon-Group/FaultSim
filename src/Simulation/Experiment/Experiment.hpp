@@ -441,7 +441,8 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Checks whether the collated experiment data is up-to-date.
     ///
-    /// For each reference, compares a saved timestamp against the lowest available fault-count
+    /// StabilizerState always returns false: final stratified products lack a complete input receipt.
+    /// For direct backends, compares a saved timestamp against the lowest available fault-count
     /// file, using the later accepted/rejected-file timestamp when rejection is supported.
     /// Missing coverage, strata, rejection files, or mismatched timestamps return false.
     /// This is a representative-file check, not a check of every stratum or output file.
@@ -450,7 +451,7 @@ class Experiment {
     /// @param encodingScheme The quantum encoding scheme used in the experiment.
     /// @param noiseScheme The noise model applied during simulation.
     /// @param decoderName The decoder applied to simulation outputs.
-    /// @return Whether all representative-file timestamps match.
+    /// @return Whether direct-backend representative-file timestamps match; false for stratified data.
     ////////////////////////////////////////////////////////////
     bool CollationUpToDate(
         const std::string& circuitConfig,
@@ -516,9 +517,9 @@ class Experiment {
     /// Reuses cumulative statistics when localized conditional distributions and normalized
     /// importance weights agree. Otherwise reads accepted and, when supported, rejected configurations,
     /// applies rejection sampling with a bound for each fault-count stratum, and accumulates
-    /// target weights with saved reference-calibrated decoder expectations. Results are cached per reference, with a
-    /// representative timestamp from the first requested stratum. Cache reuse does not separately
-    /// validate the requested target or fault-count sets.
+    /// target weights with saved reference-calibrated decoder expectations. Rejection-cache reuse validates
+    /// exact strengths, requested strata, effective localization context and all relevant source contents.
+    /// Equal-distribution imports retain cumulative-statistics and timestamp behavior.
     ///
     /// @param referanceNoiseParameter  Reference noise parameter at which the original trials were simulated.
     /// @param targetNoiseParameters    A list of noise parameters for which to reweight the reference data.
@@ -538,6 +539,25 @@ class Experiment {
         bool showProgress = true) const;
 
   private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Builds the versioned request, effective-context and source-content cache identity.
+    /// Sorts and exactly deduplicates target bit representations; records native lanes as well.
+    /// Reads presence and checksums of accepted, rejected and cumulative files for every requested
+    /// stratum under the canonical source root. Called before lookup and before publication.
+    /// @param referenceNoiseParameter Saved reference strength.
+    /// @param targetNoiseParameters Requested strengths; ordering and exact duplicates are immaterial.
+    /// @param relevantFaultCounts All requested strata, not just the first.
+    /// @param decoderIdentifier Normalized decoder identifying the source experiment.
+    /// @return Deterministic complete identity, including effective localization import factors.
+    /// @throws std::runtime_error On unreadable inputs or invalid context.
+    /// @throws std::filesystem::filesystem_error On filesystem access failures.
+    ////////////////////////////////////////////////////////////
+    std::string BuildImportCacheIdentity(
+        double referenceNoiseParameter,
+        const std::vector<double>& targetNoiseParameters,
+        const std::set<std::size_t>& relevantFaultCounts,
+        const std::string& decoderIdentifier) const;
+
     ////////////////////////////////////////////////////////////
     /// @brief Per-estimator/decoder/circuit interpolate-mode search state.
     ///

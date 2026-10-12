@@ -534,8 +534,8 @@ CollatedEstimatorData GetCollatedDataByEstimator(
   const auto settings = settingsStream.str();
   const auto inputDirectory = DATA_PATH / collatedDataDir.lexically_relative(RESULTS_PATH / "CollatedData");
   const auto inputMetadata =
-      ((completedCollations != nullptr) ? SnapshotCollationInputs(inputDirectory) : std::nullopt);
-  const bool completedThisRun = (completedCollations != nullptr && completedCollations->contains(collatedDataDir));
+      ((directSimulation && completedCollations != nullptr) ? SnapshotCollationInputs(inputDirectory) : std::nullopt);
+  const bool completedThisRun = (directSimulation && completedCollations != nullptr && completedCollations->contains(collatedDataDir));
   if (completedThisRun) {
     const auto& completed = completedCollations->at(collatedDataDir);
     const bool matchingInputs =
@@ -549,14 +549,6 @@ CollatedEstimatorData GetCollatedDataByEstimator(
       }
     }
     completedCollations->erase(collatedDataDir);
-    if (!matchingInputs && std::filesystem::is_directory(collatedDataDir)) {
-      // Imported rejection statistics depend on the same settings and raw inputs.
-      for (const auto& entry : std::filesystem::directory_iterator(collatedDataDir)) {
-        if (entry.is_regular_file() && entry.path().filename().string().ends_with("_timestamp.bin")) {
-          std::filesystem::remove(entry.path());
-        }
-      }
-    }
   }
 
   Experiment experiment(
@@ -598,7 +590,7 @@ CollatedEstimatorData GetCollatedDataByEstimator(
   }
 
   auto dataByEstimator = ReadOutputs();
-  if (completedCollations != nullptr && inputMetadata.has_value() &&
+  if (directSimulation && completedCollations != nullptr && inputMetadata.has_value() &&
       inputMetadata == SnapshotCollationInputs(inputDirectory)) {
     completedCollations->insert_or_assign(collatedDataDir, CompletedCollation{settings, *inputMetadata});
   }

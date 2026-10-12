@@ -199,6 +199,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @brief Identifies the prepared model and ordered fault sites used for decoder calibration.
     ///
     /// Strength-dependent weights are excluded; operation support and placement are retained.
+    /// Non-stabilizer ideal states are described in the calibration backend on a copy.
     ///
     /// @param noise Initialized noise localization supplying sites and fault operations.
     /// @return Exact calibration identity, independent of probability-only weight changes.
@@ -365,6 +366,29 @@ class ErrorCorrectionCodeBase : public EncodingBase {
 
 
     ////////////////////////////////////////////////////////////
+    /// @brief Creates a StabilizerState calibration reference without replacing execution states.
+    ///
+    /// Rebuilds non-stabilizer ideal preparation on an encoding copy to preserve
+    /// the live detector model and preparation-round metadata.
+    /// Non-parity preparation preludes are constructed before parallel fault workers.
+    ///
+    /// @param noise Noise model used to describe ideal preparation.
+    /// @param initialization Logical preparation to reproduce.
+    /// @return Stabilizer reference; noisy parity-model preparation starts with a fresh register.
+    ////////////////////////////////////////////////////////////
+    Simulator MakeFaultCalibrationReference(const Noise& noise, const PauliEigenstate& initialization);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepares immutable calibration batches against the extraction backend.
+    ///
+    /// @param referenceState Calibration reference shared by fault workers.
+    /// @param initialization Key selecting coordinate registration for noisy preparation.
+    /// @return Backend-compatible batches, or null when preparation uses the layout path.
+    ////////////////////////////////////////////////////////////
+    std::shared_ptr<const PreparedEncodingCircuits> PrepareFaultCalibrationCircuits(
+        const Simulator& referenceState, const PauliEigenstate& initialization) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Generates fault outcomes by enumerating non-identity channel branches.
     ///
     /// Uses FaultOutcomeOperationLabels() at every localized site: the full nonidentity
@@ -401,6 +425,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param simulatorIdentifier Quantum simulator backend.
     /// @param referenceState Dedicated ideal state using the requested extraction backend.
     /// @param extractionMutex Guards extraction hooks that are not safe to call concurrently.
+    /// @param calibrationCircuits Immutable extraction-backend batches, or null for layout execution.
     /// @param cleanReadoutReference Optional immutable clean output shared by the fault batch.
     /// @return Fault event containing every distinct conditioned detector/logical outcome class.
     ////////////////////////////////////////////////////////////
@@ -413,6 +438,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         const std::string& simulatorIdentifier,
         const Simulator& referenceState,
         std::mutex& extractionMutex,
+        const PreparedEncodingCircuits* calibrationCircuits,
         const Simulator* cleanReadoutReference = nullptr);
 
     ////////////////////////////////////////////////////////////
@@ -432,6 +458,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param simulatorIdentifier Stabilizer extraction backend.
     /// @param referenceState Dedicated ideal initialization in that backend.
     /// @param extractionMutex Serializes mutable extraction hooks.
+    /// @param calibrationCircuits Immutable extraction-backend batches, or null for layout execution.
     /// @param cleanReadoutReference Optional immutable clean output shared by a calibration batch.
     /// @return Complete conditional parity classes, with configuration-local branch IDs.
     /// @throws std::runtime_error If branch counts, positions, probabilities, or parity
@@ -446,6 +473,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         const std::string& simulatorIdentifier,
         const Simulator& referenceState,
         std::mutex& extractionMutex,
+        const PreparedEncodingCircuits* calibrationCircuits,
         const Simulator* cleanReadoutReference = nullptr);
 
     ////////////////////////////////////////////////////////////

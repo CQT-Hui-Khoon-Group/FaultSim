@@ -2598,6 +2598,41 @@ const LocalizationBase::EventLogProbabilityData& LocalizationBase::GetEventLogPr
   return eventLogProbabilityData.emplace(noiseParameterLane, std::move(probabilityData)).first->second;
 }
 
+std::string LocalizationBase::GetImportContextIdentity(const Noise& noise, const std::vector<double>& noiseParameters) const {
+  nlohmann::json identity = {{"version", 1}, {"labels", GetSerializedFaultOperationLabelTable()},
+                            {"relative", relativePhysicalMetricValues}, {"twoQubit", useTwoQubitChannels}};
+  identity["schedule"] = nlohmann::json::array();
+  for (std::size_t index = 0; index < encodedLocalizedInfo.size(); ++index) {
+    const auto& [location, channel] = encodedLocalizedInfo[index];
+    identity["schedule"].push_back({location.cycleIndex, location.operationType, location.qubits, channel,
+                                    static_cast<int>(GetEncodedLocalizedNoisePlacement(index)),
+                                    std::bit_cast<std::uint64_t>(encodedLocalizedMultipliers.at(index))});
+  }
+  std::set<std::uint64_t> parameters;
+  for (double parameter : noiseParameters) parameters.insert(std::bit_cast<std::uint64_t>(parameter));
+  identity["parameters"] = nlohmann::json::array();
+  for (const auto bits : parameters) {
+    const double parameter = std::bit_cast<double>(bits);
+    const auto& data = GetEventLogProbabilityData(noise, parameter);
+    nlohmann::json point = {{"bits", bits}, {"lane", QuantizeDouble(parameter)},
+                            {"identityLog", std::bit_cast<std::uint64_t>(data.allIdentityLogProbability)},
+                            {"maximumWeight", std::bit_cast<std::uint64_t>(data.maximumImportanceWeight)}};
+    point["sites"] = nlohmann::json::array();
+    for (std::size_t index = 0; index < data.identityProbabilities.size(); ++index) {
+      nlohmann::json site = {{"identity", std::bit_cast<std::uint64_t>(data.identityProbabilities[index])}};
+      site["factors"] = nlohmann::json::array();
+      const std::map<std::uint16_t, double> ordered(data.faultLogRatios[index].begin(), data.faultLogRatios[index].end());
+      for (const auto& [label, ratio] : ordered) {
+        site["factors"].push_back({label, std::bit_cast<std::uint64_t>(ratio),
+                                  std::bit_cast<std::uint64_t>(data.normalizedWeights[index].at(label))});
+      }
+      point["sites"].push_back(std::move(site));
+    }
+    identity["parameters"].push_back(std::move(point));
+  }
+  return identity.dump();
+}
+
 double LocalizationBase::GetImportLogEnvelope(
     const Noise& noise, double referenceParameter, double targetParameter, std::size_t faultCount) const {
   const auto& reference = GetEventLogProbabilityData(noise, referenceParameter);
