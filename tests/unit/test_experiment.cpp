@@ -7763,10 +7763,17 @@ TEST(RevisedFixes, ExportReportsUnwritableTrialFile) {
 ////////////////////////////////////////////////////////////
 TEST(RevisedFixes, ExportedProposalGroupsRecoverZeroAverageVariance) {
   RESOURCES_PATH /= "SharedAverage";
-  DATA_PATH /= "SharedAverage";
+  const auto dataRoot = GetTestDataPath() / "SharedAverage";
+  std::filesystem::create_directories(dataRoot);
+  // Retain earlier exports and claim a fresh directory for each invocation, including GTest repeats.
+  for (std::size_t run = 0;; ++run) {
+    DATA_PATH = dataRoot / ("run-" + std::to_string(run));
+    if (std::filesystem::create_directory(DATA_PATH)) break;
+  }
   Experiment experiment("Memory(AVG)", "Depolarizing[CodeCapacity]", {0.01, 0.01, 1},
       "ChannelInfidelity(WRST)", "None", {"NATIVE"}, "StabilizerState");
   experiment.UpdateNoiseParameter(0.01, 1);
+  ASSERT_EQ(experiment.GetCumulativeTrialCount(), 0U);
   experiment.Run(300, false);
   experiment.Export();
   std::map<std::string, std::filesystem::path> directories;
