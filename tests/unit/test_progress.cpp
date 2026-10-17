@@ -104,7 +104,7 @@ class TestProgressScopedLoggingLevel {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Runs @p action with stdout/stderr captured instead of printed to the terminal.
+/// @brief Runs @p action with stdout/stderr redirected to capture buffers.
 ///
 /// @param action Code under test that may write progress lines to `std::cout`.
 /// @return Captured `std::cout` contents.

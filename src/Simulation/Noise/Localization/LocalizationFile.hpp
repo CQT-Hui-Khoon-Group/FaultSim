@@ -54,7 +54,7 @@ class LocalizationFile : public LocalizationBase {
     /// JSON ordering and gaps between sequence values do not affect the fingerprint;
     /// the resulting channel order does.
     ///
-    /// @return Configuration hash for cache identity, not a cryptographic checksum.
+    /// @return Noncryptographic configuration hash used for cache identity.
     ////////////////////////////////////////////////////////////
     std::string GetConfigurationFingerprint() const;
 
@@ -97,7 +97,7 @@ class LocalizationFile : public LocalizationBase {
     /// and a nonempty physicalNoise array with gateType, channel, and channelInfidelity fields.
     /// Physical weights must be finite and nonnegative. Multiple rules per gate require
     /// distinct unsigned 32-bit sequence values; lower values execute first.
-    /// These rules compile to one ordered DirectComposition per gate type.
+    /// These rules compile to one ordered ScaledComposition per gate type.
     /// Optional useTwoQubitChannels defaults to USE_TWO_QUBIT_CHANNELS and
     /// relativePhysicalMetricValues defaults to true.
     ////////////////////////////////////////////////////////////

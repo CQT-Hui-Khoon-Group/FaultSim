@@ -31,6 +31,7 @@
 #include <vector>
 
 class Noise;
+class ChannelBase;
 
 ////////////////////////////////////////////////////////////
 /// @class SimulatorBase
@@ -46,6 +47,40 @@ class Noise;
 ////////////////////////////////////////////////////////////
 class SimulatorBase {
   protected:
+    ////////////////////////////////////////////////////////////
+    /// @struct LocalizedChannel
+    /// @brief One resolved direct-channel application in canonical tensor order.
+    ////////////////////////////////////////////////////////////
+    struct LocalizedChannel {
+        ////////////////////////////////////////////////////////////
+        /// @brief Borrowed channel; the supplied Noise object owns its lifetime.
+        ////////////////////////////////////////////////////////////
+        const ChannelBase* channel;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Physical targets, leftmost tensor factor first.
+        ////////////////////////////////////////////////////////////
+        std::vector<std::uint64_t> targets;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Canonical WRST channel strength after physical-metric conversion.
+        ////////////////////////////////////////////////////////////
+        double infidelity;
+    };
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves one scheduled direct channel and registers its targets.
+    ///
+    /// Applies the configured relative/absolute multiplier and physical-metric
+    /// conversion. Target order is retained for each backend's tensor convention.
+    ///
+    /// @param noise Channel and localization configuration.
+    /// @param strength Configured physical noise parameter.
+    /// @param index Entry in the encoded localization schedule.
+    /// @return Borrowed channel, canonical target order, and resolved strength.
+    ////////////////////////////////////////////////////////////
+    LocalizedChannel ResolveLocalizedChannel(const Noise& noise, double strength, std::size_t index);
+
     ////////////////////////////////////////////////////////////
     /// @brief Gate function resolved during circuit preparation.
     ///
@@ -264,7 +299,7 @@ class SimulatorBase {
     /// @brief Prepares one layout against the current registered qubit mapping.
     ///
     /// Does not change state, measurements, RNG, or cycle counters. Generic labels
-    /// retain ordinary dispatch and are validated when executed, not during preparation.
+    /// retain ordinary dispatch, with validation deferred until execution.
     ///
     /// @param circuitLayout Readable circuit; its storage need not outlive this call.
     /// @return Immutable instructions reusable by compatible simulators.
@@ -412,7 +447,7 @@ class SimulatorBase {
     ///
     /// @return Recorded measurement outcomes by cycle and logical qubit coordinate.
     ////////////////////////////////////////////////////////////
-    virtual const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t>>& GetMeasurementRegister() const;
+    virtual const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>>& GetMeasurementRegister() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Starts recording measurement probabilities and optionally conditioning branches.
@@ -434,6 +469,26 @@ class SimulatorBase {
     /// @return Measurement results accumulated since @c BeginConditionedMeasurements.
     ////////////////////////////////////////////////////////////
     std::vector<MeasurementResult> EndConditionedMeasurements();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Conditions non-reset measurements on selected qubits to required eigenvalues.
+    ///
+    /// Unselected measurements and reset branches remain stochastic. An impossible selected
+    /// outcome makes the session probability zero without forcing an invalid collapse.
+    /// Sessions cannot overlap with other postselection or conditioned-measurement sessions.
+    /// @param requiredEigenvalues Check coordinates mapped to required +1 or -1 outcomes.
+    ////////////////////////////////////////////////////////////
+    void BeginPostselectedMeasurements(
+        const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& requiredEigenvalues);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Ends postselection and returns the product of conditional check probabilities.
+    ///
+    /// A positive result accompanies a state conditioned on the selected outcomes. A zero
+    /// result means that state must be discarded. Ending a session also clears its controls.
+    /// @return Acceptance probability for the selected checks along this trajectory.
+    ////////////////////////////////////////////////////////////
+    double EndPostselectedMeasurements();
 
     ////////////////////////////////////////////////////////////
     /// @brief Evolves under parallel instruction cycles without backend-specific noise.
@@ -829,7 +884,7 @@ class SimulatorBase {
     ///
     /// @param qubits Logical coordinates that should be available in the backend.
     ////////////////////////////////////////////////////////////
-    virtual void AddQubits(const std::unordered_set<QubitCoordinates>& qubits);
+    virtual void AddQubits(const std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>& qubits);
 
   protected:
     ////////////////////////////////////////////////////////////
@@ -973,9 +1028,9 @@ class SimulatorBase {
     };
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether conditioned-measurement recording is currently active.
+    /// @brief Whether a conditioned-measurement or postselection session is active.
     ///
-    /// @return True between matching begin/end calls.
+    /// @return True while reset operations must expose their internal measurement branches.
     ////////////////////////////////////////////////////////////
     bool ConditionedMeasurementsActive() const;
 
@@ -984,9 +1039,13 @@ class SimulatorBase {
     ///
     /// @param plusProbability Probability of the +1 Pauli eigenvalue.
     /// @param minusProbability Probability of the -1 Pauli eigenvalue.
+    /// @param qubitID Backend qubit ID being measured.
     /// @return Control information for the backend measurement primitive.
     ////////////////////////////////////////////////////////////
-    MeasurementControl PrepareMeasurement(double plusProbability, double minusProbability);
+    MeasurementControl PrepareMeasurement(
+        double plusProbability,
+        double minusProbability,
+        std::uint64_t qubitID);
 
     ////////////////////////////////////////////////////////////
     /// @brief Records a completed measurement and returns its FaultSim sign encoding.
@@ -1028,7 +1087,7 @@ class SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Maps lattice coordinates to backend qubit IDs.
     ////////////////////////////////////////////////////////////
-    mutable std::unordered_map<QubitCoordinates, std::uint64_t> qubitCoordinateToID;
+    mutable std::unordered_map<QubitCoordinates, std::uint64_t, ProjectHash<QubitCoordinates>> qubitCoordinateToID;
 
     ////////////////////////////////////////////////////////////
     /// @brief Maps backend qubit IDs back to lattice coordinates.
@@ -1038,7 +1097,7 @@ class SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Measurement outcomes recorded per cycle and qubit coordinate.
     ////////////////////////////////////////////////////////////
-    std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t>> measurementRegister;
+    std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> measurementRegister;
 
     ////////////////////////////////////////////////////////////
     /// @brief Current instruction-cycle index.
@@ -1054,6 +1113,21 @@ class SimulatorBase {
     /// @brief Whether a conditioned-measurement session is active.
     ////////////////////////////////////////////////////////////
     bool conditionedMeasurementsActive = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether selective postselection is active.
+    ////////////////////////////////////////////////////////////
+    bool postselectedMeasurementsActive = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Required non-reset outcomes keyed by circuit qubit coordinates.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> postselectedMeasurementEigenvalues;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Product of selected outcome probabilities in the active session.
+    ////////////////////////////////////////////////////////////
+    double postselectedMeasurementProbability = 1.0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Requested outcomes consumed by successive random measurements.
@@ -1102,7 +1176,7 @@ void ValidateOperationPairs(const std::vector<std::uint64_t>& targets);
 ///
 /// @param targets Ordered physical targets, grouped into consecutive occurrences.
 /// @param width One for single-qubit operations or two for paired operations.
-/// @param apply Callback applying one complete occurrence, not one decomposition primitive.
+/// @param apply Callback applying all primitives of one complete occurrence.
 /// @return Whether the overlapping batch was executed.
 ////////////////////////////////////////////////////////////
 template <typename Apply>

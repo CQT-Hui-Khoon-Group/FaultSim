@@ -340,7 +340,8 @@ void Unitary::SetRandomRotation() {
 
   if (ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false)) ||
       ShouldInvalidateDataCache("Channel", seedIdentifier)) {
-    ClearCachePath(rotationFile);
+    ClearSeedFamilyCaches(seedIdentifier);
+    std::filesystem::create_directories(rotationFile.parent_path());
   }
 
   if (std::filesystem::exists(rotationFile)) {

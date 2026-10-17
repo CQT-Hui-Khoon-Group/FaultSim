@@ -250,6 +250,8 @@ class StateVector : public SimulatorBase {
     ///
     /// Resolves per-location strengths and ordered targets before applying a unitary
     /// directly or sampling a physical Kraus trajectory. No importance weight is added.
+    /// The first physical target names the leftmost matrix tensor factor; targets are
+    /// reversed only at the QuEST channel boundary. Native gate control/target order is unchanged.
     ///
     /// @param noise Active noise model.
     /// @param channelInfidelity Historical parameter name; value is the configured physical noise parameter before per-location weighting.
@@ -267,7 +269,7 @@ class StateVector : public SimulatorBase {
     /// Evaluates the ordered cumulative distribution only until a branch is selected.
     /// Operators must already have passed ChannelBase's completeness validation.
     ///
-    /// @param targets Ordered backend qubit IDs acted on by each operator.
+    /// @param targets Backend qubit IDs in QuEST's least-to-most-significant matrix order.
     /// @param operators Cached immutable Kraus matrices for this channel.
     /// @throws std::runtime_error If branch norms are nonfinite or materially invalid.
     ////////////////////////////////////////////////////////////
@@ -294,7 +296,7 @@ class StateVector : public SimulatorBase {
     Qureg trajectoryScratch{};
 
     ////////////////////////////////////////////////////////////
-    /// @brief Allocated register width, updated when qubits are appended; not coordinate-map size.
+    /// @brief Allocated register width, updated when qubits are appended and tracked independently of coordinate-map size.
     ////////////////////////////////////////////////////////////
     uint64_t allocatedQubits = 0;
 };

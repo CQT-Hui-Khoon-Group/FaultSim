@@ -35,6 +35,8 @@ void Decoding::Initialize(const std::vector<FaultEvent>& faultEvents, const Nois
     if (decoderType == NATIVE_DECODER_IDENTIFIER) {
       continue;
     } else if (decoderType == "MWPM") {
+      if (ParseDecoderFaultModel(decoderIdentifier) != DecoderFaultModelMode::adaptive)
+        throw std::invalid_argument("Uniform MWPM requires encoding context or policy-tagged complete calibration.");
       decoders[decoderIdentifier] = std::make_unique<MWPM>(faultEvents, noise);
     } else {
       throw std::invalid_argument(
@@ -61,7 +63,8 @@ void Decoding::Initialize(const Encoding& encoding, const Noise& noise, const st
       if (ShouldDeferContextDecoder(encoding(), circuitIdentifier)) {
         continue;
       }
-      decoders[decoderIdentifier] = std::make_unique<MWPM>(encoding, noise, circuitIdentifier);
+      decoders[decoderIdentifier] =
+          std::make_unique<MWPM>(encoding, noise, circuitIdentifier, ParseDecoderFaultModel(decoderIdentifier));
     } else {
       throw std::invalid_argument(
           "The specified decoder '" + decoderIdentifier +
@@ -107,9 +110,9 @@ Decoding& Decoding::operator=(const Decoding& other) {
   return *this;
 }
 
-std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> Decoding::Decode(
+std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> Decoding::Decode(
     const std::vector<Detector>& defects) {
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> corrections;
+  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> corrections;
   for (const auto& [decoderIdentifier, decoder] : decoders) {
     corrections[decoderIdentifier] =
         (diagnosticOutput ? decoder->DecodeWithDiagnostics(defects, (*diagnosticOutput)[decoderIdentifier])
@@ -118,7 +121,7 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector
   return corrections;
 }
 
-std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> Decoding::DecodeWithContext(
+std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> Decoding::DecodeWithContext(
     const EncodingBase& encoding,
     const Noise& noise,
     const std::string& circuitIdentifier,
@@ -127,7 +130,7 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector
   // again merely because the encoding uses the context-aware decoding entry point.
   if (circuitIdentifier == initializedCircuitIdentifier && !decoders.empty())
     return Decode(defects);
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> corrections;
+  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> corrections;
   auto& contextDecoderMap = contextDecoders[BuildContextDecoderKey(encoding, circuitIdentifier)];
   for (const auto& decoderIdentifier : decoderIdentifiers) {
     auto [decoderType, decoderArgs] = ParseParameterizedIdentifier(decoderIdentifier);
@@ -151,7 +154,7 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector
 
 void Decoding::RecordNativeDiagnostic(
     const std::vector<Detector>& defects,
-    const std::unordered_map<QubitCoordinates, std::vector<char>>& corrections) {
+    const std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>& corrections) {
   if (!diagnosticOutput) {
     return;
   }
@@ -202,6 +205,8 @@ std::string Decoding::ConstructDecoderIdentifier(const std::string& decoderName,
     decoderIdentifier = NATIVE_DECODER_IDENTIFIER;
   }
 
+  if (ParseParameterizedIdentifier(decoderIdentifier).first == "MWPM")
+    decoderIdentifier = DecoderFaultModelIdentifier(ParseDecoderFaultModel(decoderIdentifier));
   if (filesystemSafe) {
     decoderIdentifier = FilesystemPathSanitizer(decoderIdentifier);
   }
@@ -219,33 +224,12 @@ std::vector<std::string> Decoding::ConstructDecoderIdentifiers(
 }
 
 bool Decoding::ShouldDeferContextDecoder(const EncodingBase& encoding, const std::string& circuitIdentifier) {
-  if (encoding.HasNoisyInitalization() || encoding.HasNoisyObservables()) {
-    return false;
-  }
-  return circuitIdentifier == "Memory(AVG)" || circuitIdentifier == "Memory(WRST)";
+  return ResolveFaultOutcomeCacheContexts(encoding, circuitIdentifier).size() > 1;
 }
 
 std::string Decoding::BuildContextDecoderKey(const EncodingBase& encoding, const std::string& circuitIdentifier) {
-  if (encoding.HasNoisyInitalization() || encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel() ||
-      circuitIdentifier.rfind("Memory(", 0) != 0) {
-    return FilesystemPathSanitizer(circuitIdentifier);
-  }
-
-  const std::size_t openParen = circuitIdentifier.find('(');
-  const std::size_t closeParen = circuitIdentifier.rfind(')');
-  if (openParen == std::string::npos || closeParen == std::string::npos || closeParen <= openParen) {
-    return "Memory";
-  }
-
-  const std::string args = circuitIdentifier.substr(openParen + 1, closeParen - openParen - 1);
-  const std::size_t readoutSeparator = args.find('|');
-  const std::string readoutArgs = ((readoutSeparator == std::string::npos) ? args : args.substr(readoutSeparator + 1));
-  for (const char character : readoutArgs) {
-    if (character == 'X' || character == 'Y' || character == 'Z') {
-      return std::string("Memory(") + character + ")";
-    }
-  }
-  return "Memory";
+  (void)encoding;
+  return FilesystemPathSanitizer(circuitIdentifier);
 }
 
 std::unique_ptr<DecoderBase> Decoding::BuildDecoderForContext(
@@ -256,7 +240,7 @@ std::unique_ptr<DecoderBase> Decoding::BuildDecoderForContext(
   auto [decoderType, decoderArgs] = ParseParameterizedIdentifier(decoderIdentifier);
   (void)decoderArgs;
   if (decoderType == "MWPM") {
-    return std::make_unique<MWPM>(encoding, noise, circuitIdentifier);
+    return std::make_unique<MWPM>(encoding, noise, circuitIdentifier, ParseDecoderFaultModel(decoderIdentifier));
   }
   throw std::invalid_argument(
       "The specified decoder '" + decoderIdentifier +

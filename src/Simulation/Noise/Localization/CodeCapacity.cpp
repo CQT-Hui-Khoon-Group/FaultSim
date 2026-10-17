@@ -3,7 +3,9 @@
 /// @brief Implementation of the CodeCapacity class for noise localization in a code capacity model.
 ///
 /// Localizes noise to the first cycle of each top-level encoded segment,
-/// excluding qubits measured anywhere in that segment.
+/// excluding measured sites first prepared or read out within that segment.
+/// Unmeasured prepared data remain eligible, as do input data measured later
+/// during deformation after participating in a unitary operation.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -57,18 +59,24 @@ void CodeCapacity::Initialize(const Encoding& encoding, const Noise& noise) {
   }
 
   for (const auto& encodedInstructionCycle : encodedCircuit) {
-    std::unordered_set<QubitCoordinates> measuredQubits;
+    std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> excludedQubits;
+    std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> encounteredQubits;
+    std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> measuredQubits;
     for (const auto& encodedSubcircuit : encodedInstructionCycle) {
       for (const auto& instructionCycle : encodedSubcircuit) {
         for (const auto& [operation, qubits] : instructionCycle) {
+          if (operation.empty() || operation == "I") continue;
           for (const auto& qubit : qubits) {
-            if (!operation.empty() && operation[0] == 'M') {
-              measuredQubits.insert(qubit);
-            }
+            if (operation[0] == 'M') measuredQubits.insert(qubit);
+            if (encounteredQubits.insert(qubit).second && (operation[0] == 'R' || operation[0] == 'M'))
+              excludedQubits.insert(qubit);
           }
         }
       }
     }
+    // A prepared data qubit that survives the segment is not a readout
+    // ancilla: retain its first-cycle noise, including noisy initialization.
+    std::erase_if(excludedQubits, [&](const auto& q) { return !measuredQubits.contains(q); });
 
     std::size_t maxSubcircuitDepth = 0;
     for (const auto& encodedSubcircuit : encodedInstructionCycle) {
@@ -77,7 +85,7 @@ void CodeCapacity::Initialize(const Encoding& encoding, const Noise& noise) {
 
     for (std::size_t cycle = 0; cycle < 1; cycle++) {
       std::set<QubitCoordinates> idleQubits = allEncodedQubits;
-      for (const auto& qubit : measuredQubits) {
+      for (const auto& qubit : excludedQubits) {
         idleQubits.erase(qubit);
       }
 
@@ -94,19 +102,6 @@ void CodeCapacity::Initialize(const Encoding& encoding, const Noise& noise) {
             idleQubits.erase(qubit);
           }
 
-          // Skip if any of the qubits are measured
-          bool invalid = false;
-          for (const auto& qubit : qubits) {
-            if (measuredQubits.contains(qubit)) {
-              invalid = true;
-              break;
-            }
-            idleQubits.erase(qubit);
-          }
-          if (invalid) {
-            continue;
-          }
-
           for (std::size_t i = 0; i < qubits.size(); i++) {
             circuitLocation.qubits.clear();
 
@@ -117,6 +112,11 @@ void CodeCapacity::Initialize(const Encoding& encoding, const Noise& noise) {
             } else {
               circuitLocation.qubits.push_back(qubits[i]);
             }
+
+            // Filter each operation instance separately, including disjoint targets sharing
+            // its label; a reset/ancilla site must not suppress unrelated data.
+            if (std::any_of(circuitLocation.qubits.begin(), circuitLocation.qubits.end(),
+                [&](const auto& q) { return excludedQubits.contains(q); })) continue;
 
             if (IsNoisyOperation(circuitLocation)) {
               encodedLocalizedInfo.push_back({circuitLocation, channelIndex});

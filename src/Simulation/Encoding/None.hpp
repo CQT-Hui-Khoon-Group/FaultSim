@@ -33,7 +33,7 @@ class None : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Gets the encoding's configured-estimator fidelity model and paired uncertainty.
     ///
-    /// Uses a zero-tail stretched exponential, not a synthetic endpoint anchor.
+    /// Uses a zero-tail stretched exponential without a synthetic endpoint anchor.
     ///
     /// @param args Normalized encoding arguments.
     /// @param request Constituent estimator observations and structural fit metadata.
@@ -57,7 +57,7 @@ class None : public EncodingBase {
     /// @brief Construct with identifier (e.g., "None").
     ///
     /// @param encodingArgs Text inside the None parentheses, usually empty (no arguments allowed).
-    /// @param simulatorIdentifier Quantum simulator backend (@c StabilizerState, @c StateVector, @c DensityMatrix).
+    /// @param simulatorIdentifier Quantum simulator backend identifier (see Simulator).
     ////////////////////////////////////////////////////////////
     None(const std::string& encodingArgs, const std::string& simulatorIdentifier = "StabilizerState");
 

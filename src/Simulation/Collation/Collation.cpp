@@ -281,14 +281,40 @@ void Collation(
     }
     std::filesystem::create_directories(collatedDataDir);
     for (const auto& [estimator, componentCircuitFitResults] : componentCircuitFitResultsByEstimator) {
+      ComponentCovariances covariance;
+      nlohmann::json uncertainty = {{"fallback", "Cauchy-Schwarz variance bound from component uncertainties"},
+          {"fit", "component uncertainty bound; cross-component fit covariance unavailable"},
+          {"worstState", "conditional on selected state"}};
+      if (simulatorIdentifier != "StabilizerState" && ParseParameterizedIdentifier(circuitConfig).first == "Memory") {
+        const auto& components = componentCircuitCollatedResultsByEstimator.at(estimator);
+        for (double parameter : components.begin()->second.at(0)) {
+          std::map<std::string, std::filesystem::path> directories;
+          std::map<std::string, double> means;
+          for (const auto& [context, values] : components) {
+            const auto point = std::find(values[0].begin(), values[0].end(), parameter);
+            if (point == values[0].end()) break;
+            means[context] = values[1][std::distance(values[0].begin(), point)];
+            directories[context] = DATA_PATH / Experiment::GetExperimentPath(context, encodingScheme, noiseScheme,
+                physicalMetric, simulatorIdentifier, decoderName, noisePlacement, decompositionApproximationTolerance) /
+                ToScientificString(parameter);
+          }
+          if (means.size() == components.size()) {
+            if (auto joint = ReadSharedComponentCovariance(directories, means, simulatorIdentifier)) {
+              covariance[parameter] = std::move(*joint);
+              uncertainty["pairedParameters"].push_back(parameter);
+            }
+          }
+        }
+      }
       auto circuitCollatedResults = Circuit::AggregateData(
           circuitConfig,
           componentCircuitCollatedResultsByEstimator.at(estimator),
           std::tuple<int, int, int>{2, 3, 4},
-          confidenceLevel);
+          confidenceLevel, &covariance);
       auto circuitFitResults = Circuit::AggregateData(
           circuitConfig, componentCircuitFitResults, std::tuple<int, int, int>{2, 3, 4}, confidenceLevel);
       const std::string prefix = (estimator.empty() ? "" : estimator + "_");
+      std::ofstream(collatedDataDir / (prefix + "Component_Uncertainty.json")) << uncertainty.dump(2) << '\n';
       WriteData(collatedDataDir / (prefix + "Collated_Data.txt"), circuitCollatedResults);
       WriteData(collatedDataDir / (prefix + "Fit_Data.txt"), circuitFitResults);
       if (!estimator.empty() && estimators.size() == 1) {
@@ -534,8 +560,8 @@ CollatedEstimatorData GetCollatedDataByEstimator(
   const auto settings = settingsStream.str();
   const auto inputDirectory = DATA_PATH / collatedDataDir.lexically_relative(RESULTS_PATH / "CollatedData");
   const auto inputMetadata =
-      ((completedCollations != nullptr) ? SnapshotCollationInputs(inputDirectory) : std::nullopt);
-  const bool completedThisRun = (completedCollations != nullptr && completedCollations->contains(collatedDataDir));
+      ((directSimulation && completedCollations != nullptr) ? SnapshotCollationInputs(inputDirectory) : std::nullopt);
+  const bool completedThisRun = (directSimulation && completedCollations != nullptr && completedCollations->contains(collatedDataDir));
   if (completedThisRun) {
     const auto& completed = completedCollations->at(collatedDataDir);
     const bool matchingInputs =
@@ -549,14 +575,6 @@ CollatedEstimatorData GetCollatedDataByEstimator(
       }
     }
     completedCollations->erase(collatedDataDir);
-    if (!matchingInputs && std::filesystem::is_directory(collatedDataDir)) {
-      // Imported rejection statistics depend on the same settings and raw inputs.
-      for (const auto& entry : std::filesystem::directory_iterator(collatedDataDir)) {
-        if (entry.is_regular_file() && entry.path().filename().string().ends_with("_timestamp.bin")) {
-          std::filesystem::remove(entry.path());
-        }
-      }
-    }
   }
 
   Experiment experiment(
@@ -608,7 +626,7 @@ CollatedEstimatorData GetCollatedDataByEstimator(
   }
 
   auto dataByEstimator = ReadOutputs();
-  if (completedCollations != nullptr && inputMetadata.has_value() &&
+  if (directSimulation && completedCollations != nullptr && inputMetadata.has_value() &&
       inputMetadata == SnapshotCollationInputs(inputDirectory)) {
     completedCollations->insert_or_assign(collatedDataDir, CompletedCollation{settings, *inputMetadata});
   }
@@ -671,7 +689,7 @@ void CollateData(
   }
 
   std::filesystem::path collatedDataDir = RESULTS_PATH / "CollatedData" /
-      experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName, true));
+      experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName));
   if (ShouldInvalidateDataCache("Collation", "")) {
     ClearCachePath(collatedDataDir);
   }
@@ -714,7 +732,7 @@ void CollateData(
   if (directSimulation) {
     std::vector<double> xValues, yValues, yVariances, yLowerCIValues, yUpperCIValues;
     const auto availableChannelInfidelities = DiscoverDirectNoiseParametersAtPath(
-        DATA_PATH / experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName, true)),
+        DATA_PATH / experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName)),
         lowerBound,
         upperBound);
     if (availableChannelInfidelities.empty()) {
@@ -746,7 +764,9 @@ void CollateData(
     const auto channelInfidelities = experiment.GetChannelInfidelityList();
     ProgressBar progressBar(resolution);
     const bool encodingSupportsRejection = Encoding::CheckRejectionSupport(encodingScheme);
+    const bool protectedFidelity = ParseParameterizedIdentifier(encodingScheme).first == "FourTwoTwoCode";
     std::map<std::int64_t, std::vector<std::pair<std::size_t, double>>> faultDistributionsByChannel;
+    std::map<std::int64_t, double> meanFaultProbabilities;
     std::map<std::int64_t, CollatedSeries> acceptanceByChannel, acceptanceObservationsByChannel;
     std::map<std::string, std::map<std::int64_t, std::map<std::size_t, std::tuple<double, double>>>>
         faultDataByEstimator;
@@ -777,11 +797,11 @@ void CollateData(
         experiment.UpdateNoiseParameter(noiseParameter, *relevantFaultCounts.begin());
       }
       const auto referenceDirectory = DATA_PATH /
-          experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName, true)) /
+          experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName)) /
           ToScientificString(noiseParameter);
       std::ostringstream sourceState;
       sourceState << std::setprecision(17) << noiseParameter << ':' << confidenceLevel << ':' << convergenceThreshold
-                  << ':' << experiment.GetCollationContext() << ':';
+                  << ':';
       for (const auto count : relevantFaultCounts) {
         sourceState << count << ':'
                     << GetTrialDataSourceState(referenceDirectory, experiment.GetSimulatorIdentifier(), count);
@@ -799,7 +819,7 @@ void CollateData(
       const double referenceScalingExponent = GetFaultProbabilityScalingExponent(calibrationDistributions);
       sourceState << ':' << referenceScalingExponent;
       for (const double target : coveredChannelInfidelities) {
-        pointSourceStates[QuantizeDouble(target)] = sourceState.str();
+        pointSourceStates[QuantizeDouble(target)] = sourceState.str() + experiment.GetCollationContext({noiseParameter, target});
         pointScalingExponents[QuantizeDouble(target)] = referenceScalingExponent;
       }
       const auto allResults = experiment.Import(
@@ -818,6 +838,12 @@ void CollateData(
           endpointsByEstimator[estimator][quantizedChannelInfidelity] = endpointIt->first;
         }
         auto faultDistribution = experiment.GetFaultDistribution(channelInfidelity);
+        if (protectedFidelity) {
+          double expected = 0.0;
+          for (const auto& [k, probability] : faultDistribution) expected += k * probability;
+          const auto locationCount = experiment.GetFaultLocationCount();
+          meanFaultProbabilities[quantizedChannelInfidelity] = locationCount == 0 ? 0.0 : expected / locationCount;
+        }
         if (encodingSupportsRejection) {
           std::vector<std::pair<std::size_t, double>> successesByFaultCount;
           std::vector<std::pair<std::size_t, double>> trialsByFaultCount;
@@ -827,10 +853,20 @@ void CollateData(
           std::vector<double> fittedAcceptanceRates;
           for (const auto& [faultCount, stats] : channelFaultData) {
             const double configurationAttempts = stats.totalConfigurationAttempts;
-            if (!(configurationAttempts > 0.0)) {
+            const double numAccepted = stats.totalNumTrials;
+            if (!std::isfinite(numAccepted) || !std::isfinite(configurationAttempts) ||
+                numAccepted < 0.0 || configurationAttempts < numAccepted) {
+              throw std::runtime_error(
+                  "CollateData: inconsistent acceptance accounting at k=" + std::to_string(faultCount) +
+                  " for " + circuitConfig + " / " + encodingScheme + " at channel infidelity " +
+                  ToScientificString(channelInfidelity) +
+                  "; accepted=" + std::to_string(numAccepted) +
+                  ", attempted=" + std::to_string(configurationAttempts) +
+                  ". Total attempts must include every accepted and rejected configuration.");
+            }
+            if (configurationAttempts == 0.0) {
               continue;
             }
-            const double numAccepted = stats.totalNumTrials;
             successesByFaultCount.emplace_back(faultCount, numAccepted);
             trialsByFaultCount.emplace_back(faultCount, configurationAttempts);
             acceptanceFaultCounts.push_back(faultCount);
@@ -891,7 +927,7 @@ void CollateData(
           if (!faultDataNIS.contains(experiment.GetFaultLocationCount())) {
             const std::size_t fitEndpointFaultCount = experiment.GetFaultLocationCount();
             const std::filesystem::path referenceEndpointStatsFile = DATA_PATH /
-                experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName, true)) /
+                experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName)) /
                 ToScientificString(noiseParameter) / (std::to_string(fitEndpointFaultCount) + "_cumulative_stats.bin");
 
             if (std::filesystem::exists(referenceEndpointStatsFile) &&
@@ -985,7 +1021,8 @@ void CollateData(
             targetFaultDistribution,
             convergenceThreshold,
             pointScalingExponents.at(channelKey),
-            assumedChannelEndpoints.contains(channelKey));
+            assumedChannelEndpoints.contains(channelKey),
+            protectedFidelity ? std::optional<double>(meanFaultProbabilities.at(channelKey)) : std::nullopt);
         (void)parameterInfo;
         for (auto& [physicalMetricKey, estimatorStats] : logicalEstimatorStats) {
           estimatorStatsByPhysicalMetric[physicalMetricKey] = std::move(estimatorStats);

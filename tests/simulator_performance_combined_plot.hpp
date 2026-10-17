@@ -13,6 +13,8 @@
 #ifndef SIMULATOR_PERFORMANCE_COMBINED_PLOT_HPP
 #define SIMULATOR_PERFORMANCE_COMBINED_PLOT_HPP
 
+#include <filesystem>
+
 ////////////////////////////////////////////////////////////
 /// @enum CombinedPlotResult
 /// @brief Outcome of attempting the combined simulator performance plot.
@@ -36,8 +38,9 @@ enum class CombinedPlotResult {
 /// four-double record; missing, unreadable, or nonnumeric-leading files are skipped.
 /// Plots means only, without the stored confidence bounds.
 ///
+/// @param resultsPath Root containing the input and output subdirectories.
 /// @return `generated` or `skippedNoData`.
 ////////////////////////////////////////////////////////////
-CombinedPlotResult TryGenerateSimulatorPerformanceCombinedPlot();
+CombinedPlotResult TryGenerateSimulatorPerformanceCombinedPlot(const std::filesystem::path& resultsPath);
 
 #endif  // SIMULATOR_PERFORMANCE_COMBINED_PLOT_HPP

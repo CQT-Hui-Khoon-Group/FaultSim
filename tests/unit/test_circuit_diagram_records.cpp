@@ -45,7 +45,7 @@ TEST(DiagramQuotaTest, TotalBudgetAndExhaustion) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Stratum selection is uniform rather than proportional to population size.
+/// @brief Stratum selection gives every stratum equal probability regardless of population size.
 ////////////////////////////////////////////////////////////
 TEST(DiagramQuotaTest, UniformStrataForIndependentSources) {
   std::mt19937_64 rng(19);
@@ -103,7 +103,7 @@ class DiagramRecordsTest : public testing::Test {
     /// @param sizes Record counts of successive compressed frames.
     /// @param rejected Whether the source contains rejected trial records.
     /// @param seed Initial trial-seed value.
-    /// @param append Whether to append rather than replace the fixture.
+    /// @param append True appends to the fixture; false replaces it.
     ////////////////////////////////////////////////////////////
     void Write(
         const std::vector<std::size_t>& sizes,
@@ -336,7 +336,7 @@ TEST_F(DiagramRecordsTest, AppendAndRewriteInvalidateTheIndex) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Rebuilds invalid sidecars instead of trusting corrupt offsets.
+/// @brief Rebuilds sidecars with invalid offsets.
 ////////////////////////////////////////////////////////////
 TEST_F(DiagramRecordsTest, MalformedAndChecksumDamagedIndexesAreRebuilt) {
   Write({3, 7});

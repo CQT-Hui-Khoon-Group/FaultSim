@@ -308,3 +308,36 @@ TEST(PauliFrame, Rghz3TwoGroups) {
   PauliFrame f(6);
   EXPECT_NO_THROW(f.ApplyOperation("RGHZ3", {{0}, {1}, {2}, {3}, {4}, {5}}));
 }
+
+////////////////////////////////////////////////////////////
+/// @brief Checks Pauli-Y frame multiplication for each existing local Pauli.
+////////////////////////////////////////////////////////////
+TEST(RevisedFixes, ToggleYMultipliesEveryExistingPauli) {
+  for (const char initial : {'I', 'X', 'Y', 'Z'}) {
+    SCOPED_TRACE(initial);
+    PauliFrame frame(1);
+    if (initial == 'X' || initial == 'Y') frame.ToggleX({{0}});
+    if (initial == 'Z' || initial == 'Y') frame.ToggleZ({{0}});
+    const bool x = frame.GetXBit(QubitCoordinates{0});
+    const bool z = frame.GetZBit(QubitCoordinates{0});
+    frame.ToggleY({{0}});
+    EXPECT_EQ(frame.GetXBit(QubitCoordinates{0}), !x);
+    EXPECT_EQ(frame.GetZBit(QubitCoordinates{0}), !z);
+    frame.ToggleY({{0}});
+    EXPECT_EQ(frame.GetXBit(QubitCoordinates{0}), x);
+    EXPECT_EQ(frame.GetZBit(QubitCoordinates{0}), z);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Checks Pauli-Y frame updates on both sides of a packed-word boundary.
+////////////////////////////////////////////////////////////
+TEST(RevisedFixes, ToggleYCrossesPackedWordBoundary) {
+  PauliFrame frame(130);
+  for (std::uint16_t q : {63, 64, 127, 128}) {
+    frame.ToggleX({{q}});
+    frame.ToggleY({{q}});
+    EXPECT_FALSE(frame.GetXBit(QubitCoordinates{q}));
+    EXPECT_TRUE(frame.GetZBit(QubitCoordinates{q}));
+  }
+}

@@ -13,8 +13,49 @@
 #include "Encoding.hpp"
 
 #include <Simulation/Circuit/Circuit.hpp>
+#include <Simulation/Decoding/Decoding.hpp>
 
+#include <algorithm>
+#include <iostream>
 #include <stdexcept>
+
+std::vector<std::string> Encoding::FilterSupportedDecoders(
+    const EncodingBase& encoding,
+    const std::vector<std::string>& decoderNames,
+    bool warnUnsupported) {
+  const auto& identifiers = encoding.GetSupportedDecoderIdentifiers();
+  std::vector<std::string> supported;
+  std::vector<std::string> unsupported;
+  for (const auto& decoder : decoderNames) {
+    const auto canonical = Decoding::ConstructDecoderIdentifier(decoder);
+    const auto [family, argument] = ParseParameterizedIdentifier(canonical);
+    if (identifiers.contains((family == "MWPM") ? family : canonical)) {
+      supported.push_back(decoder);
+    } else if (warnUnsupported &&
+               std::find(unsupported.begin(), unsupported.end(), decoder) == unsupported.end()) {
+      unsupported.push_back(decoder);
+    }
+  }
+  if (warnUnsupported && !unsupported.empty()) {
+    std::cerr << "WARNING: " << encoding.GetEncodingIdentifier() << " does not support: ";
+    for (std::size_t i = 0; i < unsupported.size(); ++i) {
+      if (i != 0) std::cerr << ", ";
+      std::cerr << unsupported[i];
+    }
+    std::cerr << '\n';
+    if (!supported.empty()) {
+      std::cerr << "Continuing with: ";
+      for (std::size_t i = 0; i < supported.size(); ++i) {
+        if (i != 0) std::cerr << ", ";
+        std::cerr << supported[i];
+      }
+      std::cerr << "\n\n";
+    }
+  }
+  if (warnUnsupported && supported.empty())
+    std::cerr << "No supported decoders remain; skipping this configuration.\n\n";
+  return supported;
+}
 
 Encoding::Encoding(const std::string& encodingScheme, const std::string& simulatorIdentifier) {
   auto encodingIdentifier = ConstructEncodingIdentifier(encodingScheme);
@@ -24,6 +65,10 @@ Encoding::Encoding(const std::string& encodingScheme, const std::string& simulat
     encodingBase = std::make_unique<RotatedSurfaceCode>(encodingArgs, simulatorIdentifier);
   } else if (encodingType == "SteaneCode") {
     encodingBase = std::make_unique<SteaneCode>(encodingArgs, simulatorIdentifier);
+  } else if (encodingType == "FourTwoTwoCode") {
+    encodingBase = std::make_unique<FourTwoTwoCode>(encodingArgs, simulatorIdentifier);
+  } else if (encodingType == "RepetitionCode") {
+    encodingBase = std::make_unique<RepetitionCode>(encodingArgs, simulatorIdentifier);
   } else if (encodingType == "CliNR") {
     encodingBase = std::make_unique<CliNR>(encodingArgs, simulatorIdentifier);
   } else if (encodingType == "None") {
@@ -44,6 +89,10 @@ std::string Encoding::ConstructEncodingIdentifier(const std::string& encodingSch
     encodingArgs = RotatedSurfaceCode::NormalizeArgumentFormat(encodingArgs);
   } else if (encodingType == "SteaneCode") {
     encodingArgs = SteaneCode::NormalizeArgumentFormat(encodingArgs);
+  } else if (encodingType == "FourTwoTwoCode") {
+    encodingArgs = FourTwoTwoCode::NormalizeArgumentFormat(encodingArgs);
+  } else if (encodingType == "RepetitionCode") {
+    encodingArgs = RepetitionCode::NormalizeArgumentFormat(encodingArgs);
   } else if (encodingType == "CliNR") {
     encodingArgs = CliNR::NormalizeArgumentFormat(encodingArgs);
   } else if (encodingType == "None") {
@@ -74,6 +123,9 @@ bool Encoding::CheckRejectionSupport(const std::string& encodingScheme) {
   if (encodingType == "CliNR") {
     return CliNR::CheckRejectionSupport();
   }
+  if (encodingType == "FourTwoTwoCode") {
+    return FourTwoTwoCode::CheckRejectionSupport();
+  }
   return false;
 }
 
@@ -85,6 +137,8 @@ std::function<double(std::size_t)> Encoding::GetAcceptancePredictor(
   const auto [type, args] = ParseParameterizedIdentifier(ConstructEncodingIdentifier(encodingScheme));
   if (type == "CliNR")
     return CliNR::GetAcceptancePredictor(args, circuitConfig, successesByFaultCount, trialsByFaultCount);
+  if (type == "FourTwoTwoCode")
+    return FourTwoTwoCode::GetAcceptancePredictor(args, circuitConfig, successesByFaultCount, trialsByFaultCount);
   return [](std::size_t) { return 1.0; };
 }
 
@@ -163,6 +217,8 @@ FidelityPredictor Encoding::GetFidelityPredictor(
   if (type == "None") return None::GetFidelityPredictor(args, request);
   if (type == "SteaneCode") return SteaneCode::GetFidelityPredictor(args, request);
   if (type == "RotatedSurfaceCode") return RotatedSurfaceCode::GetFidelityPredictor(args, request);
+  if (type == "RepetitionCode") return RepetitionCode::GetFidelityPredictor(args, request);
+  if (type == "FourTwoTwoCode") return FourTwoTwoCode::GetFidelityPredictor(args, request);
   throw std::invalid_argument("Encoding::GetFidelityPredictor: unsupported encoding: " + type);
 }
 

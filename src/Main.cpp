@@ -29,6 +29,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <set>
 #include <thread>
 #include <unordered_set>
@@ -44,6 +45,7 @@ void Welcome(const Configurator& cfg) {
 
 void Simulate(const Configurator& cfg) {
   if (cfg.simulate) {
+    std::map<std::pair<std::string, std::string>, std::vector<std::string>> decoderSelections;
     if (!Quiet()) {
       std::cout << "Simulations will now commence...\n\n"
                 << "Convergence Threshold: \t" << cfg.convergenceThreshold << "\n"
@@ -79,6 +81,15 @@ void Simulate(const Configurator& cfg) {
                 if (!simulatedEncodingIdentifiers.insert(encoding).second) {
                   continue;
                 }
+                const auto key = std::make_pair(Encoding::ConstructEncodingIdentifier(encoding), simulatorIdentifier);
+                auto selection = decoderSelections.find(key);
+                if (selection == decoderSelections.end()) {
+                  Encoding probe(encoding, simulatorIdentifier);
+                  selection = decoderSelections.emplace(
+                      key, Encoding::FilterSupportedDecoders(probe(), cfg.decoders, true)).first;
+                }
+                const auto& decoders = selection->second;
+                if (decoders.empty()) continue;
                 if (!Quiet()) {
                   std::cout << "Simulation Parameters:\n"
                             << "\tSimulator: " << simulatorIdentifier << "\n"
@@ -87,11 +98,11 @@ void Simulate(const Configurator& cfg) {
                             << "\tNoise: " << noise << "\n"
                             << "\tNoise Placement: " << NoisePlacementToString(cfg.noisePlacement) << "\n"
                             << "\tPhysical Metric: " << cfg.physicalMetric << "\n"
-                            << "\tDecoder" << ((cfg.decoders.size() > 1) ? "s" : "") << ": ";
-                  for (std::size_t d = 0; d + 1 < cfg.decoders.size(); ++d) {
-                    std::cout << cfg.decoders[d] << ", ";
+                            << "\tDecoder" << ((decoders.size() > 1) ? "s" : "") << ": ";
+                  for (std::size_t d = 0; d + 1 < decoders.size(); ++d) {
+                    std::cout << decoders[d] << ", ";
                   }
-                  std::cout << cfg.decoders.back() << "\n";
+                  std::cout << decoders.back() << "\n";
                 }
 
                 if (simulatorIdentifier == "StabilizerState") {
@@ -101,7 +112,7 @@ void Simulate(const Configurator& cfg) {
                       noise,
                       noiseRange,
                       cfg.physicalMetric,
-                      cfg.decoders,
+                      decoders,
                       simulatorIdentifier,
                       cfg.batchSize,
                       cfg.convergenceThreshold,
@@ -124,7 +135,7 @@ void Simulate(const Configurator& cfg) {
                       noise,
                       noiseRange,
                       cfg.physicalMetric,
-                      cfg.decoders,
+                      decoders,
                       simulatorIdentifier,
                       cfg.batchSize,
                       cfg.convergenceThreshold,
@@ -166,8 +177,16 @@ void Collate(const Configurator& cfg) {
     for (const auto& simulatorIdentifier : cfg.simulators) {
       for (const auto& encoding : cfg.encodings) {
         for (const auto& noise : cfg.noises) {
-          for (const auto& decoder : cfg.decoders) {
-            for (const auto& circuitConfig : cfg.circuitConfigs) {
+          for (const auto& circuitConfig : cfg.circuitConfigs) {
+            auto decoders = cfg.decoders;
+            for (const auto& component : Circuit::GetComponentCircuitConfigurations(circuitConfig)) {
+              for (const auto& concrete : Encoding::GetComponentEncodingSchemes(
+                       encoding, component, {cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution})) {
+                Encoding probe(concrete, simulatorIdentifier);
+                decoders = Encoding::FilterSupportedDecoders(probe(), decoders);
+              }
+            }
+            for (const auto& decoder : decoders) {
               try {
                 Collation(
                     circuitConfig,

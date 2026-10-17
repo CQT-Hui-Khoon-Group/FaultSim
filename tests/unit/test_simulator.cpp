@@ -5,22 +5,30 @@
 /// Covers backend and prepared-circuit ownership, mapping compatibility, measurement RNGs,
 /// resets, noise placement, and template dispatch. Legacy statistics cases exercise Mean
 /// independently of simulation.
+/// Analytical asymmetric-channel cases check tensor target ordering on both QuEST backends,
+/// including prepared execution and nonconsecutive coordinate mappings.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
+#include <Simulation/Encoding/RepetitionCode.hpp>
+#include <iostream>
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Encoding/None.hpp>
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
+#include <Simulation/Simulator/FrameFactoredStateVector.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -35,6 +43,870 @@
 #include <test_paths.hpp>
 #include <unordered_map>
 #include <vector>
+
+////////////////////////////////////////////////////////////
+/// @class TestFrameFactoredProbe
+/// @brief Exposes validated direct matrix evolution without constructing noise fixtures.
+////////////////////////////////////////////////////////////
+class TestFrameFactoredProbe : public FrameFactoredStateVector {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Inherits physical register and RNG construction.
+    /// @copydetails FrameFactoredStateVector::FrameFactoredStateVector
+    ////////////////////////////////////////////////////////////
+    using FrameFactoredStateVector::FrameFactoredStateVector;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies a small test channel in canonical tensor order.
+    ///
+    /// @param operators Ordered trace-preserving Kraus matrices.
+    /// @param targets Physical target IDs, leftmost tensor factor first.
+    ////////////////////////////////////////////////////////////
+    void Channel(const std::vector<Eigen::MatrixXcd>& operators, const std::vector<std::uint64_t>& targets) {
+      ApplyChannel(ExpandKrausOperators(operators, targets.size()), targets);
+    }
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Checks the full Pauli basis against an independent little-endian dense vector.
+///
+/// @param simulator Small factored state with registered numeric coordinates.
+/// @param state Normalized dense reference vector.
+////////////////////////////////////////////////////////////
+static void ExpectFactoredDenseEqual(const FrameFactoredStateVector& simulator, const Eigen::VectorXcd& state) {
+  const auto width = std::countr_zero(static_cast<unsigned>(state.size()));
+  for (unsigned word = 0; word < static_cast<unsigned>(state.size() * state.size()); ++word) {
+    PauliOperator pauli{false, {}};
+    Eigen::MatrixXcd matrix = Eigen::MatrixXcd::Ones(1, 1);
+    for (int q = width - 1; q >= 0; --q) {
+      const unsigned axis = (word >> (2 * q)) & 3;
+      if (axis)
+        pauli.second.emplace(QubitCoordinates{static_cast<std::uint16_t>(q)}, "IXYZ"[axis]);
+      const Eigen::MatrixXcd factor = axis == 0 ? I : axis == 1 ? X : axis == 2 ? Y : Z;
+      matrix = Eigen::kroneckerProduct(matrix, factor).eval();
+    }
+    EXPECT_NEAR(simulator.PeekPauliExpectation(pauli), (state.adjoint() * matrix * state)(0, 0).real(), 2e-11);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Applies a local dense matrix independently of simulator Pauli expansions.
+///
+/// @param state Little-endian reference state.
+/// @param matrix Local matrix in leftmost-target-first tensor order.
+/// @param targets Ordered physical bit positions.
+/// @return Unnormalized dense output.
+////////////////////////////////////////////////////////////
+static Eigen::VectorXcd ApplyFactoredDenseReference(
+    const Eigen::VectorXcd& state,
+    const Eigen::MatrixXcd& matrix,
+    const std::vector<std::uint64_t>& targets) {
+  Eigen::VectorXcd output = Eigen::VectorXcd::Zero(state.size());
+  for (Eigen::Index i = 0; i < state.size(); ++i) {
+    std::size_t column = 0, cleared = i;
+    for (const auto q : targets) {
+      column = 2 * column + ((i >> q) & 1);
+      cleared &= ~(std::size_t{1} << q);
+    }
+    for (Eigen::Index row = 0; row < matrix.rows(); ++row) {
+      auto index = cleared;
+      for (std::size_t t = 0; t < targets.size(); ++t)
+        index |= ((row >> (targets.size() - 1 - t)) & 1) << targets[t];
+      output[index] += matrix(row, column) * state[i];
+    }
+  }
+  return output;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief General two-qubit orbits, retained content caches and clones match dense trajectories.
+///
+/// Fixed complex matrices provide non-product Kraus maps without channel-generation
+/// randomness. Repeated and changing plans are interleaved with changing Clifford frames.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, GeneralChannelTilesAndProbabilityCache) {
+  const std::complex<double> imaginary(0, 1);
+  Eigen::MatrixXcd raw(4, 4);
+  for (int i = 0; i < 4; ++i)
+    for (int j = 0; j < 4; ++j)
+      raw(i, j) = {std::sin(0.31 + 1.7 * i + 0.83 * j), std::cos(0.47 + 0.9 * i - 1.21 * j)};
+  const Eigen::MatrixXcd basis = raw.householderQr().householderQ();
+  const Eigen::MatrixXcd h = (X + Z) / std::sqrt(2.0);
+  for (unsigned seed = 0; seed < 4; ++seed) {
+    TestFrameFactoredProbe simulator(4, std::mt19937(seed));
+    simulator.RegisterQubits({{0}, {1}, {2}, {3}});
+    Eigen::VectorXcd state = Eigen::VectorXcd::Zero(16);
+    state[0] = 1;
+    for (unsigned q = 0; q < 4; ++q) {
+      const Eigen::MatrixXcd rotation = std::cos(0.17 + q * 0.1) * I - imaginary * std::sin(0.17 + q * 0.1) * Y;
+      simulator.Channel({rotation}, {q});
+      state = ApplyFactoredDenseReference(state, rotation, {q});
+    }
+    Eigen::MatrixXcd cnot = Eigen::MatrixXcd::Zero(4, 4);
+    for (unsigned i = 0; i < 4; ++i)
+      cnot(i ^ ((i & 2) ? 1 : 0), i) = 1.0;
+    for (const auto q : {0U, 2U}) {
+      simulator.H({q});
+      state = ApplyFactoredDenseReference(state, h, {q});
+      simulator.CNOT({q, q + 1});
+      state = ApplyFactoredDenseReference(state, cnot, {q, q + 1});
+    }
+    std::mt19937 referenceRng(seed);
+    for (unsigned step = 0; step < 74; ++step) {
+      SCOPED_TRACE("seed=" + std::to_string(seed) + " step=" + std::to_string(step));
+      const auto variant = step < 72 ? step / 2 : 0;
+      const double angle = 0.13 + variant * 0.003;
+      const Eigen::MatrixXcd rotation = std::cos(angle) * Eigen::MatrixXcd::Identity(4, 4) -
+          imaginary * std::sin(angle) * Eigen::kroneckerProduct(Y, X).eval();
+      Eigen::MatrixXcd a = Eigen::MatrixXcd::Zero(4, 4), b = a;
+      for (int q = 0; q < 4; ++q) {
+        const double probability = 0.12 + 0.21 * q;
+        a(q, q) = std::sqrt(probability);
+        b(q, q) = std::sqrt(1.0 - probability);
+      }
+      const std::vector<Eigen::MatrixXcd> operators = {
+          rotation * basis * a * basis.adjoint(),
+          Eigen::MatrixXcd::Zero(4, 4),
+          basis.adjoint() * rotation * b * basis.adjoint()};
+      const std::vector<std::uint64_t> targets =
+          step % 2 ? std::vector<std::uint64_t>{0, 3} : std::vector<std::uint64_t>{3, 1};
+      simulator.H({2});
+      state = ApplyFactoredDenseReference(state, h, {2});
+      double draw = std::generate_canonical<double, 53>(referenceRng);
+      bool selected = false;
+      for (const auto& op : operators) {
+        const auto candidate = ApplyFactoredDenseReference(state, op, targets);
+        const double probability = candidate.squaredNorm();
+        if (draw < probability) {
+          state = candidate / std::sqrt(probability);
+          selected = true;
+          break;
+        }
+        draw -= probability;
+      }
+      ASSERT_TRUE(selected);
+      auto copy = simulator;
+      simulator.Channel(operators, targets);
+      copy.Channel(operators, targets);
+      if (step % 12 == 0 || step >= 72) {
+        ExpectFactoredDenseEqual(simulator, state);
+        ExpectFactoredDenseEqual(copy, state);
+      }
+      EXPECT_NEAR(simulator.PeekPauliExpectation({false, {}}), 1.0, 2e-13);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Large Kraus lists preserve dense evolution beyond the former plan-size limits.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, LargeProbabilityPlanMatchesDense) {
+  const std::complex<double> imaginary(0, 1);
+  const Eigen::MatrixXcd a = std::cos(.31) * I - imaginary * std::sin(.31) * (X + Y + Z) / std::sqrt(3.0);
+  const Eigen::MatrixXcd b = std::cos(.27) * I - imaginary * std::sin(.27) * (X + Y + Z) / std::sqrt(3.0);
+  const Eigen::MatrixXcd unitary = Eigen::kroneckerProduct(a, b).eval();
+  const std::vector<Eigen::MatrixXcd> operators(128, unitary / std::sqrt(128.0));
+  const auto expansion = ExpandKrausOperators(operators, 2);
+  std::size_t terms = 0;
+  for (const auto& branch : expansion)
+    terms += branch.terms.size();
+  ASSERT_GT(expansion.size(), 64U);
+  ASSERT_GT(terms, 1024U);
+  TestFrameFactoredProbe simulator(2, std::mt19937(81));
+  simulator.RegisterQubits({{0}, {1}});
+  Eigen::VectorXcd state = Eigen::VectorXcd::Zero(4);
+  state[0] = 1.0;
+  for (unsigned step = 0; step < 3; ++step) {
+    simulator.Channel(operators, {0, 1});
+    state = ApplyFactoredDenseReference(state, unitary, {0, 1});
+    ExpectFactoredDenseEqual(simulator, state);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Pair specializations preserve phases, signed masks and nonadjacent target order.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, PairCoefficientPatternsMatchDense) {
+  const std::complex<double> imaginary(0, 1);
+  TestFrameFactoredProbe simulator(4, std::mt19937(391));
+  simulator.RegisterQubits({{0}, {1}, {2}, {3}});
+  Eigen::VectorXcd state = Eigen::VectorXcd::Zero(16);
+  state[0] = 1.0;
+  for (unsigned q = 0; q < 4; ++q) {
+    const Eigen::MatrixXcd rotation = std::cos(.17 + .04 * q) * I - imaginary * std::sin(.17 + .04 * q) * Y;
+    simulator.Channel({rotation}, {q});
+    state = ApplyFactoredDenseReference(state, rotation, {q});
+  }
+  const std::array<Eigen::MatrixXcd, 4> paulis{I, X, Y, Z};
+  for (unsigned first = 0; first < 4; ++first)
+    for (unsigned second = 1; second < 4; ++second) {
+      SCOPED_TRACE("axes=" + std::to_string(first) + "," + std::to_string(second));
+      const Eigen::MatrixXcd pauli = Eigen::kroneckerProduct(paulis[first], paulis[second]).eval();
+      for (const double phase : {0.0, 0.37}) {
+        const double angle = .071 + .013 * (first + second);
+        const Eigen::MatrixXcd rotation = std::polar(1.0, phase) *
+            (std::cos(angle) * Eigen::MatrixXcd::Identity(4, 4) - imaginary * std::sin(angle) * pauli);
+        const std::vector<std::uint64_t> targets =
+            first % 2 ? std::vector<std::uint64_t>{3, 0} : std::vector<std::uint64_t>{1, 3};
+        simulator.Channel({rotation}, targets);
+        state = ApplyFactoredDenseReference(state, rotation, targets);
+      }
+      ExpectFactoredDenseEqual(simulator, state);
+    }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Shared branch moments are invalidated across channels, frames and copies.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, SharedProbabilityMomentsMatchDenseBranches) {
+  const std::complex<double> imaginary(0, 1);
+  const Eigen::MatrixXcd h = (X + Z) / std::sqrt(2.0);
+  const Eigen::MatrixXcd entangler = std::cos(.23) * Eigen::MatrixXcd::Identity(4, 4) -
+      imaginary * std::sin(.23) * Eigen::kroneckerProduct(X, Y).eval();
+  std::vector<Eigen::MatrixXcd> operators(4, Eigen::MatrixXcd::Zero(4, 4));
+  for (unsigned column = 0; column < 4; ++column) {
+    double total = 0;
+    for (unsigned branch = 0; branch < 4; ++branch)
+      total += 1 + ((branch + 2 * column) % 5);
+    for (unsigned branch = 0; branch < 4; ++branch)
+      operators[branch](column, column) = std::sqrt((1 + ((branch + 2 * column) % 5)) / total);
+  }
+  for (auto& op : operators)
+    op = entangler * op;
+  for (unsigned seed = 0; seed < 8; ++seed) {
+    TestFrameFactoredProbe simulator(3, std::mt19937(seed));
+    simulator.RegisterQubits({{0}, {1}, {2}});
+    Eigen::VectorXcd state = Eigen::VectorXcd::Zero(8);
+    state[0] = 1;
+    for (unsigned q = 0; q < 3; ++q) {
+      const Eigen::MatrixXcd rotation = std::cos(.21 + .1 * q) * I - imaginary * std::sin(.21 + .1 * q) * Y;
+      simulator.Channel({rotation}, {q});
+      state = ApplyFactoredDenseReference(state, rotation, {q});
+    }
+    std::mt19937 referenceRng(seed);
+    for (unsigned step = 0; step < 16; ++step) {
+      SCOPED_TRACE("seed=" + std::to_string(seed) + " step=" + std::to_string(step));
+      simulator.H({step % 3});
+      state = ApplyFactoredDenseReference(state, h, {step % 3});
+      const std::vector<std::uint64_t> targets =
+          step % 2 ? std::vector<std::uint64_t>{2, 0} : std::vector<std::uint64_t>{0, 2};
+      double draw = std::generate_canonical<double, 53>(referenceRng);
+      bool selected = false;
+      for (const auto& op : operators) {
+        const auto candidate = ApplyFactoredDenseReference(state, op, targets);
+        const double probability = candidate.squaredNorm();
+        if (draw < probability) {
+          state = candidate / std::sqrt(probability);
+          selected = true;
+          break;
+        }
+        draw -= probability;
+      }
+      ASSERT_TRUE(selected);
+      auto copy = simulator;
+      simulator.Channel(operators, targets);
+      copy.Channel(operators, targets);
+      ExpectFactoredDenseEqual(simulator, state);
+      ExpectFactoredDenseEqual(copy, state);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A local operator can promote several virtual axes in one allocation.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, MultiAxisPromotionPreservesDenseState) {
+  TestFrameFactoredProbe simulator(4, std::mt19937(173));
+  simulator.RegisterQubits({{0}, {1}, {2}, {3}});
+  Eigen::VectorXcd state = Eigen::VectorXcd::Zero(16);
+  state[0] = 1;
+  const Eigen::MatrixXcd h = (X + Z) / std::sqrt(2.0);
+  Eigen::MatrixXcd cnot = Eigen::MatrixXcd::Identity(4, 4);
+  cnot(2, 2) = cnot(3, 3) = 0;
+  cnot(2, 3) = cnot(3, 2) = 1;
+  for (unsigned q = 0; q < 2; ++q) {
+    simulator.H({q});
+    simulator.CNOT({q, q + 2});
+    state = ApplyFactoredDenseReference(state, h, {q});
+    state = ApplyFactoredDenseReference(state, cnot, {q, q + 2});
+  }
+  ASSERT_EQ(simulator.GetNumActiveQubits(), 0U);
+  Eigen::MatrixXcd raw(4, 4);
+  for (int i = 0; i < 4; ++i)
+    for (int j = 0; j < 4; ++j)
+      raw(i, j) = {std::sin(.31 + 1.7 * i + .83 * j), std::cos(.47 + .9 * i - 1.21 * j)};
+  const Eigen::MatrixXcd unitary = raw.householderQr().householderQ();
+  simulator.Channel({unitary}, {1, 0});
+  state = ApplyFactoredDenseReference(state, unitary, {1, 0});
+  EXPECT_EQ(simulator.GetNumActiveQubits(), 4U);
+  ExpectFactoredDenseEqual(simulator, state);
+  auto copy = simulator;
+  simulator.RZ({0, 1, 2, 3});
+  EXPECT_EQ(simulator.GetNumActiveQubits(), 0U);
+  ExpectFactoredDenseEqual(copy, state);
+  simulator.Channel({unitary}, {0, 3});
+  Eigen::VectorXcd zero = Eigen::VectorXcd::Zero(16);
+  zero[0] = 1;
+  ExpectFactoredDenseEqual(simulator, ApplyFactoredDenseReference(zero, unitary, {0, 3}));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Wide Pauli readouts and pair updates agree across reduction and parity boundaries.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, WidePairAndExpectationBoundariesMatchDense) {
+  const std::complex<double> imaginary(0, 1);
+  const Eigen::MatrixXcd h = (X + Z) / std::sqrt(2.0);
+  for (const unsigned width : {5U, 6U, 7U, 8U, 9U, 10U}) {
+    SCOPED_TRACE("width=" + std::to_string(width));
+    TestFrameFactoredProbe simulator(width, std::mt19937(231));
+    std::vector<QubitCoordinates> coordinates;
+    for (unsigned q = 0; q < width; ++q)
+      coordinates.push_back({static_cast<std::uint16_t>(q)});
+    simulator.RegisterQubits(coordinates);
+    Eigen::VectorXcd state = Eigen::VectorXcd::Zero(std::size_t{1} << width);
+    state[0] = 1;
+    for (unsigned q = 0; q < width; ++q) {
+      const double angle = .17 + .013 * q;
+      const Eigen::MatrixXcd rotation = std::cos(angle) * I - imaginary * std::sin(angle) * Y;
+      simulator.Channel({rotation}, {q});
+      state = ApplyFactoredDenseReference(state, rotation, {q});
+    }
+    ASSERT_EQ(simulator.GetNumActiveQubits(), width);
+    for (unsigned q = 0; q + 1 < width; ++q) {
+      simulator.CNOT({q, width - 1});
+      state = ApplyFactoredDenseReference(state, CNOT_01, {q, width - 1});
+    }
+    // Cross 64-contribution and 256-entry boundaries with changing frame masks,
+    // real/imaginary pair coefficients, and an overall complex scalar.
+    for (unsigned step = 0; step < 12; ++step) {
+      const unsigned first = step % width, second = (first + width - 1) % width;
+      const Eigen::MatrixXcd axis = Eigen::kroneckerProduct(step % 2 ? X : Y, Z).eval();
+      const double angle = .11 + .007 * step;
+      const Eigen::MatrixXcd rotation = std::exp(imaginary * (.03 * step)) *
+          (std::cos(angle) * Eigen::MatrixXcd::Identity(4, 4) - imaginary * std::sin(angle) * axis);
+      simulator.Channel({rotation}, {first, second});
+      state = ApplyFactoredDenseReference(state, rotation, {first, second});
+      simulator.H({second});
+      state = ApplyFactoredDenseReference(state, h, {second});
+    }
+    for (unsigned pattern = 0; pattern < 3 * width + 32; ++pattern) {
+      SCOPED_TRACE("pattern=" + std::to_string(pattern));
+      PauliOperator observable{false, {}};
+      Eigen::VectorXcd transformed = state;
+      for (unsigned q = 0; q < width; ++q) {
+        const unsigned axis = pattern < 3 * width ? (q == pattern / 3 ? pattern % 3 + 1 : 0)
+                                                  : ((pattern + 1) * (q + 3) + (pattern >> (q % 5))) % 4;
+        if (!axis)
+          continue;
+        observable.second.emplace(coordinates[q], "IXYZ"[axis]);
+        transformed = ApplyFactoredDenseReference(transformed, axis == 1 ? X : axis == 2 ? Y : Z, {q});
+      }
+      const double expected = (state.adjoint() * transformed)(0, 0).real();
+      EXPECT_NEAR(simulator.PeekPauliExpectation(observable), expected, 2e-11);
+    }
+    EXPECT_NEAR(simulator.PeekPauliExpectation({false, {}}), 1.0, 2e-11);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Larger local expansions retain exact coherent fallback evolution.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, GeneralChannelFallbackMatchesDense) {
+  Eigen::MatrixXcd raw(8, 8);
+  for (int i = 0; i < 8; ++i)
+    for (int j = 0; j < 8; ++j)
+      raw(i, j) = {std::sin(0.31 + 1.7 * i + 0.83 * j), std::cos(0.47 + 0.9 * i - 1.21 * j)};
+  const Eigen::MatrixXcd basis = raw.householderQr().householderQ();
+  Eigen::MatrixXcd a = Eigen::MatrixXcd::Zero(8, 8), b = a;
+  for (int j = 0; j < 8; ++j) {
+    a(j, j) = std::sqrt(0.1 + 0.1 * j);
+    b(j, j) = std::sqrt(0.9 - 0.1 * j);
+  }
+  const std::vector<Eigen::MatrixXcd> operators = {basis * a, basis.adjoint() * b};
+  TestFrameFactoredProbe simulator(3, std::mt19937(912));
+  simulator.RegisterQubits({{0}, {1}, {2}});
+  Eigen::VectorXcd state = Eigen::VectorXcd::Zero(8);
+  state[0] = 1;
+  std::mt19937 referenceRng(912);
+  for (unsigned step = 0; step < 12; ++step) {
+    const std::vector<std::uint64_t> targets =
+        step % 2 ? std::vector<std::uint64_t>{2, 0, 1} : std::vector<std::uint64_t>{1, 2, 0};
+    double draw = std::generate_canonical<double, 53>(referenceRng);
+    bool selected = false;
+    for (const auto& op : operators) {
+      const auto candidate = ApplyFactoredDenseReference(state, op, targets);
+      const double probability = candidate.squaredNorm();
+      if (draw < probability) {
+        state = candidate / std::sqrt(probability);
+        selected = true;
+        break;
+      }
+      draw -= probability;
+    }
+    ASSERT_TRUE(selected);
+    simulator.Channel(operators, targets);
+    ExpectFactoredDenseEqual(simulator, state);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Common physical Paulis do not promote otherwise dormant general-channel axes.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, GeneralCommonPauliRemainsInFrame) {
+  const std::complex<double> imaginary(0, 1);
+  Eigen::MatrixXcd diagonal = Eigen::MatrixXcd::Zero(4, 4);
+  for (unsigned j = 0; j < 4; ++j)
+    diagonal(j, j) = std::exp(imaginary * (0.17 + 0.23 * j + 0.11 * j * j));
+  const Eigen::MatrixXcd operation = Eigen::kroneckerProduct(X, Y).eval() * diagonal;
+  TestFrameFactoredProbe mixed(3, std::mt19937(0));
+  mixed.RegisterQubits({{0}, {1}, {2}});
+  mixed.Channel({std::sqrt(0.9) * Eigen::kroneckerProduct(X, Y).eval(), std::sqrt(0.1) * operation}, {2, 0});
+  EXPECT_EQ(mixed.GetNumActiveQubits(), 0U);
+  EXPECT_NEAR(mixed.PeekPauliExpectation({false, {{{0}, 'Z'}}}), -1.0, 1e-13);
+  EXPECT_NEAR(mixed.PeekPauliExpectation({false, {{{2}, 'Z'}}}), -1.0, 1e-13);
+  for (const bool active : {false, true}) {
+    TestFrameFactoredProbe simulator(3);
+    simulator.RegisterQubits({{0}, {1}, {2}});
+    Eigen::VectorXcd state = Eigen::VectorXcd::Zero(8);
+    state[0] = 1;
+    if (active) {
+      const Eigen::MatrixXcd rotation = std::cos(0.29) * I - imaginary * std::sin(0.29) * Y;
+      simulator.Channel({rotation}, {2});
+      state = ApplyFactoredDenseReference(state, rotation, {2});
+      simulator.CNOT({2, 0});
+      state = ApplyFactoredDenseReference(state, CNOT_01, {2, 0});
+    }
+    for (unsigned step = 0; step < 8; ++step) {
+      simulator.Channel({operation}, {2, 0});
+      state = ApplyFactoredDenseReference(state, operation, {2, 0});
+      ExpectFactoredDenseEqual(simulator, state);
+      EXPECT_EQ(simulator.GetNumActiveQubits(), active ? 1U : 0U);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Inverse-S basis changes preserve signed projections without logical gate rewrites.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, InternalInversePhaseProjectionMatchesDense) {
+  const std::complex<double> imaginary(0, 1);
+  const Eigen::MatrixXcd h = (X + Z) / std::sqrt(2.0);
+  const Eigen::MatrixXcd s = (I + Z) * 0.5 + imaginary * (I - Z) * 0.5;
+  for (const int turns : {1, 3}) {
+    for (const std::int8_t outcome : {-1, 1}) {
+      TestFrameFactoredProbe simulator(3, std::mt19937(18));
+      simulator.RegisterQubits({{0}, {1}, {2}});
+      Eigen::VectorXcd state = Eigen::VectorXcd::Zero(8);
+      state[0] = 1;
+      for (unsigned q = 0; q < 3; ++q) {
+        const Eigen::MatrixXcd rotation = std::cos(0.23 + 0.1 * q) * I - imaginary * std::sin(0.23 + 0.1 * q) * Y;
+        simulator.Channel({rotation}, {q});
+        state = ApplyFactoredDenseReference(state, rotation, {q});
+      }
+      for (int repeat = 0; repeat < turns; ++repeat) {
+        simulator.S({0});
+        state = ApplyFactoredDenseReference(state, s, {0});
+      }
+      simulator.H({0});
+      state = ApplyFactoredDenseReference(state, h, {0});
+      simulator.BeginPostselectedMeasurements({{{0}, outcome}});
+      simulator.MZ({0});
+      const double probability = simulator.EndPostselectedMeasurements();
+      for (Eigen::Index i = 0; i < state.size(); ++i)
+        if (bool(i & 1) != (outcome < 0))
+          state[i] = 0;
+      EXPECT_NEAR(probability, state.squaredNorm(), 2e-13);
+      state.normalize();
+      ExpectFactoredDenseEqual(simulator, state);
+      EXPECT_EQ(simulator.GetNumActiveQubits(), 2U);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Coherent non-Clifford rotations survive entanglement, all-axis resets and contraction.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, CoherentEvolutionAndMeasurementContract) {
+  TestFrameFactoredProbe simulator(3, std::mt19937(31));
+  simulator.RegisterQubits({{0}, {1}, {2}});
+  Eigen::VectorXcd state = Eigen::VectorXcd::Zero(8);
+  state[0] = 1;
+  const std::complex<double> imaginary(0, 1);
+  for (unsigned round = 0; round < 12; ++round) {
+    const double angle = 0.13 + round * 0.019;
+    const Eigen::MatrixXcd rotation = std::cos(angle) * I - imaginary * std::sin(angle) * Y;
+    simulator.Channel({rotation}, {0});
+    state = Eigen::kroneckerProduct(Eigen::MatrixXcd::Identity(4, 4), rotation).eval() * state;
+    simulator.CNOT({0, 2});
+    for (unsigned i = 0; i < 8; ++i)
+      if ((i & 1) && !(i & 4))
+        std::swap(state[i], state[i | 4]);
+    simulator.S({1});
+    for (unsigned i = 0; i < 8; ++i)
+      if (i & 2)
+        state[i] *= imaginary;
+    ExpectFactoredDenseEqual(simulator, state);
+  }
+  EXPECT_LE(simulator.GetNumActiveQubits(), 3U);
+  simulator.RX({0});
+  simulator.RY({1});
+  simulator.RZ({2});
+  EXPECT_EQ(simulator.GetNumActiveQubits(), 0U);
+  EXPECT_NEAR(simulator.PeekPauliExpectation({false, {{{0}, 'X'}, {{1}, 'Y'}, {{2}, 'Z'}}}), 1, 1e-12);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief General complex Kraus trajectories match an independent dense branch calculation.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, GeneralKrausTrajectoriesPreserveInterference) {
+  const double gamma = 0.37;
+  Eigen::MatrixXcd k0 = Eigen::MatrixXcd::Zero(2, 2), k1 = k0;
+  k0(0, 0) = 1;
+  k0(1, 1) = std::sqrt(1 - gamma);
+  k1(0, 1) = std::sqrt(gamma);
+  const Eigen::MatrixXcd rotation = std::cos(0.23) * I + std::complex<double>(0, -std::sin(0.23)) * X;
+  const std::vector<Eigen::MatrixXcd> operators = {rotation * k0, rotation * k1};
+  for (unsigned seed = 0; seed < 64; ++seed) {
+    TestFrameFactoredProbe simulator(3, std::mt19937(seed));
+    simulator.RegisterQubits({{0}, {1}, {2}});
+    simulator.H({0});
+    simulator.CNOT({0, 2});
+    simulator.S({0});
+    Eigen::VectorXcd state = Eigen::VectorXcd::Zero(8);
+    state[0] = std::sqrt(0.5);
+    state[5] = std::complex<double>(0, std::sqrt(0.5));
+    std::mt19937 referenceRng(seed);
+    for (unsigned step = 0; step < 5; ++step) {
+      double draw = std::generate_canonical<double, 53>(referenceRng);
+      for (const auto& op : operators) {
+        const Eigen::VectorXcd candidate = Eigen::kroneckerProduct(Eigen::MatrixXcd::Identity(4, 4), op).eval() * state;
+        const double probability = candidate.squaredNorm();
+        if (draw < probability) {
+          state = candidate / std::sqrt(probability);
+          break;
+        }
+        draw -= probability;
+      }
+      simulator.Channel(operators, {0});
+      ExpectFactoredDenseEqual(simulator, state);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Two-term branches preserve phases, dormant support and seeded dense trajectories.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, TwoTermKrausBranchesMatchDenseTrajectories) {
+  const std::complex<double> imaginary(0, 1);
+  Eigen::MatrixXcd k0 = Eigen::MatrixXcd::Zero(2, 2), k1 = k0;
+  k0(0, 0) = 1;
+  k0(1, 1) = std::sqrt(0.63);
+  k1(0, 1) = std::sqrt(0.37);
+  const Eigen::MatrixXcd h = (X + Z) / std::sqrt(2.0);
+  const Eigen::MatrixXcd s = (I + Z) * 0.5 + imaginary * (I - Z) * 0.5;
+  for (unsigned seed = 0; seed < 48; ++seed) {
+    TestFrameFactoredProbe simulator(3, std::mt19937(seed));
+    simulator.RegisterQubits({{0}, {1}, {2}});
+    simulator.H({0});
+    simulator.CNOT({0, 2});
+    simulator.S({2});
+    Eigen::VectorXcd state = Eigen::VectorXcd::Zero(8);
+    state[0] = std::sqrt(0.5);
+    state[5] = imaginary * std::sqrt(0.5);
+    std::mt19937 referenceRng(seed);
+    for (unsigned step = 0; step < 8; ++step) {
+      const Eigen::MatrixXcd basis = step % 3 == 0 ? Eigen::MatrixXcd(I)
+          : step % 3 == 1 ? h : (s * h).eval();
+      const Eigen::MatrixXcd left = step % 4 == 0 ? I : step % 4 == 1 ? X : step % 4 == 2 ? Y : Z;
+      const std::vector<Eigen::MatrixXcd> operators = {
+          left * basis * k0 * basis.adjoint(), Eigen::MatrixXcd::Zero(2, 2),
+          left * basis * k1 * basis.adjoint()};
+      const std::uint64_t target = step % 2 ? 2 : 0;
+      double draw = std::generate_canonical<double, 53>(referenceRng);
+      bool selected = false;
+      for (const auto& op : operators) {
+        const Eigen::MatrixXcd full = target == 0
+            ? Eigen::kroneckerProduct(Eigen::MatrixXcd::Identity(4, 4), op).eval()
+            : Eigen::kroneckerProduct(op, Eigen::MatrixXcd::Identity(4, 4)).eval();
+        const Eigen::VectorXcd candidate = full * state;
+        const double probability = candidate.squaredNorm();
+        if (draw < probability) {
+          state = candidate / std::sqrt(probability);
+          selected = true;
+          break;
+        }
+        draw -= probability;
+      }
+      ASSERT_TRUE(selected);
+      simulator.Channel(operators, {target});
+      SCOPED_TRACE("seed=" + std::to_string(seed) + " step=" + std::to_string(step));
+      ExpectFactoredDenseEqual(simulator, state);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Destructive two-term cancellation retains valid zero and tiny branch handling.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, TwoTermCancellationAndNearZeroBranches) {
+  for (const double amplitude : {0.0, 1e-12, 1e-7, 0.2}) {
+    Eigen::MatrixXcd k0 = Eigen::MatrixXcd::Identity(2, 2), k1 = Eigen::MatrixXcd::Zero(2, 2);
+    k0(0, 0) = amplitude;
+    k1(1, 0) = std::sqrt(1 - amplitude * amplitude);
+    for (unsigned seed = 0; seed < 32; ++seed) {
+      TestFrameFactoredProbe simulator(3, std::mt19937(seed));
+      simulator.RegisterQubits({{0}, {1}, {2}});
+      std::mt19937 referenceRng(seed);
+      const bool first = std::generate_canonical<double, 53>(referenceRng) < amplitude * amplitude;
+      simulator.Channel({k0, k1}, {0});
+      Eigen::VectorXcd state = Eigen::VectorXcd::Zero(8);
+      state[first ? 0 : 1] = 1;
+      ExpectFactoredDenseEqual(simulator, state);
+      EXPECT_EQ(simulator.GetNumActiveQubits(), 0U);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Anticommuting two-target terms preserve imaginary product phases and tensor order.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, TwoTargetPauliPairBranchesMatchDense) {
+  const Eigen::MatrixXcd p = Eigen::kroneckerProduct(Y, X).eval();
+  const Eigen::MatrixXcd q = Eigen::kroneckerProduct(Z, I).eval();
+  const auto phase = std::polar(1.0, 0.37);
+  const std::vector<Eigen::MatrixXcd> operators = {(p + phase * q) * 0.5, (p - phase * q) * 0.5};
+  for (unsigned seed = 0; seed < 48; ++seed) {
+    TestFrameFactoredProbe simulator(3, std::mt19937(seed));
+    simulator.RegisterQubits({{0}, {1}, {2}});
+    simulator.H({0});
+    simulator.CNOT({0, 1, 1, 2});
+    Eigen::VectorXcd state = Eigen::VectorXcd::Zero(8);
+    state[0] = state[7] = std::sqrt(0.5);
+    std::mt19937 referenceRng(seed);
+    for (unsigned step = 0; step < 4; ++step) {
+      const std::vector<std::uint64_t> targets = step % 2
+          ? std::vector<std::uint64_t>{0, 2} : std::vector<std::uint64_t>{2, 0};
+      double draw = std::generate_canonical<double, 53>(referenceRng);
+      bool selected = false;
+      for (const auto& op : operators) {
+        Eigen::MatrixXcd full = Eigen::MatrixXcd::Zero(8, 8);
+        for (unsigned input = 0; input < 8; ++input) {
+          const unsigned column = (((input >> targets[0]) & 1) << 1) | ((input >> targets[1]) & 1);
+          for (unsigned row = 0; row < 4; ++row) {
+            const unsigned output = (input & ~5U) | (((row >> 1) & 1) << targets[0]) | ((row & 1) << targets[1]);
+            full(output, input) = op(row, column);
+          }
+        }
+        const Eigen::VectorXcd candidate = full * state;
+        const double probability = candidate.squaredNorm();
+        if (draw < probability) {
+          state = candidate / std::sqrt(probability);
+          selected = true;
+          break;
+        }
+        draw -= probability;
+      }
+      ASSERT_TRUE(selected);
+      simulator.Channel(operators, targets);
+      SCOPED_TRACE("seed=" + std::to_string(seed) + " step=" + std::to_string(step));
+      ExpectFactoredDenseEqual(simulator, state);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Wide coherent vectors remain normalized after conditioning on a rare branch.
+///
+/// The analytical product state avoids a large dense reference. A small selected
+/// probability amplifies any mismatch between the expectation-derived Born
+/// probability and surviving mass; the following dormant measurement must stay valid.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, WideVectorConditioningPreservesNormalization) {
+  constexpr unsigned width = 18;
+  constexpr double rareAngle = 1e-4;
+  for (const double angle : {0.33, rareAngle}) {
+    TestFrameFactoredProbe simulator(width + 1, std::mt19937(600001));
+    for (unsigned q = 0; q <= width; ++q)
+      simulator.RegisterQubits({{static_cast<std::uint16_t>(q)}});
+    for (unsigned q = 0; q < width; ++q) {
+      const double rotationAngle = q == 0 ? angle : 0.731 + q * 0.0007;
+      const Eigen::MatrixXcd rotation =
+          std::cos(rotationAngle) * I - std::complex<double>(0, std::sin(rotationAngle)) * Y;
+      simulator.Channel({rotation}, {q});
+    }
+    ASSERT_EQ(simulator.GetNumActiveQubits(), width);
+    EXPECT_NEAR(simulator.PeekPauliExpectation({false, {}}), 1.0, 2e-13);
+    simulator.BeginPostselectedMeasurements({{{0}, -1}});
+    const auto measured = simulator.MZ({0});
+    ASSERT_EQ(measured.size(), 1U);
+    EXPECT_LT(measured.front(), 0);
+    EXPECT_NEAR(simulator.EndPostselectedMeasurements(), std::pow(std::sin(angle), 2), 2e-13);
+    EXPECT_NEAR(simulator.PeekPauliExpectation({false, {}}), 1.0, 2e-13);
+    EXPECT_NEAR(simulator.PeekPauliExpectation({false, {{{0}, 'Z'}}}), -1.0, 2e-13);
+    EXPECT_NO_THROW(simulator.MZ({width}));
+    EXPECT_EQ(simulator.GetNumActiveQubits(), width - 1);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Large stabilizer registers and repeated reset cycles do not grow a physical vector.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, LargeRegisterAndRepeatedContraction) {
+  TestFrameFactoredProbe simulator(512, std::mt19937(13));
+  for (std::uint64_t q = 0; q < 512; ++q)
+    simulator.H({q});
+  for (std::uint64_t q = 1; q < 512; ++q)
+    simulator.CNOT({q - 1, q});
+  EXPECT_EQ(simulator.GetNumActiveQubits(), 0U);
+  const Eigen::MatrixXcd rotation = std::cos(0.19) * I + std::complex<double>(0, -std::sin(0.19)) * Z;
+  for (unsigned repeat = 0; repeat < 16; ++repeat) {
+    simulator.Channel({rotation}, {511});
+    EXPECT_LE(simulator.GetNumActiveQubits(), 1U);
+    simulator.RZ({511});
+    EXPECT_EQ(simulator.GetNumActiveQubits(), 0U);
+    simulator.H({511});
+  }
+
+  // Rejected jump branches must not activate every site of a large GHZ register.
+  TestFrameFactoredProbe ghz(128, std::mt19937(23));
+  ghz.H({0});
+  for (std::uint64_t q = 1; q < 128; ++q)
+    ghz.CNOT({q - 1, q});
+  Eigen::MatrixXcd k0 = Eigen::MatrixXcd::Zero(2, 2), k1 = k0;
+  k0(0, 0) = 1;
+  k0(1, 1) = std::sqrt(0.99);
+  k1(0, 1) = 0.1;
+  for (std::uint64_t q = 0; q < 128; ++q) {
+    ghz.Channel({k0, k1}, {q});
+    ASSERT_LE(ghz.GetNumActiveQubits(), 2U);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Non-Clifford branch probabilities and conditional states agree with Born's rule.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, NonCliffordConditionalReadout) {
+  TestFrameFactoredProbe initial(3, std::mt19937(17));
+  initial.RegisterQubits({{0}, {1}, {2}});
+  const double angle = 0.31;
+  const Eigen::MatrixXcd rotation = std::cos(angle) * I - std::complex<double>(0, std::sin(angle)) * Y;
+  initial.Channel({rotation}, {0});
+  initial.CNOT({0, 2});
+  for (const std::int8_t outcome : {1, -1}) {
+    auto simulator = initial;
+    simulator.BeginConditionedMeasurements({outcome});
+    simulator.MZ({2});
+    const auto records = simulator.EndConditionedMeasurements();
+    ASSERT_EQ(records.size(), 1U);
+    EXPECT_NEAR(records.front().plusProbability, std::pow(std::cos(angle), 2), 1e-12);
+    EXPECT_EQ(records.front().measurementEigenvalue, outcome);
+    Eigen::VectorXcd state = Eigen::VectorXcd::Zero(8);
+    state[outcome == 1 ? 0 : 5] = 1;
+    ExpectFactoredDenseEqual(simulator, state);
+    simulator.RZ({0, 1, 2});
+    EXPECT_EQ(simulator.GetNumActiveQubits(), 0U);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Asymmetric nonadjacent two-qubit coherent matrices retain canonical tensor ordering.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, GeneralTwoQubitCoherentMatrix) {
+  TestFrameFactoredProbe simulator(3, std::mt19937(7));
+  simulator.RegisterQubits({{0}, {1}, {2}});
+  Eigen::VectorXcd state = Eigen::VectorXcd::Zero(8);
+  state[0] = 1;
+  const Eigen::MatrixXcd generator = Eigen::kroneckerProduct(X, Y).eval();
+  const Eigen::MatrixXcd rotation =
+      std::cos(0.27) * Eigen::MatrixXcd::Identity(4, 4) + std::complex<double>(0, -std::sin(0.27)) * generator;
+  for (unsigned round = 0; round < 8; ++round) {
+    const std::vector<std::uint64_t> targets =
+        round % 2 ? std::vector<std::uint64_t>{0, 2} : std::vector<std::uint64_t>{2, 0};
+    Eigen::VectorXcd next = Eigen::VectorXcd::Zero(8);
+    for (unsigned b = 0; b < 8; ++b) {
+      const unsigned column = (((b >> targets[0]) & 1) << 1) | ((b >> targets[1]) & 1);
+      for (unsigned row = 0; row < 4; ++row) {
+        const unsigned output = (b & 2) | (((row >> 1) & 1) << targets[0]) | ((row & 1) << targets[1]);
+        next[output] += rotation(row, column) * state[b];
+      }
+    }
+    state = next;
+    simulator.Channel({rotation}, targets);
+    ExpectFactoredDenseEqual(simulator, state);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Cached exact Clifford matrices remain dormant; nearby rotations are not snapped.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, ExactCliffordChannelsAndNearCliffordRotations) {
+  TestFrameFactoredProbe simulator(3, std::mt19937(8));
+  simulator.RegisterQubits({{0}, {1}, {2}});
+  Eigen::VectorXcd state = Eigen::VectorXcd::Zero(8);
+  state[0] = 1;
+  for (const Eigen::MatrixXcd& gate : std::vector<Eigen::MatrixXcd>{H, S, V, W, X, Y, Z, H * S, S * H}) {
+    simulator.Channel({gate}, {0});
+    state = Eigen::kroneckerProduct(Eigen::MatrixXcd::Identity(4, 4), gate).eval() * state;
+    EXPECT_EQ(simulator.GetNumActiveQubits(), 0U);
+    ExpectFactoredDenseEqual(simulator, state);
+    simulator.Channel({CNOT_01}, {0, 2});
+    for (unsigned i = 0; i < 8; ++i)
+      if ((i & 1) && !(i & 4))
+        std::swap(state[i], state[i | 4]);
+    EXPECT_EQ(simulator.GetNumActiveQubits(), 0U);
+    ExpectFactoredDenseEqual(simulator, state);
+  }
+  TestFrameFactoredProbe near(1);
+  near.RegisterQubits({{0}});
+  const double angle = 1e-12;
+  near.Channel({std::cos(angle) * I - std::complex<double>(0, std::sin(angle)) * X}, {0});
+  EXPECT_EQ(near.GetNumActiveQubits(), 1U);
+  EXPECT_NEAR(near.PeekPauliExpectation({false, {{{0}, 'Y'}}}), -std::sin(2 * angle), 1e-24);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Reset Kraus channels contract their known output without recording internal measurements.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, ResetChannelsContractWithoutMeasurementSideEffects) {
+  const std::vector<std::vector<Eigen::MatrixXcd>> channels = {
+      RESET_X_PLUS, RESET_X_MINUS, RESET_Y_PLUS, RESET_Y_MINUS, RESET_Z_PLUS, RESET_Z_MINUS};
+  for (std::size_t index = 0; index < channels.size(); ++index) {
+    for (unsigned seed = 0; seed < 16; ++seed) {
+      TestFrameFactoredProbe simulator(64, std::mt19937(seed));
+      simulator.RegisterQubits({{0}});
+      const Eigen::MatrixXcd rotation = std::cos(0.31) * I - std::complex<double>(0, std::sin(0.31)) * Y;
+      simulator.Channel({rotation}, {0});
+      simulator.BeginConditionedMeasurements();
+      simulator.Channel(channels[index], {0});
+      EXPECT_TRUE(simulator.EndConditionedMeasurements().empty());
+      EXPECT_EQ(simulator.GetNumActiveQubits(), 0U);
+      EXPECT_NEAR(simulator.PeekPauliExpectation({false, {{{0}, "XYZ"[index / 2]}}}), index % 2 ? -1 : 1, 1e-12);
+
+      // A reset must also preserve the conditional state of an entangled partner.
+      TestFrameFactoredProbe entangled(3, std::mt19937(seed));
+      entangled.RegisterQubits({{0}, {1}, {2}});
+      entangled.Channel({rotation}, {0});
+      entangled.CNOT({0, 2});
+      Eigen::VectorXcd reference = Eigen::VectorXcd::Zero(8);
+      reference[0] = std::cos(0.31);
+      reference[5] = std::sin(0.31);
+      std::mt19937 referenceRng(seed);
+      double draw = std::generate_canonical<double, 53>(referenceRng);
+      for (const auto& op : channels[index]) {
+        const Eigen::VectorXcd candidate =
+            Eigen::kroneckerProduct(op, Eigen::MatrixXcd::Identity(4, 4)).eval() * reference;
+        const double probability = candidate.squaredNorm();
+        if (draw < probability) {
+          reference = candidate / std::sqrt(probability);
+          break;
+        }
+        draw -= probability;
+      }
+      entangled.Channel(channels[index], {2});
+      ExpectFactoredDenseEqual(entangled, reference);
+    }
+  }
+}
 
 ////////////////////////////////////////////////////////////
 /// @class TestSimulatorPreparedNoneProbe
@@ -99,7 +971,7 @@ TEST(SimulatorPreparedTest, PreparedCircuitsMatchCompletePauliBasisForEveryBacke
   const std::vector<std::string> gates = {"I",  "H",   "S",   "St",  "SqrtX", "SqrtXt", "X",   "Y",  "Z",  "V",
                                           "W",  "HX",  "HY",  "HZ",  "VX",    "VY",     "VZ",  "WX", "WY", "WZ",
                                           "HW", "HWX", "HWY", "HWZ", "HV",    "HVX",    "HVY", "HVZ"};
-  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
     SCOPED_TRACE(backend);
     Simulator readable(backend, 3), prepared(backend, 3);
     readable().RegisterQubits({{0}, {1}, {2}});
@@ -153,7 +1025,7 @@ TEST(SimulatorPreparedTest, PreparedCircuitsMatchCompletePauliBasisForEveryBacke
 /// @brief Prepared layouts retain interleaving, source independence, and RNG state during preparation.
 ////////////////////////////////////////////////////////////
 TEST(SimulatorPreparedTest, PreparedCircuitLifetimeInterleavingAndRandomness) {
-  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
     SCOPED_TRACE(backend);
     Simulator readable(backend, 3);
     readable().RegisterQubits({{0}, {1}, {2}});
@@ -202,7 +1074,7 @@ TEST(SimulatorPreparedTest, PreparedCircuitRejectsIncompatibleMappingsAndTargets
   EXPECT_THROW(reversed().Evolve(*circuit), std::invalid_argument);
   EXPECT_EQ(reversed().GetCycleIndex(), 0U);
   EXPECT_EQ(reversed().PeekPauliExpectation(PauliOperator{false, {{{0}, 'Z'}}}), 1.0);
-  for (const std::string backend : {"StateVector", "DensityMatrix"}) {
+  for (const std::string backend : {"StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
     Simulator other(backend, 3);
     other().RegisterQubits({{0}, {1}});
     EXPECT_THROW(other().Evolve(*circuit), std::invalid_argument);
@@ -223,10 +1095,10 @@ TEST(SimulatorPreparedTest, PreparedCircuitRejectsIncompatibleMappingsAndTargets
 ////////////////////////////////////////////////////////////
 TEST(SimulatorPreparedTest, EncodingCopiesSharePreparedCircuitsAndReinitializeIndependently) {
   const PauliEigenstate initialization = {{{0}, {'Z', true}}, {{1}, {'Z', true}}, {{2}, {'Z', true}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> observables = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> observables = {
       {initialization, {{PauliOperator{}, "PreparedNone"}}}};
   Noise noise("Unitary(X)[CircuitLevel]", {0.001, 0.001, 1}, "ChannelInfidelity(WRST)");
-  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
     SCOPED_TRACE(backend);
     TestSimulatorPreparedNoneProbe encoding("", backend);
     const CircuitLayout body = {{{"H", {{0}, {2}}}}, {{"CNOT", {{0}, {1}}}}, {{"S", {{1}}}}};
@@ -256,7 +1128,7 @@ TEST(SimulatorPreparedTest, EncodingCopiesSharePreparedCircuitsAndReinitializeIn
 /// on the stabilizer backend, without allocating a large density-matrix register.
 ////////////////////////////////////////////////////////////
 TEST(SimulatorPreparedTest, EncodingRunsPreserveIdealAndNoisyInitializationReadout) {
-  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
     for (const std::string scheme : {"None", "CliNR(1|1)", "SteaneCode(1|1)"}) {
       if (scheme == "SteaneCode(1|1)" && backend != "StabilizerState")
         continue;
@@ -285,7 +1157,7 @@ TEST(SimulatorPreparedTest, EncodingRunsPreserveIdealAndNoisyInitializationReado
         ASSERT_EQ(result.acceptedTrials.size(), 1U);
         const auto& trials = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
         ASSERT_EQ(trials.size(), 1U);
-        const auto& trial = trials.at(circuitId);
+        const auto& trial = trials.at(circuitId).at(0);
         EXPECT_NEAR(trial.trialExpectation, 1.0, 1e-12);
         EXPECT_NEAR(trial.configurationAcceptanceProbability, 1.0, 1e-12);
         EXPECT_TRUE(result.rejectedConfigurations.empty());
@@ -377,7 +1249,7 @@ static std::vector<bool> TestSimulatorSamplePlusStateMeasurementSequence(
 /// execution supplies an independent state comparison for each sampled outcome.
 ////////////////////////////////////////////////////////////
 TEST(SimulatorMeasurementTest, UnforcedMeasurementsMatchForcedBranchStates) {
-  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
     for (const char axis : {'X', 'Y', 'Z'}) {
       SCOPED_TRACE(backend + " " + axis);
       Simulator initial(backend, 3);
@@ -544,7 +1416,7 @@ TEST(SimulatorMeasurementTest, ZBatchPreservesSequentialStateAndRandomStream) {
 /// @brief A supplied branch prefix leaves later branches random and records reset measurements separately.
 ////////////////////////////////////////////////////////////
 TEST(SimulatorMeasurementTest, PartialConditioningPreservesRandomBranchesAndResetRecords) {
-  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
     SCOPED_TRACE(backend);
     bool sawPositive = false;
     bool sawNegative = false;
@@ -605,7 +1477,7 @@ TEST_F(SimulatorTest, SimulatorIdentifierQuery) {
 /// @brief Verify measurement rng explicit seeds are backend local and reproducible.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, MeasurementRngExplicitSeedsAreBackendLocalAndReproducible) {
-  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix"};
+  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"};
 
   for (const std::string& simulatorIdentifier : simulatorIdentifiers) {
     Simulator first(simulatorIdentifier, 1);
@@ -628,7 +1500,7 @@ TEST_F(SimulatorTest, MeasurementRngExplicitSeedsAreBackendLocalAndReproducible)
 /// @brief Verify cached state copies can receive independent measurement streams.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, CachedStateCopiesCanReceiveIndependentMeasurementStreams) {
-  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix"};
+  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"};
 
   for (const std::string& simulatorIdentifier : simulatorIdentifiers) {
     Simulator cachedIdealState(simulatorIdentifier, 1);
@@ -653,7 +1525,7 @@ TEST_F(SimulatorTest, CachedStateCopiesCanReceiveIndependentMeasurementStreams) 
 /// @brief Verify measurement rng reseeding preserves state and bookkeeping.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, MeasurementRngReseedingPreservesStateAndBookkeeping) {
-  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix"};
+  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"};
 
   for (const std::string& simulatorIdentifier : simulatorIdentifiers) {
     Simulator simulator(simulatorIdentifier, 1);
@@ -676,7 +1548,7 @@ TEST_F(SimulatorTest, MeasurementRngReseedingPreservesStateAndBookkeeping) {
 /// @brief Verify deterministic measurements do not advance measurement rng.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, DeterministicMeasurementsDoNotAdvanceMeasurementRng) {
-  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix"};
+  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"};
 
   for (const std::string& simulatorIdentifier : simulatorIdentifiers) {
     Simulator withDeterministicMeasurement(simulatorIdentifier, 1);
@@ -697,7 +1569,7 @@ TEST_F(SimulatorTest, DeterministicMeasurementsDoNotAdvanceMeasurementRng) {
 /// @brief Verify measurement sampling matches balanced born probability.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, MeasurementSamplingMatchesBalancedBornProbability) {
-  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix"};
+  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"};
 
   constexpr std::size_t sampleCount = 4096;
   for (const std::string& simulatorIdentifier : simulatorIdentifiers) {
@@ -734,7 +1606,7 @@ TEST_F(SimulatorTest, SingleQubitResetsPrepareRequestedEigenstatesForAllBackends
       double expectedExpectation;
   };
 
-  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix"};
+  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"};
   const std::vector<ResetCase> resetCases = {
       {"RZ", 'Z', 1.0}, {"R_Z", 'Z', -1.0}, {"RX", 'X', 1.0}, {"R_X", 'X', -1.0}, {"RY", 'Y', 1.0}, {"R_Y", 'Y', -1.0}};
 
@@ -761,13 +1633,131 @@ TEST_F(SimulatorTest, SingleQubitResetsPrepareRequestedEigenstatesForAllBackends
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Asymmetric unitary and Kraus channels preserve physical tensor target ordering.
+///
+/// Analytic Z expectations independently check both backend adapters, physical target orders,
+/// coordinate registration orders and readable/prepared execution. The damping channel only
+/// maps |01> to |00>; its unaffected |10> branch must remain unchanged on every trajectory.
+////////////////////////////////////////////////////////////
+TEST(SimulatorNoiseTest, AsymmetricChannelsRespectTensorTargetOrder) {
+  const QubitCoordinates first{9}, second{27}, spectator{44};
+  const PauliEigenstate initialization = {{first, {'Z', true}}, {second, {'Z', true}}};
+  for (const std::string scheme : {"Unitary(X|1|0|0)", "Unitary(X|0|1|0)", "AmplitudeDamping(1|0|0|0|0)"}) {
+    const bool damping = scheme.starts_with("AmplitudeDamping");
+    const double infidelity = damping ? 0.2 : 0.1;
+    for (const bool reverseTargets : {false, true}) {
+      const std::vector<QubitCoordinates> targets = reverseTargets
+          ? std::vector<QubitCoordinates>{second, first} : std::vector<QubitCoordinates>{first, second};
+      const CircuitLayout layout = {{{"CZ", targets}}};
+      Noise noise(scheme + "[GateLevel(1)]", {infidelity, infidelity, 1});
+      Encoding encoding("None", "StateVector");
+      encoding().Initialize(
+          {{"TensorOrdering", layout}},
+          {{initialization, {{PauliOperator{false, {{first, 'Z'}}}, "TensorOrdering"}}}},
+          noise, false, false, "StateVector");
+      noise.localization().Initialize(encoding, noise);
+      noise.localization().UpdateNoiseParameter(infidelity, 0);
+      noise.localization().ConstructNoiseMap(encoding, noise);
+      for (const std::string backend : {"StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
+        for (const bool reverseRegistration : {false, true}) {
+          for (const bool prepared : {false, true}) {
+            for (unsigned basis = 0; basis < (damping ? 2U : 1U); ++basis) {
+              SCOPED_TRACE(backend + scheme + " targets=" + std::to_string(reverseTargets) + " mapping=" +
+                           std::to_string(reverseRegistration) + " prepared=" + std::to_string(prepared) +
+                           " basis=" + std::to_string(basis));
+              const std::size_t shots = !damping || backend == "DensityMatrix" ? 1 : (basis == 0 ? 8 : 4000);
+              std::array<double, 3> expected = {1.0, 1.0, 1.0}, sums{}, squares{};
+              if (damping) {
+                expected[basis] = basis == 0 ? -1.0 : 2.0 * infidelity - 1.0;
+              } else {
+                expected[scheme == "Unitary(X|1|0|0)" ? 0 : 1] = 1.0 - 2.0 * infidelity;
+              }
+              const std::vector<QubitCoordinates> coordinates = {targets[0], targets[1], spectator};
+              for (std::size_t shot = 0; shot < shots; ++shot) {
+                Simulator simulator(backend, 3);
+                simulator().RegisterQubits(reverseRegistration
+                    ? std::vector<QubitCoordinates>{second, first, spectator}
+                    : std::vector<QubitCoordinates>{first, second, spectator});
+                simulator.ReseedMeasurementRNG(200000 + shot);
+                if (damping) simulator().Evolve(CircuitLayout{{{"X", {targets[basis]}}}});
+                if (prepared) {
+                  simulator().Evolve(*simulator().PrepareCircuit(layout), {}, noise);
+                } else {
+                  simulator().Evolve(layout, {}, noise);
+                }
+                for (std::size_t index = 0; index < coordinates.size(); ++index) {
+                  const double value = simulator().PeekPauliExpectation({false, {{coordinates[index], 'Z'}}});
+                  ASSERT_TRUE(std::isfinite(value));
+                  sums[index] += value;
+                  squares[index] += value * value;
+                }
+              }
+              for (std::size_t index = 0; index < coordinates.size(); ++index) {
+                const double mean = sums[index] / shots;
+                const double variance = shots > 1 ? std::max(0.0, (squares[index] / shots - mean * mean) / (shots - 1)) : 0.0;
+                const double tolerance = damping && backend != "DensityMatrix" && basis == 1 && index == 1
+                    ? 6.0 * std::sqrt(variance) + 0.002 : 1e-12;
+                EXPECT_NEAR(mean, expected[index], tolerance);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Native CNOT, CY and SWAP retain analytic control/target semantics on both execution paths.
+////////////////////////////////////////////////////////////
+TEST(SimulatorPreparedTest, NativeTwoQubitOrderingMatchesAnalyticStates) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
+    for (const bool reversed : {false, true}) {
+      const std::uint16_t control = reversed ? 1 : 0, target = reversed ? 0 : 1;
+      for (const bool prepared : {false, true}) {
+        SCOPED_TRACE(backend + " reversed=" + std::to_string(reversed) + " prepared=" + std::to_string(prepared));
+        const auto evolve = [prepared](Simulator& simulator, const CircuitLayout& layout) {
+          if (prepared) simulator().Evolve(*simulator().PrepareCircuit(layout));
+          else simulator().Evolve(layout);
+        };
+        for (unsigned basis = 0; basis < 4; ++basis) {
+          Simulator simulator(backend, 2);
+          simulator().RegisterQubits({{0}, {1}});
+          if (basis & 1U) simulator().X({0});
+          if (basis & 2U) simulator().X({1});
+          evolve(simulator, CircuitLayout{{{"CNOT", {{control}, {target}}}}});
+          const unsigned expected = basis ^ (((basis >> control) & 1U) << target);
+          for (std::uint16_t qubit = 0; qubit < 2; ++qubit) {
+            EXPECT_NEAR(simulator().PeekPauliExpectation({false, {{{qubit}, 'Z'}}}),
+                        ((expected >> qubit) & 1U) ? -1.0 : 1.0, 1e-12);
+          }
+        }
+        Simulator phase(backend, 2);
+        phase().RegisterQubits({{0}, {1}});
+        phase().H({control});
+        evolve(phase, CircuitLayout{{{"CY", {{control}, {target}}}}});
+        EXPECT_NEAR(phase().PeekPauliExpectation({false, {{{control}, 'X'}, {{target}, 'Y'}}}), 1.0, 1e-12);
+        EXPECT_NEAR(phase().PeekPauliExpectation({false, {{{control}, 'Y'}, {{target}, 'X'}}}), 1.0, 1e-12);
+        EXPECT_NEAR(phase().PeekPauliExpectation({false, {{{0}, 'Z'}, {{1}, 'Z'}}}), 1.0, 1e-12);
+        Simulator swap(backend, 2);
+        swap().RegisterQubits({{0}, {1}});
+        swap().X({control});
+        evolve(swap, CircuitLayout{{{"SWAP", {{control}, {target}}}}});
+        EXPECT_NEAR(swap().PeekPauliExpectation({false, {{{control}, 'Z'}}}), 1.0, 1e-12);
+        EXPECT_NEAR(swap().PeekPauliExpectation({false, {{{target}, 'Z'}}}), -1.0, 1e-12);
+      }
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Verify noise placement for ordinary and paired gates, resets, and measurement.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, NoisePlacementOrdersOrdinaryGatesAndOverridesResetAndMeasurement) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
-  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix"};
+  const std::vector<std::string> simulatorIdentifiers = {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"};
   const std::vector<NoisePlacement> placements = {NoisePlacement::before, NoisePlacement::after};
 
   const auto RunNoisyLayout = [](const std::string& simulatorIdentifier,
@@ -776,7 +1766,7 @@ TEST_F(SimulatorTest, NoisePlacementOrdersOrdinaryGatesAndOverridesResetAndMeasu
     Noise noise("Unitary(X)[CircuitLevel]", {0.1, 0.1, 1}, "ChannelInfidelity(WRST)", placement);
     Encoding encoding("None", simulatorIdentifier);
     const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"PlacementCircuit", layout}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
         {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "PlacementCircuit"}}}};
     encoding().Initialize(circuitLayouts, initObs, noise, false, false, simulatorIdentifier);
     noise.localization().Initialize(encoding, noise);
@@ -895,7 +1885,7 @@ TEST_F(SimulatorTest, NoisePlacementOrdersOrdinaryGatesAndOverridesResetAndMeasu
 /// @brief Single-layout evolution preserves vector-path measurements and consecutive cycle numbering.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, SingleLayoutMatchesVectorEvolutionForEveryBackend) {
-  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
     SCOPED_TRACE(backend);
     Simulator single(backend, 2);
     Simulator multiple(backend, 2);
@@ -932,10 +1922,10 @@ TEST_F(SimulatorTest, SingleLayoutMatchesVectorEvolutionForEveryBackend) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Unequal-depth vector layouts remain interleaved rather than executing sequentially.
+/// @brief Unequal-depth vector layouts preserve interleaved execution.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, VectorEvolutionPreservesInterleavingForEveryBackend) {
-  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
     SCOPED_TRACE(backend);
     Simulator simulator(backend, 1);
     const CircuitLayout first = {{{"H", {{0}}}}, {{"H", {{0}}}}};
@@ -950,7 +1940,7 @@ TEST_F(SimulatorTest, VectorEvolutionPreservesInterleavingForEveryBackend) {
 /// @brief Assignment copies entangled state data independently for every simulator backend.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, CopyAssignmentPreservesIndependentEntangledStateForEveryBackend) {
-  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
     SCOPED_TRACE(backend);
     Simulator ideal(backend, 2);
     const CircuitLayout bell = {{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}};
@@ -1284,4 +2274,131 @@ TEST_F(SimulatorTest, GateDispatchAndIndependentMeanSmoke) {
   // Additional bounds on the independently calculated mean.
   EXPECT_TRUE(std::isfinite(mean));
   EXPECT_GE(mean, 0.0);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Selective postselection preserves probabilities, resets, and unselected randomness.
+////////////////////////////////////////////////////////////
+TEST(SimulatorPostselection, SelectiveChecksPreserveConditionalProbabilitiesAcrossBackends) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
+    SCOPED_TRACE(backend);
+    Simulator state(backend, 3);
+    state().Evolve({CircuitLayout{{{"H", {{0}, {1}, {2}}}}}});
+    state().BeginPostselectedMeasurements({{{0}, 1}, {{1}, -1}});
+    state().Evolve({CircuitLayout{{{"MZ", {{0}, {1}}}}}});
+    EXPECT_DOUBLE_EQ(state().EndPostselectedMeasurements(), 0.25);
+    EXPECT_NEAR(state().PeekPauliExpectation({false, {{{0}, 'Z'}}}), 1.0, 1e-12);
+    EXPECT_NEAR(state().PeekPauliExpectation({false, {{{1}, 'Z'}}}), -1.0, 1e-12);
+    EXPECT_NEAR(state().PeekPauliExpectation({false, {{{2}, 'X'}}}), 1.0, 1e-12);
+
+    Simulator bell(backend, 2);
+    bell().Evolve({CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}}});
+    bell().BeginPostselectedMeasurements({{{0}, 1}, {{1}, 1}});
+    bell().Evolve({CircuitLayout{{{"MZ", {{0}, {1}}}}}});
+    EXPECT_DOUBLE_EQ(bell().EndPostselectedMeasurements(), 0.5);
+
+    Simulator reset(backend, 1);
+    reset().Evolve({CircuitLayout{{{"H", {{0}}}}}});
+    reset().BeginPostselectedMeasurements({{{0}, -1}});
+    reset().Evolve({CircuitLayout{{{"RZ", {{0}}}}}});
+    EXPECT_DOUBLE_EQ(reset().EndPostselectedMeasurements(), 1.0);
+    EXPECT_NEAR(reset().PeekPauliExpectation({false, {{{0}, 'Z'}}}), 1.0, 1e-12);
+    reset().BeginPostselectedMeasurements({{{0}, -1}});
+    reset().Evolve({CircuitLayout{{{"MZ", {{0}}}}}});
+    EXPECT_DOUBLE_EQ(reset().EndPostselectedMeasurements(), 0.0);
+    EXPECT_NEAR(reset().PeekPauliExpectation({false, {{{0}, 'Z'}}}), 1.0, 1e-12);
+
+    bool sawPlus = false;
+    bool sawMinus = false;
+    for (std::uint64_t seed = 1; seed <= 64; ++seed) {
+      Simulator random(backend, 1);
+      random.ReseedMeasurementRNG(seed);
+      random().Evolve({CircuitLayout{{{"H", {{0}}}}}});
+      random().BeginPostselectedMeasurements({{{7}, 1}});
+      random().Evolve({CircuitLayout{{{"MZ", {{0}}}}}});
+      EXPECT_DOUBLE_EQ(random().EndPostselectedMeasurements(), 1.0);
+      const auto outcome = random().GetMeasurementRegister().rbegin()->second.at({0});
+      sawPlus |= outcome > 0;
+      sawMinus |= outcome < 0;
+    }
+    EXPECT_TRUE(sawPlus);
+    EXPECT_TRUE(sawMinus);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Passing measurement branches affect later gates, and session misuse is rejected.
+////////////////////////////////////////////////////////////
+TEST(SimulatorPostselection, ConditionsBeforeLaterGatesAndKeepsSessionsSeparate) {
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
+    SCOPED_TRACE(backend);
+    Simulator state(backend, 2);
+    state().Evolve({CircuitLayout{{{"H", {{0}}}}}});
+    EXPECT_THROW(state().EndPostselectedMeasurements(), std::logic_error);
+    EXPECT_THROW(state().BeginPostselectedMeasurements({{{0}, 0}}), std::invalid_argument);
+    state().BeginPostselectedMeasurements({{{0}, -1}});
+    EXPECT_THROW(state().BeginConditionedMeasurements(), std::logic_error);
+    EXPECT_THROW(state().BeginPostselectedMeasurements({}), std::logic_error);
+    state().Evolve({CircuitLayout{{{"MZ", {{0}}}}, {{"CNOT", {{0}, {1}}}}}});
+    EXPECT_DOUBLE_EQ(state().EndPostselectedMeasurements(), 0.5);
+    EXPECT_NEAR(state().PeekPauliExpectation({false, {{{1}, 'Z'}}}), -1.0, 1e-12);
+    state().BeginConditionedMeasurements();
+    EXPECT_THROW(state().BeginPostselectedMeasurements({}), std::logic_error);
+    EXPECT_TRUE(state().EndConditionedMeasurements().empty());
+    state().BeginPostselectedMeasurements({});
+    EXPECT_DOUBLE_EQ(state().EndPostselectedMeasurements(), 1.0);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Checks coordinate registration reuses allocated qubits and preserves their state.
+////////////////////////////////////////////////////////////
+TEST(RevisedFixes, RegisteringCoordinatesUsesExistingCapacity) {
+  for (const std::string backend : {"StabilizerState", "FrameFactoredStateVector", "StateVector", "DensityMatrix"}) {
+    SCOPED_TRACE(backend);
+    Simulator state(backend, 3);
+    state().AddQubits(std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>{{0}, {1}, {2}});
+    EXPECT_EQ(state().GetNumQubits(), 3U);
+    EXPECT_EQ(state().GetRegisteredQubits().size(), 3U);
+    state().ApplyInstructionCycle({{"X", {{0}}}});
+    state().AddQubits(std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>{{0}, {1}, {2}});
+    EXPECT_EQ(state().GetNumQubits(), 3U);
+    state().AddQubits(std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>{{3}});
+    EXPECT_EQ(state().GetNumQubits(), 4U);
+    EXPECT_NEAR(state().PeekPauliExpectation({false, {{{0}, 'Z'}}}), -1.0, 1e-12);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Exposes the allocated register width of a prepared repetition-code state.
+////////////////////////////////////////////////////////////
+class ReviewRepetition : public RepetitionCode {
+ public:
+  using RepetitionCode::RepetitionCode;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Returns the simulator width retained for an ideal logical preparation.
+  ///
+  /// @param init Logical preparation identifying the cached ideal state.
+  /// @return Allocated physical-qubit count.
+  ////////////////////////////////////////////////////////////
+  std::uint64_t PreparedWidth(const PauliEigenstate& init) const {
+    return encodedIdealInitalizationStates.at(init)().GetNumQubits();
+  }
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Checks repetition preparation allocates only the declared data and ancilla qubits.
+////////////////////////////////////////////////////////////
+TEST(RevisedFixes, RepetitionDoesNotAllocateUnusedAncillaCopies) {
+  for (const std::size_t distance : {3U, 5U}) {
+    ReviewRepetition encoding("Z|" + std::to_string(distance), "StabilizerState");
+    Noise noise("Depolarizing[CodeCapacity]", {0.001, 0.001, 1});
+    const PauliEigenstate init{{{0}, {'Z', true}}};
+    encoding.Initialize({{"one", {{{"I", {{0}}}}}}},
+        {{init, {{{false, {{{0}, 'Z'}}}, "one"}}}}, noise, false, false, "StabilizerState");
+    std::cout << "repetition distance=" << distance << " declared=" << encoding.GetEncodedQubitCount()
+              << " allocated=" << encoding.PreparedWidth(init) << '\n';
+    EXPECT_EQ(encoding.PreparedWidth(init), 2 * distance - 1);
+  }
 }

@@ -29,7 +29,7 @@ class Noise;
 /// @struct DecoderDiagnosticEdge
 /// @brief One detector-edge class with its causes and selection status; private routing nodes are collapsed.
 ///
-/// This is display metadata for a decoder result, not another independently sampled
+/// This display metadata describes the decoder result without introducing another independently sampled
 /// physical fault. A missing second endpoint denotes a boundary connection.
 ////////////////////////////////////////////////////////////
 struct DecoderDiagnosticEdge {
@@ -71,7 +71,7 @@ struct DecoderDiagnosticEdge {
 /// @struct DecoderRecoveryBranch
 /// @brief One marginal native-recovery branch for a block and check family.
 ///
-/// Probabilities describe analytical terminal recovery, not sampled extra measurements.
+/// Terminal recovery probabilities are computed analytically without extra sampled measurements.
 ////////////////////////////////////////////////////////////
 struct DecoderRecoveryBranch {
     ////////////////////////////////////////////////////////////
@@ -106,7 +106,7 @@ struct DecoderRecoveryBranch {
 ///
 /// Detector indices tie defects, geometry and graph edges to the same model. Native
 /// recovery marginals and matching paths describe different algorithms; consumers
-/// should use the fields supplied by the decoder rather than invent missing edges.
+/// must use supplied decoder fields and leave missing edges unspecified.
 ////////////////////////////////////////////////////////////
 struct DecoderDiagnostic {
     ////////////////////////////////////////////////////////////
@@ -117,7 +117,7 @@ struct DecoderDiagnostic {
     ////////////////////////////////////////////////////////////
     /// @brief Encoding-resolved execution cycle for each detector; null entries denote unresolved identities.
     ///
-    /// A terminal analytical boundary is placed at the exclusive end of execution, not a sampled measurement.
+    /// A terminal analytical boundary is placed at the exclusive end of execution without sampling a measurement.
     ////////////////////////////////////////////////////////////
     std::vector<std::optional<std::uint64_t>> executionCycles;
 
@@ -134,7 +134,7 @@ struct DecoderDiagnostic {
     ////////////////////////////////////////////////////////////
     /// @brief Optional exact terminal recovery marginals, separated by block and check family.
     ///
-    /// These are not a joint distribution between families or blocks.
+    /// Cross-family and cross-block joint distributions remain unspecified.
     ////////////////////////////////////////////////////////////
     std::vector<DecoderRecoveryBranch> recoveryBranches;
 
@@ -149,14 +149,14 @@ struct DecoderDiagnostic {
     std::vector<DecoderDiagnosticEdge> edges;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Selected edges represent an unambiguous calibrated single-fault lift, not a matching solve.
+    /// @brief Selected edges come from an unambiguous calibrated single-fault lift that bypasses matching.
     ////////////////////////////////////////////////////////////
     bool singleFaultLift = false;
 
     ////////////////////////////////////////////////////////////
     /// @brief Decoder-returned Pauli labels in that decoder's correction-coordinate convention.
     ///
-    /// These describe a classical recovery prediction, not additional executed quantum gates.
+    /// These describe a classical recovery prediction and introduce no quantum gates.
     ////////////////////////////////////////////////////////////
     std::map<QubitCoordinates, std::vector<char>> predictedFlips;
 };
@@ -165,19 +165,19 @@ struct DecoderDiagnostic {
 /// @class DecoderBase
 /// @brief Minimal polymorphic interface for decoder implementations.
 ///
-/// Concrete decoders translate detector defects into logical observable flips
+/// Concrete decoders translate detector defects into logical Pauli corrections
 /// and may refresh noise-dependent weights when the active channel changes.
 ////////////////////////////////////////////////////////////
 class DecoderBase {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Decodes with diagnostics; the default exposes observed defects and logical flips without graph edges.
+    /// @brief Decodes with diagnostics; the default exposes defects and logical corrections without graph edges.
     ///
     /// @param defects Observed detector identities.
     /// @param diagnostic Replaced by the diagnostic information for this decoding call.
-    /// @return The same logical flips as ordinary decoding.
+    /// @return The same logical correction labels as ordinary decoding.
     ////////////////////////////////////////////////////////////
-    virtual std::unordered_map<QubitCoordinates, std::vector<char>> DecodeWithDiagnostics(
+    virtual std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> DecodeWithDiagnostics(
         const std::vector<Detector>& defects,
         DecoderDiagnostic& diagnostic);
 
@@ -187,12 +187,15 @@ class DecoderBase {
     virtual ~DecoderBase() = default;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Decodes observed defects into predicted logical observable flips.
+    /// @brief Decodes observed defects into predicted logical Pauli corrections.
+    ///
+    /// Readout-specific decoders may choose any correction representative with
+    /// the same requested observable parities. Labels do not imply physical gates.
     ///
     /// @param defects Detector identities observed for one trial.
-    /// @return Logical qubit coordinates mapped to Pauli observables flipped by the correction.
+    /// @return Logical qubit coordinates mapped to Pauli correction labels.
     ////////////////////////////////////////////////////////////
-    virtual std::unordered_map<QubitCoordinates, std::vector<char>> Decode(const std::vector<Detector>& defects) = 0;
+    virtual std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> Decode(const std::vector<Detector>& defects) = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a copy of the decoder.
@@ -243,7 +246,7 @@ int DecoderFaultChannelArity(const Noise& noise, const CircuitLocation& circuitL
 ///
 /// @param outcome Fault outcome to inspect.
 /// @return True for positive probability at most 1e-12, one detector, and no observables.
-///         This is a structural classification, not a check of the outcome's provenance.
+///         This classifies structure without verifying outcome provenance.
 ////////////////////////////////////////////////////////////
 bool DecoderIsSyntheticBoundaryOutcome(const FaultOutcome& outcome);
 

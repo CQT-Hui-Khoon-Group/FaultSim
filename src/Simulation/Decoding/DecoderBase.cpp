@@ -49,7 +49,7 @@ bool DecoderIsSyntheticBoundaryOutcome(const FaultOutcome& outcome) {
       outcome.observables.empty();
 }
 
-std::unordered_map<QubitCoordinates, std::vector<char>> DecoderBase::DecodeWithDiagnostics(
+std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> DecoderBase::DecodeWithDiagnostics(
     const std::vector<Detector>& defects,
     DecoderDiagnostic& diagnostic) {
   diagnostic = {};

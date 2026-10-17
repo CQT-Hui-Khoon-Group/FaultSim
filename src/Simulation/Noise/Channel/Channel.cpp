@@ -13,8 +13,9 @@
 #include "Channel.hpp"
 
 #include "AmplitudeDamping.hpp"
+#include "JointComposition.hpp"
 #include "Depolarizing.hpp"
-#include "DirectComposition.hpp"
+#include "ScaledComposition.hpp"
 #include "Mixture.hpp"
 #include "Nonunitary.hpp"
 #include "NonunitaryWithDilutedUnitaryKraus.hpp"
@@ -49,8 +50,10 @@ Channel::Channel(
     channelBase = std::make_unique<StochasticStabilizer>(channelArgs, noiseRange);
   } else if (channelType == "Mixture") {
     channelBase = std::make_unique<Mixture>(channelArgs, noiseRange);
-  } else if (channelType == "DirectComposition") {
-    channelBase = std::make_unique<DirectComposition>(channelArgs, noiseRange, referenceMetric);
+  } else if (channelType == "JointComposition") {
+    channelBase = std::make_unique<JointComposition>(channelArgs, noiseRange);
+  } else if (channelType == "ScaledComposition") {
+    channelBase = std::make_unique<ScaledComposition>(channelArgs, noiseRange, referenceMetric);
   } else if (channelType == "PauliTwirling") {
     channelBase = std::make_unique<PauliTwirling>(channelArgs, noiseRange);
   } else {
@@ -84,8 +87,10 @@ std::string Channel::ConstructChannelIdentifier(const std::string& channelName, 
     channelArgs = StochasticStabilizer::NormalizeArgumentFormat(channelArgs);
   } else if (channelType == "Mixture") {
     channelArgs = Mixture::NormalizeArgumentFormat(channelArgs);
-  } else if (channelType == "DirectComposition") {
-    channelArgs = DirectComposition::NormalizeArgumentFormat(channelArgs);
+  } else if (channelType == "JointComposition") {
+    channelArgs = JointComposition::NormalizeArgumentFormat(channelArgs);
+  } else if (channelType == "ScaledComposition") {
+    channelArgs = ScaledComposition::NormalizeArgumentFormat(channelArgs);
   } else if (channelType == "PauliTwirling") {
     channelArgs = PauliTwirling::NormalizeArgumentFormat(channelArgs);
   }

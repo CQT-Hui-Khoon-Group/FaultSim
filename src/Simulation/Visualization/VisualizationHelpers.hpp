@@ -51,7 +51,6 @@
 #include <syncstream>
 #include <thread>
 #include <tuple>
-#include <unistd.h>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -274,12 +273,18 @@ class RenderScratch {
     RenderScratch& operator=(const RenderScratch& other) = delete;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Unique logging-directory scratch owned by this scope.
+    /// @brief Unique scratch directory owned by this scope.
     ////////////////////////////////////////////////////////////
     std::filesystem::path directory;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Publishes already-serialized bytes without a temporary source file or copy.
+    /// @brief Publishes serialized bytes through a uniquely owned destination-side file.
+    ///
+    /// Callers need not create a source file. Each writer owns a staging directory,
+    /// so concurrent writers cannot truncate each other's payload. The last
+    /// successful rename wins.
+    /// Runs requiring stable ownership must use distinct final destinations.
+    /// Missing destination parents are created; unrelated temporary files are preserved.
     ///
     /// @param bytes Complete immutable artifact contents.
     /// @param target Destination published atomically.
@@ -289,7 +294,7 @@ class RenderScratch {
     ////////////////////////////////////////////////////////////
     /// @brief Publishes an artifact without exposing a partially copied destination.
     ///
-    /// Renames within a filesystem, otherwise copies through a destination-side partial file.
+    /// Renames within a filesystem, otherwise copies through a uniquely owned destination-side file.
     /// The source is removed only after successful publication; identical paths are a no-op.
     /// A failure to remove a copied source is reported even though the target was published.
     ///
@@ -297,6 +302,16 @@ class RenderScratch {
     /// @param target Destination published atomically.
     ////////////////////////////////////////////////////////////
     static void Publish(const std::filesystem::path& source, const std::filesystem::path& target);
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Creates an exclusive temporary directory on a selected filesystem.
+    ///
+    /// Destination-side staging permits atomic publication across filesystems.
+    ///
+    /// @param root Parent directory for this scope's temporary directory.
+    ////////////////////////////////////////////////////////////
+    explicit RenderScratch(const std::filesystem::path& root);
 };
 
 ////////////////////////////////////////////////////////////
@@ -606,7 +621,7 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
 /// @brief Prepares a two-panel unconditional-probability and acceptance diagnostic.
 ///
 /// Uses collation products only; never refits acceptance. Averaged component
-/// probabilities are labeled as independent means, not a conditioning identity.
+/// probabilities are labeled as independent means; they cannot define a joint conditioning identity.
 /// Full-support tables are saved even when the display clips negligible tails.
 ///
 /// @param cfg Plot format, theme, and confidence coverage configuration.
@@ -632,7 +647,7 @@ std::string PrepareAcceptanceProbabilityPlot(
 /// @param xMin Lower gnuplot x bound.
 /// @param xMax Upper gnuplot x bound.
 /// @return `(k, label)` pairs with the rounded average of available positive component
-///         sample counts, not their sum.
+///         sample counts; counts are not summed.
 ////////////////////////////////////////////////////////////
 std::vector<std::pair<std::size_t, std::string>> BuildFaultCountTrialCountLabels(
     const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
@@ -816,8 +831,8 @@ std::tuple<int, int, int> HSVtoRGB(const std::tuple<double, double, double>& hsv
 /// @brief Generates hue-preserving saturation/value variants around a base HEX color.
 ///
 /// Inserts the original color between variants using saturation from 0.5 toward 1 and
-/// variants using value from 1 toward 0.5. These are not guaranteed to be lighter/darker
-/// than an arbitrary base color.
+/// variants using value from 1 toward 0.5. Relative to an arbitrary base color,
+/// these variants have no guaranteed lightness ordering.
 ///
 /// @param hexColor Base color in HEX.
 /// @param numShades Total number of shades to generate.
@@ -890,7 +905,7 @@ void CropPlotHeader(const std::filesystem::path& path, std::optional<unsigned> h
 ///
 /// Layers are loaded on first use and retained until their last occurrence in this sequence.
 /// Simultaneous animations share active mappings; a retained pixel producer extends its layer
-/// lifetimes. A body's header area must be blank; overlap is rejected rather than erased,
+/// lifetimes. A body's header area must be blank; overlap raises an error,
 /// including when consecutive titles have different heights.
 ///
 /// @param layers Body and cropped header PNGs in presentation order.
@@ -924,7 +939,7 @@ std::pair<int, int> PlotFrameDimensions(const std::filesystem::path& path);
 std::pair<std::string, std::size_t> MetricEncodingGroup(const std::string& encoding);
 
 ////////////////////////////////////////////////////////////
-/// @brief Extends the base palette by bisecting hue gaps instead of cycling colors.
+/// @brief Extends the base palette with new colors at hue-gap midpoints.
 ///
 /// @param index Zero-based color-group index.
 /// @return Hexadecimal RGB base color.

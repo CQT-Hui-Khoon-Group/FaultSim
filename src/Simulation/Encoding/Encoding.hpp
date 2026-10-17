@@ -28,14 +28,18 @@
 
 #include "CliNR.hpp"
 #include "EncodingBase.hpp"
+#include "FourTwoTwoCode.hpp"
 #include "None.hpp"
+#include "RepetitionCode.hpp"
 #include "RotatedSurfaceCode.hpp"
 #include "SteaneCode.hpp"
 
 ////////////////////////////////////////////////////////////
 /// @brief Encoding submodule names accepted by dynamic encoding construction.
 ////////////////////////////////////////////////////////////
-inline const std::array<std::string, 4> ENCODING_SUBMODULES = {
+inline const std::array<std::string, 6> ENCODING_SUBMODULES = {
+    "FourTwoTwoCode",
+    "RepetitionCode",
     "RotatedSurfaceCode",
     "SteaneCode",
     "CliNR",
@@ -80,6 +84,23 @@ class Encoding {
     Encoding(const std::string& encodingScheme, const std::string& simulatorIdentifier = "StabilizerState");
 
     ////////////////////////////////////////////////////////////
+    /// @brief Filters requested decoders against an encoding's registered capabilities.
+    ///
+    /// Normalizes names for lookup while retaining the original spelling, order and multiplicity.
+    /// All registered MWPM modes use the encoding's MWPM family capability.
+    /// Does not initialize the encoding or construct decoders.
+    ///
+    /// @param encoding Concrete encoding whose registered identifiers are checked.
+    /// @param decoderNames Requested decoder names.
+    /// @param warnUnsupported Whether to report removed names and empty selections, including in quiet mode.
+    /// @return Supported entries in their original order.
+    ////////////////////////////////////////////////////////////
+    static std::vector<std::string> FilterSupportedDecoders(
+        const EncodingBase& encoding,
+        const std::vector<std::string>& decoderNames,
+        bool warnUnsupported = false);
+
+    ////////////////////////////////////////////////////////////
     /// @brief Normalizes a registered encoding identifier through its derived argument formatter.
     ///
     /// Converts an encoding name or configuration into a standardized identifier string used for
@@ -121,8 +142,10 @@ class Encoding {
     ///
     /// Non-rejecting encodings return one. The predictor is fitted during collation;
     /// its uncertainty is not included in logical-fidelity confidence intervals.
+    /// CliNR uses its stretched-exponential model; FourTwoTwo uses shape-preserving
+    /// PCHIP interpolation with a constant extension beyond its last observation.
     ///
-    /// @param encodingScheme Concrete encoding identifier, not an overhead sweep.
+    /// @param encodingScheme Concrete encoding identifier; overhead sweeps must be resolved first.
     /// @param circuitConfig Concrete constituent circuit identifier.
     /// @param successesByFaultCount Accepted proposal counts at sampled fault counts.
     /// @param trialsByFaultCount Corresponding total proposal counts.

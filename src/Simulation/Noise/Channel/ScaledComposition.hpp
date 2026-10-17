@@ -1,5 +1,5 @@
 ////////////////////////////////////////////////////////////
-/// @file DirectComposition.hpp
+/// @file ScaledComposition.hpp
 /// @brief Defines ordered channel composition at weighted reference infidelities.
 ///
 /// Combines ordered child channels at independently weighted reference
@@ -10,8 +10,8 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#ifndef DIRECT_COMPOSITION_HPP
-#define DIRECT_COMPOSITION_HPP
+#ifndef SCALED_COMPOSITION_HPP
+#define SCALED_COMPOSITION_HPP
 
 #include <algorithm>
 #include <bit>
@@ -23,7 +23,7 @@
 #include "Channel.hpp"
 
 ////////////////////////////////////////////////////////////
-/// @class DirectComposition
+/// @class ScaledComposition
 /// @brief Composes channels whose target infidelities are multiples of a reference infidelity.
 ///
 /// Scalar strength s is the reference child infidelity: child i targets w_i*s.
@@ -31,7 +31,7 @@
 /// the resulting channel. Infidelity-based getters use the achieved composite
 /// WRST infidelity; GetStrength() recovers s on the supported numerical branch.
 ////////////////////////////////////////////////////////////
-class DirectComposition : public ChannelBase {
+class ScaledComposition : public ChannelBase {
   public:
     ////////////////////////////////////////////////////////////
     /// @brief Constructs an ordered composition of at least two channels.
@@ -42,7 +42,7 @@ class DirectComposition : public ChannelBase {
     /// @throws std::invalid_argument If arguments are malformed or weights are not
     ///         finite, nonnegative, and positive for at least one child.
     ////////////////////////////////////////////////////////////
-    DirectComposition(
+    ScaledComposition(
         const std::string& args,
         const std::tuple<double, double, std::size_t>& noiseRange,
         const std::string& referenceMetric = "ChannelInfidelity(WRST)");
@@ -73,7 +73,7 @@ class DirectComposition : public ChannelBase {
     /// @brief Finds and caches the numerical endpoint used for inverse calibration.
     ///
     /// Probes the initial increasing branch subject to child-domain limits. This
-    /// is a numerical domain selection, not a proof of monotonicity between probes.
+    /// selects a numerical domain; monotonicity between probes remains unproven.
     ///
     /// @param numQubits Channel arity (one or two).
     /// @return Maximum supported reference child infidelity.
@@ -84,7 +84,7 @@ class DirectComposition : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs Kraus operators by composing children at their weighted targets.
     ///
-    /// @param referenceChannelInfidelity Reference child infidelity s, not composite infidelity.
+    /// @param referenceChannelInfidelity Child infidelity s used as the reference strength; composite infidelity is measured separately.
     /// @param numQubits Channel arity (one or two).
     /// @return Kraus representation of the ordered composite channel.
     /// @throws std::invalid_argument If the reference, arity, or child target is invalid.
@@ -120,7 +120,7 @@ class DirectComposition : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Splits top-level arguments while preserving nested channel expressions.
     ///
-    /// @param args Composition argument string.
+    /// @param args Scaled-composition argument string.
     /// @return Ordered terms separated by top-level pipes.
     ////////////////////////////////////////////////////////////
     static std::vector<std::string> SplitTerms(const std::string& args);
@@ -128,7 +128,7 @@ class DirectComposition : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Applies the default child metric unless args already contains a prefix.
     ///
-    /// @param args Composition argument string.
+    /// @param args Scaled-composition argument string.
     /// @param metric Default child infidelity metric.
     /// @return Normalized arguments with the resolved child metric.
     ////////////////////////////////////////////////////////////
@@ -142,7 +142,7 @@ class DirectComposition : public ChannelBase {
     std::vector<std::pair<Channel, double>> components;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether weighted child targets are AVG rather than WRST infidelities.
+    /// @brief Whether weighted child targets use AVG infidelity; false selects WRST.
     ////////////////////////////////////////////////////////////
     bool averageChildren = false;
 
@@ -167,6 +167,6 @@ class DirectComposition : public ChannelBase {
 /// @param value Scalar to validate.
 /// @return True unless value is infinite or NaN.
 ////////////////////////////////////////////////////////////
-bool DirectCompositionIsFinite(double value);
+bool ScaledCompositionIsFinite(double value);
 
-#endif  // DIRECT_COMPOSITION_HPP
+#endif  // SCALED_COMPOSITION_HPP

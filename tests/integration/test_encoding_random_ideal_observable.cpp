@@ -214,8 +214,7 @@ static double TestEncodingRandomIdealObservableComputeIdealObservableExpectation
     const PauliOperator& observable,
     const std::string& encodingScheme) {
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, logicalCircuit}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>
-      initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
   TestEncodingRandomIdealObservableIdealExpectationProbeCircuit probe(
       circuitId,
@@ -223,7 +222,7 @@ static double TestEncodingRandomIdealObservableComputeIdealObservableExpectation
       std::tuple<double, double, std::size_t>{0.0, 0.0, 1},
       DEFAULT_PHYSICAL_METRIC,
       encodingScheme,
-      {NATIVE_DECODER_IDENTIFIER},
+      {},  // Ideal-expectation probe; no recovery is performed.
       SIMULATOR_IDENTIFIER,
       true);
   probe.Setup(circuitLayouts, initializationObservableConfigs, false, false, SIMULATOR_IDENTIFIER);

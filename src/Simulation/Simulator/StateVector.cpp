@@ -120,26 +120,17 @@ void StateVector::ApplyLocalizedChannels(
     const Noise& noise,
     const double channelInfidelity,
     const std::vector<std::size_t>& localizedIndices) {
-  const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
-  const auto& localizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
   for (const auto localizedIndex : localizedIndices) {
-    const auto& [location, channelIndex] = schedule.at(localizedIndex);
-    const double configuredPhysicalMetricValue = localizedMultipliers.at(localizedIndex);
-    const double effectivePhysicalMetricValue =
-        (noise.RelativePhysicalMetricValues() ? configuredPhysicalMetricValue * channelInfidelity
-                                              : configuredPhysicalMetricValue);
-    AddQubits(std::unordered_set<QubitCoordinates>(location.qubits.begin(), location.qubits.end()));
+    const auto resolved = ResolveLocalizedChannel(noise, channelInfidelity, localizedIndex);
     std::vector<int> targets;
-    targets.reserve(location.qubits.size());
-    for (const auto& coord : location.qubits) {
-      const std::uint64_t target = qubitCoordinateToID.at(coord);
-      targets.push_back(CheckedIntegerCast<int>(target, "StateVector::ApplyLocalizedChannels target qubit"));
-    }
-    const auto& channel = noise.GetChannel(channelIndex);
+    targets.reserve(resolved.targets.size());
+    // QuEST orders targets least-significant first; channel matrices use leftmost first.
+    for (auto target = resolved.targets.rbegin(); target != resolved.targets.rend(); ++target)
+      targets.push_back(CheckedIntegerCast<int>(*target, "StateVector::ApplyLocalizedChannels target qubit"));
+    const auto& channel = *resolved.channel;
     const std::size_t numChannelQubits = targets.size();
-    const double channelInfidelity =
-        channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, numChannelQubits, noise.GetPhysicalMetric());
-    const auto& operators = channel().GetQuestKrausMatrices(channelInfidelity, numChannelQubits);
+    const double channelInfidelity = resolved.infidelity;
+    const auto& operators = channel.GetQuestKrausMatrices(channelInfidelity, numChannelQubits);
     if (operators.size() == 1) {
       applyCompMatr(qureg, targets, *operators.front());
     } else {
@@ -321,7 +312,10 @@ std::vector<std::int8_t> StateVector::MZ(const std::vector<std::uint64_t>& qubit
     double minusProbability = 0.0;
     plusProbability = calcProbOfQubitOutcome(qureg, target, 0);
     minusProbability = calcProbOfQubitOutcome(qureg, target, 1);
-    const MeasurementControl control = PrepareMeasurement(plusProbability, minusProbability);
+    const MeasurementControl control = PrepareMeasurement(
+        plusProbability,
+        minusProbability,
+        q);
 
     bool measuredOne = false;
     if (control.forcedMeasurementEigenvalue.has_value()) {

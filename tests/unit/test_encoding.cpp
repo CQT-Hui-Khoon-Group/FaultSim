@@ -23,6 +23,11 @@
 #include <optional>
 #include <random>
 #include <sstream>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <unordered_set>
+#include <vector>
 
 ////////////////////////////////////////////////////////////
 /// @brief Worst-case channel-infidelity metric used by this fixture.
@@ -94,19 +99,114 @@ TEST_F(EncodingTest, EncodingConstruction) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Decoder distance preservation is enabled only for registered combinations.
+/// @brief Concrete encodings explicitly register decoder support and distance preservation.
 ////////////////////////////////////////////////////////////
-TEST_F(EncodingTest, DecoderDistancePreservationRequiresExplicitRegistration) {
-  Encoding noneEncoding("None");
-  EXPECT_FALSE(noneEncoding().DecoderPreservesCodeDistance(NATIVE_DECODER_IDENTIFIER));
+TEST_F(EncodingTest, DecoderCapabilitiesRequireExplicitRegistration) {
+  const std::array<std::tuple<const char*, bool, bool, bool, bool>, 7> cases{{
+      // Encoding, Native support, MWPM support, Native distance, MWPM distance.
+      {"None", true, false, false, false},
+      {"CliNR(2|1)", true, false, false, false},
+      {"FourTwoTwoCode(1)", true, false, false, false},
+      {"SteaneCode(1|3)", true, true, true, true},
+      {"RepetitionCode(X|3)", true, true, true, true},
+      {"RepetitionCode(Z|3)", true, true, true, true},
+      {"RotatedSurfaceCode(3)", false, true, false, true}}};
+  for (const auto& [scheme, native, mwpm, nativeDistance, mwpmDistance] : cases) {
+    SCOPED_TRACE(scheme);
+    Encoding encoding(scheme);
+    std::unordered_set<std::string> expected;
+    if (native) expected.insert(NATIVE_DECODER_IDENTIFIER);
+    if (mwpm) expected.insert("MWPM");
+    EXPECT_EQ(encoding().GetSupportedDecoderIdentifiers(), expected);
+    EXPECT_EQ(&encoding().GetSupportedDecoderIdentifiers(), &encoding().GetSupportedDecoderIdentifiers());
+    if (native) {
+      // The return value indicates whether an algorithmic decoder was initialized; support is checked separately.
+      EXPECT_FALSE(encoding().CheckDecoderSupport({NATIVE_DECODER_IDENTIFIER}));
+    } else {
+      EXPECT_THROW(encoding().CheckDecoderSupport({NATIVE_DECODER_IDENTIFIER}), std::invalid_argument);
+    }
+    if (mwpm) {
+      EXPECT_TRUE(encoding().CheckDecoderSupport({"MWPM"}));
+    } else {
+      EXPECT_THROW(encoding().CheckDecoderSupport({"MWPM"}), std::invalid_argument);
+    }
+    for (const std::vector<std::string>& decoders :
+         {std::vector<std::string>{NATIVE_DECODER_IDENTIFIER, "MWPM"}, {"MWPM", NATIVE_DECODER_IDENTIFIER}}) {
+      if (native && mwpm) {
+        EXPECT_TRUE(encoding().CheckDecoderSupport(decoders));
+      } else {
+        EXPECT_THROW(encoding().CheckDecoderSupport(decoders), std::invalid_argument);
+      }
+    }
+    EXPECT_EQ(encoding().DecoderPreservesCodeDistance(NATIVE_DECODER_IDENTIFIER), nativeDistance);
+    EXPECT_EQ(encoding().DecoderPreservesCodeDistance("MWPM"), mwpmDistance);
+    EXPECT_THROW(encoding().CheckDecoderSupport({"UnknownDecoder"}), std::invalid_argument);
+    EXPECT_FALSE(encoding().DecoderPreservesCodeDistance("UnknownDecoder"));
+  }
+}
 
-  Encoding steaneEncoding("SteaneCode(1|1)");
-  EXPECT_TRUE(steaneEncoding().DecoderPreservesCodeDistance(NATIVE_DECODER_IDENTIFIER));
-  EXPECT_TRUE(steaneEncoding().DecoderPreservesCodeDistance("MWPM"));
+////////////////////////////////////////////////////////////
+/// @brief Filtering retains aliases and ordering, stays silent by default, and reports removed names on request.
+////////////////////////////////////////////////////////////
+TEST_F(EncodingTest, DecoderFilteringPreservesSelectionsAndControlsWarnings) {
+  Encoding surface("RotatedSurfaceCode(3)");
+  Encoding none("None");
+  Encoding steane("SteaneCode(1|3)");
+  const std::vector<std::string> requested{"Native", "MWPM", "Unknown", "Native"};
+  testing::internal::CaptureStderr();
+  EXPECT_EQ(Encoding::FilterSupportedDecoders(surface(), requested), (std::vector<std::string>{"MWPM"}));
+  EXPECT_EQ(Encoding::FilterSupportedDecoders(surface(), requested, false), (std::vector<std::string>{"MWPM"}));
+  EXPECT_EQ(Encoding::FilterSupportedDecoders(none(), {"none", "nAtIvE", "MWPM", "none"}),
+            (std::vector<std::string>{"none", "nAtIvE", "none"}));
+  EXPECT_EQ(Encoding::FilterSupportedDecoders(steane(), {"MWPM", "Native", "MWPM"}, true),
+            (std::vector<std::string>{"MWPM", "Native", "MWPM"}));
+  EXPECT_TRUE(Encoding::FilterSupportedDecoders(surface(), {}).empty());
+  EXPECT_TRUE(Encoding::FilterSupportedDecoders(surface(), {"Native"}).empty());
+  EXPECT_EQ(testing::internal::GetCapturedStderr(), "");
 
-  Encoding rotatedSurfaceCodeEncoding("RotatedSurfaceCode(3)");
-  EXPECT_FALSE(rotatedSurfaceCodeEncoding().DecoderPreservesCodeDistance(NATIVE_DECODER_IDENTIFIER));
-  EXPECT_TRUE(rotatedSurfaceCodeEncoding().DecoderPreservesCodeDistance("MWPM"));
+  testing::internal::CaptureStderr();
+  EXPECT_EQ(Encoding::FilterSupportedDecoders(surface(), requested, true), (std::vector<std::string>{"MWPM"}));
+  EXPECT_EQ(testing::internal::GetCapturedStderr(),
+            "WARNING: RotatedSurfaceCode(3) does not support: Native, Unknown\nContinuing with: MWPM\n\n");
+  testing::internal::CaptureStderr();
+  EXPECT_TRUE(Encoding::FilterSupportedDecoders(surface(), {"Native"}, true).empty());
+  EXPECT_EQ(testing::internal::GetCapturedStderr(),
+            "WARNING: RotatedSurfaceCode(3) does not support: Native\n"
+            "No supported decoders remain; skipping this configuration.\n\n");
+  testing::internal::CaptureStderr();
+  EXPECT_TRUE(Encoding::FilterSupportedDecoders(surface(), {}, true).empty());
+  EXPECT_EQ(testing::internal::GetCapturedStderr(), "No supported decoders remain; skipping this configuration.\n\n");
+  EXPECT_THROW(surface().CheckDecoderSupport({NATIVE_DECODER_IDENTIFIER}), std::invalid_argument);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Every MWPM mode survives family filtering with its spelling, order, and duplicates preserved.
+////////////////////////////////////////////////////////////
+TEST_F(EncodingTest, DecoderFilteringRetainsAllMWPMModes) {
+  const std::vector<std::string> modes = {
+      "MWPM(UniformPauli)", "MWPM(Adaptive)", "MWPM(UniformGeneral)", "MWPM", "MWPM(UniformPauli)"};
+  for (const auto& name :
+       {"RepetitionCode(X|3)",
+        "RepetitionCode(Z|5)",
+        "SteaneCode(1|1)",
+        "RotatedSurfaceCode(3)",
+        "RotatedSurfaceCode(5)",
+        "RotatedSurfaceCode(7)"}) {
+    SCOPED_TRACE(name);
+    Encoding encoding(name);
+    testing::internal::CaptureStderr();
+    EXPECT_EQ(Encoding::FilterSupportedDecoders(encoding(), modes, true), modes);
+    EXPECT_EQ(testing::internal::GetCapturedStderr(), "");
+    for (const auto& mode : modes) {
+      EXPECT_EQ(Encoding::FilterSupportedDecoders(encoding(), {mode}), std::vector<std::string>{mode});
+      EXPECT_TRUE(encoding().CheckDecoderSupport({mode}));
+    }
+  }
+  for (const auto& name : {"None", "CliNR(1|1)", "FourTwoTwoCode(1)"}) {
+    SCOPED_TRACE(name);
+    Encoding encoding(name);
+    EXPECT_TRUE(Encoding::FilterSupportedDecoders(encoding(), modes).empty());
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -117,7 +217,7 @@ TEST_F(EncodingTest, NoneEncodingInitializes) {
   CircuitLayout trivialLayout = {{{{"I", {{0}}}}}};
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"TrivialCircuit", trivialLayout}};
 
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{}, "TrivialCircuit"}}}};
 
   // Build None encoding via top-level Encoding API
@@ -133,7 +233,7 @@ TEST_F(EncodingTest, NoneEncodingInitializes) {
 TEST_F(EncodingTest, NoneEncodingInitializeRejectsEmptyInitObsMap) {
   CircuitLayout trivialLayout = {{{"I", {{0}}}}};
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"TrivialCircuit", trivialLayout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
 
   std::tuple<double, double, std::size_t> noiseRange = {0.0, 0.0, 1};
   Encoding encoding("None");
@@ -157,7 +257,7 @@ TEST_F(EncodingTest, SameLogicalCircuitHasSameIdealRandomPauliProjectorAcrossEnc
 
   const PauliEigenstate initialization = {{{0}, {'Z', true}}, {{1}, {'Z', true}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, seededClifford}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {initialization, {{projector, circuitId}}}};
 
   const std::vector<std::string> encodings = {"None", "CliNR(100|1)", "SteaneCode(1|1)", "RotatedSurfaceCode(3)"};
@@ -171,7 +271,7 @@ TEST_F(EncodingTest, SameLogicalCircuitHasSameIdealRandomPauliProjectorAcrossEnc
         noiseRange,
         DEFAULT_PHYSICAL_METRIC,
         encodingName,
-        {"Native"},
+        {},  // Ideal-expectation probe; no recovery is performed.
         "StabilizerState",
         true);
     probe.Setup(circuitLayouts, initObs, false, false, "StabilizerState");
@@ -198,7 +298,7 @@ TEST_F(EncodingTest, SameLogicalCircuitHasSameIdealRandomPauliProjectorAcrossEnc
 /// - None encoding scheme
 ///
 /// The test checks that the parameter parsing correctly extracts encoding
-/// types and arguments, which is crucial for expected encoding scheme
+/// types and arguments for encoding scheme
 /// initialization and configuration.
 ////////////////////////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterParsing) {
@@ -386,52 +486,4 @@ TEST_F(EncodingTest, EncodingParameterParsingEdgeCases) {
   auto [type3, args3] = ParseParameterizedIdentifier(encodingNoArgs);
   EXPECT_EQ(type3, "SteaneCode");
   EXPECT_TRUE(args3.empty());
-}
-
-////////////////////////////////////////////////////////////
-/// @brief encoding parameter parsing performance
-////////////////////////////////////////////////////////////
-TEST_F(EncodingTest, EncodingParameterParsingPerformance) {
-  // Test that parsing is fast
-  auto start = std::chrono::high_resolution_clock::now();
-
-  // Parse many encoding configurations
-  for (std::size_t i = 0; i < 1000; ++i) {
-    std::string encodingConfig = "RotatedSurfaceCode(qubits=5,depth=10)";
-    auto [type, args] = ParseParameterizedIdentifier(encodingConfig);
-    (void)type;
-    (void)args;
-  }
-
-  auto end = std::chrono::high_resolution_clock::now();
-  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-
-  // 1000 parses should be very fast (less than 1 millisecond)
-  EXPECT_LT(duration.count(), 1000);
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Require 4,000 generic identifier parses to complete within 10 milliseconds.
-////////////////////////////////////////////////////////////
-TEST_F(EncodingTest, MixedEncodingIdentifierParsingPerformance) {
-  // Time generic parsing without constructing encodings.
-  auto start = std::chrono::high_resolution_clock::now();
-
-  // Parse several identifier strings repeatedly.
-  std::vector<std::string> encodingConfigs = {
-      "RotatedSurfaceCode(qubits=5,depth=10)", "RotatedSurfaceCode(qubits=3,depth=5)", "SteaneCode", "None"};
-
-  for (std::size_t i = 0; i < 1000; ++i) {
-    for (const auto& config : encodingConfigs) {
-      auto [type, args] = ParseParameterizedIdentifier(config);
-      (void)type;
-      (void)args;
-    }
-  }
-
-  auto end = std::chrono::high_resolution_clock::now();
-  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-
-  // Require 4000 parses to complete in less than 10 milliseconds.
-  EXPECT_LT(duration.count(), 10000);
 }

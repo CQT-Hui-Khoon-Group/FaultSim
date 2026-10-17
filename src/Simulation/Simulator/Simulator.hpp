@@ -4,7 +4,7 @@
 ///
 /// Selects the configured backend and forwards state, gate, measurement and
 /// noise operations through SimulatorBase. Copying the facade clones its backend
-/// state rather than sharing a mutable quantum register.
+/// state without sharing a mutable quantum register.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -84,7 +84,8 @@ class Simulator {
     ////////////////////////////////////////////////////////////
     /// @brief Replaces the active backend's stochastic-evolution random stream.
     ///
-    /// StateVector uses this stream for both measurements and Kraus trajectories.
+    /// StateVector and FrameFactoredStateVector use this stream for both measurements
+    /// and Kraus trajectories; StabilizerState uses it for measurements.
     ///
     /// @param seed Optional explicit seed; omit it to use fresh entropy.
     /// @throws std::logic_error If no backend is owned.

@@ -77,7 +77,7 @@ Configurator::Configurator(int argc, char** argv) {
       .nargs(argparse::nargs_pattern::at_least_one);
 
   program.add_argument("-si", "--simulators")
-      .help("Quantum simulators: StabilizerState, StateVector, DensityMatrix.")
+      .help("Quantum simulators: StabilizerState, StateVector, DensityMatrix, FrameFactoredStateVector.")
       .nargs(argparse::nargs_pattern::at_least_one);
 
   program.add_argument("-bs", "--batch-size")

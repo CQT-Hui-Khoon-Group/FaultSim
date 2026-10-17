@@ -11,6 +11,8 @@
 /// - File-based caching and retrieval
 ///
 /// Metric-conversion tests also check bounded solver failures and cache separation by arity.
+/// QuEST cache tests verify validation before sharing, retained ownership and parallel application.
+/// Runtime finite-value assertions guard both the test compiler flags and optimized channel checks.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -30,9 +32,79 @@
 #include <complex>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <gtest/gtest.h>
 #include <limits>
 #include <vector>
+
+////////////////////////////////////////////////////////////
+/// @brief Cached complex expansions reconstruct damping without twirling or stale ownership.
+////////////////////////////////////////////////////////////
+TEST(ChannelCoherentExpansion, ReconstructionAndCacheLifetime) {
+  Channel channel("AmplitudeDamping", {0.0, 0.3, 2}, "ChannelInfidelity(WRST)");
+  for (const std::size_t arity : {1U, 2U}) {
+    for (const double strength : {0.0, 0.07, 0.21}) {
+      const auto operators = channel().GetKrausOperators(strength, arity);
+      const auto expansion = channel().GetKrausPauliExpansion(strength, arity);
+      EXPECT_EQ(expansion, channel().GetKrausPauliExpansion(strength, arity));
+      ASSERT_EQ(expansion->size(), operators.size());
+      for (std::size_t j = 0; j < operators.size(); ++j) {
+        Eigen::MatrixXcd reconstructed = Eigen::MatrixXcd::Zero(operators[j].rows(), operators[j].cols());
+        for (const auto& term : expansion->at(j).terms) {
+          Eigen::MatrixXcd matrix = Eigen::MatrixXcd::Ones(1, 1);
+          for (std::size_t q = arity; q-- > 0;) {
+            const auto bit = std::size_t{1} << q;
+            const Eigen::MatrixXcd factor = (term.x & bit) ? ((term.z & bit) ? Y : X) : ((term.z & bit) ? Z : I);
+            matrix = Eigen::kroneckerProduct(matrix, factor).eval();
+          }
+          reconstructed += term.coefficient * matrix;
+        }
+        EXPECT_LT((reconstructed - operators[j]).norm(), 1e-13);
+      }
+      channel().ClearKrausCaches();
+      EXPECT_EQ(expansion->size(), operators.size());
+      EXPECT_NE(expansion, channel().GetKrausPauliExpansion(strength, arity));
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Distribution labels round-trip beyond the former one-mebibyte limit.
+////////////////////////////////////////////////////////////
+TEST(ChannelDistributionCache, LargeLabelRoundTrip) {
+  const auto path = std::filesystem::path("Testing") / "Resources" / "large-distribution-label.bin";
+  const std::unordered_map<std::string, double> expected{{std::string((1U << 20U) + 1, 'X'), 0.25}};
+  ChannelBaseSaveDistributionMap(path, expected);
+  EXPECT_EQ(ChannelBaseLoadDistributionMap(path), expected);
+  std::filesystem::remove(path);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Distribution entry counts round-trip beyond the former fixed limit.
+////////////////////////////////////////////////////////////
+TEST(ChannelDistributionCache, LargeEntryCountRoundTrip) {
+  const auto path = std::filesystem::path("Testing") / "Resources" / "large-distribution-count.bin";
+  const std::size_t count = (1U << 20U) + 1;
+  std::unordered_map<std::string, double> expected;
+  expected.reserve(count);
+  for (std::size_t i = 0; i < count; ++i)
+    expected.emplace(std::to_string(i), static_cast<double>(i));
+  ChannelBaseSaveDistributionMap(path, expected);
+  EXPECT_EQ(ChannelBaseLoadDistributionMap(path), expected);
+  std::filesystem::remove(path);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Validation rejects mismatched large dimensions before allocating a completeness matrix.
+////////////////////////////////////////////////////////////
+TEST(ChannelCoherentExpansion, InvalidInputsFailBeforeAllocation) {
+  EXPECT_THROW(ValidateKrausOperators({I}, 32), std::runtime_error);
+  EXPECT_THROW(ExpandKrausOperators({}, 1), std::runtime_error);
+  EXPECT_THROW(ExpandKrausOperators({0.5 * I}, 1), std::runtime_error);
+  Eigen::MatrixXcd invalid = I;
+  invalid(0, 0) = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW(ExpandKrausOperators({invalid}, 1), std::runtime_error);
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Test fixture for ChannelBase tests
@@ -44,7 +116,7 @@
 ///
 /// Channel caches use the configured resource directory and may persist between tests.
 /// The temporary directory is separate from those caches; the nonunitary index identifies
-/// cached random-channel data rather than a deterministic generator seed.
+/// cached random-channel data. The index does not seed the generator.
 ////////////////////////////////////////////////////////////
 class ChannelBaseTest : public ::testing::Test {
   protected:
@@ -1170,6 +1242,40 @@ TEST_F(ChannelBaseTest, ConstructorInvalidatesCacheOnResetFlag) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Recalibrate derived channel data without changing the persisted random channel seed.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelBaseTest, CacheResetPreservesRandomSeedAndRecalibratesStrength) {
+  constexpr double target = 1e-3;
+  const auto originalKraus = nonunitaryChannel->GetKrausOperators(target, 1);
+  const auto seedPath = GetChannelDir() / ConstructParameterizedIdentifier("Nonunitary", "2|0", "()", true) / "KrausSeed.bin";
+  const auto ReadSeed = [&]() {
+    std::ifstream file(seedPath, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+  };
+  const std::string originalSeed = ReadSeed();
+  ASSERT_FALSE(originalSeed.empty());
+  const bool priorResetCache = RESET_CACHE;
+  std::unique_ptr<Nonunitary> recalibrated;
+  RESET_CACHE = true;
+  try {
+    recalibrated = std::make_unique<Nonunitary>("2|0", testNoiseRange);
+  } catch (...) {
+    RESET_CACHE = priorResetCache;
+    throw;
+  }
+  RESET_CACHE = priorResetCache;
+  EXPECT_EQ(ReadSeed(), originalSeed);
+  const auto regenerated = recalibrated->GetKrausOperators(target, 1);
+  EXPECT_NEAR(CalculateChannelInfidelity(regenerated), target, std::max(1e-10, target * 1e-3));
+  ASSERT_EQ(regenerated.size(), originalKraus.size());
+  for (std::size_t k = 0; k < regenerated.size(); ++k) EXPECT_LT((regenerated[k] - originalKraus[k]).norm(), 1e-10);
+  Nonunitary warm("2|0", testNoiseRange);
+  const auto cached = warm.GetKrausOperators(target, 1);
+  ASSERT_EQ(cached.size(), regenerated.size());
+  for (std::size_t k = 0; k < cached.size(); ++k) EXPECT_LT((cached[k] - regenerated[k]).norm(), 1e-14);
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Test for consistency between different channel representations
 ///
 /// Checks Kraus-to-PTM agreement and separate normalization of the quasi- and
@@ -1247,9 +1353,9 @@ TEST_F(ChannelBaseTest, AmplitudeDampingWeakRestrictedDistributionRetainsSupport
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief QuEST Kraus caches preserve ordering, separate arities and retain shared ownership.
+/// @brief QuEST caches validate before sharing, separate arities and retain shared ownership.
 ////////////////////////////////////////////////////////////
-TEST_F(ChannelBaseTest, QuestKrausMatricesCacheAndOwnership) {
+TEST_F(ChannelBaseTest, QuestKrausCachesValidateBeforeSharingAndRetainOwnership) {
   Channel channel("AmplitudeDamping", {0.1, 0.2, 2});
   const auto operators = channel().GetQuestKrausMatrices(0.1, 1);
   ASSERT_EQ(operators.size(), 2U);
@@ -1268,5 +1374,69 @@ TEST_F(ChannelBaseTest, QuestKrausMatricesCacheAndOwnership) {
   EXPECT_NEAR(calcTotalProb(state), 1.0, 1e-12);
   destroyQureg(state);
   Channel unitary("Unitary(Z)", {0.1, 0.1, 1});
-  EXPECT_EQ(&unitary().GetQuestCompMatr(0.1, 1), unitary().GetQuestKrausMatrices(0.1, 1).front().get());
+  const auto& matrix = unitary().GetQuestCompMatr(0.1, 1);
+  EXPECT_EQ(&matrix, unitary().GetQuestKrausMatrices(0.1, 1).front().get());
+  EXPECT_EQ(*matrix.isApproxUnitary, 1);
+  const auto& map = channel().GetQuestKrausMap(0.1, 1);
+  EXPECT_EQ(*map.isApproxCPTP, 1);
+  EXPECT_EQ(&map, &channel().GetQuestKrausMap(0.1, 1));
+  ASSERT_EQ(*matrix.isApproxUnitary, 1);
+  ASSERT_EQ(*map.isApproxCPTP, 1);
+  Channel retainedUnitary(unitary), retainedDamping(channel);
+  std::vector<std::future<std::pair<double, double>>> workers;
+  for (unsigned worker = 0; worker < 4; ++worker) {
+    Channel unitaryCopy(unitary), dampingCopy(channel);
+    EXPECT_EQ(&matrix, &unitaryCopy().GetQuestCompMatr(0.1, 1));
+    EXPECT_EQ(&map, &dampingCopy().GetQuestKrausMap(0.1, 1));
+    workers.push_back(std::async(std::launch::async, [unitaryCopy, dampingCopy] {
+      Qureg vector = createQureg(1), density = createDensityQureg(1);
+      try {
+        initZeroState(vector);
+        initZeroState(density);
+        applyCompMatr(vector, std::vector<int>{0}, unitaryCopy().GetQuestCompMatr(0.1, 1));
+        applyPauliX(density, 0);
+        mixKrausMap(density, std::vector<int>{0}, dampingCopy().GetQuestKrausMap(0.1, 1));
+        const std::pair<double, double> result = {calcProbOfQubitOutcome(vector, 0, 0),
+                                                 calcProbOfQubitOutcome(density, 0, 0)};
+        destroyQureg(vector);
+        destroyQureg(density);
+        return result;
+      } catch (...) {
+        destroyQureg(vector);
+        destroyQureg(density);
+        throw;
+      }
+    }));
+  }
+  unitary().ClearKrausCaches();
+  channel().ClearKrausCaches();
+  for (auto& worker : workers) {
+    const auto [unitaryProbability, dampingProbability] = worker.get();
+    EXPECT_NEAR(unitaryProbability, 1.0, 1e-12);
+    EXPECT_NEAR(dampingProbability, 0.1, 1e-12);
+  }
+  EXPECT_EQ(&matrix, &retainedUnitary().GetQuestCompMatr(0.1, 1));
+  EXPECT_EQ(&map, &retainedDamping().GetQuestKrausMap(0.1, 1));
+  EXPECT_EQ(*matrix.isApproxUnitary, 1);
+  EXPECT_EQ(*map.isApproxCPTP, 1);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Runtime finite-value predicates reject NaN and both infinities in tests and optimized helpers.
+////////////////////////////////////////////////////////////
+TEST(ChannelNumericsTest, FinitePredicatesDetectRuntimeNonfiniteValues) {
+  for (const double value : {0.0, -1.0, std::numeric_limits<double>::max()}) {
+    volatile double runtimeValue = value;
+    EXPECT_TRUE(std::isfinite(runtimeValue));
+    EXPECT_TRUE(IsFiniteDistributionDouble(runtimeValue));
+    EXPECT_TRUE(ChannelBaseIsFiniteChannelDouble(runtimeValue));
+  }
+  for (const double value : {std::numeric_limits<double>::quiet_NaN(),
+                             std::numeric_limits<double>::infinity(),
+                             -std::numeric_limits<double>::infinity()}) {
+    volatile double runtimeValue = value;
+    EXPECT_FALSE(std::isfinite(runtimeValue));
+    EXPECT_FALSE(IsFiniteDistributionDouble(runtimeValue));
+    EXPECT_FALSE(ChannelBaseIsFiniteChannelDouble(runtimeValue));
+  }
 }

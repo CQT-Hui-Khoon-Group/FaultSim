@@ -318,7 +318,7 @@ void VisualizeSweepFactorCurves(
 /// @brief Plots physical metric values against their resolved channel strengths for each active arity.
 ///
 /// The vertical axis uses achieved channel infidelity in the selected metric.
-/// For DirectComposition this is the composite infidelity, while strength is the
+/// For ScaledComposition this is the composite infidelity, while strength is the
 /// reference child infidelity. Sweep bounds are resolved separately for each arity.
 ///
 /// @param noises Noise schemes to visualize.
@@ -513,7 +513,7 @@ void ExecuteGnuplotCommand(const std::string& gnuplotCommands);
 /// Uses parallel execution, waits for all scripts, and reports
 /// the first captured failure in input order. Scripts must write distinct outputs.
 /// An empty queue does nothing; a captured failure does not cancel other scripts.
-/// Uses @c par rather than @c par_unseq because renderer launch locks a mutex
+/// Uses @c par because renderer launch locks a mutex
 /// and process I/O blocks.
 /// Plotting inputs and generated outputs are staged under LogsDirectory/Temporary.
 /// Completed outputs are published atomically to their original destinations.

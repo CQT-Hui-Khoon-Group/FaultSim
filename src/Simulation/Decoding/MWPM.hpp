@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "DecoderBase.hpp"
+#include "DecoderFaultModel.hpp"
 
 class Encoding;
 class EncodingBase;
@@ -154,9 +155,9 @@ class MWPM : public DecoderBase {
     ///
     /// @param defects Observed detector events.
     /// @param diagnostic Destination for the matching graph and chosen recovery diagnostics.
-    /// @return Physical Pauli corrections indexed by qubit coordinates.
+    /// @return Logical correction representatives preserving the requested readout parities.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> DecodeWithDiagnostics(
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> DecodeWithDiagnostics(
         const std::vector<Detector>& defects,
         DecoderDiagnostic& diagnostic) override;
 
@@ -171,8 +172,13 @@ class MWPM : public DecoderBase {
     /// @param encoding Initialized encoding supplying cached or generated fault outcomes.
     /// @param noise Active noise model used to validate topology and weight edges.
     /// @param circuitIdentifier Circuit identifier used in decoder cache paths.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     ////////////////////////////////////////////////////////////
-    MWPM(const Encoding& encoding, const Noise& noise, const std::string& circuitIdentifier);
+    MWPM(
+        const Encoding& encoding,
+        const Noise& noise,
+        const std::string& circuitIdentifier,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs MWPM directly from a concrete encoding implementation.
@@ -183,19 +189,39 @@ class MWPM : public DecoderBase {
     /// @param encoding Concrete encoding that owns fault-outcome generation.
     /// @param noise Active noise model used to validate topology and weight edges.
     /// @param circuitIdentifier Component circuit identifier used for decoder cache paths.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     ////////////////////////////////////////////////////////////
-    MWPM(const EncodingBase& encoding, const Noise& noise, const std::string& circuitIdentifier);
+    MWPM(
+        const EncodingBase& encoding,
+        const Noise& noise,
+        const std::string& circuitIdentifier,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs MWPM from transient fault events for tests/benchmarks.
     ///
     /// Builds compact topology and weights from @p faultEvents without using
     /// decoder-derived disk caches and without retaining the input vector.
+    /// This overload uses the Adaptive probability model.
     ///
     /// @param faultEvents Synthetic or precomputed fault outcomes.
     /// @param noise Active noise model used to resolve initial edge weights.
+    /// @param observables Requested Pauli parities; empty retains the full correction frame.
     ////////////////////////////////////////////////////////////
-    MWPM(const std::vector<FaultEvent>& faultEvents, const Noise& noise);
+    MWPM(const std::vector<FaultEvent>& faultEvents, const Noise& noise,
+         const std::vector<PauliOperator>& observables = {});
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Constructs uniform MWPM from complete, explicitly tagged literal outcomes.
+    ///
+    /// @param calibration Catalogue policy and complete conditional outcomes.
+    /// @param noise Localized schedule and scalar metric values.
+    /// @param observables Requested Pauli parities, or full frame when empty.
+    ////////////////////////////////////////////////////////////
+    MWPM(
+        const DecoderFaultCalibration& calibration,
+        const Noise& noise,
+        const std::vector<PauliOperator>& observables = {});
 
     ////////////////////////////////////////////////////////////
     /// @brief Copy constructor rebuilding non-copyable PyMatching state.
@@ -208,13 +234,14 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Decodes parity with calibrated single-fault lifting or correlated two-pass matching.
     ///
-    /// Repeated defects cancel in pairs. Empty resulting parity returns no flips;
+    /// Repeated defects cancel in pairs. Matching includes negative-weight cycles at empty parity;
     /// an unregistered detector throws std::invalid_argument.
     ///
     /// @param defects Detector identities observed in one shot.
-    /// @return Predicted logical observable flips by logical qubit coordinate.
+    /// @return Logical correction representatives by qubit coordinate; full-frame labels
+    ///         for fidelity contexts, otherwise equivalent for every requested Pauli readout.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> Decode(const std::vector<Detector>& defects) override;
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> Decode(const std::vector<Detector>& defects) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a clone of this decoder.
@@ -234,6 +261,36 @@ class MWPM : public DecoderBase {
     void RefreshDecoderWeights(const Noise& noise) override;
 
   private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Probability and calibration policy retained through cloning and refresh.
+    ////////////////////////////////////////////////////////////
+    DecoderFaultModelMode faultModelMode = DecoderFaultModelMode::adaptive;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Requested joint Pauli parities; empty preserves full-frame decoding.
+    ////////////////////////////////////////////////////////////
+    std::vector<PauliOperator> requestedObservables;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Canonical correction-row representative for each raw row's measured parity vector.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::set<std::size_t>> logicalRowProjection;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Builds a binary-linear projection preserving every requested Pauli parity.
+    ///
+    /// Uses Pauli anticommutation without assuming an output state. The representative
+    /// is expressed in existing correction rows so the decoder's return type is unchanged.
+    ////////////////////////////////////////////////////////////
+    void BuildLogicalRowProjection();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Removes correction distinctions invisible to the requested observables.
+    /// @param rows Raw correction rows with odd parity.
+    /// @return Canonical rows with the same requested parity vector, or unchanged full-frame rows.
+    ////////////////////////////////////////////////////////////
+    std::set<std::size_t> ProjectLogicalRows(const std::set<std::size_t>& rows) const;
+
     ////////////////////////////////////////////////////////////
     /// @brief Rebuild unambiguous original-fault parity lifts for non-graphlike models.
     ///
@@ -266,7 +323,7 @@ class MWPM : public DecoderBase {
     /// observable columns, and graph edge specs.  The resulting state is
     /// sufficient for later graph rebuilds and weight refreshes.
     /// Independent column construction uses par_unseq; worker exceptions are rethrown
-    /// after each parallel stage rather than escaping its callback.
+    /// after each parallel stage; callbacks retain exceptions until then.
     ///
     /// @param faultEvents Fault outcomes produced or loaded by the encoding.
     /// @param noise Unused; topology is derived entirely from the supplied outcomes.
@@ -335,7 +392,7 @@ class MWPM : public DecoderBase {
         const std::vector<double>& columnProbabilities) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Recomputes weights for @p noise rather than loading persisted weights.
+    /// @brief Recomputes weights from @p noise without reading persisted weights.
     ///
     /// Resolving channel probabilities may read or populate channel caches.
     ///
@@ -374,7 +431,7 @@ class MWPM : public DecoderBase {
     ///
     /// Uses the configured sampling labels without Pauli substitution. Each column
     /// retains its original operation and conditional measurement-branch probability.
-    /// For signed decompositions these are proposal probabilities, not a CPTP fault model.
+    /// For signed decompositions these probabilities describe the proposal distribution; they do not define a CPTP fault model.
     ///
     /// @param noise Active noise model whose localization schedule is initialized.
     /// @return Lookup used by @c ResolveColumnProbability.
@@ -396,7 +453,7 @@ class MWPM : public DecoderBase {
     ///
     /// Reads the native binary layout documented by SaveTopology. Checks context,
     /// outcome probabilities, flags, column/edge references, truncation, and trailing
-    /// bytes. This is a structural check, not proof of equivalence to the circuit.
+    /// bytes. This checks structure; circuit equivalence requires separate verification.
     ///
     /// @param topologyPath Path to @c Topology.bin.
     /// @param expectedContextKey Cache context key expected for this decoder.
@@ -446,7 +503,7 @@ class MWPM : public DecoderBase {
     /// @param observableParity Logical-observable parity rows returned by PyMatching.
     /// @return Logical qubit coordinates mapped to flipped Pauli observables.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> ObservableRowsToLogicalFlips(
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ObservableRowsToLogicalFlips(
         const std::vector<std::uint8_t>& observableParity) const;
 
     ////////////////////////////////////////////////////////////
@@ -484,7 +541,7 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Splits a multi-detector fault outcome into graph-edge pairs.
     ///
-    /// This is a deterministic graph projection, not an assertion that the produced edges are
+    /// This deterministic graph projection provides no guarantee that the produced edges are
     /// independent. Rows are paired greedily by spacetime distance within one detector family;
     /// an odd remaining row is paired to the boundary. The column-to-edge index preserves their
     /// common parent for correlated decoding.
@@ -586,10 +643,10 @@ class MWPM : public DecoderBase {
     /// @return Topology cache directory for the first resolved initialization/observable
     /// context, or an empty-state/observable context if none resolves.
     ////////////////////////////////////////////////////////////
-    static std::filesystem::path BuildCacheRoot(
+    std::filesystem::path BuildCacheRoot(
         const EncodingBase& encoding,
         const Noise& noise,
-        const std::string& circuitIdentifier);
+        const std::string& circuitIdentifier) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds the topology-cache context key used to reject stale files.
@@ -599,10 +656,10 @@ class MWPM : public DecoderBase {
     /// @param circuitIdentifier Circuit identifier for component-specific caches.
     /// @return Stable topology context key.
     ////////////////////////////////////////////////////////////
-    static std::string BuildTopologyContextKey(
+    std::string BuildTopologyContextKey(
         const EncodingBase& encoding,
         const Noise& noise,
-        const std::string& circuitIdentifier);
+        const std::string& circuitIdentifier) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the active scalar noise parameter used for decoder probabilities.
@@ -685,6 +742,11 @@ class MWPM : public DecoderBase {
     std::vector<double> edgeWeights;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Whether final merged weights require bypassing the single-fault shortcut.
+    ////////////////////////////////////////////////////////////
+    bool hasNegativeWeights = false;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Root directory for the cached MWPM topology.
     ////////////////////////////////////////////////////////////
     std::filesystem::path cacheRoot;
@@ -703,7 +765,7 @@ class MWPM : public DecoderBase {
 ////////////////////////////////////////////////////////////
 /// @brief Detects changes to a previously validated topology, including readable corruption.
 ///
-/// This noncryptographic checksum is an integrity guard, not a security boundary.
+/// This noncryptographic checksum detects accidental corruption and offers no protection against deliberate tampering.
 ///
 /// @param path Serialized decoder topology file.
 /// @return Checksum of the complete file contents.

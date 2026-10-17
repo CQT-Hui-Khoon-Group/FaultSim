@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 4.1)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
+  message(FATAL_ERROR "FaultSim requires a separate build directory; use cmake -S . -B build.")
+endif()
 # FetchContent_Populate(alglib_fc): upstream ALGLIB mirror has no CMakeLists; we only download sources.
 if(POLICY CMP0169)
   cmake_policy(SET CMP0169 OLD)
@@ -25,15 +28,21 @@ endif()
 
 # Project-only flags (do not use add_compile_options here: FetchContent subprojects
 # inherit directory compile options and would pick up -Wall/-Wextra for stim/pymatching.)
-set(FAULTSIM_WARNING_OPTIONS -Wall -Wextra -Wno-attributes)
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+set(FAULTSIM_WARNING_OPTIONS)
+if(MSVC)
+  set(FAULTSIM_WARNING_OPTIONS /W4)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+  set(FAULTSIM_WARNING_OPTIONS -Wall -Wextra -Wno-attributes)
   # stim/pymatching headers are included in many TUs; without these, the same third-party
   # warnings repeat once per .cpp (not "recompiling" deps—each TU parses those headers).
   # Stim defines custom copy assignment on PauliStringRef/simd_bits_range_ref without an
   # explicit copy ctor, so -Wall/-Wextra trigger -Wdeprecated-copy on template code.
   list(APPEND FAULTSIM_WARNING_OPTIONS -Wno-ignored-qualifiers -Wno-psabi -Wno-deprecated-copy)
 endif()
-set(FAULTSIM_PERFORMANCE_OPTIONS -O3 -ffast-math)
+set(FAULTSIM_PERFORMANCE_OPTIONS)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+  set(FAULTSIM_PERFORMANCE_OPTIONS "$<$<CONFIG:Release>:-O3>" "$<$<CONFIG:Release>:-ffast-math>")
+endif()
 
 if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.1")
   set(PKG_CONFIG_USE_CMAKE_PREFIX_PATH ON)
@@ -52,7 +61,7 @@ pkg_check_modules(FAULTSIM_GLPK_PC QUIET IMPORTED_TARGET glpk)
 add_library(faultsim_glpk INTERFACE)
 # Homebrew's glpk.pc usually sets Cflags to -I/opt/homebrew/include. That is searched before FetchContent
 # gtest's -I and pulls Homebrew's gtest/gtest.h while linking FetchContent libgtest (ABI mismatch).
-# On Apple, always use a narrow GLPK prefix (opt/glpk/include or CMAKE_PREFIX_PATH) instead of PkgConfig.
+# On Apple, resolve GLPK through a narrow prefix (opt/glpk/include or CMAKE_PREFIX_PATH).
 if(FAULTSIM_GLPK_PC_FOUND AND NOT APPLE)
   target_link_libraries(faultsim_glpk INTERFACE PkgConfig::FAULTSIM_GLPK_PC)
 else()
@@ -179,7 +188,9 @@ set(SYM "none" CACHE STRING "" FORCE)
 set(AMPL OFF CACHE BOOL "" FORCE)
 set(BOOST OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
-set(CMAKE_BUILD_TYPE "Release" CACHE STRING "" FORCE)
+if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build configuration" FORCE)
+endif()
 FetchContent_GetProperties(scip_fc)
 if(NOT scip_fc_POPULATED)
   FetchContent_Populate(scip_fc)
@@ -334,20 +345,29 @@ target_sources(FaultSimLib PRIVATE ${CMAKE_SOURCE_DIR}/cmake/FastPng.cpp)
 target_link_libraries(FaultSimLib PRIVATE PNG::PNG)
 target_include_directories(FaultSimLib PRIVATE ${CMAKE_SOURCE_DIR}/cmake)
 
-# Preserve finite-value checks in plotting, decoding, fitting, and bounded sampling.
+# Preserve finite-value checks in plotting, decoding, collation, fitting, and bounded sampling.
 # Structural noise-support certification also requires reliable exact-zero comparisons.
+# Localization coverage uses infinity sentinels and log-domain zero probabilities.
 # Fitting also requires small projected losses to survive arithmetic reassociation.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
   set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Utility/Numeric.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Simulator/FrameFactoredStateVector.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Noise/Channel/ChannelCalculations.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Noise/Channel/ChannelBase.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Noise/Channel/Unitary.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Noise/Localization/LocalizationBase.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Visualization/Visualization.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Visualization/VisualizationHelpers.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Visualization/CircuitVisualization.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Decoding/MWPM.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Experiment/Experiment.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Experiment/ExperimentHelpers.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Collation/Collation.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Numerics/Statistics.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Numerics/FidelityFitting.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Encoding/ErrorCorrectionCodeBase.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Encoding/FourTwoTwoCode.cpp"
     PROPERTIES COMPILE_OPTIONS "-fno-fast-math"
   )
 endif()
@@ -358,6 +378,13 @@ target_include_directories(FaultSimLib PRIVATE
 )
 
 add_executable(FaultSim src/Main.cpp)
+
+if(WIN32)
+  # Renderer command strings use POSIX shell quoting/redirection on every host.
+  # MSYS2 supplies sh; the process implementation uses native Windows pipes.
+  find_program(FAULTSIM_SHELL sh REQUIRED)
+  target_compile_definitions(FaultSimLib PRIVATE FAULTSIM_SHELL="${FAULTSIM_SHELL}")
+endif()
 
 target_include_directories(FaultSim PRIVATE
   ${CMAKE_SOURCE_DIR}/src
@@ -434,6 +461,10 @@ target_compile_options(FaultSimTests PRIVATE
   ${FAULTSIM_WARNING_OPTIONS}
   ${FAULTSIM_PERFORMANCE_OPTIONS}
 )
+# Keep NaN/infinity assertions and independent references reliable without changing production flags.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+  target_compile_options(FaultSimTests PRIVATE -fno-fast-math)
+endif()
 
 target_compile_definitions(FaultSimTests PRIVATE
   FAULTSIM_EXECUTABLE_PATH="$<TARGET_FILE:FaultSim>"
@@ -457,15 +488,41 @@ add_custom_target(tests
 
 add_dependencies(FaultSimTests FaultSimLib FaultSim)
 
-add_test(
-  NAME FaultSimTests
-  COMMAND FaultSimTests --gtest_filter=-SimulatorPerformanceCombinedPlot.*)
-
-add_test(
-  NAME FaultSimSimulatorPerformanceCombinedPlot
+# Classify existing suites from their source ownership without duplicating the
+# executable or registering an additional all-tests entry that runs them twice.
+set(FAULTSIM_INTEGRATION_FILTER)
+set(FAULTSIM_PERFORMANCE_FILTER)
+foreach(_test_source IN LISTS TEST_SOURCES)
+  if(_test_source MATCHES "/tests/(integration|performance)/")
+    set(_test_category "${CMAKE_MATCH_1}")
+    # New suite declarations in an existing file must refresh its CTest filter.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_test_source}")
+    file(READ "${_test_source}" _test_contents)
+    string(REGEX MATCHALL "TEST(_F|_P)?\\([ \t\r\n]*[A-Za-z_][A-Za-z_0-9]*[ \t\r\n]*," _suite_declarations "${_test_contents}")
+    foreach(_declaration IN LISTS _suite_declarations)
+      string(REGEX REPLACE "TEST(_F|_P)?\\([ \t\r\n]*([A-Za-z_][A-Za-z_0-9]*)[ \t\r\n]*," "\\2" _suite "${_declaration}")
+      string(TOUPPER "${_test_category}" _category_upper)
+      list(APPEND FAULTSIM_${_category_upper}_FILTER "${_suite}.*" "*/${_suite}.*" "${_suite}/*")
+    endforeach()
+  endif()
+endforeach()
+foreach(_category IN ITEMS INTEGRATION PERFORMANCE)
+  list(REMOVE_DUPLICATES FAULTSIM_${_category}_FILTER)
+  list(JOIN FAULTSIM_${_category}_FILTER ":" FAULTSIM_${_category}_FILTER)
+endforeach()
+add_test(NAME FaultSimTests COMMAND FaultSimTests
+  "--gtest_filter=-${FAULTSIM_INTEGRATION_FILTER}:${FAULTSIM_PERFORMANCE_FILTER}")
+set_tests_properties(FaultSimTests PROPERTIES LABELS unit RESOURCE_LOCK FaultSimSharedFixtures)
+add_test(NAME FaultSimIntegrationTests COMMAND FaultSimTests
+  "--gtest_filter=${FAULTSIM_INTEGRATION_FILTER}")
+set_tests_properties(FaultSimIntegrationTests PROPERTIES LABELS integration RESOURCE_LOCK FaultSimSharedFixtures)
+add_test(NAME FaultSimPerformanceTests COMMAND FaultSimTests
+  "--gtest_filter=${FAULTSIM_PERFORMANCE_FILTER}-SimulatorPerformanceCombinedPlot.*")
+set_tests_properties(FaultSimPerformanceTests PROPERTIES LABELS performance RESOURCE_LOCK FaultSimSharedFixtures)
+add_test(NAME FaultSimSimulatorPerformanceCombinedPlot
   COMMAND FaultSimTests --gtest_filter=SimulatorPerformanceCombinedPlot.*)
 set_tests_properties(FaultSimSimulatorPerformanceCombinedPlot PROPERTIES
-  DEPENDS FaultSimTests)
+  LABELS performance RESOURCE_LOCK FaultSimSharedFixtures DEPENDS FaultSimPerformanceTests)
 
 find_package(Doxygen REQUIRED)
 find_program(DOT_EXECUTABLE dot REQUIRED)
@@ -494,24 +551,9 @@ add_custom_target(docs
 )
 message(STATUS "Documentation: `cmake --build <dir> --target docs` — Doxygen: ${DOXYGEN_EXECUTABLE}")
 
-# Nuke build tree outputs, generated HTML/LaTeX under docs, and the FaultSim binary in repo root.
-set(_faultsim_exe_path "${CMAKE_SOURCE_DIR}/FaultSim")
-if(WIN32)
-  set(_faultsim_exe_path "${CMAKE_SOURCE_DIR}/FaultSim.exe")
-endif()
-if(CMAKE_HOST_UNIX)
-  add_custom_target(clear
-    COMMAND bash -c "find \"${CMAKE_BINARY_DIR}\" -mindepth 1 -maxdepth 1 -exec rm -rf {} +"
-    COMMAND ${CMAKE_COMMAND} -E rm -f "${_faultsim_exe_path}"
-    COMMAND ${CMAKE_COMMAND} -E rm -rf "${CMAKE_SOURCE_DIR}/docs"
-    COMMENT "Removing build directory contents, FaultSim, and docs"
-    VERBATIM
-  )
-else()
-  add_custom_target(clear
-    COMMAND ${CMAKE_COMMAND} -E echo "Target clear is only fully implemented for Unix hosts; delete your build dir manually."
-    COMMAND ${CMAKE_COMMAND} -E rm -f "${_faultsim_exe_path}"
-    COMMAND ${CMAKE_COMMAND} -E rm -rf "${CMAKE_SOURCE_DIR}/docs"
-    VERBATIM
-  )
-endif()
+# Clean only generator-owned build products; preserve caches, run data and source directories.
+add_custom_target(clear
+  COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}" --target clean --config "$<CONFIG>"
+  COMMENT "Cleaning generated build products; preserving configuration and user data"
+  VERBATIM
+)

@@ -35,7 +35,6 @@
 #include <cstring>
 #include <ctime>
 #include <execution>
-#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -47,12 +46,12 @@
 #include <memory>
 #include <mutex>
 #include <numeric>
+#include <random>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <syncstream>
-#include <sys/mman.h>
 #include <thread>
 #include <tuple>
 #include <unordered_map>
@@ -60,6 +59,17 @@
 #include <vector>
 
 #include "FastPng.h"
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 void ValidateFaultCountExpectationPlotSeries(
     const std::vector<std::vector<double>>& plotSeries,
@@ -751,7 +761,8 @@ MetricSeriesStyle MetricSeriesStyles::Get(
     color = RGBtoHEX(HSVtoRGB({hue, 0.45 + 0.45 * rank, darkMode ? 1.0 - 0.22 * rank : 0.9 - 0.35 * rank}));
   }
   const auto normalizedDecoder = Decoding::ConstructDecoderIdentifier(decoder);
-  if (normalizedDecoder != "MWPM" && normalizedDecoder != "NATIVE") {
+  const auto decoderFamily = ParseParameterizedIdentifier(normalizedDecoder).first;
+  if (decoderFamily != "MWPM" && normalizedDecoder != "NATIVE") {
     throw std::invalid_argument("MetricSeriesStyles: unsupported decoder " + decoder);
   }
   const auto pattern = patterns.find(
@@ -759,12 +770,12 @@ MetricSeriesStyle MetricSeriesStyles::Get(
   const std::map<std::string, int> estimators{{"", 0}, {"NIS", 0}, {"IS", 1}, {"RIS", 2}};
   const int patternIndex = static_cast<int>(std::distance(patterns.begin(), pattern)) +
       static_cast<int>(patterns.size()) * estimators.at(estimator);
-  const int dash = 1 + patternIndex * (compareDecoders ? 2 : 1) +
-      ((compareDecoders && normalizedDecoder == "MWPM") ? 1 : 0);
+  const std::map<std::string, int> decoderPatterns{{"NATIVE", 0}, {"MWPM", 1}, {"MWPM(UniformGeneral)", 2}, {"MWPM(UniformPauli)", 3}};
+  const int dash = 1 + patternIndex * (compareDecoders ? 4 : 1) + (compareDecoders ? decoderPatterns.at(normalizedDecoder) : 0);
   const std::array<int, 6> markers{7, 5, 9, 13, 11, 3};
   const auto encodingIndex = static_cast<std::size_t>(std::distance(encodings.begin(), encodings.find(family)));
   int marker = markers[encodingIndex % markers.size()];
-  if ((simulator == "StateVector" || simulator == "DensityMatrix") && marker != 3)
+  if ((simulator == "StateVector" || simulator == "DensityMatrix" || simulator == "FrameFactoredStateVector") && marker != 3)
     --marker;
   return {color, dash, marker};
 }
@@ -811,8 +822,7 @@ std::vector<std::string> GetColorShades(const std::string& hexColor, std::size_t
 }
 
 std::vector<std::pair<std::size_t, std::string>> BuildFaultCountTrialCountLabels(
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
-        exactByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
     const std::string& estimator,
     const std::vector<std::string>& sourceCircuits,
     double xMin,
@@ -871,10 +881,8 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
     const std::string& varianceImageStem,
     const std::vector<std::vector<double>>& probabilitySeries,
     const std::filesystem::path& probabilityDataFile,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
-        exactByEstimator,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
-        fitByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator,
     const std::vector<std::string>& trialCountSourceCircuits,
     const std::string& trialCountLookupEstimator,
     double referenceNoiseParameter,
@@ -1500,6 +1508,20 @@ std::shared_ptr<const PlotHeaderCache::Storage::Pixels> PlotFramesLoadLayer(
     }
     RenderScratch::PublishBytes(bytes, raw);
     stagedBytes += bytes.size();
+#ifdef _WIN32
+    const HANDLE file = CreateFileW(raw.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+      throw std::runtime_error("Cannot open shared plot pixels.");
+    const HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    CloseHandle(file);
+    if (!mapping)
+      throw std::runtime_error("Cannot create shared plot pixel mapping.");
+    void* address = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, size);
+    CloseHandle(mapping);
+    if (!address)
+      throw std::runtime_error("Cannot map shared plot pixels.");
+#else
     const int fd = open(raw.c_str(), O_RDONLY);
     if (fd < 0)
       throw std::runtime_error("Cannot open shared plot pixels.");
@@ -1507,11 +1529,16 @@ std::shared_ptr<const PlotHeaderCache::Storage::Pixels> PlotFramesLoadLayer(
     close(fd);
     if (address == MAP_FAILED)
       throw std::runtime_error("Cannot map shared plot pixels.");
+#endif
     cache.liveBytes->fetch_add(size);
     value->bytes = {
         static_cast<const char*>(address),
         [size, raw, scratch = cache.scratch, live = cache.liveBytes](const char* pixels) {
+#ifdef _WIN32
+          UnmapViewOfFile(pixels);
+#else
           munmap(const_cast<char*>(pixels), size);
+#endif
           std::error_code error;
           std::filesystem::remove(raw, error);
           if (error)
@@ -1773,13 +1800,33 @@ void ComposePlotFrames(
 MetricSeriesStyles::MetricSeriesStyles(bool compareDecoders) : compareDecoders(compareDecoders) {
 }
 
-RenderScratch::RenderScratch() {
-  const auto root = std::filesystem::absolute(LOGGING_PATH / "Temporary");
+RenderScratch::RenderScratch() : RenderScratch(std::filesystem::absolute(LOGGING_PATH / "Temporary")) {
+}
+
+RenderScratch::RenderScratch(const std::filesystem::path& root) {
   std::filesystem::create_directories(root);
-  auto name = (root / ("faultsim-render-" + std::to_string(getpid()) + "-XXXXXX")).string();
-  if (!mkdtemp(name.data()))
-    throw std::runtime_error("Cannot create renderer scratch under " + root.string() + ": " + std::strerror(errno));
-  directory = name;
+  std::random_device random;
+  for (unsigned attempt = 0; attempt < 32; ++attempt) {
+    std::ostringstream name;
+    name << "faultsim-render-" << std::hex << random() << '-' << random() << '-' << random();
+    const auto candidate = root / name.str();
+    std::error_code error;
+    if (std::filesystem::create_directory(candidate, error)) {
+#ifndef _WIN32
+      std::filesystem::permissions(candidate, std::filesystem::perms::owner_all, error);
+      if (error) {
+        const auto permissionError = error;
+        std::filesystem::remove(candidate, error);
+        throw std::filesystem::filesystem_error("Cannot protect renderer scratch", candidate, permissionError);
+      }
+#endif
+      directory = candidate;
+      return;
+    }
+    if (error && error != std::errc::file_exists)
+      throw std::filesystem::filesystem_error("Cannot create renderer scratch", candidate, error);
+  }
+  throw std::runtime_error("Cannot allocate an exclusive renderer scratch directory under " + root.string());
 }
 
 RenderScratch::~RenderScratch() {
@@ -1790,14 +1837,15 @@ RenderScratch::~RenderScratch() {
 }
 
 void RenderScratch::PublishBytes(const std::string& bytes, const std::filesystem::path& target) {
-  const auto partial = std::filesystem::path(target.string() + ".part");
+  RenderScratch staging(std::filesystem::absolute(target).parent_path());
+  const auto partial = staging.directory / "artifact.part";
   try {
     std::ofstream out(partial, std::ios::binary);
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     out.close();
     if (!out)
       throw std::runtime_error("Cannot publish renderer bytes: " + target.string());
-    std::filesystem::rename(partial, target);
+    Publish(partial, target);
   } catch (...) {
     std::error_code error;
     std::filesystem::remove(partial, error);
@@ -1809,15 +1857,26 @@ void RenderScratch::Publish(const std::filesystem::path& source, const std::file
   if (source == target)
     return;
   std::error_code error;
+#ifdef _WIN32
+  if (MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING))
+    return;
+  const DWORD moveError = GetLastError();
+  if (moveError != ERROR_NOT_SAME_DEVICE)
+    throw std::filesystem::filesystem_error(
+        "Cannot publish renderer artifact", source, target,
+        std::error_code(static_cast<int>(moveError), std::system_category()));
+#else
   std::filesystem::rename(source, target, error);
   if (!error)
     return;
   if (error != std::errc::cross_device_link)
     throw std::filesystem::filesystem_error("Cannot publish renderer artifact", source, target, error);
-  const auto partial = std::filesystem::path(target.string() + ".part");
+#endif
+  RenderScratch staging(std::filesystem::absolute(target).parent_path());
+  const auto partial = staging.directory / "artifact.part";
   try {
     std::filesystem::copy_file(source, partial, std::filesystem::copy_options::overwrite_existing);
-    std::filesystem::rename(partial, target);
+    Publish(partial, target);
     std::filesystem::remove(source);
   } catch (...) {
     std::error_code error;

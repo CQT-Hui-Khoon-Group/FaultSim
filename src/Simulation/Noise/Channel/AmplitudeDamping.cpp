@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <charconv>
 #include <sstream>
 
 AmplitudeDamping::AmplitudeDamping(
@@ -133,18 +134,11 @@ std::string AmplitudeDamping::ParseAndFormatChannelArgs(const std::string& encod
 }
 
 std::string AmplitudeDamping::FormatRate(double value) {
-  std::ostringstream stream;
-  stream << value;
-  std::string formatted = stream.str();
-  if (formatted.find('.') != std::string::npos) {
-    while (!formatted.empty() && formatted.back() == '0') {
-      formatted.pop_back();
-    }
-    if (!formatted.empty() && formatted.back() == '.') {
-      formatted.pop_back();
-    }
-  }
-  return formatted;
+  char buffer[64];
+  const auto result = std::to_chars(std::begin(buffer), std::end(buffer), value);
+  if (result.ec != std::errc{})
+    throw std::runtime_error("AmplitudeDamping::FormatRate: cannot format rate.");
+  return std::string(buffer, result.ptr);
 }
 
 std::vector<Eigen::MatrixXcd> AmplitudeDamping::BuildSingleQubitAmplitudeDampingKraus(double gamma) {

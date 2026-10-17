@@ -299,6 +299,39 @@ class CircuitFile : public CircuitBase {
     static CircuitLayout LoadCircuitFile(const std::filesystem::path& filePath);
 
     ////////////////////////////////////////////////////////////
+    /// @brief Constructs a content-sensitive filesystem identity for a parsed circuit file.
+    ///
+    /// Hashes deterministic serialized operations and coordinates; timestamps are excluded.
+    /// Editing a circuit at the same filename therefore selects different data and cache
+    /// paths; comment-only edits leave the parsed-layout identity unchanged. Before
+    /// returning, validates/publishes the full identity under the configured data,
+    /// collated-result, and circuit-cache roots; a hash match alone never establishes reuse.
+    ///
+    /// @param circuitIdentifier Normalized human-readable CircuitFile identifier.
+    /// @param layout Parsed input, before localization-dependent preparation changes.
+    /// @return Sanitized identifier with its deterministic content fingerprint appended.
+    /// @throws std::runtime_error If persisted identity metadata is missing or mismatched.
+    /// @throws std::filesystem::filesystem_error If identity publication fails.
+    ////////////////////////////////////////////////////////////
+    static std::string GetFilesystemIdentifier(const std::string& circuitIdentifier, const CircuitLayout& layout);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Checks or publishes the exact parsed circuit identity beside persisted artifacts.
+    ///
+    /// The fingerprint in a directory name is only a lookup key. Existing directories
+    /// must contain matching canonical operations, targets, and cycle boundaries.
+    /// New directories are published with their identity atomically; concurrent callers
+    /// either establish the same identity or report a mismatch. No artifacts are deleted.
+    ///
+    /// @param directory Circuit-specific data, result, or cache directory.
+    /// @param canonicalLayout Deterministic JSON serialization of the parsed input layout.
+    /// @throws std::runtime_error If an existing identity is missing, unreadable, or different.
+    /// @throws std::filesystem::filesystem_error If staging or publication fails.
+    ////////////////////////////////////////////////////////////
+    static void ValidatePersistedIdentity(
+        const std::filesystem::path& directory, const std::string& canonicalLayout);
+
+    ////////////////////////////////////////////////////////////
     /// @brief Infers `(initialization, observable)` Pauli eigenstate labels from a parsed logical layout.
     ///
     /// Initialization is inferred from consecutive leading unary `RZ`/`RX`/`RY`/`R_*` cycles. Each touched logical

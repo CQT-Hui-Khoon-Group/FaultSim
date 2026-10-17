@@ -15,12 +15,15 @@
 #include <Simulation/Visualization/CircuitTrace.hpp>
 
 #include <alglib/optimization.h>
+#include <nlohmann/json.hpp>
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <execution>
 #include <filesystem>
 #include <iomanip>
+#include <fstream>
 #include <iterator>
 #include <limits>
 #include <numeric>
@@ -71,10 +74,11 @@ Experiment::Experiment(
       confidenceLevel(confidenceLevel) {
 }
 
-std::string Experiment::GetCollationContext() const {
+std::string Experiment::GetCollationContext(const std::vector<double>& noiseParameters) const {
   std::ostringstream context;
   context << circuit().CheckQuickSimulation() << ':' << useRejectionSampling << ':' << interpolateFaultCounts << ':'
-          << useFaultCountRange << ':' << minFaultCount << ':' << maxFaultCount;
+          << useFaultCountRange << ':' << minFaultCount << ':' << maxFaultCount << ':'
+          << circuit().noise.localization().GetImportContextIdentity(circuit().noise, noiseParameters);
   return context.str();
 }
 
@@ -164,11 +168,15 @@ void Experiment::Run(std::size_t batchSize, bool parallel) {
 
   batchData.clear();
   batchRejectedConfigurations.clear();
+  batchProposalSeeds.clear();
   for (auto& threadResults : partialResults) {
     for (auto& runResult : threadResults) {
+      if (!runResult.proposalSeeds.empty())
+        batchProposalSeeds.push_back(std::move(runResult.proposalSeeds));
       for (auto& [decoder, circuitData] : runResult.acceptedTrials) {
-        for (auto& [circuitConfig, trialData] : circuitData) {
-          batchData[decoder][circuitConfig].push_back(std::move(trialData));
+        for (auto& [circuitConfig, trials] : circuitData) {
+          auto& destination = batchData[decoder][circuitConfig];
+          destination.insert(destination.end(), std::make_move_iterator(trials.begin()), std::make_move_iterator(trials.end()));
         }
       }
       for (auto& [decoder, circuitData] : runResult.rejectedConfigurations) {
@@ -191,10 +199,15 @@ void Experiment::Run(std::size_t batchSize, bool parallel) {
 void Experiment::Export() {
   auto [noiseParameter, faultCount] = circuit().noise.localization().GetNoiseParameter();
   const bool storesRejectedConfigurations = Encoding::CheckRejectionSupport(encodingScheme);
+  const auto activePaths = GetExperimentPaths();
 
+  for (const auto& [decoder, contexts] : batchRejectedConfigurations)
+    for (const auto& [context, attempts] : contexts)
+      batchData[decoder].try_emplace(context);
   for (auto& [decoder, decoderData] : batchData) {
     for (auto& [circuitConfig, batchTrialData] : decoderData) {
       std::filesystem::path exportPath = DATA_PATH /
+          (circuitConfig == circuit().GetCircuitIdentifier() ? activePaths.at(Decoding::ConstructDecoderIdentifier(decoder)) :
           GetExperimentPath(circuitConfig,
                             encodingScheme,
                             noiseScheme,
@@ -202,7 +215,8 @@ void Experiment::Export() {
                             GetSimulatorIdentifier(),
                             decoder,
                             GetNoisePlacement(),
-                            circuit().noise.GetDecompositionApproximationTolerance()) /
+                            circuit().noise.GetDecompositionApproximationTolerance(),
+                            circuit().noise.GetNoiseCacheIdentifier())) /
           ToScientificString(noiseParameter);
       if (ShouldInvalidateDataCache("Data", "")) {
         ClearCachePath(exportPath);
@@ -214,6 +228,9 @@ void Experiment::Export() {
           exportPath / TrialStorageFile(GetSimulatorIdentifier(), faultCount, "data.bin.zst");
       const std::filesystem::path rejectedDataFilePath =
           exportPath / TrialStorageFile(GetSimulatorIdentifier(), faultCount, "rejected_configurations.bin.zst");
+      const auto proposalPath = exportPath / TrialStorageFile(GetSimulatorIdentifier(), faultCount, "proposal_groups.jsonl");
+      const bool proposalFileExisted = std::filesystem::exists(proposalPath);
+      const std::uintmax_t originalProposalSize = (proposalFileExisted ? std::filesystem::file_size(proposalPath) : 0);
       const bool dataFileExisted = std::filesystem::exists(dataFilePath);
       const bool rejectedDataFileExisted = std::filesystem::exists(rejectedDataFilePath);
       const auto originalDataTime =
@@ -227,8 +244,7 @@ void Experiment::Export() {
       std::filesystem::create_directories(dataFilePath.parent_path());
       std::ofstream fout(dataFilePath, std::ios::binary | std::ios::app);
       if (!fout.is_open()) {
-        std::cerr << "Experiment::Export - Error opening file: " << dataFilePath << "\n";
-        continue;
+        throw std::runtime_error("Experiment::Export: cannot open trial data file: " + dataFilePath.string());
       }
       std::ofstream rejectedOut;
       if (storesRejectedConfigurations) {
@@ -247,7 +263,6 @@ void Experiment::Export() {
       ExperimentStats statisticsAccumulator;
       std::size_t rejectedRecords = 0;
       try {
-        std::erase_if(batchTrialData, [](const TrialData& trialData) { return trialData.trialWeight == 0.0; });
         for (const auto& trialData : batchTrialData) {
           AccumulateExperimentStats(
               statisticsAccumulator,
@@ -276,6 +291,16 @@ void Experiment::Export() {
         if (!fout || (storesRejectedConfigurations && !rejectedOut)) {
           throw std::runtime_error("Experiment::Export: failed while appending trial data.");
         }
+        if (!batchProposalSeeds.empty()) {
+          std::ofstream proposals(proposalPath, std::ios::app);
+          for (const auto& group : batchProposalSeeds) {
+            if (std::any_of(group.begin(), group.end(), [&](const auto& proposal) { return proposal.contains(circuitConfig); }))
+              proposals << nlohmann::json(group).dump() << '\n';
+          }
+          proposals.close();
+          if (!proposals)
+            throw std::runtime_error("Experiment::Export: failed while appending proposal groups.");
+        }
       } catch (...) {
         fout.close();
         rejectedOut.close();
@@ -291,6 +316,10 @@ void Experiment::Export() {
             std::filesystem::remove(rejectedDataFilePath);
           }
         }
+        if (proposalFileExisted)
+          std::filesystem::resize_file(proposalPath, originalProposalSize);
+        else
+          std::filesystem::remove(proposalPath);
         throw;
       }
       fout.close();
@@ -310,6 +339,7 @@ void Experiment::Export() {
     }
   }
   batchRejectedConfigurations.clear();
+  batchProposalSeeds.clear();
 }
 
 std::pair<bool, ProgressStats> Experiment::Converged(
@@ -417,8 +447,7 @@ std::pair<bool, ProgressStats> Experiment::Converged(
 
   std::unordered_map<
       std::string,
-      std::unordered_map<std::string, std::unordered_map<std::string, std::tuple<double, double>>>>
-      estimatorDecoderCircuitStats;
+      std::unordered_map<std::string, std::unordered_map<std::string, std::tuple<double, double>>>> estimatorDecoderCircuitStats;
   bool evaluatedStratum = false;
   for (const auto& decoder : circuit().decoding.GetDecoderIdentifiers(true)) {
     if (!batchStatistics.contains(decoder)) {
@@ -627,7 +656,7 @@ std::optional<std::size_t> Experiment::GetCorrectableFaultCount(
     return std::nullopt;
   }
   const auto types = circuit().encoding().GetRelevantErrorTypes(circuit().noise, circuitIdentifier);
-  const auto& distances = circuit().encoding().GetCorrectionCapacities();
+  const auto& distances = circuit().encoding().GetCodeDistances();
   std::optional<std::size_t> count;
   for (const char type : types) {
     const auto found = distances.find(type);
@@ -822,7 +851,8 @@ std::tuple<std::map<std::int64_t, EstimatorStats>, std::vector<std::tuple<double
     const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& projectedFaultDistributions,
     const double convergenceThreshold,
     const std::optional<double> faultScalingExponent,
-    const bool assumeEndpoint) const {
+    const bool assumeEndpoint,
+    const std::optional<double> meanFaultProbability) const {
   FidelityFitRequest request;
   request.faultData = faultData;
   request.faultCountFitWeights = std::move(faultCountFitWeights);
@@ -841,6 +871,27 @@ std::tuple<std::map<std::int64_t, EstimatorStats>, std::vector<std::tuple<double
   request.convergenceThreshold = convergenceThreshold;
   request.faultScalingExponent = faultScalingExponent.value_or(
       GetFaultProbabilityScalingExponent(projectedFaultDistributions));
+  if (ParseParameterizedIdentifier(encodingScheme).first == "FourTwoTwoCode") {
+    if (projectedFaultDistributions.size() > 1)
+      throw std::invalid_argument("FourTwoTwo ModelData requires a separate fit per physical strength");
+    const double parameter = !projectedFaultDistributions.empty() && projectedFaultDistributions.front().first > 0.0
+        ? projectedFaultDistributions.front().first : std::get<0>(circuit().noise.localization().GetNoiseParameter());
+    request.meanFaultProbability = meanFaultProbability;
+    if (!request.meanFaultProbability) {
+      double expected = 0.0;
+      for (const auto& [k, probability] : GetFaultDistribution(parameter)) expected += k * probability;
+      request.meanFaultProbability = GetFaultLocationCount() == 0 ? 0.0 : expected / GetFaultLocationCount();
+    }
+    if (request.faultCountFitWeights.empty() && !projectedFaultDistributions.empty())
+      request.faultCountFitWeights = projectedFaultDistributions.front().second;
+    if (*request.meanFaultProbability > 0.0 && !(request.faultScalingExponent > 0.0)) {
+      // A one-point plot still needs raw probability scaling. Regression at one
+      // physical strength leaves the exponent unknown, so compute it directly.
+      request.faultScalingExponent = GetFaultProbabilityScalingExponent({
+          {parameter * 0.1, GetFaultDistribution(parameter * 0.1)},
+          {parameter, GetFaultDistribution(parameter)}});
+    }
+  }
   if (!std::isfinite(request.faultScalingExponent) || request.faultScalingExponent < 0.0)
     throw std::runtime_error("Experiment::ModelData: invalid fault-probability scaling exponent");
   request.correctableFaultCount = GetCorrectableFaultCount(decoderIdentifier, circuitConfig);
@@ -1385,6 +1436,33 @@ std::set<std::size_t> Experiment::AdaptiveSamples(double confidenceLevel, double
   return newFaultCounts;
 }
 
+std::string Experiment::BuildImportCacheIdentity(
+    double referenceNoiseParameter,
+    const std::vector<double>& targetNoiseParameters,
+    const std::set<std::size_t>& relevantFaultCounts,
+    const std::string& decoderIdentifier,
+    const std::string& sourceState) const {
+  const auto experimentPath = GetExperimentPaths().at(decoderIdentifier);
+  const auto sourceRoot = std::filesystem::weakly_canonical(DATA_PATH);
+  nlohmann::json identity = {
+      {"sourceRoot", sourceRoot.string()},
+      {"experiment", experimentPath.string()},
+      {"decoder", decoderIdentifier},
+      {"referenceBits", std::bit_cast<std::uint64_t>(referenceNoiseParameter)},
+      {"referenceLane", QuantizeDouble(referenceNoiseParameter)},
+      {"strata", relevantFaultCounts},
+      {"tracksAcceptance", Encoding::CheckRejectionSupport(encodingScheme)}};
+  std::set<std::uint64_t> targetBits;
+  for (double target : targetNoiseParameters) targetBits.insert(std::bit_cast<std::uint64_t>(target));
+  identity["targets"] = nlohmann::json::array();
+  for (const auto bits : targetBits) identity["targets"].push_back({bits, QuantizeDouble(std::bit_cast<double>(bits))});
+  auto parameters = targetNoiseParameters;
+  parameters.push_back(referenceNoiseParameter);
+  identity["localization"] = circuit().noise.localization().GetImportContextIdentity(circuit().noise, parameters);
+  identity["sourceState"] = sourceState;
+  return identity.dump();
+}
+
 std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Import(
     const double& referanceNoiseParameter,
     const std::vector<double>& targetNoiseParameters,
@@ -1452,29 +1530,27 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
 
   const std::filesystem::path sourceStateFile = collatedFaultDataFile.string() + ".sources";
   std::map<std::size_t, std::string> sourceStates;
-  if (std::filesystem::exists(collatedFaultDataFile) && std::filesystem::exists(sourceStateFile)) {
-    std::ifstream sourceIn(sourceStateFile);
-    std::size_t count;
-    std::string state;
-    while (sourceIn >> count >> std::quoted(state)) {
-      sourceStates[count] = state;
-    }
-    if (sourceIn.eof()) {
-      allResults = ReadStratifiedRejectionResults(collatedFaultDataFile);
-    } else {
-      sourceStates.clear();
-    }
-  }
+  std::map<std::pair<std::int64_t, std::size_t>, std::pair<std::string, std::filesystem::path>> cacheEntries;
+  // Independent target/stratum entries preserve incremental reuse as grids and source files change.
+  // Each entry retains the exact request, effective localization and source-content checks.
   bool changed = false;
   for (const auto faultCount : relevantFaultCounts) {
-    const auto state = GetTrialDataSourceState(referenceDataDirectory, GetSimulatorIdentifier(), faultCount);
-    if (!sourceStates.contains(faultCount) || sourceStates.at(faultCount) != state) {
-      for (auto& [target, results] : allResults) {
-        (void)target;
-        results.erase(faultCount);
+    sourceStates[faultCount] = GetTrialDataSourceState(referenceDataDirectory, GetSimulatorIdentifier(), faultCount);
+    for (const double target : uniqueTargets) {
+      const auto lane = QuantizeDouble(target);
+      const auto identity = BuildImportCacheIdentity(
+          referanceNoiseParameter,
+          {target},
+          {faultCount},
+          normalizedDecoderIdentifier,
+          sourceStates.at(faultCount));
+      std::istringstream identityStream(identity);
+      const auto directory = collatedFaultDataFile.parent_path() / "ImportCache" /
+          std::to_string(CalculateImportCacheChecksum(identityStream));
+      cacheEntries[{lane, faultCount}] = {identity, directory};
+      if (auto cached = ReadMatchingImportCache(directory, identity, {lane}, {faultCount})) {
+        allResults[lane][faultCount] = cached->at(lane).at(faultCount);
       }
-      sourceStates[faultCount] = state;
-      changed = true;
     }
   }
 
@@ -1532,7 +1608,13 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
           TrialStorageFile(GetSimulatorIdentifier(), faultCount, "cumulative_stats.bin");
       if (std::filesystem::exists(cumulativeStatsFile)) {
         alwaysAcceptStats = ReadExperimentStatsFromFile(cumulativeStatsFile);
-        loadedAlwaysAcceptStats = true;
+        loadedAlwaysAcceptStats =
+            !tracksConfigurationAcceptance ||
+            !(alwaysAcceptStats.totalNumTrials > 0.0) ||
+            (alwaysAcceptStats.totalConfigurationAttempts > 0.0);
+        if (!loadedAlwaysAcceptStats) {
+          alwaysAcceptStats = ExperimentStats{};
+        }
       }
     }
 
@@ -1669,7 +1751,27 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
     }
   }
 
-  if (changed) {
+  for (const auto faultCount : relevantFaultCounts) {
+    if (sourceStates.at(faultCount) != GetTrialDataSourceState(referenceDataDirectory, GetSimulatorIdentifier(), faultCount)) {
+      throw std::runtime_error("Experiment::Import: source inputs changed during import.");
+    }
+  }
+  for (const double target : uniqueTargets) {
+    const auto lane = QuantizeDouble(target);
+    for (const auto faultCount : relevantFaultCounts) {
+      const auto& [identity, directory] = cacheEntries.at({lane, faultCount});
+      if (identity != BuildImportCacheIdentity(
+              referanceNoiseParameter,
+              {target},
+              {faultCount},
+              normalizedDecoderIdentifier,
+              sourceStates.at(faultCount))) {
+        throw std::runtime_error("Experiment::Import: source inputs changed during import.");
+      }
+      WriteImportCache(directory, identity, {{lane, {{faultCount, allResults.at(lane).at(faultCount)}}}});
+    }
+  }
+  if (changed || !std::filesystem::exists(collatedFaultDataFile)) {
     WriteStratifiedRejectionResults(collatedFaultDataFile, allResults);
     const std::filesystem::path temporaryStateFile = sourceStateFile.string() + ".tmp";
     std::ofstream sourceOut(temporaryStateFile);
@@ -1718,10 +1820,13 @@ std::filesystem::path Experiment::GetExperimentPath(
     const std::string& simulatorIdentifier,
     const std::string& decoderName,
     NoisePlacement noisePlacement,
-    const double decompositionApproximationTolerance) {
+    const double decompositionApproximationTolerance,
+    const std::string& loadedNoiseIdentity) {
   std::filesystem::path experimentPath = Circuit::ConstructCircuitIdentifier(circuitConfig, true);
   experimentPath /= Encoding::ConstructEncodingIdentifier(encodingScheme, true);
-  experimentPath /= Noise::ConstructNoiseCacheIdentifier(noiseScheme, decompositionApproximationTolerance, true);
+  experimentPath /= loadedNoiseIdentity.empty()
+      ? Noise::ConstructNoiseCacheIdentifier(noiseScheme, decompositionApproximationTolerance, true)
+      : FilesystemPathSanitizer(loadedNoiseIdentity);
   experimentPath /= FilesystemPathSanitizer(physicalMetric);
   experimentPath /= "NoisePlacement";
   experimentPath /= Noise::ConstructNoisePlacementIdentifier(noisePlacement);
@@ -1735,6 +1840,8 @@ bool Experiment::CollationUpToDate(
     const std::string& encodingScheme,
     const std::string& noiseScheme,
     const std::string& decoderName) const {
+  // Final stratified outputs have no complete request/content receipt. Validate import instead.
+  if (GetSimulatorIdentifier() == "StabilizerState") return false;
   std::filesystem::path collatedDataDir = RESULTS_PATH / "CollatedData";
   std::filesystem::path experimentPath = Experiment::GetExperimentPath(
       circuitConfig,
@@ -1744,7 +1851,8 @@ bool Experiment::CollationUpToDate(
       GetSimulatorIdentifier(),
       decoderName,
       GetNoisePlacement(),
-      circuit().noise.GetDecompositionApproximationTolerance());
+      circuit().noise.GetDecompositionApproximationTolerance(),
+      noiseScheme == this->noiseScheme ? circuit().noise.GetNoiseCacheIdentifier() : "");
   std::vector<double> noiseParameters;
   try {
     noiseParameters = GetNoiseParameters(decoderName);
@@ -1866,6 +1974,7 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
   const auto [noiseParameter, faultCount] = circuit().noise.localization().GetNoiseParameter();
   const auto& circuitIdeals = circuit().GetIdealCircuitObservableExpectation();
   const auto decoderIdentifiers = circuit().decoding.GetDecoderIdentifiers(false);
+  const auto activePaths = GetExperimentPaths();
   if (circuitIdeals.empty() || decoderIdentifiers.empty()) {
     return;
   }
@@ -1875,6 +1984,7 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
     for (const auto& [circuitConfig, idealExpectation] : circuitIdeals) {
       (void)(idealExpectation);
       const std::filesystem::path statsFilePath = DATA_PATH /
+          (circuitConfig == circuit().GetCircuitIdentifier() ? activePaths.at(Decoding::ConstructDecoderIdentifier(decoder)) :
           GetExperimentPath(circuitConfig,
                             encodingScheme,
                             noiseScheme,
@@ -1882,7 +1992,8 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
                             GetSimulatorIdentifier(),
                             decoder,
                             GetNoisePlacement(),
-                            circuit().noise.GetDecompositionApproximationTolerance()) /
+                            circuit().noise.GetDecompositionApproximationTolerance(),
+                            circuit().noise.GetNoiseCacheIdentifier())) /
           ToScientificString(noiseParameter) /
           TrialStorageFile(GetSimulatorIdentifier(), faultCount, "cumulative_stats.bin");
 

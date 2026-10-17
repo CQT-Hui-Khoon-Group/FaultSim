@@ -340,7 +340,7 @@ void LocalizationFile::ParseConfigurationFile() {
       physicalNoiseRules[gate] = {std::get<1>(rules.front()), std::get<2>(rules.front())};
     } else {
       physicalNoiseRules[gate] = {
-          Channel::ConstructChannelIdentifier("DirectComposition(" + composition.str() + ")"), 1.0};
+          Channel::ConstructChannelIdentifier("ScaledComposition(" + composition.str() + ")"), 1.0};
     }
   }
 }

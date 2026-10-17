@@ -43,7 +43,7 @@ inline const std::unordered_map<std::string, std::string> INVERSE_CLIFFORD_OPERA
 /// Clifford labels are product names, but circuit cycles execute in time order. For example,
 /// @c HX represents @f$H X@f$ and is therefore emitted as @c X then @c H.
 /// These expansions mirror @c SimulatorBase call order and are intended for frame/syndrome
-/// bookkeeping, not for changing the physical operation labels used by encoded circuits.
+/// bookkeeping; physical operation labels used by encoded circuits remain unchanged.
 ////////////////////////////////////////////////////////////
 inline const std::unordered_map<std::string, std::vector<std::string>> CLIFFORD_PRIMITIVE_EXECUTION_EXPANSIONS_ALL_QUBITS = {
         {"I", {}},

@@ -115,8 +115,8 @@ static CircuitLayout TestSteaneTransversalDataPrepExtractSyndromeSubcircuit(
 ///
 /// @return Physical register coordinate set.
 ////////////////////////////////////////////////////////////
-static std::unordered_set<QubitCoordinates> TestSteaneTransversalDataPrepBuildSteaneBlockQubitSet() {
-  std::unordered_set<QubitCoordinates> qubits;
+static std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> TestSteaneTransversalDataPrepBuildSteaneBlockQubitSet() {
+  std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> qubits;
   for (std::uint16_t dataIndex = 0; dataIndex < 7; ++dataIndex) {
     qubits.insert({dataIndex, static_cast<std::uint16_t>(STEANE_BLOCK_ID)});
   }
@@ -260,7 +260,7 @@ static TestSteaneTransversalDataPrepSteaneTransversalExperimentContext TestStean
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {"TransversalPrepProbe", TestSteaneTransversalDataPrepBuildSingleQubitIdentityBody()}};
   const PauliEigenstate dummyInit = TestSteaneTransversalDataPrepBuildLogicalPrepState("+Z");
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {dummyInit, {{TestSteaneTransversalDataPrepBuildPauliObservableFromLabel("+Z"), "TransversalPrepProbe"}}}};
 
   encoding().Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
@@ -354,7 +354,7 @@ static double TestSteaneTransversalDataPrepRunEncodedLogicalPrepShot(
 
   Decoding decoding({NATIVE_DECODER_IDENTIFIER});
   const auto results = encoding().Run(noise, decoding, simulatorIdentifier);
-  return results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation;
+  return results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).at(0).trialExpectation;
 }
 
 ////////////////////////////////////////////////////////////

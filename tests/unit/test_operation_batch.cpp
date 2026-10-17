@@ -4,7 +4,7 @@
 ///
 /// Compares batched gate/reset execution with complete sequential occurrences
 /// on the supported simulators. Repeated targets must preserve composite-operation
-/// order rather than interleave the primitive steps of separate occurrences.
+/// order without interleaving the primitive steps of separate occurrences.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces

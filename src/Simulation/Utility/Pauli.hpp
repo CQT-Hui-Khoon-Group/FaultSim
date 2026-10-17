@@ -34,7 +34,7 @@ PauliOperator MultiplyPauliOperators(const PauliOperator& pauli1, const PauliOpe
 ////////////////////////////////////////////////////////////
 /// @brief Uniformly samples stabilizers from a pool without replacement.
 ///
-/// Samples pool indices, not distinct operator values, and performs no independence check.
+/// Samples pool indices, allowing repeated operator values; independence is unchecked.
 ///
 /// @param stabilizers Pool of Pauli operators to draw from.
 /// @param count Number of stabilizers to pick.

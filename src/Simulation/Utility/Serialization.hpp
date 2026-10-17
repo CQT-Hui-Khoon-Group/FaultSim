@@ -77,10 +77,29 @@ void WriteVarUint(std::ostream& out, std::uint64_t value);
 ///
 /// @param in Input stream.
 /// @param value Output value.
-/// @return True upon reading a terminating byte; false with failbit on EOF or excessive continuation.
-///         The output may be partial on failure. Canonical encoding and final-byte overflow are not checked.
+/// @return True for a representable terminated value; false with failbit on EOF,
+///         excessive continuation or overflow. The output may be partial on failure.
+///         Nonminimal but representable encodings are accepted.
 ////////////////////////////////////////////////////////////
 bool ReadVarUint(std::istream& in, std::uint64_t& value);
+
+////////////////////////////////////////////////////////////
+/// @brief Validates a length against the remaining bytes before allocating a payload.
+///
+/// Used by owned file/string cache readers. The stream must be seekable; its
+/// position is preserved. Division avoids overflow for malformed length fields.
+///
+/// @param in Seekable binary input at the start of the payload.
+/// @param count Number of elements to read.
+/// @param minimumElementBytes Minimum serialized bytes required per element, at least one.
+/// @param path Cache path included in error messages.
+/// @throws std::runtime_error If the length is unrepresentable, truncated or the input is not seekable.
+////////////////////////////////////////////////////////////
+void ValidateBinaryPayloadSize(
+    std::istream& in,
+    std::uint64_t count,
+    std::uint64_t minimumElementBytes,
+    const std::filesystem::path& path);
 
 ////////////////////////////////////////////////////////////
 /// @brief Writes a length-prefixed string to a binary stream.

@@ -34,13 +34,13 @@ the active localization parameter to `5e-3` before constructing the noise maps.
 
 The assertions check valid expectations independently. They do not compare
 backend means or establish statistical agreement. Together with the five
-parameterized cases, this file registers six tests. These are execution and
-range checks, not a quantitative validation of noisy logical fidelity.
+parameterized cases, this file registers six tests. These tests cover execution and
+range checks; quantitative validation of noisy logical fidelity remains separate.
 
 ## Related coverage
 
 CliNR execution on QuEST backends is covered by `CliNRSimulatorBackendTest` in
-`tests/unit/test_encoding_clinr.cpp`, rather than by this test matrix.
+`tests/unit/test_encoding_clinr.cpp`. It is outside this test matrix.
 
 ## Running the tests
 

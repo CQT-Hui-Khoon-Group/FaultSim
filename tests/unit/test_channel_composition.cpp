@@ -10,7 +10,7 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Noise/Channel/DirectComposition.hpp>
+#include <Simulation/Noise/Channel/ScaledComposition.hpp>
 
 #include <chrono>
 #include <cstdlib>
@@ -59,7 +59,7 @@ static std::unordered_map<std::string, double> TestChannelCompositionMinimumL1(
   model.loadProblem(matrix, lower.data(), upper.data(), cost.data(), target.data(), target.data());
   model.dual();
   if (!model.isProvenOptimal())
-    throw std::runtime_error("Composition diagnostic: L1 solve failed.");
+    throw std::runtime_error("JointComposition diagnostic: L1 solve failed.");
   std::unordered_map<std::string, double> result;
   const auto solution = model.primalColumnSolution();
   for (std::size_t i = 0; i < labels.size(); ++i) {
@@ -186,14 +186,14 @@ TEST(ChannelComposition, OrderedIndividualStrengthsAndEmptyComposition) {
   Channel damping("AmplitudeDamping", {1e-5, 0.1, 5});
   Channel rotation("Unitary(X)", {1e-5, 0.1, 5});
   for (std::size_t qubits : {1U, 2U}) {
-    auto composed = DirectComposition::ComposePTM({{damping, 0.01}, {rotation, 0.02}}, qubits);
+    auto composed = ScaledComposition::ComposePTM({{damping, 0.01}, {rotation, 0.02}}, qubits);
     const Eigen::MatrixXd expected =
         rotation().GetPauliTransferMatrix(0.02, qubits) * damping().GetPauliTransferMatrix(0.01, qubits);
     EXPECT_LT((composed - expected).norm(), 1e-12);
-    EXPECT_GT((composed - DirectComposition::ComposePTM({{rotation, 0.02}, {damping, 0.01}}, qubits)).norm(), 1e-6);
-    EXPECT_TRUE(DirectComposition::ComposePTM({}, qubits).isIdentity(1e-12));
+    EXPECT_GT((composed - ScaledComposition::ComposePTM({{rotation, 0.02}, {damping, 0.01}}, qubits)).norm(), 1e-6);
+    EXPECT_TRUE(ScaledComposition::ComposePTM({}, qubits).isIdentity(1e-12));
   }
-  EXPECT_THROW(DirectComposition::ComposePTM({}, 3), std::invalid_argument);
+  EXPECT_THROW(ScaledComposition::ComposePTM({}, 3), std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
@@ -237,10 +237,10 @@ TEST(ChannelComposition, NegativityAndCostComparison) {
                 TestChannelCompositionMinimumL1(channels[i]().GetPauliTransferMatrix(value, qubits), basis));
           }
           const auto begin = std::chrono::steady_clock::now();
-          const auto target = DirectComposition::ComposePTM(applications, qubits);
+          const auto target = ScaledComposition::ComposePTM(applications, qubits);
           auto proxy = CalculateChannelDistribution(target, strength);
           const auto cold = std::chrono::steady_clock::now();
-          const auto warmTarget = DirectComposition::ComposePTM(applications, qubits);
+          const auto warmTarget = ScaledComposition::ComposePTM(applications, qubits);
           const auto warmProxy = CalculateChannelDistribution(warmTarget, strength);
           const auto warm = std::chrono::steady_clock::now();
           EXPECT_LT((warmTarget - target).norm(), 1e-12);
@@ -262,7 +262,7 @@ TEST(ChannelComposition, NegativityAndCostComparison) {
                 separate[i], channels[i]().GetQuasiDistribution(neighborApplications[i].second, qubits));
           }
           const auto neighbor =
-              CalculateChannelDistribution(DirectComposition::ComposePTM(neighborApplications, qubits), strength);
+              CalculateChannelDistribution(ScaledComposition::ComposePTM(neighborApplications, qubits), strength);
           report << qubits << ',' << name << ',' << strength << ',' << unequal << ',' << separateL1 << ','
                  << TestChannelCompositionL1(proxy) << ',' << separateOptimalL1 << ','
                  << TestChannelCompositionL1(optimum) << ',' << TestChannelCompositionProxyNegativity(proxy) << ','

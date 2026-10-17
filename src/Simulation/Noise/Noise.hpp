@@ -28,7 +28,6 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -93,7 +92,7 @@ class Noise {
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the cache identity for this noise configuration.
     ///
-    /// Includes a fingerprint of file-driven localization rules and options.
+    /// Includes the fingerprint captured from the loaded localization rules and options.
     /// A positive decomposition tolerance adds a quantized suffix, separating
     /// cache and result paths for different configurations and tolerances.
     ///
@@ -207,7 +206,7 @@ class Noise {
     /// @brief Returns the configured noise-parameter range used across the noise object.
     ///
     /// The method name is historical; the returned tuple is in the configured
-    /// physical metric, not necessarily WRST channel infidelity.
+    /// physical metric, which can differ from WRST channel infidelity.
     ///
     /// @return The configured noise-parameter range tuple.
     ////////////////////////////////////////////////////////////
@@ -224,7 +223,7 @@ class Noise {
     /// @brief Tests whether any registered channel is not a unitary family.
     ///
     /// Uses each channel's IsUnitary declaration, including ordered compositions.
-    /// This is not a numerical test at the current strength.
+    /// The result is independent of numerical testing at the current strength.
     ///
     /// @return True if any registered channel is not unitary.
     ////////////////////////////////////////////////////////////
@@ -247,6 +246,11 @@ class Noise {
     /// Identifier for the noise scheme.
     ////////////////////////////////////////////////////////////
     std::string noiseIdentifier;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Configuration identity captured from the loaded localization rules.
+    ////////////////////////////////////////////////////////////
+    std::string loadedNoiseCacheIdentifier;
 
     ////////////////////////////////////////////////////////////
     /// Unified registry of channel identifiers.

@@ -5,6 +5,9 @@
 /// Checks pure-state gates, measurements and noise application through the
 /// common simulator interface. Results are compared with known states and
 /// probabilities for small registers.
+/// Fixed-seed multilayer Clifford sweeps check tableau signs, and Kraus tests cover branch normalization,
+/// ensembles, workspace ownership and random streams. Independent asymmetric-channel oracles
+/// for both QuEST backends are in test_simulator.cpp.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -13,15 +16,16 @@
 #include <Simulation/Circuit/Random.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Simulator/DensityMatrix.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Simulator/StateVector.hpp>
-#include <Simulation/Simulator/DensityMatrix.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
 #include <cmath>
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <random>
+#include <utility>
 #include <vector>
 
 ////////////////////////////////////////////////////////////
@@ -59,7 +63,7 @@ static void InitializeStateVectorMeasurementNoise(
     Encoding& encoding,
     const CircuitLayout& measurementLayout) {
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"MeasuredCircuit", measurementLayout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MeasuredCircuit"}}}};
   encoding().Initialize(circuitLayouts, initObs, noise, false, true, "StateVector");
   noise.localization().Initialize(encoding, noise);
@@ -130,6 +134,7 @@ TEST_P(StateVectorTwoQubitGateTest, CnotAndCzProduceSignedBellCorrelations) {
   const PauliOperator xx{false, {{{0}, 'X'}, {{1}, 'X'}}};
   const PauliOperator yy{false, {{{0}, 'Y'}, {{1}, 'Y'}}};
   const PauliOperator zz{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
+  EXPECT_NEAR(state.PeekPauliExpectation(PauliOperator{false, {}}), 1, 1e-12);
   EXPECT_NEAR(state.PeekPauliExpectation(xx), 1, 1e-12);
   EXPECT_NEAR(state.PeekPauliExpectation(yy), -1, 1e-12);
   EXPECT_NEAR(state.PeekPauliExpectation(zz), 1, 1e-12);
@@ -145,15 +150,22 @@ TEST_P(StateVectorTwoQubitGateTest, CnotAndCzProduceSignedBellCorrelations) {
 ////////////////////////////////////////////////////////////
 TEST_P(StateVectorNQubitsTest, RandomCliffordEvolveMatchesTableauStabilizers) {
   const int n = GetParam();
-  const CircuitLayout layout = Random::GenerateRandomCliffordUnitaryCircuit(n, 1, 73);
-  StateVector state(n, rng);
-  StabilizerState reference(n, rng);
-  state.Evolve(layout);
-  reference.Evolve(layout);
-  const auto generators = reference.GetStabilizerGenerators();
-  ASSERT_EQ(generators.size(), n);
-  for (const auto& generator : generators) {
-    EXPECT_NEAR(state.PeekPauliExpectation({false, generator.second}), generator.first ? -1 : 1, 1e-10);
+  for (const auto& [seed, layers] : {std::pair{73U, 1U}, std::pair{109U, 3U}, std::pair{211U, 5U}}) {
+    SCOPED_TRACE("seed=" + std::to_string(seed) + " layers=" + std::to_string(layers));
+    CircuitLayout layout;
+    for (unsigned layer = 0; layer < layers; ++layer) {
+      const auto next = Random::GenerateRandomCliffordUnitaryCircuit(n, 1, seed + layer);
+      layout.insert(layout.end(), next.begin(), next.end());
+    }
+    StateVector state(n, rng);
+    StabilizerState reference(n, rng);
+    state.Evolve(layout);
+    reference.Evolve(layout);
+    const auto generators = reference.GetStabilizerGenerators();
+    ASSERT_EQ(generators.size(), n);
+    for (const auto& generator : generators) {
+      EXPECT_NEAR(state.PeekPauliExpectation({false, generator.second}), generator.first ? -1 : 1, 1e-10);
+    }
   }
 }
 
@@ -270,37 +282,16 @@ TEST_F(StateVectorTest, ConditionedMeasurementsRejectInvalidEigenvalues) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify Bell state peek Pauli expectations.
-////////////////////////////////////////////////////////////
-TEST_F(StateVectorTest, BellStatePeekPauliExpectations) {
-  StateVector state(2, rng);
-  std::unordered_map<std::uint64_t, std::int8_t> meas;
-  state.ApplyOperation("H", {0}, meas);
-  state.ApplyOperation("CNOT", {0, 1}, meas);
-
-  const PauliOperator identity{false, {}};
-  const PauliOperator xx{false, {{{0}, 'X'}, {{1}, 'X'}}};
-  const PauliOperator yy{false, {{{0}, 'Y'}, {{1}, 'Y'}}};
-  const PauliOperator zz{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
-  const PauliOperator z0{false, {{{0}, 'Z'}}};
-
-  EXPECT_NEAR(state.PeekPauliExpectation(identity), 1.0, 1e-12);
-  EXPECT_NEAR(state.PeekPauliExpectation(xx), 1.0, 1e-12);
-  EXPECT_NEAR(state.PeekPauliExpectation(yy), -1.0, 1e-12);
-  EXPECT_NEAR(state.PeekPauliExpectation(zz), 1.0, 1e-12);
-  EXPECT_NEAR(state.PeekPauliExpectation(z0), 0.0, 1e-12);
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Verify peek Pauli expectation uses backend qubit ids.
+/// @brief Physical Pauli coordinates resolve through a nonconsecutive, reversed backend mapping.
 ////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, PeekPauliExpectationUsesBackendQubitIds) {
   StateVector state(2, rng);
+  state.RegisterQubits({{27}, {9}});
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   state.ApplyOperation("X", {1}, meas);
 
-  const PauliOperator z0{false, {{{0}, 'Z'}}};
-  const PauliOperator z1{false, {{{1}, 'Z'}}};
+  const PauliOperator z0{false, {{{27}, 'Z'}}};
+  const PauliOperator z1{false, {{{9}, 'Z'}}};
 
   EXPECT_NEAR(state.PeekPauliExpectation(z0), 1.0, 1e-12);
   EXPECT_NEAR(state.PeekPauliExpectation(z1), -1.0, 1e-12);
@@ -347,7 +338,7 @@ TEST_F(StateVectorTest, KrausEnsemblesMatchDensityMatrix) {
   for (const auto& [scheme, infidelity] : std::vector<std::pair<std::string, double>>{
            {"AmplitudeDamping", 0.1}, {"Depolarizing", 0.1},
            {"Mixture(1|AmplitudeDamping|1|Unitary(Z))", 0.1},
-           {"DirectComposition(1|AmplitudeDamping|0.5|Unitary(Z))", 0.1},
+           {"ScaledComposition(1|AmplitudeDamping|0.5|Unitary(Z))", 0.1},
            {"NonunitaryWithDilutedUnitaryKraus(2|74012|PI/4)", 0.05},
            {"StochasticStabilizer(2|95070)", 0.1}}) {
     for (const auto placement : {NoisePlacement::before, NoisePlacement::after}) {

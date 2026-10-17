@@ -15,8 +15,73 @@
 #include <Simulation/Visualization/VisualizationHelpers.hpp>
 
 #include <cmath>
+#include <limits>
 #include <gtest/gtest.h>
 #include <test_paths.hpp>
+
+////////////////////////////////////////////////////////////
+/// @brief FourTwoTwo PCHIP matches Hermite reference values and preserves nonmonotone knots.
+////////////////////////////////////////////////////////////
+TEST(AcceptancePredictorTest, FourTwoTwoPchipPreservesMeasuredShape) {
+  const auto predictor = Encoding::GetAcceptancePredictor(
+      "FourTwoTwoCode", "Memory(+Z)", {{20, 70}, {2, 60}, {10, 20}, {6, 20}},
+      {{6, 100}, {20, 100}, {2, 100}, {10, 100}});
+  const std::vector<std::pair<std::size_t, double>> knots = {{0, 1}, {2, .6}, {6, .2}, {10, .2}, {20, .7}};
+  for (const auto& [k, probability] : knots)
+    EXPECT_DOUBLE_EQ(predictor(k), probability);
+  // Independent Hermite evaluations using PCHIP slopes {-7/30, -9/65, 0, 0, 3/35}.
+  EXPECT_NEAR(predictor(1), 1211.0 / 1560.0, 1e-14);
+  EXPECT_NEAR(predictor(4), 43.0 / 130.0, 1e-14);
+  EXPECT_NEAR(predictor(15), 12.0 / 35.0, 1e-14);
+  for (std::size_t i = 1; i < knots.size(); ++i) {
+    for (std::size_t k = knots[i - 1].first; k <= knots[i].first; ++k) {
+      EXPECT_GE(predictor(k), std::min(knots[i - 1].second, knots[i].second));
+      EXPECT_LE(predictor(k), std::max(knots[i - 1].second, knots[i].second));
+    }
+  }
+  EXPECT_GT(predictor(15), predictor(10));
+  EXPECT_DOUBLE_EQ(predictor(21), .7);
+  EXPECT_DOUBLE_EQ(predictor(std::numeric_limits<std::size_t>::max()), .7);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Sparse, all-rejected, all-accepted and zero-attempt observations have explicit meanings.
+////////////////////////////////////////////////////////////
+TEST(AcceptancePredictorTest, FourTwoTwoPchipSparseAndBoundaryCounts) {
+  for (const double fraction : {0.0, .4, 1.0}) {
+    const auto predictor = Encoding::GetAcceptancePredictor(
+        "FourTwoTwoCode", "Memory(+X)", {{0, 5}, {2, 0}, {4, 100 * fraction}},
+        {{0, 5}, {2, 0}, {4, 100}});
+    EXPECT_DOUBLE_EQ(predictor(0), 1.0);
+    EXPECT_NEAR(predictor(2), (1.0 + fraction) / 2.0, 1e-14);
+    EXPECT_DOUBLE_EQ(predictor(4), fraction);
+    EXPECT_DOUBLE_EQ(predictor(100), fraction);
+  }
+  const auto predictor = Encoding::GetAcceptancePredictor(
+      "FourTwoTwoCode", "Memory(+X)", {{2, 0}, {5, 0}, {9, 50}}, {{2, 100}, {5, 100}, {9, 100}});
+  EXPECT_DOUBLE_EQ(predictor(3), 0.0);
+  EXPECT_GT(predictor(8), 0.0);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Invalid FourTwoTwo accounting fails acceptance-rate validation.
+////////////////////////////////////////////////////////////
+TEST(AcceptancePredictorTest, FourTwoTwoPchipRejectsInvalidObservations) {
+  using Counts = std::vector<std::pair<std::size_t, double>>;
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double infinity = std::numeric_limits<double>::infinity();
+  for (const auto& [accepted, attempted] : std::vector<std::pair<Counts, Counts>>{
+           {{}, {}}, {{{0, 1}}, {{0, 1}}}, {{{1, 0}}, {{1, 0}}},
+           {{{1, 101}}, {{1, 100}}}, {{{1, -1}}, {{1, 100}}},
+           {{{1, 1}}, {{1, -1}}}, {{{1, 1}}, {{2, 100}}},
+           {{{1, 1}, {1, 2}}, {{1, 100}}}, {{{1, 1}}, {{1, 100}, {1, 100}}},
+           {{{0, 0}, {1, 1}}, {{0, 1}, {1, 100}}},
+           {{{1, nan}}, {{1, 100}}}, {{{1, 1}}, {{1, nan}}},
+           {{{1, infinity}}, {{1, infinity}}}, {{{1, 1}}, {{1, infinity}}}}) {
+    EXPECT_THROW(Encoding::GetAcceptancePredictor("FourTwoTwoCode", "Memory(+Z)", accepted, attempted),
+                 std::invalid_argument);
+  }
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief The same model recovers exponential and curved transitions without fixing the floor.

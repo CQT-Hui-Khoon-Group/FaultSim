@@ -221,22 +221,7 @@ void NonunitaryWithDilutedUnitaryKraus::LoadRandomAxesFromFile(const std::filesy
 
 void NonunitaryWithDilutedUnitaryKraus::InvalidateEnsembleCaches() const {
   const std::string baseArgs = std::to_string(numUnitaryBranches) + "|" + std::to_string(identifier);
-  const std::string ensemblePrefix =
-      ConstructParameterizedIdentifier("NonunitaryWithDilutedUnitaryKraus", baseArgs, "()", true);
-  const std::filesystem::path channelDirectory = GetChannelDir();
-  if (!std::filesystem::exists(channelDirectory)) {
-    return;
-  }
-
-  std::vector<std::filesystem::path> matchingPaths;
-  for (const auto& entry : std::filesystem::directory_iterator(channelDirectory)) {
-    if (entry.path().filename().string().starts_with(ensemblePrefix)) {
-      matchingPaths.push_back(entry.path());
-    }
-  }
-  for (const std::filesystem::path& matchingPath : matchingPaths) {
-    ClearCachePath(matchingPath);
-  }
+  ClearSeedFamilyCaches(ConstructParameterizedIdentifier("NonunitaryWithDilutedUnitaryKraus", baseArgs));
 }
 
 std::vector<Eigen::MatrixXcd> NonunitaryWithDilutedUnitaryKraus::GenerateKrausOperators(

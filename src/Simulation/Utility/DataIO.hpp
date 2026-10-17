@@ -39,11 +39,12 @@ void SaveCircuitLayout(const CircuitLayout& circuitLayout, const std::filesystem
 ////////////////////////////////////////////////////////////
 /// @brief Loads a previously saved circuit layout from file.
 ///
-/// Expects a complete, trusted file in SaveCircuitLayout()'s native binary format.
-/// Only opening is checked; truncated data and invalid counts are not validated.
+/// Uses SaveCircuitLayout()'s native binary format. Every count is checked against
+/// the remaining bytes before allocation, and truncated primitive reads fail.
 ///
 /// @param filePath Source binary file path.
 /// @return Deserialized circuit layout.
+/// @throws std::runtime_error If opening fails, a count is invalid, or the file is truncated.
 ////////////////////////////////////////////////////////////
 CircuitLayout LoadCircuitLayout(const std::filesystem::path& filePath);
 

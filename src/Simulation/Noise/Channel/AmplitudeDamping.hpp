@@ -177,7 +177,7 @@ class AmplitudeDamping : public ChannelBase {
     /// @brief Formats a rate with default stream precision, then removes trailing zeros when a decimal point is present.
     ///
     /// @param value Rate value to format.
-    /// @return Stream-formatted identifier text after trailing-character trimming; not a lossless representation.
+    /// @return Stream-formatted identifier text after trailing-character trimming; formatting can lose precision.
     ////////////////////////////////////////////////////////////
     static std::string FormatRate(double value);
 

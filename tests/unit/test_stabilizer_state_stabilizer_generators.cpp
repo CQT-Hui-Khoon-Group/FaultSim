@@ -89,7 +89,7 @@ static StabilizerState TestStabilizerStateStabilizerGeneratorsMakeRegisteredStat
   StabilizerState state(0, rng);
   const std::uint16_t n = numQubits;
   for (std::uint16_t i = 0; i < n; ++i) {
-    std::unordered_set<QubitCoordinates> one = {QubitCoordinates{i}};
+    std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> one = {QubitCoordinates{i}};
     state.AddQubits(one);
   }
   return state;
@@ -181,7 +181,7 @@ TEST_F(StabilizerGeneratorsMathTest, BellPhiPlus_XXandZZ) {
 /// @brief GHZ state has three commuting generators matching Stim canonical form
 ///
 /// Circuit H(0); CNOT(0,1); CNOT(0,2). Expects +XXX and two independent Z-type
-/// rows in Stim’s canonical basis (here +Z₀Z₂ and +Z₁Z₂), not necessarily ZZI/IZZ.
+/// rows in Stim’s canonical basis (here +Z₀Z₂ and +Z₁Z₂). Equivalent generators may differ.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerGeneratorsMathTest, GHZState_ThreeGeneratorsCommute) {
   StabilizerState state = TestStabilizerStateStabilizerGeneratorsMakeRegisteredState(3, rng);

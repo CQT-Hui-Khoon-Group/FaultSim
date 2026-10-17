@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <gtest/gtest.h>
 #include <iterator>
 #include <sstream>
@@ -53,6 +54,29 @@ class VisualizationTest : public ::testing::Test {
     ////////////////////////////////////////////////////////////
     std::filesystem::path testDir;
 };
+
+////////////////////////////////////////////////////////////
+/// @brief Concurrent publishers expose one complete payload and clean every staging directory.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, ConcurrentPublicationDoesNotSharePartialFiles) {
+  const auto target = testDir / "concurrent-publication.bin";
+  std::vector<std::future<void>> writers;
+  for (int index = 0; index < 8; ++index) {
+    writers.push_back(std::async(std::launch::async, [target, index] {
+      RenderScratch::PublishBytes(std::string(65536, static_cast<char>('A' + index)), target);
+    }));
+  }
+  for (auto& writer : writers) EXPECT_NO_THROW(writer.get());
+  std::ifstream input(target, std::ios::binary);
+  const std::string contents((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+  ASSERT_EQ(contents.size(), 65536U);
+  EXPECT_GE(contents.front(), 'A');
+  EXPECT_LE(contents.front(), 'H');
+  EXPECT_EQ(contents, std::string(contents.size(), contents.front()));
+  for (const auto& entry : std::filesystem::directory_iterator(testDir)) {
+    EXPECT_EQ(entry.path(), target);
+  }
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Assert equal column/row sizes and compare every numeric cell within tolerance.
@@ -555,6 +579,11 @@ TEST_F(VisualizationTest, MetricStylesSeparateVisualDimensions) {
     const auto native = get("RotatedSurfaceCode(3)", "Native", "NIS", dark);
     EXPECT_EQ(native.color, d3.color);
     EXPECT_NE(native.dashType, d3.dashType);
+    const auto general = get("RotatedSurfaceCode(3)", "MWPM(UniformGeneral)", "NIS", dark);
+    const auto pauli = get("RotatedSurfaceCode(3)", "MWPM(UniformPauli)", "NIS", dark);
+    EXPECT_NE(general.dashType, d3.dashType);
+    EXPECT_NE(pauli.dashType, d3.dashType);
+    EXPECT_NE(general.dashType, pauli.dashType);
     const auto is = get("RotatedSurfaceCode(3)", "MWPM", "IS", dark);
     const auto ris = get("RotatedSurfaceCode(3)", "MWPM", "RIS", dark);
     EXPECT_EQ(is.color, d3.color);

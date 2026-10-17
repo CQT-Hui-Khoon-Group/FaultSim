@@ -28,7 +28,7 @@ TEST(EncodingSampleHelpers, ComputeSampleFidelity_allMatch) {
   initialization[q1] = {'Z', false};
 
   const std::vector<QubitCoordinates> qubitsToCheck{q0, q1};
-  const std::unordered_map<QubitCoordinates, std::int8_t> measurementRegister{
+  const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> measurementRegister{
       {q0, 1},
       {q1, -1},
   };
@@ -47,7 +47,7 @@ TEST(EncodingSampleHelpers, ComputeSampleFidelity_mismatch) {
   initialization[q0] = {'Z', true};
 
   const std::vector<QubitCoordinates> qubitsToCheck{q0};
-  const std::unordered_map<QubitCoordinates, std::int8_t> measurementRegister{{q0, -1}};
+  const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> measurementRegister{{q0, -1}};
 
   EXPECT_DOUBLE_EQ(encoding.ComputeSampleFidelity(initialization, qubitsToCheck, measurementRegister), 0.0);
 }
@@ -65,7 +65,7 @@ TEST(EncodingSampleHelpers, ComputeSampleFidelity_randomOutcomeUsesSign) {
   initialization[q1] = {'Z', true};
 
   const std::vector<QubitCoordinates> qubitsToCheck{q0, q1};
-  const std::unordered_map<QubitCoordinates, std::int8_t> measurementRegister{
+  const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> measurementRegister{
       {q0, 2},
       {q1, 1},
   };
@@ -83,7 +83,7 @@ TEST(EncodingSampleHelpers, ComputeSampleFidelity_missingQubitThrows) {
 
   const PauliEigenstate initialization;
   const std::vector<QubitCoordinates> qubitsToCheck{qMissing};
-  const std::unordered_map<QubitCoordinates, std::int8_t> measurementRegister{{q0, 1}};
+  const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> measurementRegister{{q0, 1}};
 
   EXPECT_THROW(
       (void)encoding.ComputeSampleFidelity(initialization, qubitsToCheck, measurementRegister), std::runtime_error);
@@ -98,7 +98,7 @@ TEST(EncodingSampleHelpers, ComputeSampleObservableExpectation_positiveProductSa
   const QubitCoordinates q1{1};
 
   const PauliOperator observable{false, {{q0, 'Z'}, {q1, 'Z'}}};
-  const std::unordered_map<QubitCoordinates, std::int8_t> measurementRegister{
+  const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> measurementRegister{
       {q0, 1},
       {q1, 1},
   };
@@ -115,7 +115,7 @@ TEST(EncodingSampleHelpers, ComputeSampleObservableExpectation_positiveProductSa
   const QubitCoordinates q1{1};
 
   const PauliOperator observable{true, {{q0, 'Z'}, {q1, 'Z'}}};
-  const std::unordered_map<QubitCoordinates, std::int8_t> measurementRegister{
+  const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> measurementRegister{
       {q0, 1},
       {q1, 1},
   };
@@ -132,7 +132,7 @@ TEST(EncodingSampleHelpers, ComputeSampleObservableExpectation_negativeProductSa
   const QubitCoordinates q1{1};
 
   const PauliOperator observable{false, {{q0, 'Z'}, {q1, 'Z'}}};
-  const std::unordered_map<QubitCoordinates, std::int8_t> measurementRegister{
+  const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> measurementRegister{
       {q0, 2},
       {q1, -1},
   };
@@ -149,7 +149,7 @@ TEST(EncodingSampleHelpers, ComputeSampleObservableExpectation_missingSupportQub
   const QubitCoordinates q1{1};
 
   const PauliOperator observable{false, {{q0, 'Z'}, {q1, 'Z'}}};
-  const std::unordered_map<QubitCoordinates, std::int8_t> measurementRegister{{q0, 1}};
+  const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> measurementRegister{{q0, 1}};
 
   EXPECT_THROW((void)encoding.ComputeSampleObservableExpectation(observable, measurementRegister), std::runtime_error);
 }

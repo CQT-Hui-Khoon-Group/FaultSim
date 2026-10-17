@@ -57,6 +57,16 @@
 std::filesystem::path GetLocalizationDir();
 
 ////////////////////////////////////////////////////////////
+/// @brief Clears localization caches that depend on an explicitly cleared channel seed.
+///
+/// Uses recorded channel dependencies, direct identifiers and current file-backed
+/// configurations to locate affected caches. Simulation data is outside this tree.
+///
+/// @param seedIdentifier Canonical shared-seed or derived-variant identifier.
+////////////////////////////////////////////////////////////
+void ClearChannelDependentLocalizationCaches(const std::string& seedIdentifier);
+
+////////////////////////////////////////////////////////////
 /// @brief Flag indicating whether two-qubit operations have a two qubit channel applied,
 ///        or if they have a single-qubit channel applied to each qubit.
 ////////////////////////////////////////////////////////////
@@ -414,9 +424,9 @@ class LocalizationBase {
     /// @brief Computes the log probability of a fault event for a given TrialData instance.
     ///
     /// Uses the fault-type probability at recorded fault locations and the
-    /// identity probability at all other localized locations. A finite
-    /// nonpositive `allIdentityLogProbability` reuses the sum from
-    /// `GetAllIdentityLogProbability`.
+    /// identity probability at all other localized locations. The optional
+    /// `allIdentityLogProbability` reuses the value from `GetAllIdentityLogProbability`;
+    /// forced-fault locations use their recorded operation probabilities.
     ///
     /// @param noise The quantum noise model used in the simulation.
     /// @param noiseParameter The value in the configured physical metric.
@@ -449,14 +459,13 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Computes the reusable log probability of the all-identity event.
     ///
-    /// Walks all encoded localized locations and sums log identity probabilities
-    /// that are greater than zero. Locations with zero identity probability are
-    /// handled through their recorded fault type in `GetEventLogProbability`.
+    /// Sums log identity probabilities across all encoded localized locations.
+    /// A forced-fault location makes the all-identity event impossible.
     ///
     /// @param noise The quantum noise model used in the simulation.
     /// @param noiseParameter The value in the configured physical metric.
     ///
-    /// @return Natural logarithm of the product of positive identity probabilities.
+    /// @return Natural logarithm of the all-identity probability, or negative infinity when zero.
     ////////////////////////////////////////////////////////////
     double GetAllIdentityLogProbability(const Noise& noise, const double& noiseParameter) const;
 
@@ -486,8 +495,8 @@ class LocalizationBase {
     ///
     /// For each noise parameter in @p noiseParameters, touches every encoded localized site using the
     /// same configured metric-to-channel sampling resolution as `GetEventLogProbability`.
-    /// This warms channel distributions, not the localization's event-log tables;
-    /// callers must separately ensure concurrent operations do not mutate shared caches.
+    /// This warms channel distributions; localization event-log tables remain unchanged.
+    /// Callers must separately ensure concurrent operations do not mutate shared caches.
     ///
     /// @param noise The noise model providing channel instances.
     /// @param noiseParameters Global noise scales to warm (reference and reject targets).
@@ -509,6 +518,11 @@ class LocalizationBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Maximum unconditional target/reference log ratio at a fixed fault count.
+    ///
+    /// @param noise Active noise model supplying the localized distributions.
+    /// @param referenceParameter Physical parameter of the sampled source configurations.
+    /// @param targetParameter Physical parameter to which configurations are reweighted.
+    /// @param faultCount Number of nonidentity fault locations.
     /// @return A log envelope; negative infinity for an empty target stratum.
     /// @throws std::runtime_error If target configurations lack reference support.
     ////////////////////////////////////////////////////////////
@@ -516,20 +530,51 @@ class LocalizationBase {
         const Noise& noise, double referenceParameter, double targetParameter, std::size_t faultCount) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Serializes the effective localized probability/weight context used by import.
+    ///
+    /// Includes ordered schedule, serialized fault-label meanings, exact parameter bits/lanes,
+    /// identity probabilities, event log ratios and normalized weights. Unordered factors are
+    /// sorted; floating-point bit patterns are preserved. Populates the existing probability
+    /// cache as needed; does not independently certify physical channel decomposition.
+    ///
+    /// @param noise Active noise model for the initialized localization.
+    /// @param noiseParameters Parameters to describe; exact duplicates and ordering are normalized.
+    /// @return Deterministic identity of the effective import context.
+    /// @throws std::runtime_error If native probability/context construction fails.
+    ////////////////////////////////////////////////////////////
+    std::string GetImportContextIdentity(const Noise& noise, const std::vector<double>& noiseParameters) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Recalculates the saved configuration's normalized signed weight at a target parameter.
+    ///
+    /// @param noise Active noise model supplying target operation weights.
+    /// @param targetParameter Target physical parameter.
+    /// @param trial Saved trial and its sampled fault configuration.
     /// @return Product of target c/p factors divided by the target maximum per fault.
     ////////////////////////////////////////////////////////////
     double GetNormalizedTrialWeight(const Noise& noise, double targetParameter, const TrialData& trial) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Compares normalized per-operation weights for cumulative-statistics reuse.
+    ///
+    /// @param noise Active noise model supplying the localized distributions.
+    /// @param referenceParameter Source physical parameter.
+    /// @param targetParameter Target physical parameter.
+    /// @param relativeTolerance Relative tolerance for comparing normalized weights.
+    /// @return Whether every localized operation has matching normalized weights.
     ////////////////////////////////////////////////////////////
     bool CheckLocalizedNormalizedWeightEquality(
         const Noise& noise, double referenceParameter, double targetParameter, double relativeTolerance) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the target maximum importance weight raised to the stratum fault count.
+    ///
     /// Evaluates target distributions without changing the active noise parameter or decoder.
+    ///
+    /// @param noise Active noise model supplying target operation weights.
+    /// @param targetParameter Target physical parameter.
+    /// @param faultCount Number of faults in the sampled stratum.
+    /// @return Multiplicative factor restoring normalized stored trial weights.
     ////////////////////////////////////////////////////////////
     double GetTrialWeightDenormalizationFactor(
         const Noise& noise, double targetParameter, std::size_t faultCount) const;
@@ -545,6 +590,13 @@ class LocalizationBase {
     /// @return A vector of channel identifier strings.
     ////////////////////////////////////////////////////////////
     virtual std::vector<std::string> GetRequiredChannelIdentifiers() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Records the channel dependencies of this localization's cache subtree.
+    ///
+    /// @param noise Loaded noise model whose channel identifiers are retained.
+    ////////////////////////////////////////////////////////////
+    void RegisterChannelCacheDependencies(const Noise& noise) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Indicates whether configured per-location physical-metric values are multipliers.
@@ -665,28 +717,39 @@ class LocalizationBase {
     /// @struct EventLogProbabilityData
     /// @brief Cached log-probability factors for one configured noise parameter.
     ///
-    /// A trial probability starts with the all-identity log probability. Each
-    /// sampled nonidentity event then adds the cached log ratio
-    /// @f$\log P(\ell)-\log P(I)@f$ for its schedule location and label.
+    /// Positive identity probabilities supply a finite log baseline. Sampled events
+    /// add log ratios at those locations; forced-fault sites instead contribute
+    /// their operation log probabilities and must occur in each configuration.
     ////////////////////////////////////////////////////////////
     struct EventLogProbabilityData {
         ////////////////////////////////////////////////////////////
-        /// @brief Sum of identity log probabilities over all localized locations.
+        /// @brief Sum of log probabilities at locations with positive identity probability.
         ////////////////////////////////////////////////////////////
         double allIdentityLogProbability = 0.0;
 
         ////////////////////////////////////////////////////////////
-        /// @brief Per-location map from serialized operation label to fault/identity log ratio.
+        /// @brief Locations whose sampling distribution assigns zero probability to identity.
+        ////////////////////////////////////////////////////////////
+        std::unordered_set<std::size_t> forcedFaultSites;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Per-location operation log ratios, or operation log probabilities at forced sites.
         ////////////////////////////////////////////////////////////
         std::vector<std::unordered_map<std::uint16_t, double>> faultLogRatios = {};
 
+        ////////////////////////////////////////////////////////////
         /// @brief Per-location normalized c/p weights indexed by serialized operation label.
+        ////////////////////////////////////////////////////////////
         std::vector<std::unordered_map<std::uint16_t, double>> normalizedWeights = {};
 
+        ////////////////////////////////////////////////////////////
         /// @brief Largest absolute c/p over all localized nonidentity operations.
+        ////////////////////////////////////////////////////////////
         double maximumImportanceWeight = 1.0;
 
+        ////////////////////////////////////////////////////////////
         /// @brief Identity probabilities used to validate event-ratio envelopes.
+        ////////////////////////////////////////////////////////////
         std::vector<double> identityProbabilities = {};
     };
 

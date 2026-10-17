@@ -4,8 +4,8 @@
 ///
 /// This file contains utility functions for quantum channel calculations including
 /// Pauli Transfer Matrix computations, Choi matrix constructions, Kraus operator
-/// manipulations, stabilizer channel calculations, distribution computations, and
-/// channel infidelity calculations. Fidelity optimization callbacks receive the
+/// manipulations and coherent Pauli expansions, stabilizer channel calculations,
+/// distribution computations, and channel infidelity calculations. Fidelity optimization callbacks receive the
 /// Kraus operators defining the channel.
 ///
 /// @note Developer maintenance: changes to numerical semantics can leave persisted results valid
@@ -70,6 +70,80 @@
 /// Forward declaration of `ChannelBase` (full definition included where implementations require it).
 ////////////////////////////////////////////////////////////
 class ChannelBase;
+
+////////////////////////////////////////////////////////////
+/// @struct KrausPauliTerm
+/// @brief One coherent Pauli term; bit zero denotes the rightmost tensor factor.
+////////////////////////////////////////////////////////////
+struct KrausPauliTerm {
+    ////////////////////////////////////////////////////////////
+    /// @brief X-support mask of the Hermitian Pauli string.
+    ////////////////////////////////////////////////////////////
+    std::size_t x = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Z-support mask; overlapping X/Z bits denote Y.
+    ////////////////////////////////////////////////////////////
+    std::size_t z = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Complex coefficient in the channel expansion.
+    ////////////////////////////////////////////////////////////
+    std::complex<double> coefficient = 0.0;
+};
+
+////////////////////////////////////////////////////////////
+/// @struct KrausPauliOperator
+/// @brief Coherent terms and certified small-operator structure for one Kraus branch.
+////////////////////////////////////////////////////////////
+struct KrausPauliOperator {
+    ////////////////////////////////////////////////////////////
+    /// @brief Complex Pauli terms, with no nonzero-coefficient pruning.
+    ////////////////////////////////////////////////////////////
+    std::vector<KrausPauliTerm> terms;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Images under the inverse Clifford, ordered X0,Z0,X1,Z1 by target; empty if uncertified.
+    ////////////////////////////////////////////////////////////
+    std::vector<KrausPauliTerm> inverseCliffordImages;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Branch probability when a scalar Clifford is certified.
+    ////////////////////////////////////////////////////////////
+    double cliffordProbability = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Signed Pauli fixing every output of a certified rank-half branch.
+    ////////////////////////////////////////////////////////////
+    std::optional<KrausPauliTerm> outputStabilizer;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Original ordered Kraus branches and their immutable derived metadata.
+////////////////////////////////////////////////////////////
+using KrausPauliExpansion = std::vector<KrausPauliOperator>;
+
+////////////////////////////////////////////////////////////
+/// @brief Validates finite, consistently sized, trace-preserving Kraus operators.
+///
+/// @param operators Ordered channel matrices.
+/// @param numQubits Positive channel arity defining matrix dimension @f$2^{\mathtt{numQubits}}@f$.
+/// @throws std::runtime_error On invalid entries, dimensions, or completeness.
+////////////////////////////////////////////////////////////
+void ValidateKrausOperators(const std::vector<Eigen::MatrixXcd>& operators, std::size_t numQubits);
+
+////////////////////////////////////////////////////////////
+/// @brief Validates and expands a channel coherently using binary Walsh transforms.
+///
+/// One/two-qubit branches also receive exact Clifford or output-stabilizer
+/// certificates where possible. Uncertified branches retain the general coherent path.
+///
+/// @param operators Ordered channel matrices; no nonzero coefficients are pruned.
+/// @param numQubits Channel arity; first target is the leftmost tensor factor.
+/// @return Complex Pauli expansions in the original Kraus order.
+/// @throws std::runtime_error If ValidateKrausOperators() rejects the channel.
+////////////////////////////////////////////////////////////
+KrausPauliExpansion ExpandKrausOperators(const std::vector<Eigen::MatrixXcd>& operators, std::size_t numQubits);
 
 ////////////////////////////////////////////////////////////
 /// @brief String labels for single-qubit stabilizer channels used when constructing channels.
@@ -442,7 +516,7 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetSingleQubitStabilizer
 /// For each nonidentity Pauli pair, identity factors are left unchanged. A lone
 /// nonidentity factor is reset to either sign. When both factors are nonidentity,
 /// the first is reset to its positive eigenstate and the second to either sign.
-/// These are local resets, not joint parity projections preserving an eigenspace.
+/// These local resets do not preserve a joint parity eigenspace.
 ///
 /// @return Reference to a process-lifetime map of stabilizer channel names to their PTM.
 /// Known stabilizer-basis zeros are canonicalized within a machine-roundoff allowance
@@ -795,13 +869,19 @@ double CalculateChannelInfidelity(const Eigen::MatrixXd& channelPTM);
 /// @brief Calculates the channel infidelity for a given set of Kraus operators.
 ///
 /// This function estimates worst-case pure-state channel fidelity for the given
-/// Kraus map using deterministic NLopt global search and fixed computational,
-/// Bell-state, and general-state local starts over a hyperspherical pure-state
-/// parameterization. Bell-state starts are used only in dimension four. The result
-/// is `1 - min_fidelity`, clamped to [0, 1], without a global-optimality certificate.
+/// Kraus map using deterministic global exploration and multistart analytic-gradient
+/// refinement. Computational, Bell (dimension four), and seeded general states cover
+/// distinct starting points. Weak-noise objectives are scaled for optimization;
+/// budget-limited local searches are retried, with derivative-free fallback and
+/// polishing. The result is `1 - min_fidelity`, clamped to [0, 1], without a
+/// global-optimality certificate. Callers must supply a trace-preserving input; this is unchecked.
 ///
 /// @param krausOperators A vector of Kraus operators as complex matrices with dimension d x d.
 /// @return The computed channel infidelity as a double.
+/// @throws std::invalid_argument if the Kraus list is empty or its matrices are
+///         nonfinite, nonsquare, empty, or inconsistent in dimension.
+/// @throws std::runtime_error if the best finite candidate cannot be matched by a
+///         locally converged refinement within the internal agreement tolerance.
 ////////////////////////////////////////////////////////////
 double CalculateChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOperators);
 
@@ -818,17 +898,17 @@ double CalculateChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOper
 double CalculateAverageChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOperators);
 
 ////////////////////////////////////////////////////////////
-/// @brief Objective function to compute channel fidelity for given density matrix parameters.
+/// @brief Evaluates pure-state channel fidelity and its optional analytic gradient.
 ///
-/// This function computes the fidelity of a given density matrix after applying the channel
-/// defined by the Kraus operators. The density matrix is parameterized by rotation angles
-/// and expressed as a dxd rank-1 density matrix. Fidelity is calculated by measuring the overlap between
-/// the original and channel-transformed states.
+/// Uses @f$\sum_k |\langle\psi|K_k|\psi\rangle|^2@f$ without forming a density
+/// matrix. Polar angles enter as `angle/4`; the remaining angles specify relative
+/// phases. Product-rule derivatives remain defined at basis states and angular seams.
 ///
 /// @param angles The 2(d-1) hyperspherical parameters for a d-dimensional pure state.
-/// @param grad Gradient vector for optimization (not used in this function).
-/// @param data A pointer to a vector of Kraus operators used to define the quantum channel.
+/// @param grad Filled with derivatives when nonempty; empty requests only the value.
+/// @param data Non-null pointer to a nonempty vector of finite, equally sized square Kraus matrices.
 /// @return The computed channel fidelity as a double.
+/// @throws std::invalid_argument if the matrix is empty or the number of angles is inconsistent.
 ////////////////////////////////////////////////////////////
 double ObjectiveChannelFidelityKraus(const std::vector<double>& angles, std::vector<double>& grad, void* data);
 
@@ -969,7 +1049,7 @@ bool CertifyApproximateDistribution(
 /// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
 /// @param basisChannelPTMs PTM representation of every supported basis label.
 /// @return Best certified candidate in the searched set, preferring one term to
-///         two. Pair weights are searched on a fixed 0.1 grid, not optimized continuously.
+///         two. Pair weights are searched on a fixed 0.1 grid.
 ///         Numerically tied reconstruction errors retain sorted-label order, using a
 ///         matrix-scale roundoff allowance. Returns @c std::nullopt if no candidate passes.
 ////////////////////////////////////////////////////////////

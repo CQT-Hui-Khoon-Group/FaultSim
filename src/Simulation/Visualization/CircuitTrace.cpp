@@ -28,7 +28,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <execution>
-#include <fcntl.h>
 #include <fstream>
 #include <future>
 #include <iomanip>
@@ -41,8 +40,6 @@
 #include <sstream>
 #include <stdexcept>
 #include <syncstream>
-#include <sys/mman.h>
-#include <unistd.h>
 
 #include "CircuitVisualization.hpp"
 #include "VisualizationHelpers.hpp"
@@ -2946,6 +2943,14 @@ void RenderConceptualCircuit(
   });
   RenderTimedStep(
       directory, "conceptual PDF", [&] { CompileCircuitPdfs({directory}, directory / "PageCache", sources); });
+  if (!description.spacetimeDefects.empty()) {
+    RenderTimedStep(directory, "conceptual spacetime", [&] {
+      RenderCircuitSpacetime(
+          description,
+          directory / "spacetime",
+          darkMode);
+    });
+  }
 }
 
 std::uint64_t CircuitDiagramRecordsIndexChecksum(const CircuitDiagramRecordsFrameIndex& frames) {
@@ -3024,20 +3029,14 @@ void CircuitDiagramRecordsSaveIndex(
     std::int64_t stamp,
     bool rejected,
     const CircuitDiagramRecordsFrameIndex& frames) {
-  static std::atomic<std::uint64_t> serial{0};
-  const auto temporary =
-      std::filesystem::path(path.string() + "." + std::to_string(getpid()) + "." + std::to_string(serial++) + ".tmp");
-  std::ofstream output(temporary);
+  std::ostringstream output;
   output << size << ' ' << stamp << ' ' << rejected << ' ' << frames.size() << ' '
          << CircuitDiagramRecordsIndexChecksum(frames) << '\n';
   for (const auto& [offset, count] : frames)
     output << offset << ' ' << count << '\n';
-  output.close();
-  std::error_code error;
-  if (output)
-    std::filesystem::rename(temporary, path, error);
-  if (!output || error) {
-    std::filesystem::remove(temporary, error);
+  try {
+    RenderScratch::PublishBytes(output.str(), path);
+  } catch (const std::exception&) {
     if (!Quiet())
       std::osyncstream(std::cerr) << "CircuitDiagrams: could not retain optional record index | " << path.string()
                                   << '\n';
@@ -3141,7 +3140,7 @@ std::vector<TrialData> SampleDiagramRecords(
     if (recordCount)
       *recordCount = total;
     const auto amount = std::min<std::uint64_t>(limit, total);
-    // Floyd's algorithm samples record indices, not frames, so unequal batch sizes
+    // Floyd's algorithm samples record indices across frames, so unequal batch sizes
     // do not bias the selection. Sorting only determines the display order.
     std::set<std::uint64_t> chosen;
     for (auto j = total - amount; j < total; ++j) {
@@ -3295,8 +3294,9 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
         for (const auto& circuit : Circuit::GetComponentCircuitConfigurations(resolved)) {
           for (const auto& parentEncoding : cfg.encodings) {
             for (const auto& encoding : Encoding::GetComponentEncodingSchemes(parentEncoding, circuit, range)) {
-              for (const auto& decoder : cfg.decoders) {
-                for (const auto& backend : cfg.simulators)
+              for (const auto& backend : cfg.simulators) {
+                Encoding encodingProbe(encoding, backend);
+                for (const auto& decoder : Encoding::FilterSupportedDecoders(encodingProbe(), cfg.decoders))
                   uniqueJobs.insert({circuit, encoding, noise, decoder, backend});
               }
             }
@@ -3306,6 +3306,7 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
     }
   }
   std::vector<std::array<std::string, 5>> jobs;
+  if (uniqueJobs.empty()) return;
   std::set<std::filesystem::path> experimentPaths;
   for (const auto& job : uniqueJobs) {
     const auto& [circuitConfig, encoding, noise, decoder, backend] = job;

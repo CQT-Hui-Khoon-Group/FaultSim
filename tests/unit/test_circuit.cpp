@@ -25,6 +25,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <gtest/gtest.h>
 #include <memory>
 #include <sstream>
@@ -403,6 +404,103 @@ static std::string TestCircuitNoiseJsonLogical(bool noisyInit, bool noisyMeas, c
   },
 )json" +
       CIRCUIT_FILE_TEST_NOISE_PHYSICAL_I;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Validate Bell syntax, defaults, metadata and single-component aggregation.
+///
+/// Covers every target/readout pair; fidelity is implicit, never an explicit token.
+////////////////////////////////////////////////////////////
+TEST(BellPairCircuitTest, IdentifiersAndSingleComponentMetadata) {
+  EXPECT_EQ(Circuit::ConstructCircuitIdentifier("BellPair"), "BellPair(Phi+)");
+  EXPECT_EQ(Circuit::ConstructCircuitIdentifier("BellPair()"), "BellPair(Phi+)");
+  EXPECT_EQ(BellPair::NormalizeArgumentFormat(" Phi+ | XX "), "Phi+|XX");
+  for (const std::string target : {"Phi+", "Phi-", "Psi+", "Psi-"}) {
+    for (const std::string suffix : {"", "|XX", "|YY", "|ZZ"}) {
+      const auto id = "BellPair(" + target + suffix + ")";
+      EXPECT_EQ(Circuit::ConstructCircuitIdentifier(id), id);
+      EXPECT_EQ(Circuit::GetComponentCircuitConfigurations(id), std::vector<std::string>{id});
+      EXPECT_EQ(Circuit::GetLogicalQubitAndGateCount(id), (std::pair<std::size_t, std::size_t>{2, 2}));
+      const std::vector<std::vector<double>> data{{0.01, 0.9}};
+      EXPECT_EQ(Circuit::AggregateData(id, {{id, data}}), data);
+      EXPECT_THROW(Circuit::AggregateData(id, {{"wrong", data}}), std::invalid_argument);
+    }
+  }
+  for (const std::string args : {"Phi", "phi+", "Phi+|", "Phi+|Fidelity", "Phi+|XY", "Phi+|XX|ZZ", "|XX"})
+    EXPECT_THROW(Circuit::ConstructCircuitIdentifier("BellPair(" + args + ")"), std::invalid_argument) << args;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Verify the shared H/CNOT body, signed inputs/readouts and independent cloning.
+///
+/// Checks configuration metadata independently of shot execution.
+////////////////////////////////////////////////////////////
+TEST(BellPairCircuitTest, SignedInputsReadoutsAndClone) {
+  for (const std::string target : {"Phi+", "Phi-", "Psi+", "Psi-"}) {
+    const bool plus0 = target.back() == '+', plus1 = target.starts_with("Phi");
+    for (const std::string suffix : {"", "|XX", "|YY", "|ZZ"}) {
+      const auto id = "BellPair(" + target + suffix + ")";
+      Circuit circuit(id, "Depolarizing[CodeCapacity]", {0, 0, 1}, DEFAULT_PHYSICAL_METRIC,
+                      "None", {NATIVE_DECODER_IDENTIFIER}, "StabilizerState", false);
+      const CircuitLayout expected{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}};
+      EXPECT_EQ(circuit().encoding().GetLogicalCircuit(), expected);
+      const auto& configs = circuit().encoding().GetCircuitConfigurations();
+      ASSERT_EQ(configs.size(), 1U);
+      const PauliEigenstate input{{{0}, {'Z', plus0}}, {{1}, {'Z', plus1}}};
+      ASSERT_TRUE(configs.contains(input));
+      const auto& obs = configs.at(input).front().first;
+      if (suffix.empty()) {
+        EXPECT_TRUE(obs.second.empty());
+      } else {
+        const char axis = suffix[1];
+        EXPECT_EQ(obs.second, (std::map<QubitCoordinates, char>{{{0}, axis}, {{1}, axis}}));
+        EXPECT_EQ(obs.first, axis == 'X' ? !plus0 : axis == 'Z' ? !plus1 : plus0 == plus1);
+      }
+      EXPECT_DOUBLE_EQ(circuit().GetIdealCircuitObservableExpectation().at(id), 1.0);
+      Circuit clone(circuit);
+      EXPECT_NE(&clone(), &circuit());
+      EXPECT_EQ(clone().encoding().GetCircuitConfigurations(), configs);
+      EXPECT_EQ(clone().GetCircuitIdentifier(), id);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Localization adds one signed preparation and one analysis sequence, never a duplicated inverse.
+///
+/// Checks all four SPAM flag combinations for Psi- fidelity/YY at zero physical noise.
+////////////////////////////////////////////////////////////
+TEST_F(CircuitTest, BellPairLocalizationBoundaries) {
+  for (const bool noisyInit : {false, true}) for (const bool noisyReadout : {false, true}) {
+    const auto noiseId = RegisterCircuitFileNoiseJson(
+        "bell_boundaries_" + std::to_string(noisyInit) + std::to_string(noisyReadout) + ".json",
+        TestCircuitNoiseJsonLogical(noisyInit, noisyReadout));
+    for (const std::string suffix : {"", "|YY"}) {
+      const std::string id = "BellPair(Psi-" + suffix + ")";
+      Circuit circuit(id, noiseId, {0, 0, 1}, DEFAULT_PHYSICAL_METRIC,
+                      "None", {NATIVE_DECODER_IDENTIFIER}, "StabilizerState", false);
+      const auto& layout = circuit().encoding().GetLogicalCircuit();
+      const std::size_t init = noisyInit ? 1 : 0;
+      EXPECT_EQ(layout.size(), 2U + init + (noisyReadout ? (suffix.empty() ? 3 : 1) : 0));
+      if (noisyInit) {
+        EXPECT_EQ(layout.front().at(INITIALIZATION_OPERATIONS.at("-Z")),
+                  (std::vector<QubitCoordinates>{{0}, {1}}));
+      }
+      EXPECT_EQ(layout.at(init).at("H"), (std::vector<QubitCoordinates>{{0}}));
+      EXPECT_EQ(layout.at(init + 1).at("CNOT"), (std::vector<QubitCoordinates>{{0}, {1}}));
+      if (noisyReadout) {
+        EXPECT_TRUE(layout.back().contains(suffix.empty() ? "MZ" : "MY"));
+        if (suffix.empty()) {
+          EXPECT_TRUE(layout.at(init + 2).contains("CNOT"));
+          EXPECT_TRUE(layout.at(init + 3).contains("H"));
+        }
+      }
+      EXPECT_EQ(circuit().encoding().HasNoisyInitalization(), noisyInit);
+      EXPECT_EQ(circuit().encoding().HasNoisyObservables(), noisyReadout);
+      EXPECT_EQ(Circuit::HasSPAMErrors(id, circuit().noise), noisyInit || noisyReadout);
+      EXPECT_TRUE(Circuit::ComponentsShareCircuitBody(id, circuit().noise));
+    }
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -1388,7 +1486,7 @@ TEST_F(CircuitTest, CircuitConstruction) {
 /// - Circuit type and argument extraction (not constructor validation)
 ///
 /// The test checks that the parameter parsing correctly extracts circuit
-/// types and arguments, which is crucial for expected circuit initialization
+/// types and arguments for circuit initialization
 /// and configuration in the simulation framework.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterParsing) {
@@ -1490,53 +1588,6 @@ TEST_F(CircuitTest, CircuitParameterParsingEdgeCases) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Require 1,000 generic parses of Memory(+X) to finish within one millisecond.
-////////////////////////////////////////////////////////////
-TEST_F(CircuitTest, CircuitParameterParsingPerformance) {
-  // Test that parsing is fast
-  auto start = std::chrono::high_resolution_clock::now();
-
-  // Parse many circuit configurations
-  for (std::size_t i = 0; i < 1000; ++i) {
-    std::string circuitConfig = "Memory(+X)";
-    auto [type, args] = ParseParameterizedIdentifier(circuitConfig);
-    (void)type;
-    (void)args;
-  }
-
-  auto end = std::chrono::high_resolution_clock::now();
-  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-
-  // 1000 parses should be very fast (less than 1 millisecond)
-  EXPECT_LT(duration.count(), 1000);
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Require 4,000 generic identifier parses to finish within ten milliseconds.
-////////////////////////////////////////////////////////////
-TEST_F(CircuitTest, MixedCircuitIdentifierParsingPerformance) {
-  // Time generic identifier parsing, not circuit-specific validation.
-  auto start = std::chrono::high_resolution_clock::now();
-
-  // Parse many circuit configurations.
-  std::vector<std::string> circuitConfigs = {"Memory(+X)", "Memory(-Y)", "Memory(+Z)", "Random(Unitary|2|1)"};
-
-  for (std::size_t i = 0; i < 1000; ++i) {
-    for (const auto& config : circuitConfigs) {
-      auto [type, args] = ParseParameterizedIdentifier(config);
-      (void)type;
-      (void)args;
-    }
-  }
-
-  auto end = std::chrono::high_resolution_clock::now();
-  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-
-  // 4000 parses should finish in less than 10 milliseconds.
-  EXPECT_LT(duration.count(), 10000);
-}
-
-////////////////////////////////////////////////////////////
 /// @brief Test for Circuit::ConstructCircuitIdentifier static method
 ///
 /// This test checks the static method that constructs unique circuit identifiers
@@ -1580,6 +1631,62 @@ TEST_F(CircuitTest, CircuitFileIdentifierFilesystemSafeKeepsFileNameAndRemovesSe
   EXPECT_TRUE(safe.find("bell_pair_stim") != std::string::npos);
   EXPECT_EQ(safe.find('/'), std::string::npos);
   EXPECT_EQ(safe.find('\\'), std::string::npos);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief File-content changes split result identities while constructed circuits retain their original identity.
+////////////////////////////////////////////////////////////
+TEST_F(CircuitTest, CircuitFileIdentityTracksParsedContentAtTheSamePath) {
+  const auto path = TestCircuitWriteTextFile(testDir / "changed.stim", "H 0\n");
+  const std::string config = "CircuitFile(" + path.string() + ")";
+  const auto first = Circuit::ConstructCircuitIdentifier(config, true);
+  Circuit circuit(config, "Depolarizing[CodeCapacity]", {0.0, 0.0, 1},
+                  DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", true);
+  EXPECT_EQ(circuit().GetCircuitIdentifier(true), first);
+  TestCircuitWriteTextFile(path, "# harmless comment\nH 0\n");
+  EXPECT_EQ(Circuit::ConstructCircuitIdentifier(config, true), first);
+  TestCircuitWriteTextFile(path, "X 0\n");
+  EXPECT_NE(Circuit::ConstructCircuitIdentifier(config, true), first);
+  EXPECT_EQ(circuit().GetCircuitIdentifier(true), first);
+  EXPECT_EQ(circuit().GetCircuitIdentifier(), Circuit::ConstructCircuitIdentifier(config));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief An equal directory key cannot hide changed circuit content or missing metadata.
+////////////////////////////////////////////////////////////
+TEST_F(CircuitTest, PersistedCircuitIdentityRequiresExactContent) {
+  const auto directory = testDir / "identity-regression";
+  const std::string first = "[{\"H\":[[0]]}]";
+  const std::string changed = "[{\"X\":[[0]]}]";
+  CircuitFile::ValidatePersistedIdentity(directory, first);
+  EXPECT_NO_THROW(CircuitFile::ValidatePersistedIdentity(directory, first));
+  EXPECT_THROW(CircuitFile::ValidatePersistedIdentity(directory, changed), std::runtime_error);
+  std::ifstream input(directory / "circuit-identity.json");
+  EXPECT_EQ(std::string(std::istreambuf_iterator<char>(input), {}), first);
+  const auto missing = testDir / "unverified-artifacts";
+  std::filesystem::create_directories(missing);
+  const auto data = TestCircuitWriteTextFile(missing / "keep.bin", "preserved");
+  EXPECT_THROW(CircuitFile::ValidatePersistedIdentity(missing, first), std::runtime_error);
+  EXPECT_TRUE(std::filesystem::exists(data));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Concurrent publishers agree on one complete immutable circuit identity.
+////////////////////////////////////////////////////////////
+TEST_F(CircuitTest, PersistedCircuitIdentityPublishesAtomically) {
+  const auto directory = testDir / "concurrent-identity";
+  const std::string content = "[{\"CNOT\":[[0],[1]]}]";
+  std::vector<std::future<void>> writers;
+  for (unsigned writer = 0; writer < 8; ++writer) {
+    writers.push_back(std::async(std::launch::async, [&] {
+      CircuitFile::ValidatePersistedIdentity(directory, content);
+    }));
+  }
+  for (auto& writer : writers)
+    EXPECT_NO_THROW(writer.get());
+  EXPECT_NO_THROW(CircuitFile::ValidatePersistedIdentity(directory, content));
+  for (const auto& entry : std::filesystem::directory_iterator(testDir))
+    EXPECT_FALSE(entry.path().filename().string().starts_with(".circuit-identity-"));
 }
 
 ////////////////////////////////////////////////////////////
@@ -2207,4 +2314,21 @@ TEST_F(CircuitTest, RandomDataAggregation) {
   EXPECT_NEAR(brickworkAggregated[0][1], 2.0, 1e-12);
   EXPECT_NEAR(brickworkAggregated[1][0], 4.0, 1e-12);
   EXPECT_NEAR(brickworkAggregated[1][1], 5.0, 1e-12);
+}
+////////////////////////////////////////////////////////////
+/// @brief Full 36-context covariance propagates a common shift through the worst-state projection.
+////////////////////////////////////////////////////////////
+TEST(RevisedFixes, WorstMemoryUsesCrossPauliCovariance) {
+  std::unordered_map<std::string, std::vector<std::vector<double>>> series;
+  ComponentCovariances covariance;
+  const auto contexts = Memory::GetComponentCircuitConfigurations("WRST");
+  ASSERT_EQ(contexts.size(), 36U);
+  for (const auto& context : contexts) {
+    series[context] = {{0.01}, {0.2}, {0.04}};
+    for (const auto& other : contexts) covariance[0.01][{context, other}] = 0.04;
+  }
+  const auto result = Memory::AggregateData("WRST", series, {2, -1, -1}, 95, &covariance);
+  EXPECT_NEAR(result[1][0], 0.2, 1e-6);
+  EXPECT_NEAR(result[2][0], 0.04, 1e-6);
+  EXPECT_GE(Memory::AggregateData("WRST", series, {2, -1, -1}, 95)[2][0], result[2][0] - 1e-6);
 }

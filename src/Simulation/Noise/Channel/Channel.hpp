@@ -27,7 +27,7 @@
 ////////////////////////////////////////////////////////////
 /// @brief Channel submodule names accepted by dynamic channel construction.
 ////////////////////////////////////////////////////////////
-inline const std::array<std::string, 11> CHANNEL_SUBMODULES = {
+inline const std::array<std::string, 12> CHANNEL_SUBMODULES = {
     "Depolarizing",
     "AmplitudeDamping",
     "Unitary",
@@ -37,7 +37,8 @@ inline const std::array<std::string, 11> CHANNEL_SUBMODULES = {
     "NonunitaryWithUnitaryKraus",
     "StochasticStabilizer",
     "Mixture",
-    "DirectComposition",
+    "JointComposition",
+    "ScaledComposition",
     "PauliTwirling",
 };
 
@@ -65,7 +66,7 @@ class Channel {
     ///
     /// @param channelScheme Registered channel identifier and optional arguments.
     /// @param noiseRange Configured physical noise-parameter range used by channel-strength solvers.
-    /// @param referenceMetric Default child metric for DirectComposition without an
+    /// @param referenceMetric Default child metric for ScaledComposition without an
     ///        explicit metric prefix; ignored by other channel types.
     /// @throws std::invalid_argument If the specified channel type is not implemented.
     ////////////////////////////////////////////////////////////

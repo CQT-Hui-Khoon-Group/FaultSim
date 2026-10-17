@@ -67,6 +67,17 @@ class PauliTwirling : public ChannelBase {
     std::vector<Eigen::MatrixXcd> GetKrausOperators(double channelInfidelity, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Resolves the requested physical metric on the inner channel before twirling.
+    ///
+    /// @param noiseParameter Requested physical-metric value of the inner channel.
+    /// @param numQubits Number of qubits acted on by the channel.
+    /// @param physicalMetric Physical metric used to interpret the requested value.
+    /// @return Inner-channel WRST infidelity used to construct the twirled channel.
+    ////////////////////////////////////////////////////////////
+    double ResolveChannelInfidelity(
+        double noiseParameter, std::size_t numQubits, const std::string& physicalMetric) const override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Retrieves the Pauli quasi-distribution of the twirled inner channel.
     ///
     /// Zero approximation tolerance uses the direct Pauli probabilities. A

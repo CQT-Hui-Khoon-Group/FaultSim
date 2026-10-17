@@ -146,6 +146,15 @@ class StabilizerState : public SimulatorBase {
     const AffineBit& RegisteredSymbolicOutcome(std::uint64_t cycle, const QubitCoordinates& qubit) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Returns the signed Pauli outcome across all symbolic histories.
+    ///
+    /// @param pauli Signed observable, already projected on the reference trajectory.
+    /// @return Negative-outcome bit including shared measurement dependencies.
+    /// @throws std::logic_error If analysis is disabled or the reference is nondeterministic.
+    ////////////////////////////////////////////////////////////
+    AffineBit SymbolicPauliSign(const PauliOperator& pauli) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Adds the difference between symbolic and reference Pauli feed-forward.
     ///
     /// Call for every prescribed correction, including positive reference outcomes.
@@ -247,19 +256,6 @@ class StabilizerState : public SimulatorBase {
         const CircuitLayout& circuitLayout,
         const SampledFaultConfiguration& faultConfiguration,
         const Noise& noise) override;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Computes a canonical-generator overlap estimate with another state.
-    ///
-    /// Returns zero for different widths or opposite signs on an aligned identical
-    /// generator, otherwise 2^(-m/2), where m counts differing aligned generators.
-    /// This comparison is not a general stabilizer-state inner-product algorithm
-    /// and does not recover a complex overlap phase.
-    ///
-    /// @param other The other state to compute the inner product with.
-    /// @return Nonnegative value from the canonical-generator comparison.
-    ////////////////////////////////////////////////////////////
-    double InnerProduct(const StabilizerState& other) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Apply a template instruction cycle to the state.
@@ -718,7 +714,7 @@ class StabilizerState : public SimulatorBase {
     /// when collapse is needed; each collapse determines its own random/deterministic status.
     /// Other unforced measurements use native measurement gates; requested random branches
     /// use kickback to select the required collapsed state. Conditioned sessions retain
-    /// per-target peeking and branch records rather than sharing the ordinary Z batch path.
+    /// per-target peeking and branch records through a separate path from ordinary Z batches.
     ///
     /// @param gate Stim measurement gate (@c M, @c MX, or @c MY).
     /// @param qubits Backend qubit indices in circuit order.

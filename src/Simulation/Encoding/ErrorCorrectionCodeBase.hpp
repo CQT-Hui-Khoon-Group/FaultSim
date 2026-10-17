@@ -32,7 +32,7 @@ class Simulator;
 
 ////////////////////////////////////////////////////////////
 /// @struct FaultOutcomeBranchSpec
-/// @brief Work item for one non-identity single-fault outcome simulation.
+/// @brief Work item for one literal single-site calibration operation.
 ///
 /// The fault-outcome generator flattens the localized schedule into these
 /// branch specs before parallel simulation. Each spec contains the immutable
@@ -94,7 +94,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// Registers the matching decoder as supported and distance preserving alongside native support.
     ///
     /// @param encodingIdentifier The identifier for the encoding scheme.
-    /// @param simulatorIdentifier Quantum simulator backend (@c StabilizerState, @c StateVector, @c DensityMatrix).
+    /// @param simulatorIdentifier Quantum simulator backend identifier (see Simulator).
     ////////////////////////////////////////////////////////////
     ErrorCorrectionCodeBase(
         const std::string& encodingIdentifier,
@@ -108,14 +108,14 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Runs the ECC with the given noise and decoding backends.
     ///
-    /// Samples a fault configuration, evolves the encoded circuit, and records trial expectations
-    /// per decoder and circuit id. The decoder registry must already be configured by the caller.
+    /// Evaluates shared proposals on all initializations until each has accepted. All outcomes
+    /// and extra acceptances are retained per decoder and circuit id. The decoder registry
+    /// must already be configured by the caller.
     ///
     /// @param noise Fault localization and channel sampling for trial evolution.
     /// @param decoding Decoder registry (native and/or MWPM, etc.).
     /// @param simulatorIdentifier Quantum simulator backend for trial evolution.
-    /// @return Accepted trial data keyed by decoder then circuit configuration; the rejected map
-    ///         is empty because this base does not reject sampled configurations.
+    /// @return Accepted trial vectors, rejected attempts and shared-proposal membership.
     ////////////////////////////////////////////////////////////
     EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState") override;
 
@@ -128,7 +128,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param initialization Preparation axes for fidelity readout; omitted entries mean +Z.
     /// @return Map from decoder identifier to logical-qubit outcome signs (+1 / -1).
     ////////////////////////////////////////////////////////////
-    virtual std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
+    virtual std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
         const PauliOperator& observable,
@@ -150,11 +150,11 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         const PauliOperator& observable) = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Retrieves correction capacity details for the error correction scheme.
+    /// @brief Gets the code distance for each Pauli component; correction capacity must be derived separately.
     ///
     /// @return @c codeDistances (Pauli error type to code distance).
     ////////////////////////////////////////////////////////////
-    const std::unordered_map<char, std::uint16_t>& GetCorrectionCapacities() const override;
+    const std::unordered_map<char, std::uint16_t>& GetCodeDistances() const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Gets certified error sectors for independent localized faults.
@@ -180,10 +180,35 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ///
     /// @param noise The noise object (localization must already be initialized).
     /// @param circuitIdentifier Circuit layout identifier used for cache paths.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     /// @return The shared working table, populated from the resolved contexts, or empty if none.
     ///         Subsequent fault-outcome retrieval can replace its contents.
+    /// @throws std::invalid_argument If constituent contexts assign different effects to one physical event.
     ////////////////////////////////////////////////////////////
-    virtual const std::vector<FaultEvent>& GetFaultOutcomes(const Noise& noise, const std::string& circuitIdentifier) const override;
+    virtual const std::vector<FaultEvent>& GetFaultOutcomes(
+        const Noise& noise,
+        const std::string& circuitIdentifier,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Owned calibration tables with their preparation and measurement contexts.
+    ///
+    /// Each tuple holds initialization, observable, circuit identifier and physical events.
+    ////////////////////////////////////////////////////////////
+    using FaultOutcomeContextTable = std::tuple<PauliEigenstate, PauliOperator, std::string, std::vector<FaultEvent>>;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Retrieves each requested calibration context without pooling physical probabilities.
+    ///
+    /// @param noise Initialized noise localization.
+    /// @param circuitIdentifier Requested context or aggregate memory identifier.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
+    /// @return Owned context tables, safe across later calibration retrievals.
+    ////////////////////////////////////////////////////////////
+    std::vector<FaultOutcomeContextTable> GetFaultOutcomeContextTables(
+        const Noise& noise,
+        const std::string& circuitIdentifier,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Identifies the resolved detector model without generating fault outcomes.
@@ -199,11 +224,15 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @brief Identifies the prepared model and ordered fault sites used for decoder calibration.
     ///
     /// Strength-dependent weights are excluded; operation support and placement are retained.
+    /// Non-stabilizer ideal states are described in the calibration backend on a copy.
     ///
     /// @param noise Initialized noise localization supplying sites and fault operations.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     /// @return Exact calibration identity, independent of probability-only weight changes.
     ////////////////////////////////////////////////////////////
-    std::string GetFaultCalibrationIdentity(const Noise& noise) const;
+    std::string GetFaultCalibrationIdentity(
+        const Noise& noise,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves fault outcomes for a specific logical initialization.
@@ -214,18 +243,20 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param noise The noise object (localization must already be initialized).
     /// @param circuitIdentifier Circuit layout identifier used for cache paths.
     /// @param initialization Pauli eigenstate label for the logical register.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     /// @return Cached or freshly generated fault events for @p initialization.
     ////////////////////////////////////////////////////////////
     const std::vector<FaultEvent>& GetFaultOutcomesForInit(
         const Noise& noise,
         const std::string& circuitIdentifier,
-        const PauliEigenstate& initialization) const;
+        const PauliEigenstate& initialization,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Calculates the joint detector/logical distribution of explicit literal faults.
     ///
     /// Does not multiply by occurrence probabilities or write fault-outcome caches.
-    /// Executes the combined faults rather than convolving singleton outcomes.
+    /// Executes combined faults jointly; singleton outcomes cannot simply be convolved.
     /// Like ordinary extraction, this mutates encoding extraction bookkeeping and
     /// must not run concurrently on the same encoding instance.
     ///
@@ -246,10 +277,50 @@ class ErrorCorrectionCodeBase : public EncodingBase {
 
   protected:
     ////////////////////////////////////////////////////////////
+    /// @brief Whether this encoding supplies exact symbolic detector/readout expressions.
+    /// @return False by default; other encodings retain conditioned-branch calibration.
+    ////////////////////////////////////////////////////////////
+    virtual bool UsesSymbolicFaultCalibration() const { return false; }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Supplies joint parity expressions after a single symbolic faulty execution.
+    ///
+    /// Each pair labels one output bit with the detector or correction letters it toggles.
+    /// @param state Final analyzed stabilizer state, including required logical projections.
+    /// @param initialization Reference preparation used by ordinary extraction.
+    /// @param reference Concrete output of the reference trajectory, fixing constant signs.
+    /// @return Correlated detector/logical expressions; never independent marginal probabilities.
+    ////////////////////////////////////////////////////////////
+    virtual std::vector<std::pair<FaultOutcome, AffineBit>> ExtractSymbolicFaultParities(
+        const Simulator& state, const PauliEigenstate& initialization, const FaultOutcome& reference) const;
+    ////////////////////////////////////////////////////////////
+    /// @brief Evolves one attempt while conditioning designated acceptance checks.
+    ///
+    /// The default implementation executes the prepared encoded body and returns one. Overrides may
+    /// condition checks during evolution and perform terminal checks. A positive result
+    /// accompanies a state on the passing trajectory; a zero result requires discarding it.
+    /// Run retains this trajectory with the returned probability and retries only the
+    /// current initialization on rejection. Unrelated measurements remain stochastic.
+    ///
+    /// @param state Prepared simulator state updated by encoded body evolution.
+    /// @param initialization Logical preparation for the attempt.
+    /// @param faultConfiguration Fault configuration to apply during evolution.
+    /// @param noise Configured noise and operation-placement policy.
+    /// @param endingCycleIndex Exclusive end of the encoded body before observable readout.
+    /// @return Product of conditional acceptance-check probabilities in [0, 1].
+    ////////////////////////////////////////////////////////////
+    virtual double EvolveAttemptAndConditionOnAcceptance(
+        Simulator& state,
+        const PauliEigenstate& initialization,
+        const SampledFaultConfiguration& faultConfiguration,
+        Noise& noise,
+        std::size_t endingCycleIndex) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Returns the active extraction reference or the ordinary cached preparation.
     ///
     /// During synchronized fault extraction, derived detector bookkeeping must use
-    /// this reference rather than an ordinary trial backend's initialization cache.
+    /// this calibration reference independently of ordinary trial initialization caches.
     ///
     /// @param initialization Logical preparation whose cached state is requested outside extraction.
     /// @return Reference state, or nullptr when no ordinary preparation is cached.
@@ -279,7 +350,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Resolves random logical readout as part of conditioned fault-outcome extraction.
     ///
-    /// Measures only nondeterministic encoded logical Paulis using existing data qubits.
+    /// The default implementation measures only nondeterministic encoded logical Paulis using existing data qubits.
     /// Basis changes and parity-accumulation gates are undone after measurement;
     /// the measurement collapse is retained. Detector extraction must precede this ideal readout.
     /// This helper is not used by ordinary Monte Carlo trials.
@@ -287,7 +358,20 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param state Post-circuit extraction state with an active conditioned-measurement session.
     /// @param initialization Logical axes whose signs are used by ExtractObservableFlips.
     ////////////////////////////////////////////////////////////
-    void ResolveFaultOutcomeLogicalMeasurements(Simulator& state, const PauliEigenstate& initialization) const;
+    virtual void ResolveFaultOutcomeLogicalMeasurements(Simulator& state, const PauliEigenstate& initialization) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves a nondeterministic encoded Pauli during conditioned calibration.
+    ///
+    /// Deterministic expectations are left unchanged. Otherwise, measures the joint parity
+    /// on existing data qubits, then undoes the basis changes and parity-accumulation gates.
+    /// The measurement collapse and its conditioned branch remain; no detector is added.
+    ///
+    /// @param state Calibration state with an active conditioned-measurement session.
+    /// @param pauli Encoded Pauli whose eigenstate branch must be resolved.
+    /// @throws std::logic_error If a nondeterministic Pauli has empty nonidentity support.
+    ////////////////////////////////////////////////////////////
+    static void ResolveFaultOutcomePauliMeasurement(Simulator& state, const PauliOperator& pauli);
 
     ////////////////////////////////////////////////////////////
     /// @brief Lists detectors whose measured syndrome disagrees with the predicted frame.
@@ -319,33 +403,41 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param referenceInitialization Preparation used to set expected logical eigenvalues.
     /// @return Logical coordinates to Pauli letters when a flip occurred; empty if none.
     ////////////////////////////////////////////////////////////
-    virtual std::unordered_map<QubitCoordinates, std::vector<char>> ExtractObservableFlips(
+    virtual std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ExtractObservableFlips(
         const Simulator& state,
         const PauliEigenstate& referenceInitialization) const = 0;
 
-    ////////////////////////////////////////////////////////////
-    /// @brief Merges decoder corrections with measured logical registers.
-    ///
-    /// This base helper toggles every returned logical outcome for each X or Z correction label,
-    /// ignoring the correction's coordinate and Y labels. Fidelity readout defaults missing
-    /// outcomes to +1; nonempty observable support requires all measurements to be present.
-    ///
-    /// @param decodedFlipsByDecoder Pauli corrections per decoder id.
-    /// @param state Simulator after observable measurement.
-    /// @param observable Observable row used for logical readout axes.
-    /// @return Per-decoder logical measurement registers after applying corrections.
-    ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> ApplyDecodedCorrections(
-        const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>>& decodedFlipsByDecoder,
-        const Simulator& state,
-        const PauliOperator& observable) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Generates fault outcomes by enumerating non-identity channel branches.
+    /// @brief Creates a StabilizerState calibration reference without replacing execution states.
     ///
-    /// Uses FaultOutcomeOperationLabels() at every localized site: the full nonidentity
+    /// Rebuilds non-stabilizer ideal preparation on an encoding copy to preserve
+    /// the live detector model and preparation-round metadata.
+    /// Non-parity preparation preludes are constructed before parallel fault workers.
+    ///
+    /// @param noise Noise model used to describe ideal preparation.
+    /// @param initialization Logical preparation to reproduce.
+    /// @return Stabilizer reference; noisy parity-model preparation starts with a fresh register.
+    ////////////////////////////////////////////////////////////
+    Simulator MakeFaultCalibrationReference(const Noise& noise, const PauliEigenstate& initialization);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepares immutable calibration batches against the extraction backend.
+    ///
+    /// @param referenceState Calibration reference shared by fault workers.
+    /// @param initialization Key selecting coordinate registration for noisy preparation.
+    /// @return Backend-compatible batches, or null when preparation uses the layout path.
+    ////////////////////////////////////////////////////////////
+    std::shared_ptr<const PreparedEncodingCircuits> PrepareFaultCalibrationCircuits(
+        const Simulator& referenceState, const PauliEigenstate& initialization) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Generates fault outcomes by enumerating literal calibration branches.
+    ///
+    /// Adaptive uses FaultOutcomeOperationLabels() at every localized site: the full nonidentity
     /// single-qubit stabilizer label set when two-qubit channels are disabled, otherwise
-    /// positive-probability labels of the active decomposition. Builds a dedicated
+    /// positive-probability labels of the active decomposition. Uniform modes enumerate
+    /// their fixed compact catalogues at each site's actual arity. Builds a dedicated
     /// StabilizerState reference without replacing cached ordinary-trial states.
     /// Outside verbose mode, branches execute with std::execution::par and
     /// synchronized outcome extraction and error handling. Artificial boundary events are
@@ -354,21 +446,22 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param noise The noise object (localization must already be initialized).
     /// @param initialization Logical preparation label for ideal-state setup.
     /// @param observable Logical observable used when extracting detector and logical flips.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     /// @return Fault hypergraph columns for decoder initialization.
     /// @note Encoding must have completed @c EncodeCircuit before calling this function.
     ////////////////////////////////////////////////////////////
     std::vector<FaultEvent> ComputeFaultOutcomes(
         const Noise& noise,
         const PauliEigenstate& initialization,
-        const PauliOperator& observable);
+        const PauliOperator& observable,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Enumerates exact measurement outcomes for one non-identity fault label.
+    /// @brief Enumerates exact measurement outcomes for one literal operation label.
     ///
-    /// Reconstructs affine detector/logical parity effects from an all-plus branch and one-bit
-    /// perturbations, pooling identical outcome classes by probability. Checks branch-invariant
-    /// random-measurement positions/probabilities on these probes and an all-minus validation
-    /// branch; it does not execute every raw measurement string.
+    /// Uses one symbolic execution when the encoding supplies output expressions;
+    /// otherwise reconstructs affine effects using conditioned measurement probes.
+    /// Neither path enumerates every raw measurement string.
     ///
     /// @param branch Fault branch metadata to inject into a fresh simulator state.
     /// @param noise Noise model used for circuit evolution.
@@ -378,6 +471,8 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param simulatorIdentifier Quantum simulator backend.
     /// @param referenceState Dedicated ideal state using the requested extraction backend.
     /// @param extractionMutex Guards extraction hooks that are not safe to call concurrently.
+    /// @param calibrationCircuits Immutable extraction-backend batches, or null for layout execution.
+    /// @param cleanReadoutReference Optional immutable clean output shared by the fault batch.
     /// @return Fault event containing every distinct conditioned detector/logical outcome class.
     ////////////////////////////////////////////////////////////
     FaultEvent BuildFaultOutcomeBranch(
@@ -388,15 +483,18 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         const PauliOperator& observable,
         const std::string& simulatorIdentifier,
         const Simulator& referenceState,
-        std::mutex& extractionMutex);
+        std::mutex& extractionMutex,
+        const PreparedEncodingCircuits* calibrationCircuits,
+        const Simulator* cleanReadoutReference = nullptr);
 
     ////////////////////////////////////////////////////////////
     /// @brief Reconstructs the affine measurement-outcome distribution of a fixed Clifford configuration.
     ///
-    /// Probes and verifies affine dependence using zero, basis, and all-minus branches;
-    /// it does not assume the random decisions match any singleton experiment.
+    /// Encodings with symbolic parity hooks execute once and enumerate the image
+    /// of the affine output map. Other encodings retain zero, basis, and all-minus
+    /// branch probes; random decisions are local to each fault configuration.
     /// Nondeterministic logical readout is measured after detector extraction and
-    /// included in the conditional branches, rather than treated as a certain flip.
+    /// included in the conditional branches with its branch probability.
     ///
     /// @param faultConfiguration Literal single- or multi-fault insertion.
     /// @param noise Noise localization used to execute inserted operations.
@@ -406,6 +504,8 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param simulatorIdentifier Stabilizer extraction backend.
     /// @param referenceState Dedicated ideal initialization in that backend.
     /// @param extractionMutex Serializes mutable extraction hooks.
+    /// @param calibrationCircuits Immutable extraction-backend batches, or null for layout execution.
+    /// @param cleanReadoutReference Optional immutable clean output shared by a calibration batch.
     /// @return Complete conditional parity classes, with configuration-local branch IDs.
     /// @throws std::runtime_error If branch counts, positions, probabilities, or parity
     ///         responses fail the fixed-circuit affine checks.
@@ -418,7 +518,9 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         const PauliOperator& observable,
         const std::string& simulatorIdentifier,
         const Simulator& referenceState,
-        std::mutex& extractionMutex);
+        std::mutex& extractionMutex,
+        const PreparedEncodingCircuits* calibrationCircuits,
+        const Simulator* cleanReadoutReference = nullptr);
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves fault outcomes for a fully normalized cache context.
@@ -431,13 +533,15 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param circuitIdentifier Circuit identifier used in the cache path and context key.
     /// @param initialization Logical preparation context for fault-outcome extraction.
     /// @param observable Logical observable context for detector/logical flip extraction.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     /// @return Cached or newly generated fault events for the context.
     ////////////////////////////////////////////////////////////
     const std::vector<FaultEvent>& GetFaultOutcomesForContext(
         const Noise& noise,
         const std::string& circuitIdentifier,
         const PauliEigenstate& initialization,
-        const PauliOperator& observable) const;
+        const PauliOperator& observable,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads fault outcomes from a cache file.
@@ -523,7 +627,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param observable Logical readout; empty denotes fidelity.
     /// @return Logical correction/parity tags in each decoder's convention, keyed by decoder.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> DecodeReadoutContext(
+    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> DecodeReadoutContext(
         Decoding& decoding,
         const std::vector<Detector>& defects,
         const PauliEigenstate& initialization,
@@ -537,6 +641,10 @@ class ErrorCorrectionCodeBase : public EncodingBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Shared production/diagnostic execution; recording is compiled out for production.
+    ///
+    /// Production retries postselected failures with fresh faults and seeds. A replay
+    /// executes only the saved attempt, including its acceptance decision, and never retries.
+    /// Independent observable readouts start from copies of the accepted body state.
     ///
     /// @param noise Configured noise model and localized channel schedule.
     /// @param decoding Configured decoders and their execution context.
@@ -597,33 +705,42 @@ std::string FaultOutcomeEventKey(const CircuitLocation& circuitLocation, const s
 ////////////////////////////////////////////////////////////
 /// @brief Lists operation labels required in a single-fault outcome table.
 ///
-/// Single-qubit-only localization uses all single-qubit stabilizer-channel
-/// labels. Genuine two-qubit localization uses the active channel
-/// decomposition for the localized site.
+/// Adaptive single-qubit-only localization uses all single-qubit stabilizer-channel
+/// labels. Genuine two-qubit localization uses the union of stable channel
+/// supports needed across the configured noise range so one decoder topology
+/// remains valid when weights are refreshed between physical-metric points.
+/// Uniform policies use their fixed compact catalogues independently of channel support.
 ///
 /// @param noise Noise object whose channel/localization settings are active.
 /// @param circuitLocation Localized circuit operation.
 /// @param channelIndex Channel index assigned to the localized site.
 /// @param configuredPhysicalMetricValue Configured localization multiplier or absolute value.
-/// @param noiseParameter Current configured physical noise parameter.
-/// @return Sorted non-identity operation labels.
+/// @param noiseParameter Current physical noise parameter, included in addition
+///        to the configured range when positive.
+/// @param mode Calibration policy; Adaptive retains the configured channel model.
+/// @return Sorted calibration operation labels; uniform policies include identity.
 ////////////////////////////////////////////////////////////
 std::vector<std::string> FaultOutcomeOperationLabels(
     const Noise& noise,
     const CircuitLocation& circuitLocation,
     std::uint8_t channelIndex,
     double configuredPhysicalMetricValue,
-    double noiseParameter);
+    double noiseParameter,
+    DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
 ////////////////////////////////////////////////////////////
 /// @brief Verifies a cached fault table covers the active localization.
 ///
 /// @param faultEvents Cached fault events.
 /// @param noise Noise object whose localization defines expected sites.
+/// @param mode Calibration policy; Adaptive retains the configured channel model.
 /// @return Whether every required location/label key is present. Extra events are permitted;
 /// outcome probabilities and branch contents are not checked.
 ////////////////////////////////////////////////////////////
-bool FaultOutcomeCacheCoversLocalization(const std::vector<FaultEvent>& faultEvents, const Noise& noise);
+bool FaultOutcomeCacheCoversLocalization(
+    const std::vector<FaultEvent>& faultEvents,
+    const Noise& noise,
+    DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
 ////////////////////////////////////////////////////////////
 /// @brief Verifies cached fault outcomes cover the registered detector model.
@@ -703,14 +820,17 @@ std::string BuildNoiseChannelCacheKey(const Noise& noise);
 ////////////////////////////////////////////////////////////
 /// @brief Builds the fault-outcome model segment for the active localization.
 ///
-/// Single-qubit stabilizer-expanded localization uses
-/// @c SingleQubitStabilizerFaults. Genuine two-qubit channel localization uses
-/// the noise-channel key.
+/// Adaptive uses @c SingleQubitStabilizerFaults for single-qubit stabilizer-expanded
+/// localization and the noise-channel key for genuine two-qubit localization.
+/// Uniform modes use their canonical decoder identifier across physical channels.
 ///
 /// @param noise Noise object whose localization/channel settings are active.
+/// @param mode Calibration policy; Adaptive retains the configured channel model.
 /// @return Filesystem-safe fault model key.
 ////////////////////////////////////////////////////////////
-std::string BuildFaultOutcomeModelCacheKey(const Noise& noise);
+std::string BuildFaultOutcomeModelCacheKey(
+    const Noise& noise,
+    DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds the in-memory key for one init/observable cache context.
@@ -720,6 +840,7 @@ std::string BuildFaultOutcomeModelCacheKey(const Noise& noise);
 /// @param circuitIdentifier Circuit identifier used for cache identity.
 /// @param initialization Initialization label.
 /// @param observable Observable label.
+/// @param mode Calibration policy; Adaptive retains the configured channel model.
 /// @return Stable context key for in-memory cache lookup.
 ////////////////////////////////////////////////////////////
 std::string BuildFaultOutcomeContextCacheKey(
@@ -727,23 +848,28 @@ std::string BuildFaultOutcomeContextCacheKey(
     const Noise& noise,
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
-    const PauliOperator& observable);
+    const PauliOperator& observable,
+    DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
 ////////////////////////////////////////////////////////////
 /// @brief Resolves configured init/observable rows for a requested circuit id.
 ///
 /// Each tuple is @c {initialization, observable, configuredCircuitId}. Memory
 /// aggregate requests match components through their shared @c Memory cache key.
-/// Contexts are deduplicated. If a nonempty request matches no configured identifier,
+/// Cache-equivalent contexts are deduplicated by default. Disable coalescing when
+/// every configured readout is needed, for example to select decoder observables.
+/// If a nonempty request matches no configured identifier,
 /// configured rows are reused under the requested identifier instead.
 ///
 /// @param encoding Encoding whose configured rows are inspected.
 /// @param circuitIdentifier Requested circuit id; empty means all rows.
+/// @param coalesce Whether to merge rows sharing a fault-cache context.
 /// @return Matching configured cache contexts.
 ////////////////////////////////////////////////////////////
 std::vector<std::tuple<PauliEigenstate, PauliOperator, std::string>> ResolveFaultOutcomeCacheContexts(
     const EncodingBase& encoding,
-    const std::string& circuitIdentifier);
+    const std::string& circuitIdentifier,
+    bool coalesce = true);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds the full path to one fault-outcome binary cache.
@@ -753,6 +879,7 @@ std::vector<std::tuple<PauliEigenstate, PauliOperator, std::string>> ResolveFaul
 /// @param circuitIdentifier Circuit identifier used for cache identity.
 /// @param initialization Initialization label.
 /// @param observable Observable label.
+/// @param mode Calibration policy; Adaptive retains the configured channel model.
 /// @return Full @c FaultOutcomes.bin path under @c Resources/Encodings.
 ////////////////////////////////////////////////////////////
 std::filesystem::path BuildFaultOutcomeCachePath(
@@ -760,7 +887,8 @@ std::filesystem::path BuildFaultOutcomeCachePath(
     const Noise& noise,
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
-    const PauliOperator& observable);
+    const PauliOperator& observable,
+    DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds the full MWPM topology cache root for one context.
@@ -770,6 +898,7 @@ std::filesystem::path BuildFaultOutcomeCachePath(
 /// @param circuitIdentifier Circuit identifier used for cache identity.
 /// @param initialization Initialization label.
 /// @param observable Observable label.
+/// @param mode Calibration policy; Adaptive retains the configured channel model.
 /// @return Directory containing @c Topology.bin.
 ////////////////////////////////////////////////////////////
 std::filesystem::path BuildMWPMTopologyCacheRoot(
@@ -777,7 +906,8 @@ std::filesystem::path BuildMWPMTopologyCacheRoot(
     const Noise& noise,
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
-    const PauliOperator& observable);
+    const PauliOperator& observable,
+    DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds the stored MWPM topology context key for stale-cache rejection.
@@ -787,6 +917,7 @@ std::filesystem::path BuildMWPMTopologyCacheRoot(
 /// @param circuitIdentifier Circuit identifier used for cache identity.
 /// @param initialization Initialization label.
 /// @param observable Observable label.
+/// @param mode Calibration policy; Adaptive retains the configured channel model.
 /// @return Stable topology context key.
 ////////////////////////////////////////////////////////////
 std::string BuildMWPMTopologyCacheContextKey(
@@ -794,6 +925,7 @@ std::string BuildMWPMTopologyCacheContextKey(
     const Noise& noise,
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
-    const PauliOperator& observable);
+    const PauliOperator& observable,
+    DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
 #endif  // ERROR_CORRECTION_CODE_BASE_HPP

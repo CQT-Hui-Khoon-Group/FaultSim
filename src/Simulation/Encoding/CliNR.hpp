@@ -64,7 +64,7 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Gets the encoding's configured-estimator fidelity model and paired uncertainty.
     ///
-    /// Uses a zero-tail stretched exponential, not a synthetic endpoint anchor.
+    /// Uses a zero-tail stretched exponential without a synthetic endpoint anchor.
     ///
     /// @param args Normalized encoding arguments.
     /// @param request Constituent estimator observations and structural fit metadata.
@@ -170,7 +170,7 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     void Initialize(
         const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initalStateObservableConfigs,
+        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initalStateObservableConfigs,
         Noise& noise,
         bool noisyLogicalInitialization,
         bool noisyLogicalObservables,
@@ -195,12 +195,11 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Runs the CliNR encoding with the given noise and decoding.
     ///
-    /// For each initialization, retries until all stabilizer checks pass. Stabilizer simulation
-    /// draws a fresh complete fault configuration per attempt; other backends evolve the channel
-    /// directly with unit trial weight. Failed configurations are returned under the native result
-    /// identifier for every observable associated with that initialization. The accepted trial
-    /// stores its importance weight, logical expectation, and the product of its conditional
-    /// check-outcome probabilities.
+    /// Every shared fault proposal is tested on every initialization. Complete passes continue
+    /// until each initialization has accepted at least once; all extra acceptances and rejections
+    /// are retained. Stabilizer simulation samples explicit faults; direct backends evolve channels
+    /// with unit trial weight. Each accepted record stores its importance weight, expectation and
+    /// conditional check-outcome probability. Proposal/context seeds preserve paired membership.
     /// Corrections and block swaps are applied ideally. There is no attempt limit.
     ///
     /// @param noise The noise object that determines some structures of the encoding.
@@ -320,24 +319,39 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Loads a random stabilizer Pauli list from a binary cache file.
     ///
+    /// Counts are bounded by the remaining payload before allocation. The file contains
+    /// its generating circuit's signed stabilizer basis before the selected checks when
+    /// used as a cache. That prefix is compared and removed when @p generators is supplied.
+    /// Replay snapshots contain only checks and retain the same record representation.
+    ///
     /// @param path File to read; if it cannot be opened, returns an empty vector.
-    /// @return Stabilizer list, or empty if the file is missing; throws if the file is shorter than
-    ///         the declared record count.
-    /// Counts, Pauli labels, independence, and trailing bytes are not validated.
+    /// @param generators Expected circuit-basis prefix; empty reads all records for replay snapshots.
+    /// @return Records after removing the supplied basis prefix, or all records
+    ///         when no basis is supplied; empty if opening the file fails.
+    /// @throws std::runtime_error If the payload is malformed or the circuit identity differs.
     ////////////////////////////////////////////////////////////
-    static std::vector<PauliOperator> ReadStabilizersFromFile(const std::filesystem::path& path);
+    static std::vector<PauliOperator> ReadStabilizersFromFile(
+        const std::filesystem::path& path,
+        const std::vector<PauliOperator>& generators = {});
 
     ////////////////////////////////////////////////////////////
     /// @brief Writes a random stabilizer Pauli list to a binary file (parent directories created).
-    ///        On-disk: `uint32_t` count, then for each `PauliOperator` a `uint8_t` sign (`0` = +1,
+    ///        On-disk: `uint32_t` total record count, then optional generators followed
+    ///        by selected checks. Each `PauliOperator` has a `uint8_t` sign (`0` = +1,
     ///        `1` = -1 eigenvalue), `uint32_t` term count, and per term: a `uint32_t`
     ///        coordinate dimension, that many `uint16_t` coordinates, and one `char` Pauli label.
-    ///        Integers use native byte order; writes after opening are not checked.
+    ///        Integers use native byte order; failed writes throw.
     ///
     /// @param path Destination path (truncated if present).
     /// @param data One `PauliOperator` per stabilizer line.
+    /// @param generators Signed basis defining the circuit for cache identity; omitted for replay snapshots.
+    /// @throws std::runtime_error If opening or writing the file fails.
+    /// @throws std::overflow_error If a serialized count exceeds its integer representation.
     ////////////////////////////////////////////////////////////
-    static void WriteStabilizersToFile(const std::filesystem::path& path, const std::vector<PauliOperator>& data);
+    static void WriteStabilizersToFile(
+        const std::filesystem::path& path,
+        const std::vector<PauliOperator>& data,
+        const std::vector<PauliOperator>& generators = {});
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a bell state preparation circuit for the given qubits.
@@ -352,7 +366,7 @@ class CliNR : public EncodingBase {
     ///
     /// Does not mutate encoding state; order of @p stabilizers matches measurement slots.
     /// Uses RX, one native controlled-Pauli per stored term in coordinate order, H, then MZ.
-    /// Global signs are checked classically by Run(), not encoded into these gates.
+    /// Run() checks global signs classically; these gates omit global signs.
     ///
     /// @param stabilizers Post-entangled random stabilizers to measure.
     /// @return Controlled-Pauli check layout on ancilla @c {0}.
@@ -434,9 +448,9 @@ class CliNR : public EncodingBase {
     /// @param measurementRegister Measurement outcomes keyed by encoded block-0 coordinate.
     /// @return Available logical outcomes; missing block-0 measurements are omitted.
     ////////////////////////////////////////////////////////////
-    static std::unordered_map<QubitCoordinates, std::int8_t> DecodeLogicalRegister(
+    static std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> DecodeLogicalRegister(
         const std::vector<QubitCoordinates>& logicalQubits,
-        const std::unordered_map<QubitCoordinates, std::int8_t>& measurementRegister);
+        const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRegister);
 
     ////////////////////////////////////////////////////////////
     /// @brief Maps a logical Pauli observable to block-0 encoded coordinates.
@@ -529,8 +543,8 @@ class CliNR : public EncodingBase {
     /// @endcode
     /// This layout lets parent overhead configurations reuse an identical resolved @c CliNR(t|i)
     /// stabilizer set.
-    /// Read failures or a mismatched stabilizer count cause regeneration; cached operator
-    /// contents are not checked against the current circuit beyond that count.
+    /// Read failures, a mismatched check count, or a different signed circuit basis cause
+    /// regeneration. Reusing a filename for a different Clifford body cannot reuse its old checks.
     ///
     /// @param subcircuitIndex The subcircuit index within the logical pipeline.
     /// @return One `PauliOperator` per random stabilizer slot (order matches the check circuit)
@@ -549,7 +563,7 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     CircuitLayout ConstructCorrectionCircuit(
         std::size_t subcircuitIndex,
-        const std::unordered_map<QubitCoordinates, std::int8_t>& teleportRoundRegister);
+        const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& teleportRoundRegister);
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs an encoded swap circuit for the given qubits.

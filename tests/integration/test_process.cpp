@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file test_process.cpp
-/// @brief Renderer command status, shell semantics, and concurrent-child regression tests.
+/// @brief Process and renderer integration checks for child status, shell semantics, and streaming.
 ///
 /// Exercises shell quoting, redirection, return codes and concurrent renderer
 /// launches. Streaming cases check byte delivery and cleanup when either the
@@ -18,9 +18,10 @@
 #include <fstream>
 #include <future>
 #include <gtest/gtest.h>
-#include <sys/wait.h>
 #include <test_paths.hpp>
-#include <unistd.h>
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
 
 ////////////////////////////////////////////////////////////
 /// @brief Quotes test output paths for /bin/sh, including spaces and apostrophes.
@@ -41,11 +42,9 @@ static std::string QuotePath(const std::filesystem::path& path) {
 TEST(ProcessTest, ReturnsChildExitStatus) {
   EXPECT_EQ(RunShellCommand("exit 0"), 0);
   const int status = RunShellCommand("exit 7");
-  ASSERT_TRUE(WIFEXITED(status));
-  EXPECT_EQ(WEXITSTATUS(status), 7);
+  EXPECT_EQ(status, 7 << 8);
   const int missing = RunShellCommand("faultsim_missing_renderer_47291 2>/dev/null");
-  ASSERT_TRUE(WIFEXITED(missing));
-  EXPECT_EQ(WEXITSTATUS(missing), 127);
+  EXPECT_EQ(missing, 127 << 8);
 }
 
 ////////////////////////////////////////////////////////////
@@ -145,9 +144,13 @@ TEST(ProcessTest, PrivatePngRendererPreservesOpaqueAndTransparentPixels) {
 /// @brief Reports child termination by signal.
 ////////////////////////////////////////////////////////////
 TEST(ProcessTest, ReportsSignalTermination) {
+#ifdef _WIN32
+  GTEST_SKIP() << "Windows exposes process exit codes, not POSIX wait signal status.";
+#else
   const int status = RunShellCommand("kill -TERM $$");
   ASSERT_TRUE(WIFSIGNALED(status));
   EXPECT_EQ(WTERMSIG(status), SIGTERM);
+#endif
 }
 
 ////////////////////////////////////////////////////////////
@@ -170,8 +173,7 @@ TEST(ProcessTest, PreservesQuotingRedirectionAndParentDirectory) {
 /// test the launcher itself without relying on an execution policy's scheduling choice.
 ////////////////////////////////////////////////////////////
 TEST(ProcessTest, ChildrenCanOverlapAndStatusesRemainIndependent) {
-  const auto directory =
-      std::filesystem::absolute(GetTestResultsPath() / ("ProcessOverlap_" + std::to_string(getpid())));
+  const auto directory = std::filesystem::absolute(GetTestResultsPath() / "ProcessOverlap");
   std::filesystem::create_directories(directory);
   std::filesystem::remove(directory / "first");
   std::filesystem::remove(directory / "second");
@@ -182,8 +184,6 @@ TEST(ProcessTest, ChildrenCanOverlapAndStatusesRemainIndependent) {
   auto first = std::async(std::launch::async, [&] { return RunShellCommand(command("first", "second", 3)); });
   auto second = std::async(std::launch::async, [&] { return RunShellCommand(command("second", "first", 5)); });
   const int a = first.get(), b = second.get();
-  ASSERT_TRUE(WIFEXITED(a));
-  ASSERT_TRUE(WIFEXITED(b));
-  EXPECT_EQ(WEXITSTATUS(a), 3);
-  EXPECT_EQ(WEXITSTATUS(b), 5);
+  EXPECT_EQ(a, 3 << 8);
+  EXPECT_EQ(b, 5 << 8);
 }

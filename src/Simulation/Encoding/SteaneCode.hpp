@@ -229,7 +229,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// (defaults @c 1|3 when empty). Example identifier: @c SteaneCode(1|3).
     ///
     /// @param encodingArgs Text inside the SteaneCode parentheses.
-    /// @param simulatorIdentifier Quantum simulator backend (@c StabilizerState, @c StateVector, @c DensityMatrix).
+    /// @param simulatorIdentifier Quantum simulator backend identifier (see Simulator).
     ////////////////////////////////////////////////////////////
     SteaneCode(const std::string& encodingArgs, const std::string& simulatorIdentifier = "StabilizerState");
 
@@ -308,7 +308,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param initialization Preparation axes for fidelity readout.
     /// @return Logical measurement registers keyed by decoder id.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t>> DecodeLogicalRegisters(
+    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
         const PauliOperator& observable,
@@ -317,11 +317,11 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Evaluates ideal terminal recovery after evolving a copy through ideal readout.
     ///
-    /// Native decoding uses exact terminal CSS recovery. For a Pauli observable, algorithmic
-    /// decoding adjusts the unrecovered expectation with its own parity prediction. Empty
+    /// All decoders use exact terminal CSS recovery for ideal Pauli observables. Algorithmic
+    /// decoding adjusts that recovered expectation with its calibrated residual parity. Empty
     /// support selects fidelity after the ideal inverse, using decoder-specific registers
     /// for algorithmic decoding and the exact recovered projector for native decoding.
-    /// Production fidelity runs use DecodeLogicalRegisters instead of this analytical helper.
+    /// Production fidelity runs use DecodeLogicalRegisters.
     ///
     /// @param decoding Decoder registry supplying native recovery or matching predictions.
     /// @param state Simulator state after circuit evolution.
@@ -345,7 +345,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param state Encoded simulator state used for frame-aware native decoding.
     /// @return Data-qubit coordinates to Pauli correction letters.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> Decode(
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> Decode(
         const std::vector<Detector>& defects,
         const Simulator& state) const;
 
@@ -401,6 +401,20 @@ class SteaneCode : public ErrorCorrectionCodeBase {
 
   protected:
     ////////////////////////////////////////////////////////////
+    /// @brief Calibrates logical readout branches after the execution path's ideal CSS recovery.
+    ///
+    /// For ideal, nonempty Pauli readout, resolves the six terminal stabilizer checks on each
+    /// observed logical block and applies its canonical recovery before resolving logical Paulis.
+    /// Detector extraction must precede this step. Terminal checks resolve conditioned
+    /// branches without adding matching detectors. Other readouts use the base logical-measurement path.
+    ///
+    /// @param state Calibration state with an active conditioned-measurement session.
+    /// @param initialization Logical preparation axes passed to the base readout resolver.
+    /// @throws std::runtime_error If a terminal check does not resolve to a finite unit-magnitude expectation.
+    ////////////////////////////////////////////////////////////
+    void ResolveFaultOutcomeLogicalMeasurements(Simulator& state, const PauliEigenstate& initialization) const override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Resolves diagnostic detector identities to their bound syndrome-measurement cycles.
     ///
     /// @param trace Recorded execution, measurements, and decoder diagnostics.
@@ -421,7 +435,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Extracts absolute or round-difference body defects, with optional terminal comparison.
     ///
-    /// Initialization records are references, not emitted defects. Fault-tolerant
+    /// Initialization records supply references and emit no defects. Fault-tolerant
     /// localization selects absolute comparisons; terminal comparison is skipped
     /// for that mode and for ideal observables.
     ///
@@ -438,7 +452,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @return Logical coordinates with one anticommuting Pauli tag on disagreement.
     /// Uses Hamming-recovered destructive readout or the signed physical logical Pauli.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> ExtractObservableFlips(
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ExtractObservableFlips(
         const Simulator& state,
         const PauliEigenstate& referenceInitialization) const override;
 
@@ -522,6 +536,19 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     CircuitLayout ConstructSyndromeExtractionCircuit(std::size_t logicalQubitID, const Noise& noise);
 
     ////////////////////////////////////////////////////////////
+    /// @brief Maps a logical Clifford to its physical transversal representative.
+    ///
+    /// The logical Y convention makes transversal conjugation complex-conjugate
+    /// the physical single-qubit Clifford. This mapping applies only to logical
+    /// body/inverse compilation, never to physical preparation or readout gates.
+    ///
+    /// @param logicalOperation Logical single-qubit Clifford label.
+    /// @return Physical Clifford label with the requested logical action.
+    /// @throws std::invalid_argument If the label is not a single-qubit Clifford.
+    ////////////////////////////////////////////////////////////
+    static const std::string& GetTransversalSingleQubitOperation(const std::string& logicalOperation);
+
+    ////////////////////////////////////////////////////////////
     /// @brief Transversal single-qubit Clifford on one logical block.
     ///
     /// @param logicalOperation Clifford gate name.
@@ -535,7 +562,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ///
     /// @param logicalOperation Two-qubit gate name.
     /// @param logicalQubitIDPair Control and target logical block indices.
-    /// @return One-cycle layout pairing data qubits across blocks.
+    /// @return Transversal layout, with a control Pauli correction for CY/XCY.
     ////////////////////////////////////////////////////////////
     CircuitLayout EncodeTwoQubitOperation(
         const std::string& logicalOperation,
@@ -558,7 +585,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @brief Encodes an ideal logical Clifford layout without adding syndrome rounds.
     ///
     /// Used for fault-free observable inversion, where logical inverse gates must still
-    /// act on Steane data blocks rather than on unencoded logical coordinates.
+    /// act on encoded Steane data-block coordinates.
     ///
     /// @param logicalCircuitLayout Logical Clifford layout to map onto data qubits.
     /// @return Transversal Steane data-qubit implementation of @p logicalCircuitLayout.
@@ -737,7 +764,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @return True when every ancillary qubit in @p record is present in @p measurementRound.
     ////////////////////////////////////////////////////////////
     bool SyndromeRecordMatchesMeasurementRound(
-        const std::unordered_map<QubitCoordinates, std::int8_t>& measurementRound,
+        const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRound,
         const SteaneSyndromeMeasurementRecord& record) const;
 
     ////////////////////////////////////////////////////////////
@@ -748,7 +775,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @return True when the assigned cycle is nonzero, exists, and contains all record ancillas.
     ////////////////////////////////////////////////////////////
     bool SyndromeRecordHasReadableMeasurementCycle(
-        const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t>>& measurementRegister,
+        const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>>& measurementRegister,
         const SteaneSyndromeMeasurementRecord& record) const;
 
     ////////////////////////////////////////////////////////////
@@ -758,7 +785,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param state Encoded simulator state used for frame-aware native decoding.
     /// @return Data-qubit Pauli corrections inferred from syndromes.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> DecodeSyndromeDefects(
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> DecodeSyndromeDefects(
         const std::vector<Detector>& defects,
         const Simulator& state) const;
 
@@ -768,7 +795,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param state Simulator containing syndrome measurement records.
     /// @return Data-qubit Pauli corrections inferred from body syndromes.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>> DecodeFromMeasuredBodySyndromes(
+    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> DecodeFromMeasuredBodySyndromes(
         const Simulator& state) const;
 
     ////////////////////////////////////////////////////////////
@@ -1108,17 +1135,17 @@ class SteaneCode : public ErrorCorrectionCodeBase {
         std::size_t logicalBlockId,
         char axis,
         bool applyHammingCorrection,
-        const std::unordered_map<QubitCoordinates, std::vector<char>>& syndromeCorrections) const;
+        const std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>& syndromeCorrections) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Physical readout Paulis for configured ideal observable keys.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::pair<PauliEigenstate, PauliOperator>, PauliOperator> cachedReadoutObservables;
+    std::unordered_map<std::pair<PauliEigenstate, PauliOperator>, PauliOperator, ProjectHash<std::pair<PauliEigenstate, PauliOperator>>> cachedReadoutObservables;
 
     ////////////////////////////////////////////////////////////
     /// @brief State-independent recovered Pauli expansions keyed by physical readout Pauli.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<PauliOperator, std::vector<std::pair<double, PauliOperator>>> recoveredPauliExpansionCache;
+    std::unordered_map<PauliOperator, std::vector<std::pair<double, PauliOperator>>, ProjectHash<PauliOperator>> recoveredPauliExpansionCache;
 };
 
 ////////////////////////////////////////////////////////////
@@ -1229,7 +1256,7 @@ std::pair<bool, std::size_t> FindSteaneDataIndexForSyndromeSigns(const std::arra
 /// @param zSyndromesByBlock Logical block id to three Z-check parity signs.
 /// @return Data-qubit coordinates to Pauli correction letters (@c 'X' / @c 'Z').
 ////////////////////////////////////////////////////////////
-std::unordered_map<QubitCoordinates, std::vector<char>> ApplySteaneNativeCorrectionFromSyndromeMaps(
+std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ApplySteaneNativeCorrectionFromSyndromeMaps(
     const std::unordered_map<std::size_t, std::array<std::int8_t, 3>>& xSyndromesByBlock,
     const std::unordered_map<std::size_t, std::array<std::int8_t, 3>>& zSyndromesByBlock);
 

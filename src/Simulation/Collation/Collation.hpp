@@ -43,7 +43,7 @@ class Experiment;
 ////////////////////////////////////////////////////////////
 /// @brief Freshness information for one concrete result successfully read during this invocation.
 ///
-/// Records input metadata, not simulation objects. Changed paths, modification times,
+/// Stores input metadata without retaining simulation objects. Changed paths, modification times,
 /// file sizes, analysis settings, or data roots prevent pre-construction reuse.
 /// File contents are not compared; same-size edits preserving timestamps are not detected.
 ////////////////////////////////////////////////////////////
@@ -203,8 +203,11 @@ std::vector<std::vector<double>> GetCollatedData(
 /// reference and target share the same conditional fault distribution. Resolved endpoints retain
 /// their estimator mean and variance; unresolved observed endpoints use a fixed 0.5 anchor.
 /// Accepted NIS endpoint trials with exactly cancelling signed weights use the same assumption;
-/// the undefined normalized observation is omitted from exact-data exports, not replaced by zero.
+/// exact-data exports omit the undefined normalized observation and preserve its undefined status.
 /// Only distribution-derived scaling metadata is shared across target-specific fits.
+/// Rejection accounting must have finite, nonnegative counts with attempts at least equal
+/// to accepted trials. Zero accepted trials with positive attempts remain valid observations;
+/// zero attempts and zero accepted trials provide no acceptance observation.
 /// Zero-trial strata cannot supply an endpoint, and raw trial data are not modified.
 /// The evaluation grid still spans all fault locations, including unsampled counts beyond the anchor.
 /// Direct-evolution data bypass fault-count projection. Collated data are exported to the results
@@ -226,12 +229,13 @@ std::vector<std::vector<double>> GetCollatedData(
 /// @param confidenceLevel The desired statistical confidence level.
 /// @param curveFittingMode Curve model used for collated fits.
 /// @param estimators Fault-count estimators to compute.
-/// @param plotExtension Unused; this function exports data, not plots.
+/// @param plotExtension Unused by this data-export function.
 /// @param batchSize Batch size forwarded when importing experiment data.
 /// @param forceCollation Rebuild point models even when their source metadata matches.
 /// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
 /// @throws std::runtime_error If no accepted trials are available for endpoint selection or a
 ///         selected endpoint is missing without a verified zero-weight assumption.
+///         Inconsistent accepted/attempted configuration counts also cause an error.
 ///         Import and fitting errors propagate.
 ////////////////////////////////////////////////////////////
 void CollateData(
@@ -269,7 +273,7 @@ std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::v
 ////////////////////////////////////////////////////////////
 /// @brief Applies a fault-count predictor at integer @c k.
 ///
-/// This overload accepts a precomputed confidence half-width, not a variance.
+/// Pass a precomputed confidence half-width to this overload; variance inputs require conversion first.
 /// Negative widths become zero; lower/upper bounds are clamped to [0,1].
 /// It does not consume the EstimatorStats maps returned by Experiment::ModelData().
 ///
@@ -474,7 +478,7 @@ using CollatedEstimatorData = std::map<std::string, std::pair<CollatedSeries, Co
 ////////////////////////////////////////////////////////////
 /// @brief Snapshots a concrete experiment's input files and directories without constructing it.
 ///
-/// Records paths, regular-file sizes, and modification times rather than content hashes.
+/// Records paths, regular-file sizes, and modification times; file contents are not hashed.
 /// Added or removed entries change the snapshot; same-size edits preserving timestamps
 /// do not. Symlinked subdirectories disable this fast path.
 ///
@@ -526,8 +530,9 @@ std::vector<double> DiscoverDirectNoiseParametersAtPath(
 /// @param noisePlacement Noise placement relative to circuit operations.
 /// @param decompositionApproximationTolerance Channel decomposition approximation tolerance.
 /// @param convergenceThreshold Endpoint confidence threshold.
-/// @param completedCollations Optional same-invocation concrete-result reuse registry. Reuse requires
+/// @param completedCollations Optional same-invocation direct-backend result reuse registry. Reuse requires
 ///        matching settings, unchanged input metadata and expected files; the caller serializes access.
+///        Stratified results bypass this registry and final-output timestamps so Import can validate its inputs.
 /// @return Separate raw and fitted series for each requested estimator. Direct backends use an empty key.
 ////////////////////////////////////////////////////////////
 CollatedEstimatorData GetCollatedDataByEstimator(

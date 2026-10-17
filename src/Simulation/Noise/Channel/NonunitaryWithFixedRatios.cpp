@@ -361,13 +361,13 @@ void NonunitaryWithFixedRatios::SetNonidentityRatios() {
   std::filesystem::path correlatedSeedDir = seedDir / "TwoQubitSeeds";
   std::filesystem::path correlatedLabelPath =
       correlatedSeedDir / ("TwoQubitCorrelatedLabels_" + twoQubitSeedKey + ".bin");
-  std::filesystem::create_directories(seedDir);
-  std::filesystem::create_directories(correlatedSeedDir);
-  if (ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false)) ||
-      ShouldInvalidateDataCache("Channel", seedIdentifier)) {
-    ClearCachePath(filePath);
+  if (ShouldInvalidateDataCache("Channel", seedIdentifier)) {
+    ClearSeedFamilyCaches(seedIdentifier);
+  } else if (ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false))) {
+    ClearSeedFamilyCaches(GetChannelIdentifier(false));
     ClearCachePath(correlatedLabelPath);
   }
+  std::filesystem::create_directories(correlatedSeedDir);
   if (std::filesystem::exists(filePath)) {
     LoadNonidentityRatiosFromFile(filePath);
     if (std::filesystem::exists(correlatedLabelPath)) {
@@ -704,11 +704,6 @@ void NonunitaryWithFixedRatios::EnsureTwoQubitCorrelatedLabels() const {
   const std::filesystem::path correlatedLabelPath =
       correlatedSeedDir / ("TwoQubitCorrelatedLabels_" + twoQubitSeedKey + ".bin");
   std::filesystem::create_directories(correlatedSeedDir);
-
-  if (ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false)) ||
-      ShouldInvalidateDataCache("Channel", seedIdentifier)) {
-    ClearCachePath(correlatedLabelPath);
-  }
 
   if (std::filesystem::exists(correlatedLabelPath)) {
     LoadTwoQubitCorrelatedLabelsFromFile(correlatedLabelPath);

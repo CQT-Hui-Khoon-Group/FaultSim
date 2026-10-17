@@ -2,8 +2,8 @@
 /// @file test_simulator_performance_combined_plot.cpp
 /// @brief Overlay of per-simulator performance plot data.
 ///
-/// The CTest entry for this test depends on the main `FaultSimTests` entry so
-/// performance benchmark data exists before the overlay is generated.
+/// Uses isolated sample timing records to verify plot generation independently
+/// of benchmark execution and other tests' output cleanup.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -20,11 +20,9 @@
 #include <test_paths.hpp>
 #include <visualization_test_theme.hpp>
 
-CombinedPlotResult TryGenerateSimulatorPerformanceCombinedPlot() {
-  ApplyTestPathRedirects();
-
-  const std::filesystem::path perfRoot = RESULTS_PATH / "CollatedData" / "Performance";
-  const std::filesystem::path outDir = RESULTS_PATH / "Visualizations" / "Performance" / "Combined";
+CombinedPlotResult TryGenerateSimulatorPerformanceCombinedPlot(const std::filesystem::path& resultsPath) {
+  const std::filesystem::path perfRoot = resultsPath / "CollatedData" / "Performance";
+  const std::filesystem::path outDir = resultsPath / "Visualizations" / "Performance" / "Combined";
   std::filesystem::create_directories(outDir);
 
   const std::vector<std::string> backends = {"StabilizerState", "StateVector", "DensityMatrix"};
@@ -77,11 +75,26 @@ CombinedPlotResult TryGenerateSimulatorPerformanceCombinedPlot() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Generate a combined plot from available backend benchmark results; skip when none exist.
+/// @brief Verify three backend timing series produce a nonempty PNG using isolated sample data.
 ////////////////////////////////////////////////////////////
 TEST(SimulatorPerformanceCombinedPlot, OverlayAvailableBackends) {
-  const CombinedPlotResult result = TryGenerateSimulatorPerformanceCombinedPlot();
-  if (result == CombinedPlotResult::skippedNoData) {
-    GTEST_SKIP() << "No performance Plot_Data.txt files found; run simulator perf benchmarks first.";
+  const auto resultsPath = GetTestResultsPath() / "SimulatorPerformanceOverlay";
+  const auto plotPath = resultsPath / "Visualizations" / "Performance" / "Combined" / "Runtime_vs_QubitCount.png";
+  std::filesystem::remove(plotPath);
+  for (const auto& backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+    const auto dataDirectory = resultsPath / "CollatedData" / "Performance" / backend;
+    std::filesystem::create_directories(dataDirectory);
+    std::ofstream data(dataDirectory / "Plot_Data.txt");
+    ASSERT_TRUE(data.is_open());
+    data << "2 0.001 0.0009 0.0011\n4 0.002 0.0018 0.0022\n";
+    data.close();
+    ASSERT_TRUE(data.good());
   }
+  ASSERT_EQ(TryGenerateSimulatorPerformanceCombinedPlot(resultsPath), CombinedPlotResult::generated);
+  ASSERT_TRUE(std::filesystem::exists(plotPath));
+  EXPECT_GT(std::filesystem::file_size(plotPath), 8u);
+  std::ifstream plot(plotPath, std::ios::binary);
+  std::string signature(8, '\0');
+  ASSERT_TRUE(plot.read(signature.data(), signature.size()));
+  EXPECT_EQ(signature, std::string("\x89PNG\r\n\x1a\n", 8));
 }

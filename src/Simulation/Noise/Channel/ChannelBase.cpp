@@ -14,8 +14,11 @@
 
 #include "ChannelBase.hpp"
 
+#include <Simulation/Noise/Localization/LocalizationBase.hpp>
+
 #include <cstring>
 #include <mutex>
+#include <numeric>
 
 ////////////////////////////////////////////////////////////
 /// @brief Initial WRST infidelity used to propose a stable support.
@@ -57,16 +60,6 @@ constexpr double STABLE_DISTRIBUTION_BOUNDARY_LOG_TOLERANCE = 1e-6;
 ////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE = 1e-7;
 
-////////////////////////////////////////////////////////////
-/// @brief Maximum accepted cached label length in bytes.
-////////////////////////////////////////////////////////////
-constexpr std::size_t MAXIMUM_DISTRIBUTION_LABEL_LENGTH = 1U << 20U;
-
-////////////////////////////////////////////////////////////
-/// @brief Maximum accepted entry count when loading a distribution cache.
-////////////////////////////////////////////////////////////
-constexpr std::size_t MAXIMUM_DISTRIBUTION_ENTRY_COUNT = 1U << 20U;
-
 bool ChannelBaseIsFiniteChannelDouble(double value) {
   constexpr std::uint64_t exponentMask = 0x7ff0000000000000ULL;
   return (std::bit_cast<std::uint64_t>(value) & exponentMask) != exponentMask;
@@ -98,8 +91,7 @@ std::unordered_map<std::string, double> ChannelBaseLoadDistributionMap(const std
   }
 
   std::size_t mapSize = 0;
-  if (!file.read(reinterpret_cast<char*>(&mapSize), sizeof(std::size_t)) ||
-      mapSize > MAXIMUM_DISTRIBUTION_ENTRY_COUNT) {
+  if (!file.read(reinterpret_cast<char*>(&mapSize), sizeof(std::size_t))) {
     throw std::runtime_error("LoadDistributionMap: invalid entry count in " + filePath.string() + ".");
   }
 
@@ -107,13 +99,12 @@ std::unordered_map<std::string, double> ChannelBaseLoadDistributionMap(const std
   distribution.reserve(mapSize);
   for (std::size_t entryIndex = 0; entryIndex < mapSize; ++entryIndex) {
     std::size_t nameLength = 0;
-    if (!file.read(reinterpret_cast<char*>(&nameLength), sizeof(std::size_t)) || nameLength == 0 ||
-        nameLength > MAXIMUM_DISTRIBUTION_LABEL_LENGTH) {
+    if (!file.read(reinterpret_cast<char*>(&nameLength), sizeof(std::size_t)) || nameLength == 0) {
       throw std::runtime_error("LoadDistributionMap: invalid label length in " + filePath.string() + ".");
     }
 
     std::string name(nameLength, ' ');
-    if (!file.read(name.data(), nameLength)) {
+    if (!file.read(name.data(), CheckedIntegerCast<std::streamsize>(nameLength, "LoadDistributionMap label length"))) {
       throw std::runtime_error("LoadDistributionMap: truncated label in " + filePath.string() + ".");
     }
 
@@ -153,7 +144,7 @@ void ChannelBaseSaveDistributionMap(
     const std::size_t mapSize = distribution.size();
     file.write(reinterpret_cast<const char*>(&mapSize), sizeof(std::size_t));
     for (const auto& [name, value] : distribution) {
-      if (name.empty() || name.size() > MAXIMUM_DISTRIBUTION_LABEL_LENGTH || !ChannelBaseIsFiniteChannelDouble(value)) {
+      if (name.empty() || !ChannelBaseIsFiniteChannelDouble(value)) {
         throw std::runtime_error("SaveDistributionMap: invalid distribution entry.");
       }
 
@@ -325,6 +316,22 @@ void ChannelBase::ClearCacheIndexes() const {
   cachedChannelStrengths.clear();
 }
 
+void ChannelBase::ClearSeedFamilyCaches(const std::string& seedIdentifier) const {
+  const auto token = FilesystemPathSanitizer(seedIdentifier);
+  std::vector<std::filesystem::path> paths;
+  if (std::filesystem::exists(GetChannelDir()))
+    for (const auto& entry : std::filesystem::directory_iterator(GetChannelDir())) {
+      const auto name = entry.path().filename().string();
+      const auto position = name.find(token);
+      if (position != std::string::npos && (position == 0 || name[position - 1] == '_'))
+        paths.push_back(entry.path());
+    }
+  for (const auto& path : paths)
+    ClearCachePath(path);
+  ClearChannelDependentLocalizationCaches(seedIdentifier);
+  ClearCacheIndexes();
+}
+
 ChannelBase::ChannelBase(
     const std::string& channelIdentifier,
     const std::tuple<double, double, std::size_t>& noiseRange)
@@ -388,6 +395,18 @@ double ChannelBase::GetMaximumStrength(std::size_t numQubits) const {
   return IsUnitary() ? M_PI : 1.0;
 }
 
+std::shared_ptr<const KrausPauliExpansion> ChannelBase::GetKrausPauliExpansion(
+    const double channelInfidelity, const std::size_t numQubits) const {
+  auto& entries = cachedKrausPauliExpansions[numQubits];
+  const auto key = QuantizeDouble(channelInfidelity);
+  if (const auto it = entries.find(key); it != entries.end())
+    return it->second;
+  auto expansion = std::make_shared<const KrausPauliExpansion>(
+      ExpandKrausOperators(GetKrausOperators(channelInfidelity, numQubits), numQubits));
+  entries.emplace(key, expansion);
+  return expansion;
+}
+
 bool ChannelBase::IsUnitary() const {
   return false;
 }
@@ -408,14 +427,26 @@ const KrausMap& ChannelBase::GetQuestKrausMap(const double channelInfidelity, co
     initQuESTEnv();
   }
   const auto krausOperators = GetKrausOperators(channelInfidelity, numQubits);
-  KrausMap map = ConvertEigenKrausOperatorsToQuestKrausMap(krausOperators, numQubits);
-  cachedMapsForQubitCount[infidelityLane] = std::shared_ptr<KrausMap>(new KrausMap(map), [](KrausMap* questMap) {
+  auto mapOwner = QuestKrausMapPtr(new KrausMap(ConvertEigenKrausOperatorsToQuestKrausMap(krausOperators, numQubits)), [](KrausMap* questMap) {
     if (questMap != nullptr) {
       destroyKrausMap(*questMap);
       delete questMap;
     }
   });
-  return *cachedMapsForQubitCount.at(infidelityLane);
+  const int questNumQubits = CheckedIntegerCast<int>(numQubits, "QuEST Kraus target count");
+  std::vector<int> targets(numQubits);
+  std::iota(targets.begin(), targets.end(), 0);
+  // Resolve QuEST's non-atomic lazy CPTP flag before this payload can be shared by worker copies.
+  Qureg validationRegister = createDensityQureg(questNumQubits);
+  try {
+    initZeroState(validationRegister);
+    mixKrausMap(validationRegister, targets, *mapOwner);
+  } catch (...) {
+    destroyQureg(validationRegister);
+    throw;
+  }
+  destroyQureg(validationRegister);
+  return *cachedMapsForQubitCount.emplace(infidelityLane, std::move(mapOwner)).first->second;
 }
 
 const std::vector<std::shared_ptr<CompMatr>>& ChannelBase::GetQuestKrausMatrices(
@@ -435,25 +466,7 @@ const std::vector<std::shared_ptr<CompMatr>>& ChannelBase::GetQuestKrausMatrices
   const int questNumQubits = CheckedIntegerCast<int>(numQubits, "QuEST Kraus target count");
   const int dimension = 1 << questNumQubits;
   const auto krausOperators = GetKrausOperators(channelInfidelity, numQubits);
-  if (krausOperators.empty()) {
-    throw std::runtime_error("ChannelBase::GetQuestKrausMatrices: empty channel");
-  }
-  Eigen::MatrixXcd completeness = Eigen::MatrixXcd::Zero(dimension, dimension);
-  for (const auto& op : krausOperators) {
-    if (op.rows() != dimension || op.cols() != dimension) {
-      throw std::runtime_error("ChannelBase::GetQuestKrausMatrices: operator dimension mismatch");
-    }
-    for (Eigen::Index i = 0; i < op.size(); ++i) {
-      if (!IsFiniteDistributionDouble(op.data()[i].real()) || !IsFiniteDistributionDouble(op.data()[i].imag())) {
-        throw std::runtime_error("ChannelBase::GetQuestKrausMatrices: nonfinite operator");
-      }
-    }
-    completeness.noalias() += op.adjoint() * op;
-  }
-  const double residual = (completeness - Eigen::MatrixXcd::Identity(dimension, dimension)).norm();
-  if (!IsFiniteDistributionDouble(residual) || residual > 1e-10) {
-    throw std::runtime_error("ChannelBase::GetQuestKrausMatrices: channel is not trace preserving");
-  }
+  ValidateKrausOperators(krausOperators, numQubits);
   std::vector<QuestCompMatrPtr> matrices;
   matrices.reserve(krausOperators.size());
   for (const auto& op : krausOperators) {
@@ -470,6 +483,20 @@ const std::vector<std::shared_ptr<CompMatr>>& ChannelBase::GetQuestKrausMatrices
     setCompMatr(*matrix, values);
     matrices.push_back(std::move(matrix));
   }
+  if (matrices.size() == 1) {
+    std::vector<int> targets(numQubits);
+    std::iota(targets.begin(), targets.end(), 0);
+    // Only the single-operator path uses unitary application and its lazy validation flag.
+    Qureg validationRegister = createQureg(questNumQubits);
+    try {
+      initZeroState(validationRegister);
+      applyCompMatr(validationRegister, targets, *matrices.front());
+    } catch (...) {
+      destroyQureg(validationRegister);
+      throw;
+    }
+    destroyQureg(validationRegister);
+  }
   return cachedMatrices.emplace(infidelityLane, std::move(matrices)).first->second;
 }
 
@@ -483,6 +510,7 @@ const CompMatr& ChannelBase::GetQuestCompMatr(const double channelInfidelity, co
 
 void ChannelBase::ClearKrausCaches() const {
   cachedKrausOperators.clear();
+  cachedKrausPauliExpansions.clear();
   cachedQuestKrausMaps.clear();
   cachedQuestKrausMatrices.clear();
 }
@@ -880,8 +908,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
         !file.read(
             reinterpret_cast<char*>(&region.referenceChannelInfidelityLane),
             sizeof(region.referenceChannelInfidelityLane)) ||
-        !file.read(reinterpret_cast<char*>(&entryCount), sizeof(entryCount)) || entryCount == 0 ||
-        entryCount > MAXIMUM_DISTRIBUTION_ENTRY_COUNT) {
+        !file.read(reinterpret_cast<char*>(&entryCount), sizeof(entryCount)) || entryCount == 0) {
       throw std::runtime_error("ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid region metadata.");
     }
 
@@ -889,8 +916,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
         CheckedIntegerCast<std::size_t>(entryCount, "stable channel-distribution entry count"));
     for (std::uint64_t entryIndex = 0; entryIndex < entryCount; ++entryIndex) {
       std::uint64_t labelLength = 0;
-      if (!file.read(reinterpret_cast<char*>(&labelLength), sizeof(labelLength)) || labelLength == 0 ||
-          labelLength > MAXIMUM_DISTRIBUTION_LABEL_LENGTH) {
+      if (!file.read(reinterpret_cast<char*>(&labelLength), sizeof(labelLength)) || labelLength == 0) {
         throw std::runtime_error("ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid label length.");
       }
       std::string label(CheckedIntegerCast<std::size_t>(labelLength, "stable channel-distribution label length"), ' ');

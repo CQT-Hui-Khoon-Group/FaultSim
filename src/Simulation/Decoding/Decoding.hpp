@@ -65,7 +65,7 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     void RecordNativeDiagnostic(
         const std::vector<Detector>& defects,
-        const std::unordered_map<QubitCoordinates, std::vector<char>>& corrections);
+        const std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>& corrections);
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the writable native diagnostic, or null when recording is disabled.
@@ -130,15 +130,17 @@ class Decoding {
     Decoding& operator=(const Decoding& other);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Runs all decoders on the given defect list to compute logical flips.
+    /// @brief Runs all decoders on the given defect list to compute logical corrections.
     ///
     /// This method runs all initialized decoders on the given defect vector,
-    /// returning logical observable flips for each decoder in a map.
+    /// returning Pauli correction labels by logical qubit. A readout-specific
+    /// decoder may return an equivalent representative preserving the requested
+    /// observable parities without reconstructing the complete error frame.
     ///
     /// @param defects Structured detector identities observed in a shot.
-    /// @return A map from decoder name to predicted logical observable flips.
+    /// @return Decoder names mapped to logical-qubit Pauli correction labels.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> Decode(
+    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> Decode(
         const std::vector<Detector>& defects);
 
     ////////////////////////////////////////////////////////////
@@ -155,7 +157,7 @@ class Decoding {
     /// @param defects Structured detector identities observed in a shot.
     /// @return Decoder corrections for the requested context.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>>> DecodeWithContext(
+    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> DecodeWithContext(
         const EncodingBase& encoding,
         const Noise& noise,
         const std::string& circuitIdentifier,
@@ -187,8 +189,9 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a standardized decoder identifier.
     ///
-    /// Maps case-insensitive native/none aliases to the native sentinel. Other names
-    /// are preserved without validation, with optional filename sanitization.
+    /// Maps case-insensitive native/none aliases to the native sentinel and validates
+    /// MWPM modes. Bare MWPM and MWPM(Adaptive) share the MWPM identifier.
+    /// Other names are preserved, with optional filename sanitization.
     ///
     /// @param decoderName Registered decoder name or native-correction identifier.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.
@@ -228,10 +231,9 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether a context decoder should be built lazily.
     ///
-    /// Aggregate memory circuits with ideal initialization and observables skip
-    /// parent-decoder construction and build component contexts on demand.
+    /// Requests spanning several calibration contexts build constituent decoders on demand.
     ///
-    /// @param encoding Concrete encoding used to inspect noise placement.
+    /// @param encoding Concrete encoding supplying preparation and readout contexts.
     /// @param circuitIdentifier Circuit layout identifier.
     /// @return True when decoder construction should be deferred.
     ////////////////////////////////////////////////////////////
@@ -240,10 +242,9 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     /// @brief Builds the cache key for a context-specific decoder.
     ///
-    /// @param encoding Concrete encoding supplying boundary-noise and readout-parity policies.
+    /// @param encoding Concrete encoding; retained for the context-key interface.
     /// @param circuitIdentifier Circuit layout identifier.
-    /// @return Key grouped by memory readout axis for ideal boundaries with shared Pauli-frame labels;
-    ///         readout-parity models and other contexts retain the sanitized circuit identifier.
+    /// @return Sanitized constituent circuit identifier, retaining preparation and readout identity.
     ////////////////////////////////////////////////////////////
     static std::string BuildContextDecoderKey(const EncodingBase& encoding, const std::string& circuitIdentifier);
 

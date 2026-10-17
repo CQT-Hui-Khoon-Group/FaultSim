@@ -322,6 +322,16 @@ struct CircuitDiagramDescription {
     std::string encodingIdentifier;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Concrete noise scheme for figure labels and model metadata.
+    ////////////////////////////////////////////////////////////
+    std::string noiseIdentifier;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Before/after noise placement for figure labels and model metadata.
+    ////////////////////////////////////////////////////////////
+    std::string noisePlacementIdentifier;
+
+    ////////////////////////////////////////////////////////////
     /// @brief All registered physical wires, including untouched wires.
     ////////////////////////////////////////////////////////////
     std::vector<QubitCoordinates> wires;
@@ -367,9 +377,47 @@ struct CircuitDiagramDescription {
     std::vector<CircuitTopologyRegion> topologyRegions;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Compiled spacetime boundaries rendered only by the visualization pipeline.
+    ///
+    /// Empty for encodings without a verified spacetime description. These surfaces
+    /// describe the physical schedule plus explicit ideal experiment boundaries;
+    /// they must not be inferred from diagnostic routes or display titles.
+    ////////////////////////////////////////////////////////////
+    std::vector<CircuitSpacetimeDefect> spacetimeDefects;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Code distance used to express spatial dimensions in units of d.
+    ////////////////////////////////////////////////////////////
+    std::size_t spacetimeCodeDistance = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Physical cycles per reference syndrome round for the time dimension.
+    ///
+    /// Surface-code exports use the eight-cycle idle-memory round. Six-cycle
+    /// surgery rounds therefore occupy 6/8 reference rounds, without retiming gates.
+    ////////////////////////////////////////////////////////////
+    double spacetimeReferenceRoundCycles = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Compiler-owned resource counts, patch identities and classical dependencies.
+    ///
+    /// Diagnostic metadata is retained without a text panel in the spacetime
+    /// figure. Generated only when describing a circuit; it does not control
+    /// execution or physical scheduling.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::string> spacetimeNotes;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Whether preparation is restored from the initialized encoding cache.
     ////////////////////////////////////////////////////////////
     bool cachedPreparation = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether terminal observation is ideal, including analytical readout.
+    ///
+    /// Recorded directly from the encoding policy; readout layout emptiness has no effect.
+    ////////////////////////////////////////////////////////////
+    bool idealReadout = false;
 
     ////////////////////////////////////////////////////////////
     /// @brief Optional encoding-supplied conceptual sequence, including ideal symbolic operations.
@@ -441,7 +489,7 @@ struct CircuitExecutionTrace {
     bool accepted = false;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether this record is structural rather than a sampled execution.
+    /// @brief Whether this record describes structure; false indicates a sampled execution.
     ////////////////////////////////////////////////////////////
     bool conceptual = false;
 
@@ -676,7 +724,7 @@ DetectorPlotLayout BuildDetectorPlotLayout(
 /// @brief Draws one check family as separated, vertically stacked detector-event layers.
 ///
 /// Defects are red and corrections green; neutral nodes follow the theme.
-/// Native links show check adjacency/history, not matching decisions.
+/// Native links show check adjacency and history; no matching is performed.
 /// Steane checks share a layer per syndrome round; matching boundary stubs are not
 /// physical code boundaries. Calibrated single-fault lifts are identified in the heading.
 ///
@@ -758,8 +806,12 @@ void RenderCircuitTraces(
 ////////////////////////////////////////////////////////////
 /// @brief Exports a structural wire diagram with symbolic conditions and no invented outcomes.
 ///
+/// Also exports spacetime PDF/PNG/USDA files when the encoding supplies boundary
+/// geometry. Rendering consumes the owned description; it does not compile a
+/// surgery schedule or run a simulation. Saved trials are not required by this API.
+///
 /// @param description Encoding-provided circuit, ideal setup, and noise locations.
-/// @param directory Destination for circuit TeX, PDF, and compilation log.
+/// @param directory Destination for circuit TeX/PDF/log and optional spacetime PDF/PNG/USDA.
 /// @param darkMode Whether to use a dark page and light neutral elements.
 ////////////////////////////////////////////////////////////
 void RenderConceptualCircuit(
@@ -774,10 +826,13 @@ void RenderConceptualCircuit(
 /// Groups are selected uniformly; records within a selected group are sampled without replacement.
 /// Restores ReplaySetup and verifies acceptance and accepted contributions before rendering.
 /// Existing trial data and rejection-coverage partitions are read without modification.
+/// Each context with selected records also gets one shared conceptual export,
+/// including spacetime files when geometry is available. Contexts without selected
+/// records produce no conceptual files; an entirely empty selection is an error.
 ///
 /// @param cfg Concrete/composite contexts, ranges, and source/output roots.
 /// @param limit Records per source per deduplicated context. Direct backends have one group per strength.
-/// Defaults to 10 per source; zero disables rendering. One conceptual PDF is outside these budgets.
+/// Defaults to 10 per source; zero disables rendering. The conceptual export is outside these budgets.
 /// @throws std::runtime_error If no records match or any context fails to execute or render.
 ////////////////////////////////////////////////////////////
 void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit = 10);
@@ -991,7 +1046,7 @@ std::map<std::uint64_t, std::map<QubitCoordinates, std::pair<double, double>>> T
 /// @param y1 Top edge.
 /// @param color Already-quoted outline color.
 /// @param background Already-quoted fill color.
-/// @param ideal Whether to draw a dashed rather than solid border.
+/// @param ideal Whether to draw a dashed border; false selects solid.
 /// @param filled Whether to mask the box interior; group outlines leave their qubits visible.
 ////////////////////////////////////////////////////////////
 void WriteTopologyBox(
@@ -1015,7 +1070,7 @@ void WriteTopologyBox(
 /// @param start First endpoint in topology coordinates.
 /// @param end Second endpoint in topology coordinates.
 /// @param color Already-quoted stroke color.
-/// @param ideal Whether to segment the connector instead of drawing a solid line.
+/// @param ideal Whether to segment the connector; false selects a solid line.
 /// @param width Stroke width, preserving the caller's physical-operation styling.
 ////////////////////////////////////////////////////////////
 void WriteTopologyConnector(
@@ -1139,7 +1194,7 @@ void RenderTopology(
 ///
 /// Detector positions are centroids of their measurement supports. Encoding-resolved execution
 /// cycles are used when available; otherwise fault overlays are omitted.
-/// Edge labels describe possible physical causes, not a unique sampled-fault identification.
+/// Edge labels describe possible physical causes; the sampled fault need not be uniquely identifiable.
 ///
 /// @param description Encoding geometry and concrete circuit identity.
 /// @param trace Recorded execution, measurements, and decoder diagnostics.
@@ -1159,7 +1214,7 @@ void RenderDecodingGraph(
     PlotFrameCache* cache);
 
 ////////////////////////////////////////////////////////////
-/// @brief Shows native check history beside physical recovery marginals, not a fictitious matching graph.
+/// @brief Shows native check history beside physical recovery marginals without constructing a matching graph.
 ///
 /// @param description Encoding geometry and concrete circuit identity.
 /// @param diagnostic Recorded syndrome and recovery diagnostics.

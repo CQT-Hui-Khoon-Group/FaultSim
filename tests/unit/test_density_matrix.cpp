@@ -4,6 +4,8 @@
 ///
 /// Parametrized gate and inverse-readout sweeps cover one through three qubits.
 /// Additional cases check Bell correlations, conditioned resets, and measurement-noise placement.
+/// Fixed-seed multilayer Clifford sweeps check tableau signs and explicit coordinate mappings.
+/// Independent asymmetric-channel and native-gate oracles are shared in test_simulator.cpp.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -23,6 +25,7 @@
 #include <gtest/gtest.h>
 #include <quest.h>
 #include <random>
+#include <utility>
 #include <vector>
 
 ////////////////////////////////////////////////////////////
@@ -130,7 +133,7 @@ static void InitializeDensityMatrixMeasurementNoise(
     Encoding& encoding,
     const CircuitLayout& measurementLayout) {
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"MeasuredCircuit", measurementLayout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MeasuredCircuit"}}}};
   encoding().Initialize(circuitLayouts, initObs, noise, false, true, "DensityMatrix");
   noise.localization().Initialize(encoding, noise);
@@ -266,37 +269,16 @@ TEST_F(DensityMatrixTest, BellStateMzOutcomesValid) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify Bell state peek Pauli expectations.
-////////////////////////////////////////////////////////////
-TEST_F(DensityMatrixTest, BellStatePeekPauliExpectations) {
-  DensityMatrix dm(2, rng);
-  std::unordered_map<std::uint64_t, std::int8_t> meas;
-  dm.ApplyOperation("H", {0}, meas);
-  dm.ApplyOperation("CNOT", {0, 1}, meas);
-
-  const PauliOperator identity{false, {}};
-  const PauliOperator xx{false, {{{0}, 'X'}, {{1}, 'X'}}};
-  const PauliOperator yy{false, {{{0}, 'Y'}, {{1}, 'Y'}}};
-  const PauliOperator zz{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
-  const PauliOperator z0{false, {{{0}, 'Z'}}};
-
-  EXPECT_NEAR(dm.PeekPauliExpectation(identity), 1.0, 1e-12);
-  EXPECT_NEAR(dm.PeekPauliExpectation(xx), 1.0, 1e-12);
-  EXPECT_NEAR(dm.PeekPauliExpectation(yy), -1.0, 1e-12);
-  EXPECT_NEAR(dm.PeekPauliExpectation(zz), 1.0, 1e-12);
-  EXPECT_NEAR(dm.PeekPauliExpectation(z0), 0.0, 1e-12);
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Verify peek Pauli expectation uses backend qubit ids.
+/// @brief Physical Pauli coordinates resolve through a nonconsecutive, reversed backend mapping.
 ////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, PeekPauliExpectationUsesBackendQubitIds) {
   DensityMatrix dm(2, rng);
+  dm.RegisterQubits({{27}, {9}});
   std::unordered_map<std::uint64_t, std::int8_t> meas;
   dm.ApplyOperation("X", {1}, meas);
 
-  const PauliOperator z0{false, {{{0}, 'Z'}}};
-  const PauliOperator z1{false, {{{1}, 'Z'}}};
+  const PauliOperator z0{false, {{{27}, 'Z'}}};
+  const PauliOperator z1{false, {{{9}, 'Z'}}};
 
   EXPECT_NEAR(dm.PeekPauliExpectation(z0), 1.0, 1e-12);
   EXPECT_NEAR(dm.PeekPauliExpectation(z1), -1.0, 1e-12);
@@ -433,6 +415,7 @@ TEST_P(DensityMatrixTwoQubitGateTest, CnotAndCzProduceSignedBellCorrelations) {
   const PauliOperator xx{false, {{{0}, 'X'}, {{1}, 'X'}}};
   const PauliOperator yy{false, {{{0}, 'Y'}, {{1}, 'Y'}}};
   const PauliOperator zz{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
+  EXPECT_NEAR(dm.PeekPauliExpectation(PauliOperator{false, {}}), 1, 1e-12);
   EXPECT_NEAR(dm.PeekPauliExpectation(xx), 1, 1e-12);
   EXPECT_NEAR(dm.PeekPauliExpectation(yy), -1, 1e-12);
   EXPECT_NEAR(dm.PeekPauliExpectation(zz), 1, 1e-12);
@@ -448,15 +431,22 @@ TEST_P(DensityMatrixTwoQubitGateTest, CnotAndCzProduceSignedBellCorrelations) {
 ////////////////////////////////////////////////////////////
 TEST_P(DensityMatrixNQubitsTest, RandomCliffordEvolveMatchesTableauStabilizers) {
   const int n = GetParam();
-  const CircuitLayout layout = Random::GenerateRandomCliffordUnitaryCircuit(n, 1, 73);
-  DensityMatrix dm(n, rng);
-  StabilizerState reference(n, rng);
-  dm.Evolve(layout);
-  reference.Evolve(layout);
-  const auto generators = reference.GetStabilizerGenerators();
-  ASSERT_EQ(generators.size(), n);
-  for (const auto& generator : generators) {
-    EXPECT_NEAR(dm.PeekPauliExpectation({false, generator.second}), generator.first ? -1 : 1, 1e-10);
+  for (const auto& [seed, layers] : {std::pair{73U, 1U}, std::pair{109U, 3U}, std::pair{211U, 5U}}) {
+    SCOPED_TRACE("seed=" + std::to_string(seed) + " layers=" + std::to_string(layers));
+    CircuitLayout layout;
+    for (unsigned layer = 0; layer < layers; ++layer) {
+      const auto next = Random::GenerateRandomCliffordUnitaryCircuit(n, 1, seed + layer);
+      layout.insert(layout.end(), next.begin(), next.end());
+    }
+    DensityMatrix dm(n, rng);
+    StabilizerState reference(n, rng);
+    dm.Evolve(layout);
+    reference.Evolve(layout);
+    const auto generators = reference.GetStabilizerGenerators();
+    ASSERT_EQ(generators.size(), n);
+    for (const auto& generator : generators) {
+      EXPECT_NEAR(dm.PeekPauliExpectation({false, generator.second}), generator.first ? -1 : 1, 1e-10);
+    }
   }
 }
 

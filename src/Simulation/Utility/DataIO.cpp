@@ -13,6 +13,7 @@
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Utility/DataIO.hpp>
 #include <Simulation/Utility/Numeric.hpp>
+#include <Simulation/Utility/Serialization.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -66,31 +67,31 @@ CircuitLayout LoadCircuitLayout(const std::filesystem::path& filePath) {
     throw std::runtime_error("LoadCircuitLayout : Failed to open circuit file for reading.");
   }
 
-  std::size_t circuitDepth;
-  file.read(reinterpret_cast<char*>(&circuitDepth), sizeof(std::size_t));
+  const auto circuitDepth = ReadBinaryPod<std::size_t>(file, filePath);
+  ValidateBinaryPayloadSize(file, circuitDepth, sizeof(std::size_t), filePath);
   CircuitLayout circuitLayout(circuitDepth);
 
   for (std::size_t cycle = 0; cycle < circuitDepth; cycle++) {
-    std::size_t numOperationTypes;
-    file.read(reinterpret_cast<char*>(&numOperationTypes), sizeof(std::size_t));
+    const auto numOperationTypes = ReadBinaryPod<std::size_t>(file, filePath);
+    ValidateBinaryPayloadSize(file, numOperationTypes, 2 * sizeof(std::size_t), filePath);
 
     for (std::size_t operationIndex = 0; operationIndex < numOperationTypes; operationIndex++) {
-      std::size_t operationTypeLength;
-      file.read(reinterpret_cast<char*>(&operationTypeLength), sizeof(std::size_t));
+      const auto operationTypeLength = ReadBinaryPod<std::size_t>(file, filePath);
+      ValidateBinaryPayloadSize(file, operationTypeLength, 1, filePath);
 
       std::string operationType(operationTypeLength, ' ');
-      file.read(&operationType[0], operationTypeLength);
+      file.read(operationType.data(), static_cast<std::streamsize>(operationTypeLength));
 
-      std::size_t numQubits;
-      file.read(reinterpret_cast<char*>(&numQubits), sizeof(std::size_t));
+      const auto numQubits = ReadBinaryPod<std::size_t>(file, filePath);
+      ValidateBinaryPayloadSize(file, numQubits, sizeof(std::size_t), filePath);
 
       circuitLayout[cycle][operationType].resize(numQubits);
       for (std::size_t qubitIndex = 0; qubitIndex < numQubits; qubitIndex++) {
-        std::size_t qubitDimension;
-        file.read(reinterpret_cast<char*>(&qubitDimension), sizeof(std::size_t));
+        const auto qubitDimension = ReadBinaryPod<std::size_t>(file, filePath);
+        ValidateBinaryPayloadSize(file, qubitDimension, sizeof(std::uint16_t), filePath);
         QubitCoordinates qubit(qubitDimension);
         for (std::size_t cord = 0; cord < qubitDimension; cord++) {
-          file.read(reinterpret_cast<char*>(&qubit[cord]), sizeof(std::uint16_t));
+          qubit[cord] = ReadBinaryPod<std::uint16_t>(file, filePath);
         }
         circuitLayout[cycle][operationType][qubitIndex] = qubit;
       }

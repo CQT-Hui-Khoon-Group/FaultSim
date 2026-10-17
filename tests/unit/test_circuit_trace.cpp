@@ -85,7 +85,10 @@ static std::vector<std::filesystem::path> TestCircuitTraceDecoderFrames(const st
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Immutable artwork aliases survive replacement, fallback, and interrupted publication.
+/// @brief Publication replaces complete artifacts without consuming another writer's temporary file.
+///
+/// Destination parents are created on demand. A blocked parent fails without
+/// changing the existing artifact or leaving an owned staging directory behind.
 ////////////////////////////////////////////////////////////
 TEST(CircuitTraceTest, FramePublicationIsAtomic) {
   RenderScratch scratch;
@@ -104,8 +107,15 @@ TEST(CircuitTraceTest, FramePublicationIsAtomic) {
   RenderScratch::PublishBytes("third", target);
   EXPECT_EQ(read(target), "third");
   EXPECT_EQ(read(source), "first");
-  EXPECT_FALSE(std::filesystem::exists(partial));
-  EXPECT_THROW(RenderScratch::PublishBytes("bytes", scratch.directory / "missing/target.png"), std::runtime_error);
+  EXPECT_EQ(read(partial), "unfinished");
+  const auto nested = scratch.directory / "missing/target.png";
+  RenderScratch::PublishBytes("bytes", nested);
+  EXPECT_EQ(read(nested), "bytes");
+  EXPECT_THROW(RenderScratch::PublishBytes("bytes", source / "target.png"), std::filesystem::filesystem_error);
+  EXPECT_EQ(read(source), "first");
+  EXPECT_EQ(read(target), "third");
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(scratch.directory))
+    EXPECT_FALSE(entry.path().filename().string().starts_with("faultsim-render-"));
   RenderScratch::Publish(source, target);
   EXPECT_EQ(read(target), "first");
   EXPECT_FALSE(std::filesystem::exists(source));
@@ -409,7 +419,7 @@ TEST(CircuitTraceTest, FixedFaultExecutionPreservesIdealAndExplicitInitializatio
         EXPECT_NEAR(memory.expectations.at(NATIVE_DECODER_IDENTIFIER), 1.0, 1e-12) << seed;
       }
       const auto ordinary = encoding().Run(noise, decoding, "StabilizerState");
-      EXPECT_NEAR(ordinary.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(identifier).trialExpectation, 1.0, 1e-12);
+      EXPECT_NEAR(ordinary.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(identifier).at(0).trialExpectation, 1.0, 1e-12);
       if (!explicitPreparation && (scheme == "CliNR(1|1)" || scheme == "RotatedSurfaceCode(3)")) {
         const auto directory = GetTestResultsPath() / "CircuitTraceProtocols" / encoding().GetEncodingIdentifier(true);
         ASSERT_NO_THROW(RenderConceptualCircuit(description, directory / "Conceptual", TEST_PLOT_DARK_MODE));
@@ -604,7 +614,7 @@ TEST(CircuitTraceTest, NativeSteaneRecordsSeparatedSyndromesAndExactRecovery) {
   const auto trace = encoding().TraceFaultConfiguration(id, {}, noise, decoding, "StabilizerState", 42);
   ASSERT_TRUE(trace.accepted);
   const auto ordinary = encoding().Run(noise, decoding, "StabilizerState");
-  EXPECT_DOUBLE_EQ(ordinary.acceptedTrials.at("NATIVE").at(id).trialExpectation, trace.expectations.at("NATIVE"));
+  EXPECT_DOUBLE_EQ(ordinary.acceptedTrials.at("NATIVE").at(id).at(0).trialExpectation, trace.expectations.at("NATIVE"));
   ASSERT_TRUE(trace.decoders.contains("NATIVE"));
   const auto& native = trace.decoders.at("NATIVE");
   EXPECT_TRUE(native.edges.empty());
@@ -797,7 +807,7 @@ TEST(TrialReplayTest, SteaneCalibrationSurvivesIndependentReload) {
         restored().decoding = Decoding({"MWPM"});
         restored().decoding.Initialize(restored().encoding, restored().noise, context);
         for (const auto& result : results) {
-          const auto& trial = result.acceptedTrials.at("MWPM").at(context);
+          const auto& trial = result.acceptedTrials.at("MWPM").at(context).at(0);
           SCOPED_TRACE("seed=" + std::to_string(trial.randomSeed));
           for (auto* replayCircuit : {&original, &copied, &restored}) {
             for (int repeat = 0; repeat < 2; ++repeat) {
@@ -849,7 +859,7 @@ TEST(CircuitTraceTest, NoDecoderProducesNoAdditionalView) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Exploded layers preserve supplied detector-event bits, not persistent negative syndrome values.
+/// @brief Exploded layers preserve supplied detector-event bits independently of persistent negative syndromes.
 ////////////////////////////////////////////////////////////
 TEST(CircuitTraceTest, DetectorLayersPreserveEventBitsAndGroupNativeRounds) {
   ApplyTestPathRedirects();
@@ -1361,7 +1371,7 @@ TEST(CircuitTraceTest, AnimationPreservesShortAndLongSequences) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Encoder output failures propagate instead of reporting an incomplete bundle as successful.
+/// @brief Encoder output failures propagate and prevent incomplete bundles from being reported as successful.
 ////////////////////////////////////////////////////////////
 TEST(CircuitTraceTest, AnimationOutputFailuresPropagate) {
   ApplyTestPathRedirects();
@@ -1600,7 +1610,7 @@ TEST(CircuitTraceTest, InvocationSeparatesGeometryThemeAndFaults) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief A failed shared producer notifies later consumers rather than leaving pending futures.
+/// @brief A failed shared producer resolves later consumers' futures with the failure.
 ////////////////////////////////////////////////////////////
 TEST(CircuitTraceTest, InvocationPropagatesFrameFailure) {
   ApplyTestPathRedirects();
@@ -1710,7 +1720,7 @@ TEST(CircuitTraceTest, SharedDecoderBodiesPreserveEveryFrame) {
     EXPECT_THROW(
         ComposePlotFrames(
             {{body, header}},
-            {directory / "missing/raw.png"},
+            {rawOutput / "blocked.png"},
             {},
             &headerCache,
             [](int, int, const PlotFrameProducer&) {}),
@@ -1740,7 +1750,7 @@ TEST(CircuitTraceTest, SharedDecoderBodiesPreserveEveryFrame) {
             &headerCache),
         std::runtime_error);
     EXPECT_FALSE(std::filesystem::exists(composed.string() + ".part"));
-    EXPECT_THROW(ComposePlotFrames({{body, header}}, {directory / "missing" / "frame.png"}), std::runtime_error);
+    EXPECT_THROW(ComposePlotFrames({{body, header}}, {composed / "blocked.png"}), std::runtime_error);
     for (const std::string name : {"first", "second", "changed"}) {
       std::vector<std::string> hashes;
       for (const auto& path : {directory / (name == "changed" ? "changed-baseline" : "baseline"), directory / name}) {
@@ -2299,7 +2309,7 @@ TEST(CircuitTraceTest, TopologyStabilizerPlaquettes) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Reused ancillas move at reset boundaries according to actual couplings, not display-frame order.
+/// @brief Actual couplings determine reused-ancilla moves at reset boundaries.
 ////////////////////////////////////////////////////////////
 TEST(CircuitTraceTest, TopologyAncillasFollowActiveFace) {
   ApplyTestPathRedirects();
@@ -2490,10 +2500,10 @@ TEST(TrialReplayTest, SavedTrialsReproduceAllObservableContributions) {
       const auto ordinary = encoding().Run(noise, decoder, backend);
       const auto& trials = ordinary.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
       ASSERT_EQ(trials.size(), 3U);
-      seeds.insert(trials.at("First").randomSeed);
+      seeds.insert(trials.at("First").at(0).randomSeed);
 
       for (const std::string identifier : {"First", "Second", "Third"}) {
-        const auto& trial = trials.at(identifier);
+        const auto& trial = trials.at(identifier).at(0);
         const auto replay = encoding().ReplayTrial(identifier, trial, noise, decoder, backend);
         ASSERT_TRUE(replay.accepted);
         EXPECT_DOUBLE_EQ(replay.expectations.at(NATIVE_DECODER_IDENTIFIER), trial.trialExpectation);
@@ -2558,7 +2568,7 @@ TEST(TrialReplayTest, EncodingsRestoreSetupAndReplayAcceptedAndRejectedAttempts)
     std::size_t rejected = 0;
     for (int shot = 0; shot < 8 || (scheme == "CliNR(1|1)" && rejected == 0 && shot < 100); ++shot) {
       const auto ordinary = encoding().Run(noise, decoder, "StabilizerState");
-      const auto& trial = ordinary.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(identifier);
+      const auto& trial = ordinary.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(identifier).at(0);
       const auto replay = restored().ReplayTrial(identifier, trial, restoredNoise, restoredDecoder, "StabilizerState");
       ASSERT_TRUE(replay.accepted);
       EXPECT_DOUBLE_EQ(replay.expectations.at(NATIVE_DECODER_IDENTIFIER), trial.trialExpectation);
@@ -2638,7 +2648,7 @@ TEST(TrialReplayTest, MixedGateLocationsAndTrajectoriesSurviveReload) {
         restoredNoise.localization().ConstructNoiseMap(restored, restoredNoise);
         for (int shot = 0; shot < 40; ++shot) {
           const auto run = encoding().Run(noise, decoder, backend);
-          const auto& trial = run.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(identifier);
+          const auto& trial = run.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(identifier).at(0);
           const auto original = encoding().ReplayTrial(identifier, trial, noise, decoder, backend);
           const auto replay = restored().ReplayTrial(identifier, trial, restoredNoise, restoredDecoder, backend);
           EXPECT_DOUBLE_EQ(replay.expectations.at(NATIVE_DECODER_IDENTIFIER), trial.trialExpectation);
@@ -2726,7 +2736,7 @@ TEST(TrialReplayTest, DirectExportsImportAndResumeWithoutFaultStrata) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Density-matrix replay retains the Kraus channel, not a sampled Pauli substitute.
+/// @brief Density-matrix replay retains the full Kraus channel.
 ////////////////////////////////////////////////////////////
 TEST(TrialReplayTest, DensityMatrixKrausChannelReplay) {
   ApplyTestPathRedirects();
@@ -2746,7 +2756,7 @@ TEST(TrialReplayTest, DensityMatrixKrausChannelReplay) {
   Decoding decoder({"Native"});
   for (int shot = 0; shot < 12; ++shot) {
     const auto run = encoding().Run(noise, decoder, "DensityMatrix");
-    const auto& trial = run.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("KrausReplay");
+    const auto& trial = run.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("KrausReplay").at(0);
     const auto trace = encoding().ReplayTrial("KrausReplay", trial, noise, decoder, "DensityMatrix");
     ASSERT_TRUE(trace.accepted);
     EXPECT_DOUBLE_EQ(trace.expectations.at(NATIVE_DECODER_IDENTIFIER), trial.trialExpectation);
@@ -2778,7 +2788,7 @@ TEST(TrialReplayTest, StateVectorKrausChannelReplay) {
   Decoding decoder({"Native"});
   for (int shot = 0; shot < 32; ++shot) {
     const auto run = encoding().Run(noise, decoder, "StateVector");
-    const auto& trial = run.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("KrausReplay");
+    const auto& trial = run.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("KrausReplay").at(0);
     if ((shot % 2) == 0)
       noise.GetChannel(0)().ClearKrausCaches();
     const auto trace = encoding().ReplayTrial("KrausReplay", trial, noise, decoder, "StateVector");
@@ -3057,7 +3067,7 @@ TEST(TrialReplayTest, NoisyRecordingPreservesAllEvolutionOverloads) {
           EXPECT_EQ(ordinary().GetMeasurementRegister(), recorded().GetMeasurementRegister());
           EXPECT_EQ(ordinary().GetCycleIndex(), recorded().GetCycleIndex());
           ASSERT_FALSE(record.measurements.empty());
-          // Density-matrix reset is a channel, not a sampled internal measurement.
+          // Density-matrix reset applies the channel without sampling an internal measurement.
           EXPECT_TRUE(std::any_of(record.operations.begin(), record.operations.end(), [](const auto& operation) {
             return operation.label == "RX";
           }));

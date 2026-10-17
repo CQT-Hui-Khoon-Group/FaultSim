@@ -29,6 +29,7 @@
 
 None::None(const std::string& encodingArgs, const std::string& simulatorIdentifier)
     : EncodingBase("None", simulatorIdentifier) {
+  supportedDecoderIdentifiers = {NATIVE_DECODER_IDENTIFIER};
   (void)None::NormalizeArgumentFormat(encodingArgs);
 }
 
@@ -57,7 +58,7 @@ CircuitExecutionTrace None::TraceFaultConfiguration(
     const auto found = circuits.find(circuitConfig);
     if (found != circuits.end()) {
       trace.accepted = true;
-      trace.expectations[decoder] = found->second.trialExpectation;
+      trace.expectations[decoder] = found->second.at(0).trialExpectation;
     }
   }
   return trace;
@@ -89,6 +90,7 @@ EncodingRunResult None::RunImpl(
   TrialData trialData;
   trialData.trialWeight = trialWeight;
   trialData.SetFaultConfiguration(faultConfiguration);
+  results.proposalSeeds.emplace_back();
 
   for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
     if constexpr (recordExecution) {
@@ -101,6 +103,8 @@ EncodingRunResult None::RunImpl(
     const auto& prepared = *preparedEncodedCircuits.at(initialization);
     const std::uint64_t numEncodedQubits = encodedQubitCount;
     const auto attemptSeed = (recordExecution ? *trace->seed : GenerateTrialSeed());
+    for (const auto& [observable, circuitConfig] : observableConfigs)
+      results.proposalSeeds.back()[circuitConfig] = attemptSeed;
     trialData.randomSeed = attemptSeed;
     Simulator state;
 
@@ -159,7 +163,7 @@ EncodingRunResult None::RunImpl(
       }
 
       trialData.trialExpectation = trialSample;
-      results.acceptedTrials[NATIVE_DECODER_IDENTIFIER][circuitConfig] = trialData;
+      results.acceptedTrials[NATIVE_DECODER_IDENTIFIER][circuitConfig].push_back(trialData);
       if constexpr (recordExecution) {
         if (circuitConfig == trace->circuitConfig)
           return results;

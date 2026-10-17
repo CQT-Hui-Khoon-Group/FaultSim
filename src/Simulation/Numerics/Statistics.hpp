@@ -32,6 +32,14 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
+/// @brief Denominator floor for relative estimator precision and convergence checks.
+///
+/// Shared by experiment stopping and fit-endpoint resolution. This protects
+/// division near zero; it does not replace an observed variance or uncertainty.
+////////////////////////////////////////////////////////////
+inline constexpr double CONVERGENCE_RELATIVE_FLOOR = 1e-12;
+
+////////////////////////////////////////////////////////////
 /// @brief Mean, variance, and potentially asymmetric confidence bounds for an estimator.
 ////////////////////////////////////////////////////////////
 struct EstimatorStats {
@@ -83,7 +91,7 @@ double SampleTruncatedNormal(
 ///
 /// This function calculates the mean value of the provided data, optionally using
 /// weights. If no weights are provided, it returns the standard unweighted average.
-/// Weighted means divide by the sum of weights; callers must ensure that sum is nonzero.
+/// Weighted means divide by the sum of weights; the weight sum must be nonzero.
 ///
 /// @param data Input dataset.
 /// @param weights Optional vector of weights for weighted mean.
@@ -349,7 +357,7 @@ double RelativeConfidenceIntervalWidth(double mean, double lowerCI, double upper
 /// @param withReplacement Boolean flag for sampling with replacement (default: true).
 /// @param weights Optional finite, nonnegative sampling weights. Their sum must be positive;
 ///        sampling without replacement requires at least numSamples positive weights.
-///        These weight-value conditions are caller preconditions, not validated here.
+///        Callers must satisfy these weight-value conditions; this function leaves them unchecked.
 /// @param parallel An indicator of whether to run the function in parallel, if supported.
 /// @return Tuple of sampled values and their original input weights (ones for unweighted sampling).
 ////////////////////////////////////////////////////////////

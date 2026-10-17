@@ -1035,6 +1035,106 @@ TEST_F(ChannelCalculationsTest, ChannelInfidelityCalculations) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Compare the pure-state objective and analytic gradient with independent density-matrix calculations.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, PureStateFidelityObjectiveAndGradient) {
+  for (const std::size_t qubits : {1U, 2U}) {
+    auto kraus = ExtendChannel(amplitudeDampingKraus, qubits);
+    const Eigen::Index dimension = kraus.front().rows();
+    Eigen::MatrixXcd fourier(dimension, dimension);
+    for (Eigen::Index row = 0; row < dimension; ++row) {
+      for (Eigen::Index col = 0; col < dimension; ++col) {
+        fourier(row, col) = std::exp(std::complex<double>(0.0, 2.0 * M_PI * row * col / dimension)) / std::sqrt(dimension);
+      }
+    }
+    for (auto& op : kraus) op = (fourier * op).eval();
+    const auto DensityObjective = [&](const std::vector<double>& angles) {
+      Eigen::VectorXcd state(dimension);
+      double product = 1.0;
+      for (Eigen::Index i = 0; i < dimension; ++i) {
+        state(i) = product * (i + 1 < dimension ? std::cos(angles[i] / 4.0) : 1.0);
+        if (i > 0) state(i) *= std::exp(std::complex<double>(0.0, angles[dimension + i - 2]));
+        if (i + 1 < dimension) product *= std::sin(angles[i] / 4.0);
+      }
+      const Eigen::MatrixXcd density = state * state.adjoint();
+      return (density * ApplyChannel(kraus, density)).trace().real();
+    };
+    for (const double origin : {0.0, 0.73, 2.0 * M_PI, -1.4, 4.0 * M_PI}) {
+      std::vector<double> angles(2 * (dimension - 1), origin);
+      if (origin == 0.73) {
+        for (std::size_t i = 0; i < angles.size(); ++i) angles[i] += 0.29 * i;
+      }
+      std::vector<double> gradient(angles.size()), unused;
+      const double value = ObjectiveChannelFidelityKraus(angles, gradient, &kraus);
+      EXPECT_NEAR(value, DensityObjective(angles), 2e-14);
+      EXPECT_DOUBLE_EQ(value, ObjectiveChannelFidelityKraus(angles, unused, &kraus));
+      constexpr double step = 1e-5;
+      for (std::size_t coordinate = 0; coordinate < angles.size(); ++coordinate) {
+        SCOPED_TRACE(::testing::Message() << "qubits=" << qubits << " origin=" << origin << " coordinate=" << coordinate);
+        auto plus = angles, minus = angles;
+        plus[coordinate] += step;
+        minus[coordinate] -= step;
+        const double difference = (DensityObjective(plus) - DensityObjective(minus)) / (2.0 * step);
+        EXPECT_TRUE(std::isfinite(gradient[coordinate]));
+        EXPECT_NEAR(gradient[coordinate], difference, 3e-9);
+      }
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Check known worst-case values across weak noise, arities, and equivalent channel representations.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, WorstCaseInfidelityKnownChannelsAndWeakNoise) {
+  const Eigen::MatrixXcd x = (Eigen::MatrixXcd(2, 2) << 0.0, 1.0, 1.0, 0.0).finished();
+  const Eigen::MatrixXcd y = (Eigen::MatrixXcd(2, 2) << 0.0, std::complex<double>(0, -1),
+      std::complex<double>(0, 1), 0.0).finished();
+  const Eigen::MatrixXcd z = (Eigen::MatrixXcd(2, 2) << 1.0, 0.0, 0.0, -1.0).finished();
+  const Eigen::MatrixXcd axis = (x + 2.0 * y + 3.0 * z) / std::sqrt(14.0);
+  for (const double strength : {0.0, 1e-8, 1e-5, 1e-3, 0.2}) {
+    for (const std::size_t qubits : {1U, 2U}) {
+      SCOPED_TRACE(::testing::Message() << "strength=" << strength << " qubits=" << qubits);
+      const Eigen::Index dimension = Eigen::Index{1} << qubits;
+      const Eigen::MatrixXcd identity = Eigen::MatrixXcd::Identity(dimension, dimension);
+      Eigen::MatrixXcd generator = axis;
+      if (qubits == 2) generator = Eigen::kroneckerProduct(axis, x).eval();
+      const std::vector<Eigen::MatrixXcd> rotation = {
+          std::sqrt(1.0 - strength) * identity + std::complex<double>(0.0, std::sqrt(strength)) * generator};
+      const double tolerance = std::max(2e-12, strength * 1e-8);
+      EXPECT_NEAR(CalculateChannelInfidelity(rotation), strength, tolerance);
+      const std::vector<Eigen::MatrixXcd> damping = {
+          (Eigen::MatrixXcd(2, 2) << 1.0, 0.0, 0.0, std::sqrt(1.0 - strength)).finished(),
+          (Eigen::MatrixXcd(2, 2) << 0.0, std::sqrt(strength), 0.0, 0.0).finished()};
+      auto extended = ExtendChannel(damping, qubits);
+      const double expected = 1.0 - std::pow(1.0 - strength, qubits);
+      const double calculated = CalculateChannelInfidelity(extended);
+      EXPECT_NEAR(calculated, expected, tolerance);
+      EXPECT_NEAR(CalculateChannelInfidelity(ComputePauliTransferMatrix(extended)), calculated, tolerance);
+      std::reverse(extended.begin(), extended.end());
+      for (auto& op : extended) op *= std::complex<double>(0.0, 1.0);
+      EXPECT_NEAR(CalculateChannelInfidelity(extended), calculated, tolerance);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Reject malformed WRST inputs before invoking the numerical search.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, WorstCaseInfidelityRejectsInvalidInputs) {
+  EXPECT_THROW(CalculateChannelInfidelity(std::vector<Eigen::MatrixXcd>{}), std::invalid_argument);
+  EXPECT_THROW(CalculateChannelInfidelity(std::vector<Eigen::MatrixXcd>{Eigen::MatrixXcd(0, 0)}), std::invalid_argument);
+  EXPECT_THROW(CalculateChannelInfidelity(std::vector<Eigen::MatrixXcd>{Eigen::MatrixXcd::Zero(2, 3)}), std::invalid_argument);
+  auto invalid = identityKraus;
+  invalid.push_back(Eigen::MatrixXcd::Identity(4, 4));
+  EXPECT_THROW(CalculateChannelInfidelity(invalid), std::invalid_argument);
+  invalid = identityKraus;
+  invalid.front()(0, 0) = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_THROW(CalculateChannelInfidelity(invalid), std::invalid_argument);
+  std::vector<double> wrongAngles(1), unused;
+  EXPECT_THROW(ObjectiveChannelFidelityKraus(wrongAngles, unused, &identityKraus), std::invalid_argument);
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Verify average channel infidelity identity is zero.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, AverageChannelInfidelityIdentityIsZero) {
@@ -1279,7 +1379,7 @@ TEST_F(ChannelCalculationsTest, SparseChannelDistributionReturnsExactBasisEndpoi
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief A nearby channel continues through decomposition instead of the endpoint fast path.
+/// @brief A nearby channel takes the decomposition path.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, SparseChannelDistributionDoesNotCollapseNearBasisChannel) {
   const std::unordered_map<std::string, Eigen::MatrixXd> basis = {
@@ -1671,6 +1771,30 @@ TEST_F(ChannelCalculationsTest, StabilizerCircuitLayoutConstructionSizes) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Two-qubit Clifford matrices follow the execution order of their layouts.
+///
+/// Uses noncommuting local and entangling layers so reversing the circuit-product
+/// order cannot pass through a coincidental commutation or global phase.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, TwoQubitCliffordMatricesFollowCircuitExecutionOrder) {
+    const auto& twoQubitCliffords = GetTwoQubitCliffordOperators();
+    const std::string label = "HW|HCNOTI|W";
+    ASSERT_TRUE(twoQubitCliffords.contains(label));
+
+    const Eigen::MatrixXcd beforeCnot =
+        Eigen::kroneckerProduct(S, H).eval();
+    const Eigen::MatrixXcd afterCnot =
+        Eigen::kroneckerProduct(I, W).eval();
+    const Eigen::MatrixXcd expectedOperator =
+        afterCnot * CNOT_01 * beforeCnot;
+
+    EXPECT_TRUE(MatricesApproximatelyEqual(
+        ComputePauliTransferMatrix({twoQubitCliffords.at(label)}),
+        ComputePauliTransferMatrix({expectedOperator}),
+        1e-10));
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Verify two qubit layouts preserve same label targets.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, TwoQubitLayoutsPreserveSameLabelTargets) {
@@ -1840,7 +1964,7 @@ TEST_F(ChannelCalculationsTest, GetGhzCircuitLayoutStructure) {
 ///
 /// This test checks that the CheckChannelsFormBasis function correctly
 /// determines whether channels span the trace-preserving PTM space; the spanning
-/// family may be redundant rather than linearly independent.
+/// family may contain linearly dependent elements.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, CheckChannelsFormBasis) {
   // Test with empty basis
@@ -2327,7 +2451,41 @@ TEST_F(ChannelCalculationsTest, SparseApproximateChannelDistributionTwoQubit) {
   }
 }
 
-////////////////////////////////////////////////////////////
+///////////////////////////////////////////
+/// @brief Symmetric two-qubit approximation ties retain deterministic support across nearby targets.
+///////////////////////////////////////////
+TEST_F(ChannelCalculationsTest, SymmetricTwoQubitApproximationSupportIsStableAcrossRoundoffTies) {
+    const auto& stabilizerPTMs2Q = GetStabilizerChannelPTMs(2);
+    const std::tuple<double, double, std::size_t> noiseRange{
+        1e-3,
+        1e-2,
+        3};
+    Channel channel("AmplitudeDamping", noiseRange);
+
+    for (const double targetInfidelity : {
+             1e-3,
+             1.0001e-3,
+             1.0003e-3}) {
+        SCOPED_TRACE(ToScientificString(targetInfidelity));
+        const Eigen::MatrixXd targetPTM =
+            channel().GetPauliTransferMatrix(
+                targetInfidelity,
+                2);
+        const auto approximation =
+            CalculateSparseApproximateChannelDistribution(
+                targetPTM,
+                targetInfidelity,
+                0.1,
+                stabilizerPTMs2Q);
+
+        ASSERT_EQ(approximation.size(), 2u);
+        EXPECT_TRUE(approximation.contains("I"));
+        EXPECT_TRUE(approximation.contains("RIZ"));
+        EXPECT_FALSE(approximation.contains("RZI"));
+    }
+}
+
+///////////////////////////////////////////
 /// @brief Approximate non-stabilizer reconstructions have positive-semidefinite Choi matrices.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ApproximateNonstabilizerReconstructionsAreCptp) {
@@ -2403,7 +2561,7 @@ TEST_F(ChannelCalculationsTest, ApproximateNonstabilizerReconstructionsAreCptp) 
 ///
 /// The three independently constructed diagonal PTMs are linearly independent,
 /// so their mixture has unique coefficients. The interior target exercises the
-/// sparse solver rather than its exact-basis endpoint shortcut.
+/// sparse solver, bypassing its exact-basis endpoint shortcut.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, SparseTwoQubitDistributionRecoversKnownPauliMixture) {
   const Eigen::MatrixXd identityPTM = Eigen::MatrixXd::Identity(16, 16);

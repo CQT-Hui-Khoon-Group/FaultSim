@@ -534,7 +534,7 @@ TEST_F(SimulationTest, RandomComponentConfigExpansionUsesQubitAndIDCartesianProd
 ////////////////////////////////////////////////////////////
 /// @brief Uniform random config expansion forms Cartesian product of qubit and ID ranges.
 ///
-/// This ensures Uniform keeps nearest-neighbor/depth fixed while expanding
+/// Checks that Uniform keeps nearest-neighbor/depth fixed while expanding
 /// all qubit-count and circuit-ID combinations.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulationTest, RandomUniformExpansionUsesQubitAndIDCartesianProduct) {
@@ -602,7 +602,7 @@ TEST_F(SimulationTest, DirectSimulationRunsOneBatchAfterPreloadedConvergenceStat
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify direct simulation keeps before and after raw data separate.
+/// @brief Direct backends retain separate placement data, including parallel factored trajectories.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulationTest, DirectSimulationKeepsBeforeAndAfterRawDataSeparate) {
   ApplyTestPathRedirects();
@@ -616,51 +616,53 @@ TEST_F(SimulationTest, DirectSimulationKeepsBeforeAndAfterRawDataSeparate) {
   const std::string encodingScheme = "None";
   const std::string noiseScheme = "Unitary(X)";
   const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
-  const std::string simulatorIdentifier = "StateVector";
+  for (const std::string simulatorIdentifier : {"StateVector", "FrameFactoredStateVector"}) {
+    const bool parallel = simulatorIdentifier == "FrameFactoredStateVector";
+    const std::size_t batchSize = parallel ? 4 : 1;
+    for (const NoisePlacement placement : {NoisePlacement::before, NoisePlacement::after}) {
+      DirectSimulation(
+          circuitName,
+          encodingScheme,
+          noiseScheme,
+          noiseRange,
+          DEFAULT_PHYSICAL_METRIC,
+          {"Native"},
+          simulatorIdentifier,
+          batchSize,
+          0.0,
+          95.0,
+          {"NIS"},
+          parallel,
+          placement);
+    }
 
-  for (const NoisePlacement placement : {NoisePlacement::before, NoisePlacement::after}) {
-    DirectSimulation(
-        circuitName,
-        encodingScheme,
-        noiseScheme,
-        noiseRange,
-        DEFAULT_PHYSICAL_METRIC,
-        {"Native"},
-        simulatorIdentifier,
-        1,
-        0.0,
-        95.0,
-        {"NIS"},
-        false,
-        placement);
+    const auto BuildStatsPath = [&](NoisePlacement placement) {
+      return DATA_PATH /
+          Experiment::GetExperimentPath(
+                 circuitName,
+                 encodingScheme,
+                 noiseScheme,
+                 DEFAULT_PHYSICAL_METRIC,
+                 simulatorIdentifier,
+                 "Native",
+                 placement) /
+          ToScientificString(1e-3) / TrialStorageFile(simulatorIdentifier, 0, "cumulative_stats.bin");
+    };
+    const std::filesystem::path beforeStats = BuildStatsPath(NoisePlacement::before);
+    const std::filesystem::path afterStats = BuildStatsPath(NoisePlacement::after);
+    EXPECT_NE(beforeStats, afterStats);
+    ASSERT_TRUE(std::filesystem::exists(beforeStats));
+    ASSERT_TRUE(std::filesystem::exists(afterStats));
+    EXPECT_DOUBLE_EQ(ReadExperimentStatsFromFile(beforeStats).totalNumTrials, batchSize);
+    EXPECT_DOUBLE_EQ(ReadExperimentStatsFromFile(afterStats).totalNumTrials, batchSize);
   }
-
-  const auto BuildStatsPath = [&](NoisePlacement placement) {
-    return DATA_PATH /
-        Experiment::GetExperimentPath(
-               circuitName,
-               encodingScheme,
-               noiseScheme,
-               DEFAULT_PHYSICAL_METRIC,
-               simulatorIdentifier,
-               "Native",
-               placement) /
-        ToScientificString(1e-3) / TrialStorageFile(simulatorIdentifier, 0, "cumulative_stats.bin");
-  };
-  const std::filesystem::path beforeStats = BuildStatsPath(NoisePlacement::before);
-  const std::filesystem::path afterStats = BuildStatsPath(NoisePlacement::after);
-  EXPECT_NE(beforeStats, afterStats);
-  ASSERT_TRUE(std::filesystem::exists(beforeStats));
-  ASSERT_TRUE(std::filesystem::exists(afterStats));
-  EXPECT_DOUBLE_EQ(ReadExperimentStatsFromFile(beforeStats).totalNumTrials, 1.0);
-  EXPECT_DOUBLE_EQ(ReadExperimentStatsFromFile(afterStats).totalNumTrials, 1.0);
   LOGGING = priorLogging;
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Brickwork random config expansion forms Cartesian product of qubit and ID ranges.
 ///
-/// This ensures Brickwork keeps depth fixed while expanding all qubit-count
+/// Checks that Brickwork keeps depth fixed while expanding all qubit-count
 /// and circuit-ID combinations.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulationTest, RandomBrickworkExpansionUsesQubitAndIDCartesianProduct) {

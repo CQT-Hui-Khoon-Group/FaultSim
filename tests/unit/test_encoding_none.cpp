@@ -123,7 +123,7 @@ static CircuitLayout TestEncodingNoneBuildRegisterWideIdentityBody(std::size_t n
 ////////////////////////////////////////////////////////////
 static void TestEncodingNoneBuildInitializeInputs(
     std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>>& initObs,
+    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initObs,
     std::unordered_map<std::string, std::vector<QubitCoordinates>>& logicalQubits,
     std::unordered_map<std::string, int>& circuitInfo) {
   circuitLayouts.clear();
@@ -161,7 +161,7 @@ static double TestEncodingNoneRunSingleNoneShot(
   if (!byCircuit.contains(circuitConfig)) {
     throw std::runtime_error("RunSingleNoneShot: missing circuit result for config: " + circuitConfig);
   }
-  return byCircuit.at(circuitConfig).trialExpectation;
+  return byCircuit.at(circuitConfig).at(0).trialExpectation;
 }
 
 ////////////////////////////////////////////////////////////
@@ -286,7 +286,7 @@ TEST(NoneEncoding, MaterializesMissingBodyIdentities) {
       {{"I", {{2}, {0}, {1}}}},
       {{"I", {{0}, {1}, {2}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitConfig, body}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
   Noise noise("Depolarizing[GateLevel]", {0.0, 0.0, 1});
   Encoding encoding("None");
@@ -318,7 +318,7 @@ TEST(NoneEncoding, IdlePaddingLeavesInitializationAndObservableSectionsUnchanged
   const InstructionCycle observableCycle = {{"MZ", {{0}}}};
   const CircuitLayout body = {{{"H", {{0}}}, {"I", {{2}}}}, {{"CNOT", {{0}, {1}}}}};
   const CircuitLayout expectedBody = {{{"H", {{0}}}, {"I", {{2}, {1}}}}, {{"CNOT", {{0}, {1}}}, {"I", {{2}}}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
 
   for (const bool noisyInitialization : {false, true}) {
@@ -363,7 +363,7 @@ TEST(NoneEncoding, MaterializedIdlesUseSingleQubitNoiseStrength) {
   const std::string circuitConfig = "IdlePaddingNoise";
   const CircuitLayout body = {{{"H", {{0}, {1}, {2}}}}, {{"CNOT", {{0}, {1}}}}, {{"H", {{0}}}, {"I", {{1}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitConfig, body}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
   Noise noise("Depolarizing[GateLevel(1|10)]", {1e-3, 1e-3, 1});
   Encoding encoding("None");
@@ -408,7 +408,7 @@ TEST(NoneEncoding, InitializeEncodeRun_NoNoiseOnInitOrObs) {
   Encoding enc("None");
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
   TestEncodingNoneBuildInitializeInputs(circuitLayouts, initObs, logicalQubits, circuitInfo);
@@ -432,7 +432,7 @@ TEST(NoneEncoding, InitializeEncodeRun_NoNoiseOnInitOrObs) {
   const auto& byCircuit = results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
   ASSERT_FALSE(byCircuit.empty());
   ASSERT_TRUE(byCircuit.contains("Memory(+X)"));
-  const TrialData& trial = byCircuit.at("Memory(+X)");
+  const TrialData& trial = byCircuit.at("Memory(+X)").at(0);
 
   // With no physical noise and +X -> MX, expect sample fidelity 1
   EXPECT_DOUBLE_EQ(trial.trialExpectation, 1.0);
@@ -448,7 +448,7 @@ TEST(NoneEncoding, ZeroAmplitudeDampingWithIdealSpamRuns) {
   Encoding enc("None");
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
   TestEncodingNoneBuildInitializeInputs(circuitLayouts, initObs, logicalQubits, circuitInfo);
@@ -474,7 +474,7 @@ TEST(NoneEncoding, NoiselessIdentityBodyHasUnitFidelity) {
   const std::string circuitConfig = "RandomUniformClifford";
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {std::string(circuitConfig), TestEncodingNoneBuildRegisterWideIdentityBody(5, 12)}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{}, std::string(circuitConfig)}}}};
 
   EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObs, noise, false, false); });
@@ -500,7 +500,7 @@ TEST(NoneEncoding, NoFaultCountCaseStaysIdeal) {
   const std::string circuitConfig = "RandomUniformClifford";
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {std::string(circuitConfig), TestEncodingNoneBuildRegisterWideIdentityBody(5, 12)}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{}, std::string(circuitConfig)}}}};
 
   EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObs, noise, false, false); });
@@ -523,7 +523,7 @@ TEST(NoneEncoding, FaultCountSweepNoBreaks) {
   const std::string circuitConfig = "RandomUniformClifford";
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {std::string(circuitConfig), Random::GenerateRandomUniformCliffordCircuit(5, 12, true)}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{}, std::string(circuitConfig)}}}};
 
   EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObs, noise, false, false); });
@@ -555,7 +555,7 @@ TEST(NoneEncoding, FaultCountSweepBoundsMeansAndFinalIncrease) {
   const std::string circuitConfig = "RandomUniformClifford";
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {std::string(circuitConfig), Random::GenerateRandomUniformCliffordCircuit(5, 12, true)}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{}, std::string(circuitConfig)}}}};
 
   EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObs, noise, false, false); });
@@ -666,7 +666,7 @@ TEST_P(NoneSimulatorBackendTest, SmallRegisterZReadoutAllBackends) {
   const std::string noiseScheme = "Unitary(Z)[GateLevel]";
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs;
+  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
 
@@ -701,7 +701,7 @@ TEST_P(NoneSimulatorBackendTest, PaddedBodyPreservesNoiselessFidelity) {
   const std::string circuitConfig = "IdlePaddingFidelity";
   const CircuitLayout body = {{{"H", {{0}}}}, {{"S", {{1}}}}, {{"CNOT", {{0}, {1}}}}, {{"H", {{2}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitConfig, body}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>> initObs = {
+  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
       {PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
   Encoding encoding("None", simulatorIdentifier);
   Noise noise("Unitary(Z)[GateLevel]", {0.0, 0.0, 1});

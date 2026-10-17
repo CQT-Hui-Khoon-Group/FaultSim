@@ -3,14 +3,17 @@
 /// @brief Tests for StabilizerState class
 ///
 /// Covers representative gate dispatch, selected state-equivalence checks, Bell/GHZ
-/// measurement correlations, generator access, and register growth. Several gate
-/// cases are smoke tests rather than full operator-equivalence checks.
+/// measurement correlations, generator access, register growth, and the consolidated
+/// reset/phase regression cases. Signed Pauli expectations and the test-only exact
+/// stabilizer overlap are used where equivalence is asserted; smoke cases remain
+/// separate from full operator-equivalence checks.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Noise/Noise.hpp>
+#include <stabilizer_test_helpers.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Utility.hpp>
@@ -85,7 +88,7 @@ class StabilizerStateComprehensiveTest : public ::testing::Test {
     ////////////////////////////////////////////////////////////
     bool StatesAreEquivalent(const StabilizerState& state1, const StabilizerState& state2) {
       // The inner product is sufficient for these pure stabilizer-state equivalence checks.
-      double innerProduct = state1.InnerProduct(state2);
+      double innerProduct = GetStabilizerTestOverlap(state1, state2);
       return std::abs(innerProduct - 1.0) < 1e-10;
     }
 
@@ -598,7 +601,7 @@ TEST_F(StabilizerStateComprehensiveTest, StabilizerGenerators) {
     EXPECT_TRUE(generators.empty());
   });
 
-  // Directly prepared Bell state still uses backend indices rather than registered coordinates.
+  // Directly prepared Bell state uses backend indices; coordinates have not been registered.
   StabilizerState bellState = CreateBellState();
   EXPECT_NO_THROW({
     const auto& generators = bellState.GetStabilizerGenerators();
@@ -631,39 +634,6 @@ TEST_F(StabilizerStateComprehensiveTest, MeasurementRegister) {
   ASSERT_NE(cycleEntryIt, registerAfterMeasure.end())
       << "Expected measurement outcomes keyed by the current cycle index";
   EXPECT_EQ(cycleEntryIt->second.size(), 2u) << "Both Z-basis measurement outcomes should be recorded for this cycle";
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Test inner product calculation
-///
-/// This test checks that inner product calculations match expected behavior
-/// and return values in the expected range [0, 1].
-////////////////////////////////////////////////////////////
-TEST_F(StabilizerStateComprehensiveTest, InnerProduct) {
-  StabilizerState state1(1, rng);
-  StabilizerState state2(1, rng);
-
-  // Test inner product between two states
-  EXPECT_NO_THROW({
-    double product = state1.InnerProduct(state2);
-    EXPECT_GE(product, 0.0) << "Inner product should be non-negative";
-    EXPECT_LE(product, 1.0) << "Inner product should be at most 1";
-  });
-
-  // Test inner product with itself (should be 1)
-  EXPECT_NO_THROW({
-    double product = state1.InnerProduct(state1);
-    EXPECT_NEAR(product, 1.0, 1e-10) << "Inner product of state with itself should be 1";
-  });
-
-  // Test inner product with Bell states
-  StabilizerState bell1 = CreateBellState();
-  StabilizerState bell2 = CreateBellState();
-  EXPECT_NO_THROW({
-    double product = bell1.InnerProduct(bell2);
-    EXPECT_GE(product, 0.0);
-    EXPECT_LE(product, 1.0);
-  });
 }
 
 ////////////////////////////////////////////////////////////
@@ -836,8 +806,8 @@ TEST_F(StabilizerStateComprehensiveTest, ComplexCircuitConstruction) {
     EXPECT_TRUE(std::abs(results[0]) == 1 || std::abs(results[0]) == 2) << "GHZ state measurement should be ±1 or ±2";
   });
 
-  // Exercise a short three-qubit Clifford sequence. This is not a W-state
-  // preparation check; W states are non-stabilizer states.
+  // Exercise a short three-qubit Clifford sequence. W-state preparation is
+  // outside this test because W states are non-stabilizer states.
   StabilizerState wState(3, rng);
 
   EXPECT_NO_THROW(wState.H({0}));
@@ -916,7 +886,7 @@ TEST_F(StabilizerStateComprehensiveTest, AddQubitEquivalence) {
   }
 
   // Compute the inner product - should be 1 (up to a phase)
-  double innerProduct = stateFull.InnerProduct(stateHalf);
+  double innerProduct = GetStabilizerTestOverlap(stateFull, stateHalf);
   if (TestStabilizerStateComprehensiveTestDebugOutputEnabled()) {
     std::cout << "Inner product: " << innerProduct << std::endl;
   }
@@ -969,7 +939,7 @@ TEST_F(StabilizerStateComprehensiveTest, AddQubitEquivalence) {
   }
 
   // Compute inner product
-  double innerProduct2 = stateFull2.InnerProduct(stateHalf2);
+  double innerProduct2 = GetStabilizerTestOverlap(stateFull2, stateHalf2);
   if (TestStabilizerStateComprehensiveTestDebugOutputEnabled()) {
     std::cout << "Inner product with operations: " << innerProduct2 << std::endl;
   }
@@ -984,4 +954,801 @@ TEST_F(StabilizerStateComprehensiveTest, AddQubitEquivalence) {
   // Test that the AddQubit function matches expected behavior by checking the qubit count
   EXPECT_EQ(stateHalf.GetNumQubits(), N) << "After adding qubits, state should have correct number of qubits";
   EXPECT_EQ(stateHalf2.GetNumQubits(), N) << "After adding qubits, state should have correct number of qubits";
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Returns whether verbose stabilizer debug tests should print extra diagnostics.
+///
+/// Enabled when `FAULTSIM_TEST_DEBUG` is set in the environment.
+///
+/// @return True if `FAULTSIM_TEST_DEBUG` is non-null.
+////////////////////////////////////////////////////////////
+static bool TestStabilizerStateDebugTestDebugOutputEnabled() {
+  return std::getenv("FAULTSIM_TEST_DEBUG") != nullptr;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Test fixture for debug tests
+////////////////////////////////////////////////////////////
+class StabilizerStateDebugTest : public ::testing::Test {
+  protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
+    void SetUp() override {
+      rng.seed(42);  // Fixed seed for reproducible tests
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief No-op fixture hook; this fixture needs no shared cleanup.
+    ////////////////////////////////////////////////////////////
+    void TearDown() override {
+      // Clean up any test data
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Compare the exact test-only stabilizer overlap with unity.
+    ///
+    /// Uses an absolute tolerance of 1e-10 on the commuting-projector overlap.
+    ///
+    /// @param state1 First state.
+    /// @param state2 Second state.
+    /// @return True if the inner product is within `1e-10` of unity.
+    ////////////////////////////////////////////////////////////
+    bool StatesAreEquivalent(const StabilizerState& state1, const StabilizerState& state2) {
+      double innerProduct = GetStabilizerTestOverlap(state1, state2);
+      return std::abs(innerProduct - 1.0) < 1e-10;
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Prints string form and qubit count when debug output is enabled.
+    ///
+    /// No-op unless `TestDebugOutputEnabled()` returns true.
+    ///
+    /// @param state State to describe on `std::cout`.
+    /// @param name Label printed before the diagnostic lines.
+    ////////////////////////////////////////////////////////////
+    void PrintStateInfo(const StabilizerState& state, const std::string& name) {
+      if (!TestStabilizerStateDebugTestDebugOutputEnabled()) {
+        return;
+      }
+      std::cout << "\n" << name << " state info:" << std::endl;
+      std::cout << "String representation: " << static_cast<std::string>(state) << std::endl;
+      std::cout << "Number of qubits: " << state.GetNumQubits() << std::endl;
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Random engine used to construct simulator or circuit fixtures.
+    ////////////////////////////////////////////////////////////
+    std::mt19937 rng;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Test V and W gate definitions
+///
+/// This test checks that V and W gates are defined correctly
+/// according to the current FaultSim Clifford convention.
+////////////////////////////////////////////////////////////
+TEST_F(StabilizerStateDebugTest, VAndWGateDefinitions) {
+  // Test V = (HS)^2 equivalence step by step. The calls below execute as
+  // S, H, S, H, which corresponds to product notation (HS)^2.
+  StabilizerState state1(1, rng);
+  StabilizerState state2(1, rng);
+  StabilizerState state3(1, rng);
+  StabilizerState state4(1, rng);
+
+  // Start with |0⟩ state
+  // state1 and state2 start as |0⟩
+
+  // Apply V gate
+  state1.V({0});
+  PrintStateInfo(state1, "After V");
+
+  // Apply the (HS)^2 sequence.
+  state2.S({0});
+  PrintStateInfo(state2, "After S");
+  state2.H({0});
+  PrintStateInfo(state2, "After HS");
+  state2.S({0});
+  PrintStateInfo(state2, "After SHS");
+  state2.H({0});
+  PrintStateInfo(state2, "After (HS)^2");
+
+  // Check equivalence
+  bool equivalent = StatesAreEquivalent(state1, state2);
+  EXPECT_TRUE(equivalent) << "V should be equivalent to (HS)^2";
+
+  if (!equivalent) {
+    if (TestStabilizerStateDebugTestDebugOutputEnabled()) {
+      std::cout << "V and (HS)^2 are not equivalent!" << std::endl;
+      std::cout << "Inner product: " << GetStabilizerTestOverlap(state1, state2) << std::endl;
+    }
+  }
+
+  // Test W = V² equivalence
+  state3.W({0});
+  PrintStateInfo(state3, "After W");
+
+  state4.V({0});
+  PrintStateInfo(state4, "After first V");
+  state4.V({0});
+  PrintStateInfo(state4, "After VV");
+
+  equivalent = StatesAreEquivalent(state3, state4);
+  EXPECT_TRUE(equivalent) << "W should be equivalent to VV";
+
+  if (!equivalent) {
+    if (TestStabilizerStateDebugTestDebugOutputEnabled()) {
+      std::cout << "W and VV are not equivalent!" << std::endl;
+      std::cout << "Inner product: " << GetStabilizerTestOverlap(state3, state4) << std::endl;
+    }
+  }
+
+  // Test W = V^2 = ((HS)^2)^2 equivalence.
+  StabilizerState state5(1, rng);
+  StabilizerState state6(1, rng);
+
+  state5.W({0});
+  PrintStateInfo(state5, "After W (second test)");
+
+  state6.S({0});
+  state6.H({0});
+  state6.S({0});
+  state6.H({0});  // (HS)^2
+  PrintStateInfo(state6, "After (HS)^2");
+  state6.S({0});
+  state6.H({0});
+  state6.S({0});
+  state6.H({0});  // ((HS)^2)^2
+  PrintStateInfo(state6, "After ((HS)^2)^2");
+
+  equivalent = StatesAreEquivalent(state5, state6);
+  EXPECT_TRUE(equivalent) << "W should be equivalent to ((HS)^2)^2";
+
+  if (!equivalent) {
+    if (TestStabilizerStateDebugTestDebugOutputEnabled()) {
+      std::cout << "W and ((HS)^2)^2 are not equivalent!" << std::endl;
+      std::cout << "Inner product: " << GetStabilizerTestOverlap(state5, state6) << std::endl;
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Test S gate properties
+///
+/// This test checks that S gate satisfies expected properties
+/// like S⁴ = I and S†S = I.
+////////////////////////////////////////////////////////////
+TEST_F(StabilizerStateDebugTest, SGateProperties) {
+  // Test S⁴ = I equivalence
+  StabilizerState state1(1, rng);
+  StabilizerState state2(1, rng);
+
+  state1.S({0});
+  PrintStateInfo(state1, "After S");
+  state1.S({0});
+  PrintStateInfo(state1, "After SS");
+  state1.S({0});
+  PrintStateInfo(state1, "After SSS");
+  state1.S({0});
+  PrintStateInfo(state1, "After SSSS");
+
+  state2.I({0});  // Identity
+  PrintStateInfo(state2, "Identity");
+
+  bool equivalent = StatesAreEquivalent(state1, state2);
+  EXPECT_TRUE(equivalent) << "S⁴ should be equivalent to I";
+
+  if (!equivalent) {
+    if (TestStabilizerStateDebugTestDebugOutputEnabled()) {
+      std::cout << "S⁴ and I are not equivalent!" << std::endl;
+      std::cout << "Inner product: " << GetStabilizerTestOverlap(state1, state2) << std::endl;
+    }
+  }
+
+  // Test St S = I equivalence
+  StabilizerState state3(1, rng);
+  StabilizerState state4(1, rng);
+
+  state3.St({0});
+  PrintStateInfo(state3, "After St");
+  state3.S({0});
+  PrintStateInfo(state3, "After St S");
+
+  state4.I({0});  // Identity
+  PrintStateInfo(state4, "Identity (second test)");
+
+  equivalent = StatesAreEquivalent(state3, state4);
+  EXPECT_TRUE(equivalent) << "St S should be equivalent to I";
+
+  if (!equivalent) {
+    if (TestStabilizerStateDebugTestDebugOutputEnabled()) {
+      std::cout << "St S and I are not equivalent!" << std::endl;
+      std::cout << "Inner product: " << GetStabilizerTestOverlap(state3, state4) << std::endl;
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Test complex gate sequences
+///
+/// This test checks that complex gate sequences match expected behavior
+/// and produce expected results.
+////////////////////////////////////////////////////////////
+TEST_F(StabilizerStateDebugTest, ComplexGateSequences) {
+  // Test S-S-S-S = I equivalence
+  StabilizerState state1(1, rng);
+  StabilizerState state2(1, rng);
+
+  state1.S({0});
+  PrintStateInfo(state1, "After S");
+  state1.S({0});
+  PrintStateInfo(state1, "After S-S");
+  state1.S({0});
+  PrintStateInfo(state1, "After S-S-S");
+  state1.S({0});
+  PrintStateInfo(state1, "After S-S-S-S");
+
+  state2.I({0});  // Identity
+  PrintStateInfo(state2, "Identity");
+
+  bool equivalent = StatesAreEquivalent(state1, state2);
+  EXPECT_TRUE(equivalent) << "S-S-S-S should be equivalent to I";
+
+  if (!equivalent) {
+    if (TestStabilizerStateDebugTestDebugOutputEnabled()) {
+      std::cout << "S-S-S-S and I are not equivalent!" << std::endl;
+      std::cout << "Inner product: " << GetStabilizerTestOverlap(state1, state2) << std::endl;
+    }
+  }
+
+  // Test H-V-H-V = I equivalence
+  StabilizerState state3(1, rng);
+  StabilizerState state4(1, rng);
+
+  state3.H({0});
+  PrintStateInfo(state3, "After H");
+  state3.V({0});
+  PrintStateInfo(state3, "After H-V");
+  state3.H({0});
+  PrintStateInfo(state3, "After H-V-H");
+  state3.V({0});
+  PrintStateInfo(state3, "After H-V-H-V");
+
+  state4.I({0});  // Identity
+  PrintStateInfo(state4, "Identity (second test)");
+
+  equivalent = StatesAreEquivalent(state3, state4);
+  EXPECT_TRUE(equivalent) << "H-V-H-V should be equivalent to I";
+
+  if (!equivalent) {
+    if (TestStabilizerStateDebugTestDebugOutputEnabled()) {
+      std::cout << "H-V-H-V and I are not equivalent!" << std::endl;
+      std::cout << "Inner product: " << GetStabilizerTestOverlap(state3, state4) << std::endl;
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Test basic gate properties
+///
+/// This test checks that basic gates satisfy their expected properties.
+////////////////////////////////////////////////////////////
+TEST_F(StabilizerStateDebugTest, BasicGateProperties) {
+  // Test H² = I
+  StabilizerState state1(1, rng);
+  StabilizerState state2(1, rng);
+
+  state1.H({0});
+  state1.H({0});  // H²
+
+  state2.I({0});  // Identity
+
+  bool equivalent = StatesAreEquivalent(state1, state2);
+  EXPECT_TRUE(equivalent) << "H² should be equivalent to I";
+
+  if (!equivalent) {
+    if (TestStabilizerStateDebugTestDebugOutputEnabled()) {
+      std::cout << "H² and I are not equivalent!" << std::endl;
+      std::cout << "Inner product: " << GetStabilizerTestOverlap(state1, state2) << std::endl;
+    }
+  }
+
+  // Test X² = I
+  StabilizerState state3(1, rng);
+  StabilizerState state4(1, rng);
+
+  state3.X({0});
+  state3.X({0});  // X²
+
+  state4.I({0});  // Identity
+
+  equivalent = StatesAreEquivalent(state3, state4);
+  EXPECT_TRUE(equivalent) << "X² should be equivalent to I";
+
+  if (!equivalent) {
+    if (TestStabilizerStateDebugTestDebugOutputEnabled()) {
+      std::cout << "X² and I are not equivalent!" << std::endl;
+      std::cout << "Inner product: " << GetStabilizerTestOverlap(state3, state4) << std::endl;
+    }
+  }
+
+  // Test Y² = I
+  StabilizerState state5(1, rng);
+  StabilizerState state6(1, rng);
+
+  state5.Y({0});
+  state5.Y({0});  // Y²
+
+  state6.I({0});  // Identity
+
+  equivalent = StatesAreEquivalent(state5, state6);
+  EXPECT_TRUE(equivalent) << "Y² should be equivalent to I";
+
+  if (!equivalent) {
+    if (TestStabilizerStateDebugTestDebugOutputEnabled()) {
+      std::cout << "Y² and I are not equivalent!" << std::endl;
+      std::cout << "Inner product: " << GetStabilizerTestOverlap(state5, state6) << std::endl;
+    }
+  }
+
+  // Test Z² = I
+  StabilizerState state7(1, rng);
+  StabilizerState state8(1, rng);
+
+  state7.Z({0});
+  state7.Z({0});  // Z²
+
+  state8.I({0});  // Identity
+
+  equivalent = StatesAreEquivalent(state7, state8);
+  EXPECT_TRUE(equivalent) << "Z² should be equivalent to I";
+
+  if (!equivalent) {
+    if (TestStabilizerStateDebugTestDebugOutputEnabled()) {
+      std::cout << "Z² and I are not equivalent!" << std::endl;
+      std::cout << "Inner product: " << GetStabilizerTestOverlap(state7, state8) << std::endl;
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Test measurement consistency
+///
+/// Checks result size and the prepared eigenvalue sign in each Pauli basis.
+////////////////////////////////////////////////////////////
+TEST_F(StabilizerStateDebugTest, PauliEigenstateMeasurementsReturnPreparedSigns) {
+  // Test measuring |0⟩ in Z basis should give +1
+  StabilizerState state1(1, rng);
+  // |0⟩ is the default state
+
+  auto results = state1.MZ({0});
+  ASSERT_EQ(results.size(), 1);
+  EXPECT_EQ(results[0], 1);
+
+  // Test measuring |+⟩ in X basis should give +1
+  StabilizerState state2(1, rng);
+  state2.H({0});  // |+⟩
+
+  auto results2 = state2.MX({0});
+  ASSERT_EQ(results2.size(), 1);
+  EXPECT_EQ(results2[0], 1);
+
+  // Test measuring |-⟩ in X basis should give -1
+  StabilizerState state3(1, rng);
+  state3.H({0});
+  state3.Z({0});  // |-⟩
+
+  auto results3 = state3.MX({0});
+  ASSERT_EQ(results3.size(), 1);
+  EXPECT_EQ(results3[0], -1);
+
+  // Test measuring |+i⟩ in Y basis should give +1
+  StabilizerState state4(1, rng);
+  state4.H({0});
+  state4.S({0});  // |+i⟩
+
+  auto results4 = state4.MY({0});
+  ASSERT_EQ(results4.size(), 1);
+  EXPECT_EQ(results4[0], 1);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Consolidated stabilizer gate-equivalence and register-growth regression fixture.
+///
+/// Seeds the construction RNG and supplies local state-preparation and comparison
+/// helpers. States are owned by individual tests; teardown performs no cleanup.
+////////////////////////////////////////////////////////////
+class StabilizerStateFinalTest : public ::testing::Test {
+  protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Initialize the per-test fixtures and test environment.
+    ////////////////////////////////////////////////////////////
+    void SetUp() override {
+      rng.seed(42);  // Fixed seed for reproducible tests
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief No-op fixture hook; this fixture needs no shared cleanup.
+    ////////////////////////////////////////////////////////////
+    void TearDown() override {
+      // Clean up any test data
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Creates a stabilizer state with deterministic RNG state for reproducible tests.
+    ///
+    /// @param numQubits Number of qubits in the test state.
+    /// @return A reproducibly initialized stabilizer state.
+    ////////////////////////////////////////////////////////////
+    StabilizerState CreateKnownState(std::size_t numQubits) {
+      StabilizerState state(numQubits, rng);
+      return state;
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Checks state equivalence with an exact commuting-projector overlap.
+    ///
+    /// @param state1 The first state to compare.
+    /// @param state2 The second state to compare.
+    /// @return True when the absolute overlap differs from one by less than 1e-10.
+    ////////////////////////////////////////////////////////////
+    bool StatesAreEquivalent(const StabilizerState& state1, const StabilizerState& state2) {
+      double innerProduct = GetStabilizerTestOverlap(state1, state2);
+      return std::abs(innerProduct - 1.0) < 1e-10;
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Creates a single-qubit computational zero state for regression tests.
+    ///
+    /// @return A stabilizer state representing `|0>`.
+    ////////////////////////////////////////////////////////////
+    StabilizerState CreateZeroState() {
+      StabilizerState state(1, rng);
+      return state;
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the -Z eigenstate on one qubit.
+    ///
+    /// @return One-qubit |1> state.
+    ////////////////////////////////////////////////////////////
+    StabilizerState CreateOneState() {
+      StabilizerState state(1, rng);
+      state.X({0});  // |1⟩ = X|0⟩
+      return state;
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the +X eigenstate on one qubit.
+    ///
+    /// @return One-qubit |+> state.
+    ////////////////////////////////////////////////////////////
+    StabilizerState CreatePlusState() {
+      StabilizerState state(1, rng);
+      state.H({0});  // |+⟩ = H|0⟩
+      return state;
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the -X eigenstate on one qubit.
+    ///
+    /// @return One-qubit |-> state.
+    ////////////////////////////////////////////////////////////
+    StabilizerState CreateMinusState() {
+      StabilizerState state(1, rng);
+      state.H({0});
+      state.Z({0});  // |-⟩ = ZH|0⟩
+      return state;
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the +Y eigenstate on one qubit.
+    ///
+    /// @return One-qubit |+i> state.
+    ////////////////////////////////////////////////////////////
+    StabilizerState CreatePlusIState() {
+      StabilizerState state(1, rng);
+      state.H({0});
+      state.S({0});  // |+i⟩ = SH|0⟩
+      return state;
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare the -Y eigenstate on one qubit.
+    ///
+    /// @return One-qubit |-i> state.
+    ////////////////////////////////////////////////////////////
+    StabilizerState CreateMinusIState() {
+      StabilizerState state(1, rng);
+      state.H({0});
+      state.S({0});
+      state.Z({0});  // |-i⟩ = ZSH|0⟩
+      return state;
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Prepare a positive Bell pair with H followed by CNOT.
+    ///
+    /// @return Two-qubit (|00> + |11>) / sqrt(2) state.
+    ////////////////////////////////////////////////////////////
+    StabilizerState CreateBellState() {
+      StabilizerState state(2, rng);
+      state.H({0});
+      state.CNOT({0, 1});
+      return state;
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Random engine used to construct simulator or circuit fixtures.
+    ////////////////////////////////////////////////////////////
+    std::mt19937 rng;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Test basic construction and operations
+///
+/// This test checks that StabilizerState objects can be constructed
+/// with the requested qubit count and that selected operations complete.
+////////////////////////////////////////////////////////////
+TEST_F(StabilizerStateFinalTest, BasicConstructionAndOperations) {
+  // Test single qubit construction
+  EXPECT_NO_THROW({
+    StabilizerState state(1, rng);
+    EXPECT_EQ(state.GetNumQubits(), 1);
+  });
+
+  // Test multiple qubit construction
+  for (std::size_t n = 2; n <= 5; ++n) {
+    EXPECT_NO_THROW({
+      StabilizerState state(n, rng);
+      EXPECT_EQ(state.GetNumQubits(), n);
+    });
+  }
+
+  // Test basic operations don't crash
+  StabilizerState state(2, rng);
+  EXPECT_NO_THROW(state.H({0}));
+  EXPECT_NO_THROW(state.X({0}));
+  EXPECT_NO_THROW(state.Y({0}));
+  EXPECT_NO_THROW(state.Z({0}));
+  EXPECT_NO_THROW(state.S({0}));
+  EXPECT_NO_THROW(state.V({0}));
+  EXPECT_NO_THROW(state.W({0}));
+  EXPECT_NO_THROW(state.CNOT({0, 1}));
+  EXPECT_NO_THROW(state.CZ({0, 1}));
+  EXPECT_NO_THROW(state.MZ({0, 1}));
+  EXPECT_NO_THROW(state.MX({0, 1}));
+  EXPECT_NO_THROW(state.MY({0, 1}));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Test all single-qubit gates
+///
+/// This test applies the single-qubit operations exposed by this suite and
+/// checks that each call completes.
+////////////////////////////////////////////////////////////
+TEST_F(StabilizerStateFinalTest, RepresentativeSingleQubitDispatchSmoke) {
+  StabilizerState state(1, rng);
+
+  // Test basic Pauli gates
+  EXPECT_NO_THROW(state.I({0}));
+  EXPECT_NO_THROW(state.X({0}));
+  EXPECT_NO_THROW(state.Y({0}));
+  EXPECT_NO_THROW(state.Z({0}));
+
+  // Test Clifford gates
+  EXPECT_NO_THROW(state.H({0}));
+  EXPECT_NO_THROW(state.S({0}));
+  EXPECT_NO_THROW(state.St({0}));
+
+  // Test V and W gates
+  EXPECT_NO_THROW(state.V({0}));
+  EXPECT_NO_THROW(state.W({0}));
+
+  // Test square root gates
+  EXPECT_NO_THROW(state.SqrtX({0}));
+  EXPECT_NO_THROW(state.SqrtXt({0}));
+
+  // Test composite gates
+  EXPECT_NO_THROW(state.VX({0}));
+  EXPECT_NO_THROW(state.VY({0}));
+  EXPECT_NO_THROW(state.VZ({0}));
+  EXPECT_NO_THROW(state.WX({0}));
+  EXPECT_NO_THROW(state.WY({0}));
+  EXPECT_NO_THROW(state.WZ({0}));
+  EXPECT_NO_THROW(state.HX({0}));
+  EXPECT_NO_THROW(state.HY({0}));
+  EXPECT_NO_THROW(state.HZ({0}));
+  EXPECT_NO_THROW(state.HV({0}));
+  EXPECT_NO_THROW(state.HVX({0}));
+  EXPECT_NO_THROW(state.HVY({0}));
+  EXPECT_NO_THROW(state.HVZ({0}));
+  EXPECT_NO_THROW(state.HW({0}));
+  EXPECT_NO_THROW(state.HWX({0}));
+  EXPECT_NO_THROW(state.HWY({0}));
+  EXPECT_NO_THROW(state.HWZ({0}));
+
+  // Test reset operations
+  EXPECT_NO_THROW(state.RZ({0}));
+  EXPECT_NO_THROW(state.R_Z({0}));
+  EXPECT_NO_THROW(state.RX({0}));
+  EXPECT_NO_THROW(state.R_X({0}));
+  EXPECT_NO_THROW(state.RY({0}));
+  EXPECT_NO_THROW(state.R_Y({0}));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Test all two-qubit gates
+///
+/// This test applies the two-qubit operations exposed by this suite and
+/// checks that each call completes.
+////////////////////////////////////////////////////////////
+TEST_F(StabilizerStateFinalTest, CnotCzAndXcyDispatchSmoke) {
+  StabilizerState state(2, rng);
+
+  // Test basic two-qubit gates
+  EXPECT_NO_THROW(state.CNOT({0, 1}));
+  EXPECT_NO_THROW(state.CZ({0, 1}));
+  EXPECT_NO_THROW(state.XCY({0, 1}));
+
+  // Test multiple two-qubit operations
+  EXPECT_NO_THROW(state.CNOT({0, 1}));
+  EXPECT_NO_THROW(state.CNOT({1, 0}));
+  EXPECT_NO_THROW(state.CZ({0, 1}));
+  EXPECT_NO_THROW(state.CZ({1, 0}));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Test measurement operations
+///
+/// This test checks that measurement operations match expected behavior
+/// and return valid measurement outcomes.
+////////////////////////////////////////////////////////////
+TEST_F(StabilizerStateFinalTest, MeasurementOperations) {
+  StabilizerState state(2, rng);
+
+  // Test Z measurement
+  EXPECT_NO_THROW({
+    auto results = state.MZ({0, 1});
+    EXPECT_EQ(results.size(), 2);
+    for (int result : results) {
+      EXPECT_TRUE(std::abs(result) == 1 || std::abs(result) == 2)
+          << "Z measurement result should be ±1 or ±2, got " << result;
+    }
+  });
+
+  // Test X measurement
+  EXPECT_NO_THROW({
+    auto results = state.MX({0, 1});
+    EXPECT_EQ(results.size(), 2);
+    for (int result : results) {
+      EXPECT_TRUE(std::abs(result) == 1 || std::abs(result) == 2)
+          << "X measurement result should be ±1 or ±2, got " << result;
+    }
+  });
+
+  // Test Y measurement
+  EXPECT_NO_THROW({
+    auto results = state.MY({0, 1});
+    EXPECT_EQ(results.size(), 2);
+    for (int result : results) {
+      EXPECT_TRUE(std::abs(result) == 1 || std::abs(result) == 2)
+          << "Y measurement result should be ±1 or ±2, got " << result;
+    }
+  });
+
+  // Test single qubit measurement
+  StabilizerState state2(1, rng);
+  EXPECT_NO_THROW({
+    auto results = state2.MZ({0});
+    EXPECT_EQ(results.size(), 1);
+    EXPECT_TRUE(std::abs(results[0]) == 1 || std::abs(results[0]) == 2)
+        << "Single qubit Z measurement result should be ±1 or ±2, got " << results[0];
+  });
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Test GHZ state construction
+///
+/// This test checks that GHZ states can be constructed correctly
+/// and have the expected properties.
+////////////////////////////////////////////////////////////
+TEST_F(StabilizerStateFinalTest, GHZStateConstruction) {
+  // Test GHZ state |000⟩ + |111⟩ construction
+  StabilizerState state(3, rng);
+
+  // Apply H to first qubit
+  EXPECT_NO_THROW(state.H({0}));
+
+  // Apply CNOTs to create GHZ state
+  EXPECT_NO_THROW(state.CNOT({0, 1}));
+  EXPECT_NO_THROW(state.CNOT({0, 2}));
+
+  // Measure all qubits - they should all have the same outcome
+  EXPECT_NO_THROW({
+    auto results = state.MZ({0, 1, 2});
+    EXPECT_EQ(results.size(), 3);
+    EXPECT_EQ(
+        (results[0] < 0) ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1),
+        (results[1] < 0) ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1))
+        << "First two qubits should have same measurement sign";
+    EXPECT_EQ(results[1], results[2]) << "Last two qubits should have same measurement";
+    // Results may be deterministic (+/-1) or random-collapse encoded (+/-2).
+    EXPECT_TRUE(std::abs(results[0]) == 1 || std::abs(results[0]) == 2) << "GHZ state measurement should be ±1 or ±2";
+  });
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Smoke-test representative gate equivalences.
+///
+/// This test checks that certain gate combinations are equivalent
+/// to single gates using the relaxed comparison helper for this suite.
+////////////////////////////////////////////////////////////
+TEST_F(StabilizerStateFinalTest, GateEquivalencesApproximateSmoke) {
+  // Test Z = SS equivalence
+  StabilizerState state1(1, rng);
+  StabilizerState state2(1, rng);
+
+  state1.Z({0});
+  state2.S({0});
+  state2.S({0});  // SS = Z
+
+  EXPECT_TRUE(StatesAreEquivalent(state1, state2)) << "Z should be equivalent to SS";
+
+  // Test HXH = Z equivalence
+  StabilizerState state3(1, rng);
+  StabilizerState state4(1, rng);
+
+  state3.H({0});
+  state3.X({0});
+  state3.H({0});  // HXH = Z
+
+  state4.Z({0});
+
+  EXPECT_TRUE(StatesAreEquivalent(state3, state4)) << "HXH should be equivalent to Z";
+
+  // Test HZH = X equivalence
+  StabilizerState state5(1, rng);
+  StabilizerState state6(1, rng);
+
+  state5.H({0});
+  state5.Z({0});
+  state5.H({0});  // HZH = X
+
+  state6.X({0});
+
+  EXPECT_TRUE(StatesAreEquivalent(state5, state6)) << "HZH should be equivalent to X";
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Regression coverage for representative gate sequences.
+///
+/// Checks V on the initial state and the exact overlap of a phase-sensitive sequence.
+////////////////////////////////////////////////////////////
+TEST_F(StabilizerStateFinalTest, RepresentativeGateSequenceRegression) {
+  // V is equivalent to applying H followed by St in the current FaultSim convention.
+  StabilizerState state1(1, rng);
+  StabilizerState state2(1, rng);
+
+  state1.V({0});
+  state2.H({0});
+  state2.St({0});
+
+  double innerProduct = GetStabilizerTestOverlap(state1, state2);
+  EXPECT_NEAR(innerProduct, 1.0, 1e-6) << "V and H followed by St should be equivalent";
+
+  // S-H-S-H maps |0> to a state with equal computational-basis probabilities.
+  StabilizerState state3(1, rng);
+  StabilizerState state4(1, rng);
+
+  state3.S({0});
+  state3.H({0});
+  state3.S({0});
+  state3.H({0});  // S-H-S-H
+
+  state4.I({0});  // Identity
+
+  double innerProduct2 = GetStabilizerTestOverlap(state3, state4);
+  EXPECT_NEAR(innerProduct2, std::sqrt(0.5), 1e-12);
 }

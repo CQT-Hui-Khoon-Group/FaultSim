@@ -11,8 +11,8 @@
 ///      `ToggleX/Y/Z` and the same Cliffords via `ApplyInstructionCycle`.
 ///   5. Stops the qubit-count sweep after the first N where either simulator's
 ///      mean runtime crosses 0.1 s, then emits data and a Gnuplot PNG.
-/// The benchmark compares runtime, not final-state equivalence: inlined tableau errors
-/// follow operation-map iteration order, whereas frame errors precede each ideal cycle.
+/// The benchmark compares runtime only. Final states can differ because inlined tableau
+/// errors follow operation-map iteration order and frame errors precede each ideal cycle.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces

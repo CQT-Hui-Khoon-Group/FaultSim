@@ -1,16 +1,19 @@
 ////////////////////////////////////////////////////////////
 /// @file CircuitVisualization.cpp
-/// @brief Circuit page layout, reusable vector artwork, and PDF composition.
+/// @brief Circuit page composition and spacetime figure/model export.
 ///
 /// Lays out conceptual and recorded circuits, builds reusable vector artwork,
 /// and assembles paginated PDFs. Native composition handles supported drawing
 /// commands while LaTeX renders symbols and complete fallback pages when needed.
+/// Compiled boundaries share a triangulated display mesh for PDF/PNG figures
+/// and self-contained USDA models. Rendering does not modify physical schedules.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include "CircuitVisualization.hpp"
+#include "CircuitTrace.hpp"
 
 #include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Noise/Noise.hpp>
@@ -34,9 +37,11 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <locale>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <poppler.h>
 #include <regex>
 #include <set>
@@ -45,6 +50,759 @@
 #include <string_view>
 #include <syncstream>
 #include <unordered_map>
+
+void RebuildCircuitSpacetimeTwists(std::vector<CircuitSpacetimeDefect>& defects) {
+  std::erase_if(
+      defects, [](const auto& face) { return face.type == 'Y' && !face.temporal && face.label != "Y transition"; });
+  using Point = std::array<double, 3>;
+  const auto subtract = [](const Point& a, const Point& b) { return Point{a[0] - b[0], a[1] - b[1], a[2] - b[2]}; };
+  const auto cross = [](const Point& a, const Point& b) {
+    return Point{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+  };
+  const auto dot = [](const Point& a, const Point& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  // Clip every edge to the other sheet. Unlike corner matching, this also finds
+  // cap rims terminating partway along a taller spatial face.
+  std::map<std::pair<Point, Point>, CircuitSpacetimeDefect> segments;
+  for (const auto& a : defects) {
+    if (a.type != 'X' && a.type != 'Z')
+      continue;
+    for (const auto& b : defects) {
+      if (b.type != (a.type == 'X' ? 'Z' : 'X') || b.vertices.size() < 3)
+        continue;
+      auto normal = cross(subtract(b.vertices[1], b.vertices[0]), subtract(b.vertices[2], b.vertices[0]));
+      const double length = std::sqrt(dot(normal, normal));
+      if (length < 1e-10)
+        continue;
+      for (auto& value : normal)
+        value /= length;
+      for (std::size_t edge = 0; edge < a.vertices.size(); ++edge) {
+        const auto& start = a.vertices[edge];
+        const auto& finish = a.vertices[(edge + 1) % a.vertices.size()];
+        if (std::abs(dot(normal, subtract(start, b.vertices[0]))) > 1e-8 ||
+            std::abs(dot(normal, subtract(finish, b.vertices[0]))) > 1e-8)
+          continue;
+        const auto delta = subtract(finish, start);
+        double lo = 0, hi = 1;
+        for (std::size_t j = 0; j < b.vertices.size(); ++j) {
+          const auto& origin = b.vertices[j];
+          const auto inward = cross(normal, subtract(b.vertices[(j + 1) % b.vertices.size()], origin));
+          const double offset = dot(inward, subtract(start, origin)), slope = dot(inward, delta);
+          if (std::abs(slope) < 1e-10) {
+            if (offset < -1e-8) {
+              hi = -1;
+              break;
+            }
+          } else if (slope > 0)
+            lo = std::max(lo, -offset / slope);
+          else
+            hi = std::min(hi, -offset / slope);
+        }
+        if (hi - lo < 1e-9 || dot(delta, delta) < 1e-16)
+          continue;
+        Point p{}, q{};
+        for (std::size_t j = 0; j < 3; ++j) {
+          p[j] = std::round((start[j] + lo * delta[j]) * 1e8) / 1e8;
+          q[j] = std::round((start[j] + hi * delta[j]) * 1e8) / 1e8;
+        }
+        if (q < p)
+          std::swap(p, q);
+        // An H wall can terminate on a boundary while exchanging its X/Z type.
+        // That three-sheet junction is not another twist. The wall's bulk
+        // termination is supplied explicitly by the compiler/ideal endpoint.
+        bool wallJunction = false;
+        for (const auto& wall : defects) {
+          if (wall.type != 'H' || wall.vertices.size() < 3)
+            continue;
+          const auto n =
+              cross(subtract(wall.vertices[1], wall.vertices[0]), subtract(wall.vertices[2], wall.vertices[0]));
+          const double norm = std::sqrt(dot(n, n));
+          if (norm < 1e-10)
+            continue;
+          bool contains = true;
+          for (const auto& point : {p, q}) {
+            contains &= std::abs(dot(n, subtract(point, wall.vertices[0]))) <= 1e-8 * norm;
+            for (std::size_t j = 0; j < wall.vertices.size(); ++j)
+              contains &= dot(cross(n, subtract(wall.vertices[(j + 1) % wall.vertices.size()], wall.vertices[j])),
+                              subtract(point, wall.vertices[j])) >= -1e-8 * norm;
+          }
+          wallJunction |= contains;
+        }
+        if (wallJunction)
+          continue;
+        const bool ideal = a.ideal && b.ideal;
+        const std::string label = a.label == "Physical transfer" && b.label == a.label ? a.label : "X/Z junction";
+        const auto [it, inserted] =
+            segments.try_emplace(std::pair{p, q}, CircuitSpacetimeDefect{'Y', {p, q}, false, label, ideal});
+        if (!inserted)
+          it->second.ideal &= ideal;
+      }
+    }
+  }
+  // Split partial overlaps at all endpoints before deduplicating. Otherwise a
+  // long wall and two shorter neighbors draw the same translucent tube twice.
+  std::set<Point> endpoints;
+  for (const auto& [key, segment] : segments) {
+    endpoints.insert(key.first);
+    endpoints.insert(key.second);
+  }
+  std::map<std::pair<Point, Point>, CircuitSpacetimeDefect> atomic;
+  for (const auto& [key, segment] : segments) {
+    const auto delta = subtract(key.second, key.first);
+    const double length = dot(delta, delta);
+    std::map<double, Point> cuts{{0, key.first}, {1, key.second}};
+    for (const auto& p : endpoints) {
+      const auto offset = subtract(p, key.first);
+      const double t = dot(offset, delta) / length;
+      const auto perpendicular = cross(offset, delta);
+      if (t > 1e-9 && t < 1 - 1e-9 && dot(perpendicular, perpendicular) < 1e-16 * length)
+        cuts.emplace(t, p);
+    }
+    for (auto i = cuts.begin(), j = std::next(i); j != cuts.end(); ++i, ++j) {
+      auto part = segment;
+      part.vertices = {i->second, j->second};
+      const auto [it, inserted] = atomic.try_emplace(std::pair{i->second, j->second}, part);
+      if (!inserted)
+        it->second.ideal &= part.ideal;
+    }
+  }
+  for (auto& [key, segment] : atomic) {
+    if (segment.vertices.front()[2] > segment.vertices.back()[2])
+      std::reverse(segment.vertices.begin(), segment.vertices.end());
+    defects.push_back(std::move(segment));
+  }
+}
+
+std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDiagramDescription& description) {
+  const auto& defects = description.spacetimeDefects;
+  if (defects.empty())
+    return {};
+  const double d = description.spacetimeCodeDistance;
+  const double round = description.spacetimeReferenceRoundCycles;
+  if (!(d > 0) || !(round > 0) || !std::isfinite(round * d))
+    throw std::invalid_argument("Spacetime normalization must be finite and positive.");
+  std::vector<CircuitSpacetimeTriangle> mesh;
+  const auto triangle = [&](const auto& a, const auto& b, const auto& c, const auto& color,
+                            const std::array<std::array<double, 3>, 3>& normals = {}) {
+    const std::array<double, 3> u{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    const std::array<double, 3> v{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    const double area = std::hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]);
+    if (!std::isfinite(area))
+      throw std::invalid_argument("Spacetime geometry exceeds drawable range.");
+    if (area > 1e-12)
+      mesh.push_back({{a, b, c}, color, normals});
+  };
+  // Thin perimeter outlines retain their inexpensive square cross-section.
+  const auto tube = [&](const auto& a, const auto& b, double radius, const auto& color) {
+    std::array<double, 3> u{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    const double length = std::hypot(u[0], u[1], u[2]);
+    if (!std::isfinite(length))
+      throw std::invalid_argument("Spacetime edge exceeds drawable range.");
+    if (length < 1e-10)
+      return;
+    for (auto& x : u)
+      x /= length;
+    const auto axis = static_cast<std::size_t>(
+        std::min_element(u.begin(), u.end(), [](double x, double y) { return std::abs(x) < std::abs(y); }) - u.begin());
+    std::array<double, 3> v{};
+    v[(axis + 1) % 3] = u[(axis + 2) % 3];
+    v[(axis + 2) % 3] = -u[(axis + 1) % 3];
+    const double norm = std::hypot(v[0], v[1], v[2]);
+    for (auto& x : v)
+      x /= norm;
+    const std::array<double, 3> w{u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+    std::array<std::array<double, 3>, 8> p;
+    for (std::size_t end = 0; end < 2; ++end)
+      for (std::size_t corner = 0; corner < 4; ++corner)
+        for (std::size_t j = 0; j < 3; ++j)
+          p[4 * end + corner][j] = (end ? b[j] : a[j]) +
+              radius * ((corner == 0 || corner == 3 ? 1 : -1) * v[j] + (corner < 2 ? 1 : -1) * w[j]);
+    for (std::size_t j = 0; j < 4; ++j) {
+      const auto next = (j + 1) % 4;
+      triangle(p[j], p[next], p[next + 4], color);
+      triangle(p[j], p[next + 4], p[j + 4], color);
+    }
+    triangle(p[0], p[2], p[1], color);
+    triangle(p[0], p[3], p[2], color);
+    triangle(p[4], p[5], p[6], color);
+    triangle(p[4], p[6], p[7], color);
+  };
+  constexpr std::size_t sides = 16, rings = 8;
+  constexpr double twistRadius = .016;
+  const double pi = std::acos(-1.0);
+  std::set<std::array<double, 3>> twistJoints;
+  const auto roundTube = [&](const auto& a, const auto& b, const auto& color) {
+    std::array<double, 3> u{}, v{}, w{};
+    for (std::size_t j = 0; j < 3; ++j)
+      u[j] = b[j] - a[j];
+    const double length = std::hypot(u[0], u[1], u[2]);
+    if (length < 1e-10)
+      return;
+    for (auto& x : u)
+      x /= length;
+    const auto axis = static_cast<std::size_t>(
+        std::min_element(u.begin(), u.end(), [](double x, double y) { return std::abs(x) < std::abs(y); }) - u.begin());
+    v[(axis + 1) % 3] = u[(axis + 2) % 3];
+    v[(axis + 2) % 3] = -u[(axis + 1) % 3];
+    const double norm = std::hypot(v[0], v[1], v[2]);
+    for (auto& x : v)
+      x /= norm;
+    for (std::size_t j = 0; j < 3; ++j)
+      w[j] = u[(j + 1) % 3] * v[(j + 2) % 3] - u[(j + 2) % 3] * v[(j + 1) % 3];
+    std::array<std::array<double, 3>, sides> n{}, start{}, end{};
+    for (std::size_t i = 0; i < sides; ++i)
+      for (std::size_t j = 0; j < 3; ++j) {
+        n[i][j] = std::cos(2 * pi * i / sides) * v[j] + std::sin(2 * pi * i / sides) * w[j];
+        start[i][j] = a[j] + twistRadius * n[i][j];
+        end[i][j] = b[j] + twistRadius * n[i][j];
+      }
+    for (std::size_t i = 0; i < sides; ++i) {
+      const auto next = (i + 1) % sides;
+      triangle(start[i], start[next], end[next], color, {n[i], n[next], n[next]});
+      triangle(start[i], end[next], end[i], color, {n[i], n[next], n[i]});
+    }
+    twistJoints.insert(a);
+    twistJoints.insert(b);
+  };
+  for (const auto& defect : defects) {
+    const bool line = defect.type == 'Y' && !defect.temporal;
+    if (std::string_view("XZHYP").find(defect.type) == std::string_view::npos ||
+        defect.vertices.size() < (line ? 2U : 3U) || (defect.type == 'P' && !defect.temporal))
+      throw std::invalid_argument("Invalid spacetime defect type or vertex count.");
+    auto p = defect.vertices;
+    for (auto& vertex : p)
+      for (std::size_t j = 0; j < 3; ++j) {
+        if (!std::isfinite(vertex[j]))
+          throw std::invalid_argument("Non-finite spacetime coordinate.");
+        vertex[j] /= d * (j == 2 ? round : 1.0);
+        if (std::abs(vertex[j]) > std::numeric_limits<float>::max())
+          throw std::invalid_argument("Spacetime coordinate exceeds the USDA point3f range.");
+      }
+    const std::array<double, 4> color = defect.type == 'X' ? std::array{.95, .06, .035, defect.ideal ? .28 : 1.0}
+        : defect.type == 'Z'                               ? std::array{.16, .30, 1.0, defect.ideal ? .28 : 1.0}
+        : defect.type == 'H'                               ? std::array{1.0, .70, .015, defect.ideal ? .28 : 1.0}
+        : defect.type == 'P'                               ? std::array{.55, .55, .55, defect.ideal ? .28 : 1.0}
+                                                           : std::array{.95, .0, .95, line ? 1.0 : (defect.ideal ? .65 : 1.0)};
+    if (line) {
+      // Opaque twists remain depth-tested behind translucent ideal sheets.
+      // Making both translucent lets native viewers sort an entire line mesh
+      // behind a face mesh and discard parts of the line as the camera rotates.
+      for (std::size_t i = 1; i < p.size(); ++i)
+        roundTube(p[i - 1], p[i], color);
+      continue;
+    }
+    auto border = color;
+    for (std::size_t j = 0; j < 3; ++j)
+      border[j] *= .72;
+    // Keep a visible border on every eligible spatial sheet, including views
+    // rotated in Preview. Thin strips have no useful interior to cut away.
+    constexpr double inset = .06;  // Constant distance measured in normalized model coordinates.
+    bool window = !defect.temporal && (defect.type == 'X' || defect.type == 'Z') && p.size() == 4;
+    auto inner = p;
+    if (window) {
+      std::array<std::array<double, 3>, 4> edges{}, inward{};
+      for (std::size_t i = 0; i < 4; ++i) {
+        for (std::size_t j = 0; j < 3; ++j)
+          edges[i][j] = p[(i + 1) % 4][j] - p[i][j];
+        const double length = std::hypot(edges[i][0], edges[i][1], edges[i][2]);
+        // Short transfer/hold strips stay solid: a tiny window would obscure
+        // the continuity that the sloped sheet is intended to communicate.
+        window &= length > 6 * inset;
+        if (length > 0)
+          for (auto& value : edges[i])
+            value /= length;
+      }
+      std::array<double, 3> normal{};
+      for (std::size_t j = 0; j < 3; ++j)
+        normal[j] = edges[0][(j + 1) % 3] * edges[1][(j + 2) % 3] - edges[0][(j + 2) % 3] * edges[1][(j + 1) % 3];
+      const double norm = std::hypot(normal[0], normal[1], normal[2]);
+      window &= norm > 1e-10;
+      if (window) {
+        for (auto& value : normal)
+          value /= norm;
+        for (std::size_t i = 0; i < 4; ++i)
+          for (std::size_t j = 0; j < 3; ++j)
+            inward[i][j] = normal[(j + 1) % 3] * edges[i][(j + 2) % 3] - normal[(j + 2) % 3] * edges[i][(j + 1) % 3];
+        // Intersect adjacent inward-offset edge lines. This preserves equal
+        // border widths on tall rectangles and sloped transition sheets alike.
+        for (std::size_t i = 0; i < 4; ++i) {
+          const auto& a = inward[(i + 3) % 4];
+          const auto& b = inward[i];
+          const double divisor = 1 + std::inner_product(a.begin(), a.end(), b.begin(), 0.0);
+          if (divisor <= 1e-10) {
+            window = false;
+            break;
+          }
+          for (std::size_t j = 0; j < 3; ++j)
+            inner[i][j] += inset * (a[j] + b[j]) / divisor;
+        }
+        for (std::size_t i = 0; i < 4 && window; ++i) {
+          double remaining = 0;
+          for (std::size_t j = 0; j < 3; ++j)
+            remaining += (inner[(i + 1) % 4][j] - inner[i][j]) * edges[i][j];
+          window &= remaining > 2 * inset;
+        }
+      }
+    }
+    if (window) {
+      for (std::size_t i = 0; i < 4; ++i) {
+        const auto next = (i + 1) % 4;
+        triangle(p[i], p[next], inner[next], color);
+        triangle(p[i], inner[next], inner[i], color);
+        tube(inner[i], inner[next], .0015, border);
+      }
+    } else
+      for (std::size_t i = 1; i + 1 < p.size(); ++i)
+        triangle(p[0], p[i], p[i + 1], color);
+    // Temporal rectangles are already joined by the compiler. Outlining their
+    // exposed perimeter restores merge/split rims without drawing check tiles.
+    for (std::size_t i = 0; i < p.size(); ++i)
+      tube(p[i], p[(i + 1) % p.size()], .0015, border);
+  }
+  // A sphere of the tube radius fills every bend without square protrusions.
+  // Deduplicate joins shared by separate segments; end points get round caps.
+  for (const auto& center : twistJoints) {
+    std::array<std::array<std::array<double, 3>, sides>, rings + 1> p{}, n{};
+    for (std::size_t row = 0; row <= rings; ++row)
+      for (std::size_t i = 0; i < sides; ++i) {
+        const double latitude = pi * row / rings, longitude = 2 * pi * i / sides;
+        n[row][i] = {std::sin(latitude) * std::cos(longitude),
+                    std::sin(latitude) * std::sin(longitude), std::cos(latitude)};
+        for (std::size_t j = 0; j < 3; ++j)
+          p[row][i][j] = center[j] + twistRadius * n[row][i][j];
+      }
+    for (std::size_t row = 0; row < rings; ++row)
+      for (std::size_t i = 0; i < sides; ++i) {
+        const auto next = (i + 1) % sides;
+        const std::array<double, 4> color{.95, 0, .95, 1};
+        triangle(p[row][i], p[row + 1][i], p[row + 1][next], color,
+                 {n[row][i], n[row + 1][i], n[row + 1][next]});
+        triangle(p[row][i], p[row + 1][next], p[row][next], color,
+                 {n[row][i], n[row + 1][next], n[row][next]});
+      }
+  }
+  return mesh;
+}
+
+std::vector<CircuitSpacetimeTriangle> GetCircuitSpacetimeDrawOrder(
+    const std::vector<CircuitSpacetimeTriangle>& mesh,
+    const std::array<double, 3>& viewDirection) {
+  if (!std::all_of(viewDirection.begin(), viewDirection.end(), [](double x) { return std::isfinite(x); }) ||
+      std::hypot(viewDirection[0], viewDirection[1], viewDirection[2]) == 0)
+    throw std::invalid_argument("Spacetime view direction must be finite and nonzero.");
+  std::vector<CircuitSpacetimeTriangle> result;
+  const auto partition = [&](auto&& self, std::vector<CircuitSpacetimeTriangle> triangles) -> void {
+    if (triangles.empty())
+      return;
+    // Prefer a broad face over narrow tube facets as a splitting plane.
+    std::size_t pivot = 0;
+    double largest = 0;
+    std::array<double, 3> normal{};
+    for (std::size_t i = 0; i < triangles.size(); ++i) {
+      const auto& p = triangles[i].vertices;
+      std::array<double, 3> u{}, v{}, n{};
+      for (std::size_t j = 0; j < 3; ++j) {
+        u[j] = p[1][j] - p[0][j];
+        v[j] = p[2][j] - p[0][j];
+      }
+      for (std::size_t j = 0; j < 3; ++j)
+        n[j] = u[(j + 1) % 3] * v[(j + 2) % 3] - u[(j + 2) % 3] * v[(j + 1) % 3];
+      const double area = std::hypot(n[0], n[1], n[2]);
+      if (!std::isfinite(area))
+        throw std::invalid_argument("Non-finite spacetime triangle.");
+      if (area > largest) {
+        largest = area;
+        pivot = i;
+        normal = n;
+      }
+    }
+    if (largest < 1e-12)
+      return;
+    for (auto& x : normal)
+      x /= largest;
+    const auto origin = triangles[pivot].vertices[0];
+    std::vector<CircuitSpacetimeTriangle> front, back, coplanar;
+    for (const auto& tri : triangles) {
+      std::array<double, 3> u{}, v{}, n{};
+      for (std::size_t j = 0; j < 3; ++j) {
+        u[j] = tri.vertices[1][j] - tri.vertices[0][j];
+        v[j] = tri.vertices[2][j] - tri.vertices[0][j];
+      }
+      for (std::size_t j = 0; j < 3; ++j)
+        n[j] = u[(j + 1) % 3] * v[(j + 2) % 3] - u[(j + 2) % 3] * v[(j + 1) % 3];
+      if (std::hypot(n[0], n[1], n[2]) < 1e-12)
+        continue;
+      std::array<double, 3> distances{};
+      for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+          distances[i] += (tri.vertices[i][j] - origin[j]) * normal[j];
+      const bool positive = *std::max_element(distances.begin(), distances.end()) > 1e-9;
+      const bool negative = *std::min_element(distances.begin(), distances.end()) < -1e-9;
+      if (!positive && !negative) {
+        coplanar.push_back(tri);
+        continue;
+      }
+      if (!negative) {
+        front.push_back(tri);
+        continue;
+      }
+      if (!positive) {
+        back.push_back(tri);
+        continue;
+      }
+      for (const int sign : {-1, 1}) {
+        std::vector<std::array<double, 3>> polygon;
+        for (std::size_t i = 0; i < 3; ++i) {
+          const auto next = (i + 1) % 3;
+          if (sign * distances[i] >= -1e-9)
+            polygon.push_back(tri.vertices[i]);
+          if ((distances[i] > 1e-9 && distances[next] < -1e-9) || (distances[i] < -1e-9 && distances[next] > 1e-9)) {
+            std::array<double, 3> p{};
+            const double t = distances[i] / (distances[i] - distances[next]);
+            for (std::size_t j = 0; j < 3; ++j)
+              p[j] = tri.vertices[i][j] + t * (tri.vertices[next][j] - tri.vertices[i][j]);
+            polygon.push_back(p);
+          }
+        }
+        auto& side = sign > 0 ? front : back;
+        for (std::size_t i = 1; i + 1 < polygon.size(); ++i)
+          side.push_back({{polygon[0], polygon[i], polygon[i + 1]}, tri.color});
+      }
+    }
+    const double facing = std::inner_product(normal.begin(), normal.end(), viewDirection.begin(), 0.0);
+    self(self, std::move(facing >= 0 ? back : front));
+    result.insert(result.end(), coplanar.begin(), coplanar.end());
+    self(self, std::move(facing >= 0 ? front : back));
+  };
+  partition(partition, mesh);
+  return result;
+}
+
+void WriteCircuitSpacetimeUsd(
+    const CircuitDiagramDescription& description,
+    const std::vector<CircuitSpacetimeTriangle>& mesh,
+    const std::filesystem::path& path) {
+  if (mesh.empty())
+    return;
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << std::setprecision(17);
+  const auto quoted = [](const std::string& s) {
+    std::string r = "\"";
+    for (char c : s) {
+      if (c == '\\' || c == '\"')
+        r += '\\';
+      if (c == '\n')
+        r += "\\n";
+      else if (c == '\r')
+        r += "\\r";
+      else
+        r += c;
+    }
+    return r + '\"';
+  };
+  out << "#usda 1.0\n(\n defaultPrim = \"Spacetime\"\n upAxis = \"Z\"\n metersPerUnit = 1\n)\n";
+  out << "def Xform \"Spacetime\" {\n custom string encoding = " << quoted(description.encodingIdentifier) << "\n";
+  out << " custom string circuit = " << quoted(description.circuitConfig) << "\n";
+  out << " custom string noise = " << quoted(description.noiseIdentifier) << "\n";
+  out << " custom string noisePlacement = " << quoted(description.noisePlacementIdentifier) << "\n";
+  out << " custom string preparation = \"" << (description.cachedPreparation ? "ideal" : "noisy") << "\"\n";
+  out << " custom string readout = \"" << (description.idealReadout ? "ideal" : "noisy") << "\"\n";
+  out << " custom string units = \"x/d, y/d, cycles/(d * referenceRoundCycles)\"\n";
+  out << " custom double referenceRoundCycles = " << description.spacetimeReferenceRoundCycles << "\n";
+  out << " custom int codeDistance = " << description.spacetimeCodeDistance << "\n";
+  std::string notes;
+  for (const auto& note : description.spacetimeNotes)
+    notes += note + '\n';
+  for (const auto& defect : description.spacetimeDefects)
+    if (!defect.label.empty())
+      notes += defect.label + '\n';
+  out << " custom string notes = " << quoted(notes) << "\n";
+  std::map<std::array<double, 4>, std::vector<const CircuitSpacetimeTriangle*>> groups;
+  for (const auto& tri : mesh)
+    groups[tri.color].push_back(&tri);
+  std::size_t id = 0;
+  for (const auto& [color, triangles] : groups) {
+    const auto name = std::to_string(id++);
+    out << " def Material \"Material" << name << "\" {\n token outputs:surface.connect = </Spacetime/Material" << name
+        << "/Shader.outputs:surface>\n";
+    // Cairo uses display sRGB; USD shader colors are scene-linear. Writing sRGB
+    // directly here washed out the colors in native color-managed viewers.
+    const auto linear = [](double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); };
+    out << "  def Shader \"Shader\" {\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = ("
+        << linear(color[0]) << "," << linear(color[1]) << "," << linear(color[2]) << ")\n";
+    out << " float inputs:opacity = " << color[3]
+        << "\n float inputs:roughness = 1\n int inputs:useSpecularWorkflow = 1\n color3f inputs:specularColor = (0,0,0)\n token outputs:surface\n }\n }\n";
+    out << " def Mesh \"Faces" << name << "\" (prepend apiSchemas = [\"MaterialBindingAPI\"]) {\n";
+    out << " rel material:binding = </Spacetime/Material" << name
+        << ">\n uniform token subdivisionScheme = \"none\"\n uniform bool doubleSided = true\n";
+    out << " point3f[] points = [";
+    bool first = true;
+    for (const auto* tri : triangles)
+      for (const auto& p : tri->vertices) {
+        if (!first)
+          out << ',';
+        first = false;
+        out << '(' << p[0] << ',' << p[1] << ',' << p[2] << ')';
+      }
+    out << "]\n int[] faceVertexCounts = [";
+    for (std::size_t i = 0; i < triangles.size(); ++i)
+      out << (i ? ",3" : "3");
+    out << "]\n int[] faceVertexIndices = [";
+    for (std::size_t i = 0; i < 3 * triangles.size(); ++i)
+      out << (i ? "," : "") << i;
+    out << "]\n normal3f[] normals = [";
+    first = true;
+    for (const auto* tri : triangles) {
+      const auto& p = tri->vertices;
+      std::array<double, 3> u{}, v{}, n{};
+      for (std::size_t j = 0; j < 3; ++j) {
+        u[j] = p[1][j] - p[0][j];
+        v[j] = p[2][j] - p[0][j];
+      }
+      for (std::size_t j = 0; j < 3; ++j)
+        n[j] = u[(j + 1) % 3] * v[(j + 2) % 3] - u[(j + 2) % 3] * v[(j + 1) % 3];
+      const double norm = std::hypot(n[0], n[1], n[2]);
+      for (auto& x : n)
+        x /= norm;
+      for (const auto& smooth : tri->normals) {
+        const auto& value = smooth == std::array<double, 3>{} ? n : smooth;
+        if (!first)
+          out << ',';
+        first = false;
+        out << '(' << value[0] << ',' << value[1] << ',' << value[2] << ')';
+      }
+    }
+    out << "] (interpolation = \"vertex\")\n }\n";
+  }
+  out << "}\n";
+  RenderScratch::PublishBytes(out.str(), path);
+}
+
+void RenderCircuitSpacetime(
+    const CircuitDiagramDescription& description,
+    const std::filesystem::path& prefix,
+    bool darkMode) {
+  const auto& defects = description.spacetimeDefects;
+  if (defects.empty())
+    return;
+  const auto mesh = BuildCircuitSpacetimeMesh(description);
+  if (mesh.empty())
+    return;
+  std::array<double, 3> lower{
+      std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::infinity()};
+  auto upper = lower;
+  for (double& value : upper)
+    value = -value;
+  for (const auto& triangle : mesh) {
+    for (const auto& vertex : triangle.vertices)
+      for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(vertex[axis]))
+          throw std::invalid_argument("Non-finite spacetime defect coordinate.");
+        lower[axis] = std::min(lower[axis], vertex[axis]);
+        upper[axis] = std::max(upper[axis], vertex[axis]);
+      }
+  }
+
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    if (!std::isfinite(upper[axis] - lower[axis]))
+      throw std::invalid_argument("Spacetime coordinate extent exceeds the drawable range.");
+  }
+
+  const double width = 1200, height = 950;
+  NativeCircuitPdfSurface recording(
+      cairo_recording_surface_create(CAIRO_CONTENT_COLOR_ALPHA, nullptr), cairo_surface_destroy);
+  NativeCircuitPdfContext context(cairo_create(recording.get()), cairo_destroy);
+  auto* cr = context.get();
+  const double background = darkMode ? 0.0 : 1.0;
+  const double foreground = darkMode ? 1.0 : 0.12;
+  cairo_set_source_rgb(cr, background, background, background);
+  cairo_paint(cr);
+  cairo_select_font_face(cr, "Arial", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+  const auto text = [&](double x, double y, const std::string& value, double size) {
+    cairo_set_source_rgb(cr, foreground, foreground, foreground);
+    cairo_set_font_size(cr, size);
+    cairo_text_extents_t bounds;
+    cairo_text_extents(cr, value.c_str(), &bounds);
+    cairo_move_to(cr, x - bounds.width / 2 - bounds.x_bearing, y);
+    cairo_show_text(cr, value.c_str());
+  };
+  // Match comparison-plot context labels, without an additional generic title.
+  // Long identifiers shrink to fit within the page margins.
+  const auto heading = [&](double y, const std::string& value, double size) {
+    cairo_set_font_size(cr, size);
+    cairo_text_extents_t bounds;
+    cairo_text_extents(cr, value.c_str(), &bounds);
+    text(width / 2, y, value, size * std::min(1.0, (width - 60) / std::max(1.0, bounds.width)));
+  };
+  heading(36, "Encoding: " + description.encodingIdentifier +
+                  (description.circuitConfig.empty() ? "" : " | Circuit: " + description.circuitConfig), 25);
+  if (!description.noiseIdentifier.empty())
+    heading(66, "Noise: " + description.noiseIdentifier +
+                    (description.noisePlacementIdentifier.empty() ? "" :
+                         " | Noise Placement: " + description.noisePlacementIdentifier), 22);
+  heading(92, std::string("Preparation: ") + (description.cachedPreparation ? "ideal" : "noisy") +
+                  " | Readout: " + (description.idealReadout ? "ideal" : "noisy"), 18);
+  const double spatialScale = 900 / std::max(1.0, upper[0] - lower[0] + upper[1] - lower[1]);
+  const double timeScale = 480 / std::max(1.0, upper[2] - lower[2]);
+  const auto project = [&](const std::array<double, 3>& vertex) {
+    const double x = (vertex[0] - (lower[0] + upper[0]) / 2) * spatialScale;
+    const double y = (vertex[1] - (lower[1] + upper[1]) / 2) * spatialScale;
+    // Unequal x/y projection avoids viewing diagonal Y seams exactly end-on
+    // behind a patch corner. Depth ordering is computed separately in world space.
+    return std::array<double, 2>{
+        width / 2 + 0.76 * x + 0.60 * y,
+        720 - 0.23 * x + 0.32 * y - (vertex[2] - lower[2]) * timeScale};
+  };
+  const auto color = [](char type) {
+    switch (type) {
+      case 'X':
+        return std::array<double, 3>{.95, .06, .035};
+      case 'Z':
+        return std::array<double, 3>{.16, .30, 1.0};
+      case 'H':
+        return std::array<double, 3>{1.0, .70, .015};
+      case 'P':
+        return std::array<double, 3>{0.55, 0.55, 0.55};
+      default:
+        return std::array<double, 3>{.95, .0, .95};
+    }
+  };
+  // This ray is perpendicular to both screen axes in normalized world space.
+  // Divide by display scales because time and space have different magnifications.
+  const auto ordered =
+      GetCircuitSpacetimeDrawOrder(mesh, {-0.60 / spatialScale, 0.76 / spatialScale, 0.3812 / timeScale});
+  // Shared triangles include window holes and edge tubes. Plane splitting, not
+  // a separate always-on-top line pass, determines visibility of every feature.
+  cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
+  for (const auto& triangle : ordered) {
+    const auto a = project(triangle.vertices[0]);
+    const auto b = project(triangle.vertices[1]);
+    const auto c = project(triangle.vertices[2]);
+    cairo_move_to(cr, a[0], a[1]);
+    cairo_line_to(cr, b[0], b[1]);
+    cairo_line_to(cr, c[0], c[1]);
+    cairo_close_path(cr);
+    const auto& rgba = triangle.color;
+    cairo_set_source_rgba(cr, rgba[0], rgba[1], rgba[2], rgba[3]);
+    if (rgba[3] == 1) {
+      // PDF viewers may antialias adjacent triangle fills independently. A
+      // subpixel same-color seam cover prevents apparent cracks in solid faces.
+      // Do not overlap translucent fills: that would darken ideal boundaries.
+      cairo_set_line_width(cr, .5);
+      cairo_fill_preserve(cr);
+      cairo_stroke(cr);
+    } else
+      cairo_fill(cr);
+  }
+  cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
+  // Dimensions follow the projected bounding edges.
+  const auto dimension = [&](const auto& from, const auto& to, const std::string& label, double shiftX, double shiftY) {
+    const auto a = project(from), b = project(to);
+    const double length = std::hypot(b[0] - a[0], b[1] - a[1]);
+    if (length < 1)
+      return;
+    cairo_set_source_rgb(cr, foreground, foreground, foreground);
+    cairo_set_line_width(cr, 1);
+    cairo_move_to(cr, a[0] + shiftX, a[1] + shiftY);
+    cairo_line_to(cr, b[0] + shiftX, b[1] + shiftY);
+    for (const auto& p : {a, b}) {
+      const double dx = 5 * (b[1] - a[1]) / length, dy = -5 * (b[0] - a[0]) / length;
+      cairo_move_to(cr, p[0] + shiftX - dx, p[1] + shiftY - dy);
+      cairo_line_to(cr, p[0] + shiftX + dx, p[1] + shiftY + dy);
+    }
+    cairo_stroke(cr);
+    cairo_save(cr);
+    cairo_translate(cr, (a[0] + b[0]) / 2 + shiftX, (a[1] + b[1]) / 2 + shiftY);
+    double angle = std::atan2(b[1] - a[1], b[0] - a[0]);
+    if (angle < -1.5708 || angle > 1.5708)
+      angle += std::acos(-1.0);
+    cairo_rotate(cr, angle);
+    text(0, -8, label, 19);
+    cairo_restore(cr);
+  };
+  // Tube radii should not perturb labels for the underlying physical extents.
+  for (std::size_t j = 0; j < 3; ++j) {
+    lower[j] = std::numeric_limits<double>::infinity();
+    upper[j] = -lower[j];
+  }
+  for (const auto& defect : defects)
+    for (const auto& p : defect.vertices)
+      for (std::size_t j = 0; j < 3; ++j) {
+        const double v =
+            p[j] / (description.spacetimeCodeDistance * (j == 2 ? description.spacetimeReferenceRoundCycles : 1.0));
+        lower[j] = std::min(lower[j], v);
+        upper[j] = std::max(upper[j], v);
+      }
+  const auto number = [](double value) {
+    std::ostringstream s;
+    s << std::setprecision(3) << value;
+    return s.str();
+  };
+  dimension(
+      std::array{lower[0], upper[1], lower[2]},
+      std::array{upper[0], upper[1], lower[2]},
+      number(upper[0] - lower[0]) + " d",
+      14,
+      22);
+  dimension(
+      std::array{lower[0], lower[1], lower[2]},
+      std::array{lower[0], upper[1], lower[2]},
+      number(upper[1] - lower[1]) + " d",
+      -14,
+      22);
+  dimension(
+      std::array{upper[0], upper[1], lower[2]},
+      std::array{upper[0], upper[1], upper[2]},
+      number(upper[2] - lower[2]) + " d rounds",
+      38,
+      0);
+  std::vector<std::string> labels{"X boundary", "Z boundary", "Domain wall", "Y / twist"};
+  if (std::any_of(defects.begin(), defects.end(), [](const auto& face) { return face.type == 'P'; }))
+    labels.push_back("Joint projector");
+  for (std::size_t i = 0; i < labels.size(); ++i) {
+    const auto rgb = color(std::string_view("XZHYP")[i]);
+    const double center = width / 2 + (static_cast<double>(i) - (labels.size() - 1) / 2.0) * 210;
+    cairo_set_source_rgb(cr, rgb[0], rgb[1], rgb[2]);
+    cairo_rectangle(cr, center - 90, 904, 18, 12);
+    cairo_fill(cr);
+    text(center, 918, labels[i], 17);
+  }
+  if (std::any_of(defects.begin(), defects.end(), [](const auto& face) { return face.ideal; }))
+    text(width / 2, 945, "Translucent: ideal preparation / observation", 15);
+  if (cairo_status(cr) != CAIRO_STATUS_SUCCESS)
+    throw std::runtime_error("Cannot draw spacetime diagram.");
+
+  const auto append = [](void* closure, const unsigned char* bytes, unsigned int count) -> cairo_status_t {
+    try {
+      static_cast<std::string*>(closure)->append(reinterpret_cast<const char*>(bytes), count);
+      return CAIRO_STATUS_SUCCESS;
+    } catch (...) {
+      return CAIRO_STATUS_WRITE_ERROR;
+    }
+  };
+  std::string pdf, png;
+  NativeCircuitPdfSurface output(
+      cairo_pdf_surface_create_for_stream(append, &pdf, width, height), cairo_surface_destroy);
+  NativeCircuitPdfContext pdfContext(cairo_create(output.get()), cairo_destroy);
+  cairo_set_source_surface(pdfContext.get(), recording.get(), 0, 0);
+  cairo_paint(pdfContext.get());
+  cairo_show_page(pdfContext.get());
+  cairo_surface_finish(output.get());
+  NativeCircuitPdfSurface preview(cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height), cairo_surface_destroy);
+  NativeCircuitPdfContext pngContext(cairo_create(preview.get()), cairo_destroy);
+  cairo_set_source_surface(pngContext.get(), recording.get(), 0, 0);
+  cairo_paint(pngContext.get());
+  if (cairo_surface_status(output.get()) != CAIRO_STATUS_SUCCESS ||
+      cairo_status(pdfContext.get()) != CAIRO_STATUS_SUCCESS ||
+      cairo_status(pngContext.get()) != CAIRO_STATUS_SUCCESS ||
+      cairo_surface_write_to_png_stream(preview.get(), append, &png) != CAIRO_STATUS_SUCCESS)
+    throw std::runtime_error("Cannot encode spacetime diagram.");
+  RenderScratch::PublishBytes(pdf, prefix.string() + ".pdf");
+  RenderScratch::PublishBytes(png, prefix.string() + ".png");
+  WriteCircuitSpacetimeUsd(description, mesh, prefix.string() + ".usda");
+}
 
 std::vector<ConceptualNoiseSite> BuildConceptualNoiseSites(const Noise& noise) {
   const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
@@ -1373,7 +2131,7 @@ bool RenderNativeCircuitBatch(
   const auto compiledFallback = fallbackProducers.size();
   // Publish independent atlas chunks promptly. A slow composite symbol/fallback
   // must not hold every reusable glyph promise until one large TeX job finishes.
-  // The chunk size controls work granularity, not the number of parallel workers.
+  // Chunk size controls work granularity independently of the number of parallel workers.
   std::vector<std::pair<std::vector<std::size_t>, std::vector<std::size_t>>> batches;
   for (const auto& [id, producer] : producers) {
     if (batches.empty() || batches.back().first.size() == 16)
@@ -1617,7 +2375,7 @@ bool RenderNativeCircuitBatch(
       cairo_show_page(context.get());
     }
     NativeCircuitPdfFinish(output.get());
-    // Publish one complete document, not thousands of small writes to a visible
+    // Publish one complete document to avoid thousands of small writes to a visible
     // PDF that preview/indexing services may try to read while it is unfinished.
     const auto publishStart = std::chrono::steady_clock::now();
     const auto partial = std::filesystem::path(path.string() + ".part");
@@ -1636,7 +2394,7 @@ bool RenderNativeCircuitBatch(
   };
   publishReady = [&] {
     // Never occupy a worker waiting for another context's compiler. Imports and
-    // Cairo surfaces are serialized only within this context, not across exports.
+    // Cairo surfaces are serialized within this context; exports remain independent.
     std::unique_lock lock(assemblyMutex, std::try_to_lock);
     if (!lock.owns_lock())
       return;

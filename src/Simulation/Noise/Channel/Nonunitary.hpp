@@ -41,7 +41,7 @@ class Nonunitary : public ChannelBase {
     /// Accepts `count|index` or `count|index|alpha1|alpha2|alpha3`.
     /// The count must exceed one. Nonnegative integer weights are reduced by
     /// their greatest common divisor; equal weights are omitted. The index
-    /// identifies cached random seeds, not a reproducible PRNG seed.
+    /// identifies cached random seeds; reproducibility depends on retaining the cached data.
     ///
     /// @param encodingArgs Channel arguments to normalize.
     /// @return The normalized channel arguments.
@@ -100,7 +100,7 @@ class Nonunitary : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Saves the two-qubit correlated Kraus seed matrices.
     ///
-    /// Uses the single-qubit seed format with 4x4 matrices instead of 2x2.
+    /// Uses the single-qubit seed format adapted to 4x4 matrices.
     ///
     /// @param filePath Destination path for the correlated seed data.
     ////////////////////////////////////////////////////////////

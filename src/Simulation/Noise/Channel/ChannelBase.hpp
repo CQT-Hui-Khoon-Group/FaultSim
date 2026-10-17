@@ -147,6 +147,20 @@ class ChannelBase {
     virtual std::vector<Eigen::MatrixXcd> GetKrausOperators(double channelInfidelity, std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Retrieves immutable coherent Kraus expansions, without QuEST allocation.
+    ///
+    /// Cache construction is per-instance, as for the QuEST caches; concurrent first
+    /// construction on a shared instance is unsupported. Clearing the cache does not
+    /// invalidate shared expansions already held by callers.
+    ///
+    /// @param channelInfidelity Canonical WRST channel infidelity.
+    /// @param numQubits Channel arity.
+    /// @return Shared expansions retaining their lifetime across cache clearing.
+    /// @throws std::runtime_error If the generated Kraus operators fail validation.
+    ////////////////////////////////////////////////////////////
+    std::shared_ptr<const KrausPauliExpansion> GetKrausPauliExpansion(double channelInfidelity, std::size_t numQubits) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Computes the Pauli Transfer Matrix (PTM) for a quantum channel.
     ///
     /// This function constructs the PTM for the current channel by applying the
@@ -294,6 +308,9 @@ class ChannelBase {
     /// Builds the map from @c GetKrausOperators on first use and owns the QuEST
     /// allocation through shared ownership. Copies may retain the payload after
     /// this object's caches are cleared or the object is destroyed.
+    /// A temporary channel-sized register completes QuEST's CPTP validation before
+    /// publication, preventing first-use validation writes to shared worker payloads.
+    /// Cache containers remain per-instance; concurrent construction on one instance is unsupported.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity used to retrieve/build Kraus operators.
     /// @param numQubits Number of qubits acted on by the channel.
@@ -307,10 +324,13 @@ class ChannelBase {
     /// Preserves operator ordering and validates finite entries, dimensions and completeness
     /// once on construction. Shared matrix owners may outlive cache clearing; the returned
     /// vector reference is invalidated when this channel's cache is cleared.
+    /// Single-operator channels also complete QuEST's unitary validation before publication.
+    /// Operator entries are unchanged; QuEST's relevant validation metadata is ready for sharing.
+    /// Cache containers remain per-instance; concurrent construction on one instance is unsupported.
     ///
     /// @param channelInfidelity Canonical WRST infidelity identifying the channel.
     /// @param numQubits Number of channel target qubits.
-    /// @return Cached owning pointers to immutable Kraus matrices.
+    /// @return Cached owning pointers to Kraus matrices with unchanged operator entries.
     /// @throws std::runtime_error If the Kraus representation is invalid.
     ////////////////////////////////////////////////////////////
     const std::vector<std::shared_ptr<CompMatr>>& GetQuestKrausMatrices(double channelInfidelity, std::size_t numQubits) const;
@@ -319,6 +339,7 @@ class ChannelBase {
     /// @brief Retrieves a cached QuEST dense matrix for unitary direct evolution.
     ///
     /// Uses @c GetQuestKrausMatrices and requires exactly one operator.
+    /// QuEST's cached unitarity validation is completed before the matrix is shared.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity used to retrieve/build the unitary.
     /// @param numQubits Number of target qubits for the matrix.
@@ -329,7 +350,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Clears in-memory Kraus-derived caches.
     ///
-    /// Drops Eigen Kraus payloads and QuEST Kraus/matrix payloads. Disk cache
+    /// Drops Eigen, coherent Pauli-expansion, and QuEST Kraus/matrix payloads. Disk cache
     /// markers, PTM caches, and sampling/quasi-distribution caches are preserved.
     ////////////////////////////////////////////////////////////
     void ClearKrausCaches() const;
@@ -372,7 +393,7 @@ class ChannelBase {
     ///
     /// Resolves the channel strength for the requested WRST infidelity, then
     /// invokes the derived Kraus generator. Validation is performed by those
-    /// called routines, not by an additional check in this wrapper.
+    /// called routines; this wrapper performs no additional check.
     /// Derived channels may provide an exact strength-resolution override.
     ///
     /// @param targetInfidelity Desired WRST channel infidelity.
@@ -671,7 +692,7 @@ class ChannelBase {
     /// Builds compact supports by normalized candidate pruning, restores
     /// required witness labels, and partitions the validated WRST domain into
     /// contiguous half-open regions that pass continuation and sampled interior
-    /// checks. These are numerical checks, not an exhaustive test of every lane.
+    /// checks. These numerical checks cover a subset of lanes.
     /// When support expansion recovers all unrestricted labels, reuses their
     /// coefficients if reconstruction passes, then applies the same reference
     /// cleanup and region checks. Compact support selection retains only
@@ -882,6 +903,13 @@ class ChannelBase {
     void ClearCacheIndexes() const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Clears an invalidated seed family's channel and dependent localization caches.
+    ///
+    /// @param seedIdentifier Canonical identifier of the shared seed or derived variant.
+    ////////////////////////////////////////////////////////////
+    void ClearSeedFamilyCaches(const std::string& seedIdentifier) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Shared disk-index snapshot captured during construction, or null before loading/after clearing.
     ///
     /// Later disk writes do not mutate this snapshot; instance-local overrides track local changes.
@@ -901,16 +929,22 @@ class ChannelBase {
     mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::vector<Eigen::MatrixXcd>>> cachedKrausOperators;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Immutable coherent expansions indexed by arity and canonical infidelity lane.
+    ////////////////////////////////////////////////////////////
+    mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::shared_ptr<const KrausPauliExpansion>>> cachedKrausPauliExpansions;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Cached QuEST KrausMap payloads.
     ///
-    /// Maps qubit count -> infidelity lane -> owned QuEST KrausMap.
+    /// Maps qubit count -> infidelity lane -> owned, prevalidated QuEST KrausMap.
     ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, QuestKrausMapPtr>> cachedQuestKrausMaps;
 
     ////////////////////////////////////////////////////////////
     /// @brief Cached ordered QuEST Kraus matrices for direct statevector evolution.
     ///
-    /// Maps qubit count -> infidelity lane -> shared, immutable operator matrices.
+    /// Maps qubit count -> infidelity lane -> shared operator matrices. Single-operator
+    /// payloads have completed QuEST's unitary validation before publication.
     ////////////////////////////////////////////////////////////
     mutable std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::vector<QuestCompMatrPtr>>> cachedQuestKrausMatrices;
 
@@ -965,7 +999,7 @@ class ChannelBase {
     /// @brief Reads the five index files and reuses the last parsed snapshot when bytes match.
     ///
     /// Serializes reads with in-process index writes. Missing files supply empty indexes.
-    /// Every call reads the files; matching bytes reuse parsing results, not file reads.
+    /// Every call reads the files; matching bytes allow reuse of parsed results.
     /// Live instances retain their prior snapshots. File-open and read failures throw.
     ///
     /// @param directory Channel-cache directory, resolved before comparison.
@@ -979,7 +1013,7 @@ class ChannelBase {
     /// Membership records contain uint64 arity and double infidelity; strength records
     /// append a double strength. Infidelities are quantized with QuantizeDouble.
     /// Duplicate strengths use the last record. Incomplete membership tails are ignored;
-    /// incomplete strength records throw rather than publishing an undefined value.
+    /// incomplete strength records throw before publication.
     ///
     /// @param serializedFiles Four membership files followed by the strength file.
     /// @return Parsed indexes retaining their source bytes for exact reuse checks.

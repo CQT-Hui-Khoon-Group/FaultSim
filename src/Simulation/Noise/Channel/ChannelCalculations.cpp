@@ -4,7 +4,7 @@
 ///
 /// This file contains the implementation of utility functions for quantum channel calculations
 /// including Pauli Transfer Matrix computations, Choi matrix constructions, Kraus operator
-/// manipulations, stabilizer channel calculations, distribution computations, and channel
+/// manipulations and coherent Pauli expansions, stabilizer channel calculations, distributions, and channel
 /// infidelity calculations. Fidelity optimization callbacks receive the Kraus
 /// operators defining the channel.
 ///
@@ -21,11 +21,136 @@
 #include <cctype>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <random>
 #include <tuple>
 
 #include "ChannelBase.hpp"
+
+void ValidateKrausOperators(const std::vector<Eigen::MatrixXcd>& operators, const std::size_t numQubits) {
+  if (numQubits == 0 || numQubits >= std::numeric_limits<Eigen::Index>::digits) {
+    throw std::runtime_error("ValidateKrausOperators: invalid target count");
+  }
+  const Eigen::Index dimension = Eigen::Index{1} << numQubits;
+  if (operators.empty())
+    throw std::runtime_error("ValidateKrausOperators: empty channel");
+  for (const auto& op : operators) {
+    if (op.rows() != dimension || op.cols() != dimension)
+      throw std::runtime_error("ValidateKrausOperators: operator dimension mismatch");
+    for (Eigen::Index i = 0; i < op.size(); ++i) {
+      if (!IsFiniteDistributionDouble(op.data()[i].real()) || !IsFiniteDistributionDouble(op.data()[i].imag()))
+        throw std::runtime_error("ValidateKrausOperators: nonfinite operator");
+    }
+  }
+  Eigen::MatrixXcd completeness = Eigen::MatrixXcd::Zero(dimension, dimension);
+  for (const auto& op : operators)
+    completeness.noalias() += op.adjoint() * op;
+  const double residual = (completeness - Eigen::MatrixXcd::Identity(dimension, dimension)).norm();
+  if (!IsFiniteDistributionDouble(residual) || residual > 1e-10)
+    throw std::runtime_error("ValidateKrausOperators: channel is not trace preserving");
+}
+
+namespace {
+  ////////////////////////////////////////////////////////////
+  /// @brief Certifies small Clifford/projector structures using exact Gaussian-integer algebra.
+  ///
+  /// @param op Coherent branch; metadata is filled only when algebraic checks succeed.
+  /// @param arity Local target count; larger operators retain the general path.
+  ////////////////////////////////////////////////////////////
+  void ClassifyKrausPauliOperator(KrausPauliOperator& op, const std::size_t arity) {
+    if (op.terms.empty() || op.terms.size() > 16 || arity > 2)
+      return;
+    const std::array<std::complex<double>, 4> phase = {{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}};
+    const std::array<std::complex<int>, 4> integerPhase = {{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}};
+    std::vector<std::complex<int>> weights;
+    for (const auto& term : op.terms) {
+      unsigned p = 0;
+      while (p < 4 && term.coefficient != op.terms.front().coefficient * phase[p])
+        ++p;
+      if (p == 4)
+        return;  // Never snap a nearly-Clifford operator to a Clifford.
+      weights.push_back(integerPhase[p]);
+    }
+    const auto productPhase = [](std::size_t x, std::size_t z, std::size_t xx, std::size_t zz) {
+      return (std::popcount(x & z) + std::popcount(xx & zz) - std::popcount((x ^ xx) & (z ^ zz)) +
+              2 * std::popcount(z & xx)) &
+          3;
+    };
+    const auto conjugate = [&](std::size_t x, std::size_t z, bool inverse) {
+      std::map<std::pair<std::size_t, std::size_t>, std::complex<int>> result;
+      for (std::size_t a = 0; a < op.terms.size(); ++a) {
+        const auto& left = op.terms[a];
+        const auto firstPhase = productPhase(left.x, left.z, x, z);
+        for (std::size_t b = 0; b < op.terms.size(); ++b) {
+          const auto& right = op.terms[b];
+          const auto p = (firstPhase + productPhase(left.x ^ x, left.z ^ z, right.x, right.z)) & 3;
+          result[{left.x ^ x ^ right.x, left.z ^ z ^ right.z}] +=
+              integerPhase[p] * (inverse ? std::conj(weights[a]) * weights[b] : weights[a] * std::conj(weights[b]));
+        }
+      }
+      std::erase_if(result, [](const auto& entry) { return entry.second == std::complex<int>{}; });
+      return result;
+    };
+    const int count = static_cast<int>(op.terms.size());
+    const auto gram = conjugate(0, 0, false);
+    const auto identity = gram.find({0, 0});
+    if (identity == gram.end() || identity->second != std::complex<int>(count, 0))
+      return;
+    if (gram.size() == 2) {
+      for (const auto& [mask, value] : gram) {
+        if (mask != std::pair<std::size_t, std::size_t>{0, 0} && value.imag() == 0 && std::abs(value.real()) == count)
+          op.outputStabilizer = KrausPauliTerm{mask.first, mask.second, value.real() > 0 ? 1.0 : -1.0};
+      }
+    }
+    if (gram.size() != 1)
+      return;
+    for (std::size_t q = 0; q < arity; ++q) {
+      for (const bool z : {false, true}) {
+        const auto bit = std::size_t{1} << (arity - 1 - q);
+        const auto image = conjugate(z ? 0 : bit, z ? bit : 0, true);
+        if (image.size() != 1 || image.begin()->second.imag() != 0 || std::abs(image.begin()->second.real()) != count) {
+          op.inverseCliffordImages.clear();
+          return;
+        }
+        const auto& [mask, value] = *image.begin();
+        op.inverseCliffordImages.push_back({mask.first, mask.second, value.real() > 0 ? 1.0 : -1.0});
+      }
+    }
+    op.cliffordProbability = static_cast<double>(count) * std::norm(op.terms.front().coefficient);
+  }
+}  // namespace
+
+KrausPauliExpansion ExpandKrausOperators(const std::vector<Eigen::MatrixXcd>& operators, const std::size_t numQubits) {
+  ValidateKrausOperators(operators, numQubits);
+  const std::size_t dimension = std::size_t{1} << numQubits;
+  const std::array<std::complex<double>, 4> phases = {{{1, 0}, {0, -1}, {-1, 0}, {0, 1}}};
+  KrausPauliExpansion result(operators.size());
+  std::vector<std::complex<double>> work(dimension);
+  for (std::size_t j = 0; j < operators.size(); ++j) {
+    for (std::size_t x = 0; x < dimension; ++x) {
+      for (std::size_t b = 0; b < dimension; ++b)
+        work[b] = operators[j](b ^ x, b);
+      for (std::size_t stride = 1; stride < dimension; stride *= 2) {
+        for (std::size_t block = 0; block < dimension; block += 2 * stride) {
+          for (std::size_t i = 0; i < stride; ++i) {
+            const auto a = work[block + i];
+            const auto b = work[block + stride + i];
+            work[block + i] = a + b;
+            work[block + stride + i] = a - b;
+          }
+        }
+      }
+      for (std::size_t z = 0; z < dimension; ++z) {
+        const auto coefficient = work[z] * phases[std::popcount(x & z) & 3] / static_cast<double>(dimension);
+        if (coefficient != std::complex<double>{})
+          result[j].terms.push_back({x, z, coefficient});
+      }
+    }
+    ClassifyKrausPauliOperator(result[j], numQubits);
+  }
+  return result;
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Absolute cutoff used when pruning negligible distribution entries.
@@ -276,14 +401,21 @@ std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticAp
   const auto CandidatePTMError = [&](const std::unordered_map<std::string, double>& distribution) {
     return (ReconstructDistributionPTM(distribution, basisChannelPTMs, targetPTM.rows()) - targetPTM).norm();
   };
-  const double numericalTieTolerance = 64.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, targetPTM.norm());
   std::optional<std::unordered_map<std::string, double>> bestCandidate;
   double bestCandidateError = std::numeric_limits<double>::infinity();
+  const double candidateErrorTieTolerance =
+      64.0 * std::numeric_limits<double>::epsilon() *
+      std::max(1.0, targetPTM.norm());
+  const auto IsStrictlyBetterCandidate = [&](double candidateError) {
+    return !bestCandidate ||
+        candidateError <
+            bestCandidateError - candidateErrorTieTolerance;
+  };
   for (const std::string& label : candidateLabels) {
     const std::array<std::pair<std::string, double>, 1> components = {std::pair<std::string, double>{label, 1.0}};
     if (auto candidate = BuildDilutedCandidate(components)) {
       const double candidateError = CandidatePTMError(*candidate);
-      if (candidateError + numericalTieTolerance < bestCandidateError &&
+      if (IsStrictlyBetterCandidate(candidateError) &&
           CertifyApproximateDistribution(
               *candidate,
               CalculateDistributionProxyNegativity(exactIncumbent),
@@ -312,7 +444,7 @@ std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticAp
             std::pair<std::string, double>{pairLabels[rightIndex], 1.0 - leftWeight}};
         if (auto candidate = BuildDilutedCandidate(components)) {
           const double candidateError = CandidatePTMError(*candidate);
-          if (candidateError + numericalTieTolerance < bestCandidateError &&
+          if (IsStrictlyBetterCandidate(candidateError) &&
               CertifyApproximateDistribution(
                   *candidate,
                   CalculateDistributionProxyNegativity(exactIncumbent),
@@ -3470,7 +3602,15 @@ constexpr double STABLE_DISTRIBUTION_NEGATIVITY_FACTOR = 1.05;
 constexpr double STABLE_DISTRIBUTION_MINIMAX_PRIMAL_TOLERANCE = 1e-14;
 
 ////////////////////////////////////////////////////////////
-/// @brief Residual tolerance used to validate the continuation solution.
+/// @brief Conditional reconstruction tolerance used to validate the continuation solution.
+///
+/// Compact support can leave small residuals in equations omitted from the LP.
+/// The final channel reconstruction check remains separate and unchanged.
+////////////////////////////////////////////////////////////
+constexpr double STABLE_DISTRIBUTION_MINIMAX_RECONSTRUCTION_TOLERANCE = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Normalization and negativity tolerance used to validate the continuation solution.
 ////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE = 1e-7;
 
@@ -3903,7 +4043,7 @@ std::unordered_map<std::string, double> ChannelCalculationsStabilizeRestrictedDi
   const auto IsValidProxyWeights = [&](const Eigen::VectorXd& proxyWeights) {
     const double equationResidual = (affineMatrix * proxyWeights - target).norm();
     return proxyWeights.allFinite() && std::isfinite(equationResidual) &&
-        equationResidual <= STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE * std::max(1.0, target.norm()) &&
+        equationResidual <= STABLE_DISTRIBUTION_MINIMAX_RECONSTRUCTION_TOLERANCE * std::max(1.0, target.norm()) &&
         std::abs(proxyWeights.sum() - 1.0) <= STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE &&
         proxyWeights.lpNorm<1>() <= maximumProxyL1 + STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE;
   };
@@ -4279,8 +4419,19 @@ double CalculateChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOper
   }
   auto krausOps = krausOperators;
   const int dimension = krausOperators[0].rows();
+  for (const auto& kraus : krausOps) {
+    if (dimension < 1 || kraus.rows() != dimension || kraus.cols() != dimension || !kraus.allFinite()) {
+      throw std::invalid_argument("CalculateChannelInfidelity: expected finite, equally sized square Kraus matrices.");
+    }
+  }
+  if (dimension == 1) {
+    double fidelity = 0.0;
+    for (const auto& kraus : krausOps) {
+      fidelity += std::norm(kraus(0, 0));
+    }
+    return std::clamp(1.0 - fidelity, 0.0, 1.0);
+  }
 
-  // Initialize angles based on dimension (2 angles for 1-qubit, 4 for 2-qubit, etc.)
   const int numAngles = 2 * (dimension - 1);
   std::vector<double> initialAngles(numAngles, M_PI);
 
@@ -4288,39 +4439,64 @@ double CalculateChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOper
   const std::vector<double> upperBounds(initialAngles.size(), 2.0 * M_PI);
 
   double lowestFidelity = 1.0;
+  double lowestConvergedFidelity = std::numeric_limits<double>::infinity();
   bool foundFiniteFidelity = false;
+  std::vector<double> bestAngles = initialAngles;
+  std::vector<double> unusedGradient;
+  // Scaling keeps weak-noise gradients resolvable to the local solver; it does
+  // not change the objective's minimizers or the returned physical fidelity.
+  std::pair<std::vector<Eigen::MatrixXcd>*, double> objectiveData{&krausOps, 1.0};
+  const auto RecordCandidate = [&](const std::vector<double>& angles) {
+    const double fidelity = ObjectiveChannelFidelityKraus(angles, unusedGradient, &krausOps);
+    if (std::isfinite(fidelity)) {
+      if (!foundFiniteFidelity || fidelity < lowestFidelity) {
+        lowestFidelity = fidelity;
+        bestAngles = angles;
+      }
+      foundFiniteFidelity = true;
+    }
+    return fidelity;
+  };
 
-  const auto RunOptimizer = [&krausOps, &lowerBounds, &upperBounds, &lowestFidelity, &foundFiniteFidelity](
-                                nlopt::algorithm solver,
-                                std::vector<double> angles,
-                                int maximumEvaluations) -> std::optional<std::vector<double>> {
+  const auto RunOptimizer = [&](nlopt::algorithm solver, std::vector<double> angles, int maximumEvaluations) {
+    nlopt::result result = nlopt::FAILURE;
     try {
       nlopt::opt optimizer(solver, angles.size());
-      optimizer.set_min_objective(ObjectiveChannelFidelityKraus, &krausOps);
-      optimizer.set_lower_bounds(lowerBounds);
-      optimizer.set_upper_bounds(upperBounds);
-
-      optimizer.set_xtol_rel(1e-8);
-      optimizer.set_maxeval(maximumEvaluations);
-
-      double fidelity;
-      nlopt::result result = optimizer.optimize(angles, fidelity);
-      (void)(result);
-
-      if (std::isfinite(fidelity)) {
-        lowestFidelity = std::min(lowestFidelity, fidelity);
-        foundFiniteFidelity = true;
+      optimizer.set_min_objective(
+          [](const std::vector<double>& x, std::vector<double>& gradient, void* data) {
+            const auto& context = *static_cast<std::pair<std::vector<Eigen::MatrixXcd>*, double>*>(data);
+            const double fidelity = ObjectiveChannelFidelityKraus(x, gradient, context.first);
+            for (double& derivative : gradient) {
+              derivative /= context.second;
+            }
+            return (fidelity - 1.0) / context.second;
+          },
+          &objectiveData);
+      if (solver == nlopt::GN_DIRECT_L) {
+        optimizer.set_lower_bounds(lowerBounds);
+        optimizer.set_upper_bounds(upperBounds);
       }
-      return angles;
-    } catch (const std::exception&) {
-      return std::nullopt;
+      // Local angles can cross periodic seams; the pure state stays normalized.
+      optimizer.set_xtol_abs(1e-9);
+      optimizer.set_ftol_abs(1e-11);
+      optimizer.set_maxeval(maximumEvaluations);
+      double objective;
+      result = optimizer.optimize(angles, objective);
+    } catch (const nlopt::roundoff_limited&) {
+      result = nlopt::ROUNDOFF_LIMITED;
+    } catch (const std::runtime_error&) {
+      result = nlopt::FAILURE;
     }
+    // A budget stop or roundoff can leave a useful candidate without a
+    // convergence certificate. Re-evaluate it independently of NLopt's output.
+    const double fidelity = RecordCandidate(angles);
+    if (solver != nlopt::GN_DIRECT_L && result > 0 && result < nlopt::MAXEVAL_REACHED && std::isfinite(fidelity)) {
+      lowestConvergedFidelity = std::min(lowestConvergedFidelity, fidelity);
+    }
+    return std::make_pair(std::move(angles), result);
   };
 
   std::vector<std::vector<double>> localStarts;
-  if (const std::optional<std::vector<double>> globalResult = RunOptimizer(nlopt::GN_DIRECT_L, initialAngles, 1000)) {
-    localStarts.push_back(*globalResult);
-  }
 
   const auto BuildAnglesFromState = [dimension](const Eigen::VectorXcd& inputState) {
     Eigen::VectorXcd state = inputState.normalized();
@@ -4382,7 +4558,7 @@ double CalculateChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOper
 
   std::mt19937 generator(190734U);
   std::normal_distribution<double> normalDistribution(0.0, 1.0);
-  for (std::size_t sample = 0; sample < 4; ++sample) {
+  for (std::size_t sample = 0; sample < 16; ++sample) {
     Eigen::VectorXcd generalState(dimension);
     for (int component = 0; component < dimension; ++component) {
       generalState(component) = std::complex<double>(normalDistribution(generator), normalDistribution(generator));
@@ -4390,19 +4566,40 @@ double CalculateChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOper
     localStarts.push_back(BuildAnglesFromState(generalState));
   }
 
-  std::vector<double> unusedGradient;
   for (const std::vector<double>& localStart : localStarts) {
-    const double startingFidelity = ObjectiveChannelFidelityKraus(localStart, unusedGradient, &krausOps);
-    if (std::isfinite(startingFidelity)) {
-      lowestFidelity = std::min(lowestFidelity, startingFidelity);
-      foundFiniteFidelity = true;
+    RecordCandidate(localStart);
+  }
+  objectiveData.second = std::max(1e-8, 1.0 - lowestFidelity);
+  localStarts.push_back(RunOptimizer(nlopt::GN_DIRECT_L, initialAngles, 1000).first);
+  for (const auto& localStart : localStarts) {
+    auto result = RunOptimizer(nlopt::LD_SLSQP, localStart, 256);
+    if (result.second == nlopt::MAXEVAL_REACHED) {
+      result = RunOptimizer(nlopt::LD_SLSQP, result.first, 1024);
     }
-    (void)RunOptimizer(nlopt::LN_NELDERMEAD, localStart, 75);
+    if (result.second < 0 || result.second == nlopt::MAXEVAL_REACHED) {
+      auto fallback = RunOptimizer(nlopt::LN_NELDERMEAD, result.first, 512);
+      RunOptimizer(nlopt::LD_SLSQP, fallback.first, 512);
+    }
+  }
+  const double beforePolish = lowestFidelity;
+  auto polish = RunOptimizer(nlopt::LN_NELDERMEAD, bestAngles, 1200);
+  RunOptimizer(nlopt::LD_SLSQP, polish.first, 512);
+  if (beforePolish - lowestFidelity > objectiveData.second * 1e-7) {
+    // Disagreement between independent local methods warrants more exploration.
+    auto global = RunOptimizer(nlopt::GN_DIRECT_L, initialAngles, 4000);
+    RunOptimizer(nlopt::LD_SLSQP, global.first, 1024);
+    RunOptimizer(nlopt::LN_NELDERMEAD, bestAngles, 2400);
   }
 
-  if (!foundFiniteFidelity) {
+  const double agreementTolerance = std::max(2e-13, objectiveData.second * 1e-8);
+  if (lowestConvergedFidelity - lowestFidelity > agreementTolerance) {
+    RunOptimizer(nlopt::LD_SLSQP, bestAngles, 2048);
+    RunOptimizer(nlopt::LN_NELDERMEAD, bestAngles, 2400);
+  }
+
+  if (!foundFiniteFidelity || lowestConvergedFidelity - lowestFidelity > agreementTolerance) {
     throw std::runtime_error(
-        "CalculateChannelInfidelity: deterministic optimization failed to produce a finite fidelity.");
+        "CalculateChannelInfidelity: deterministic optimization failed to settle the best finite fidelity.");
   }
   return std::clamp(1.0 - lowestFidelity, 0.0, 1.0);
 }
@@ -4436,30 +4633,62 @@ double CalculateAverageChannelInfidelity(const std::vector<Eigen::MatrixXcd>& kr
 }
 
 double ObjectiveChannelFidelityKraus(const std::vector<double>& angles, std::vector<double>& grad, void* data) {
-  (void)(grad);  // Gradient is not used
   auto* krausOperators = static_cast<std::vector<Eigen::MatrixXcd>*>(data);
   const Eigen::Index dimension = krausOperators->at(0).rows();
-
-  // Create a hyperspherical density matrix for the given dimension
-  Eigen::MatrixXcd rho = Eigen::MatrixXcd::Zero(dimension, dimension);
-  Eigen::VectorXcd unitVec = Eigen::VectorXcd::Zero(dimension);
-  unitVec(0) = std::cos(angles[0] / 4.0);
-  std::complex<double> sinTerms = 1.0;
-  for (Eigen::Index k = 0; k < dimension - 1; k++) {
-    sinTerms *= std::sin(angles[k] / 4.0);
-    auto phaseTerm = std::exp(std::complex<double>(0, angles[k + (dimension - 1)]));
-    std::complex<double> cosTerm = 1.0;
-    if (k < (dimension - 2)) {
-      cosTerm = std::cos(angles[k + 1] / 4.0);
-    }
-    unitVec(k + 1) = phaseTerm * sinTerms * cosTerm;
+  if (dimension < 1) {
+    throw std::invalid_argument("ObjectiveChannelFidelityKraus: empty Kraus matrix.");
   }
-  rho = unitVec * unitVec.adjoint();
-
-  auto rhoPrime = ApplyChannel(*krausOperators, rho);
-
-  double channelFidelity = (rho * rhoPrime).trace().real();
-  return channelFidelity;  // Fidelity
+  const Eigen::Index polarCount = dimension - 1;
+  if (angles.size() != static_cast<std::size_t>(2 * polarCount)) {
+    throw std::invalid_argument("ObjectiveChannelFidelityKraus: incorrect number of angles.");
+  }
+  Eigen::VectorXcd unitVec = Eigen::VectorXcd::Zero(dimension);
+  Eigen::MatrixXcd derivatives;
+  if (!grad.empty()) {
+    grad.assign(angles.size(), 0.0);
+    derivatives = Eigen::MatrixXcd::Zero(dimension, angles.size());
+  }
+  std::vector<double> sine(polarCount), cosine(polarCount), prefix(dimension, 1.0);
+  for (Eigen::Index k = 0; k < polarCount; ++k) {
+    sine[k] = std::sin(angles[k] / 4.0);
+    cosine[k] = std::cos(angles[k] / 4.0);
+    prefix[k + 1] = prefix[k] * sine[k];
+  }
+  for (Eigen::Index component = 0; component < dimension; ++component) {
+    const std::complex<double> phase = component == 0
+        ? std::complex<double>(1.0, 0.0)
+        : std::exp(std::complex<double>(0.0, angles[polarCount + component - 1]));
+    const double tail = component < polarCount ? cosine[component] : 1.0;
+    unitVec(component) = phase * prefix[component] * tail;
+    if (!grad.empty()) {
+      if (component < polarCount) {
+        derivatives(component, component) = -0.25 * phase * prefix[component] * sine[component];
+      }
+      // Products remain valid at basis states, where division by sin(theta) can be undefined.
+      double suffix = tail;
+      for (Eigen::Index k = component; k-- > 0;) {
+        derivatives(component, k) = 0.25 * phase * prefix[k] * cosine[k] * suffix;
+        suffix *= sine[k];
+      }
+      if (component > 0) {
+        derivatives(component, polarCount + component - 1) = std::complex<double>(0.0, 1.0) * unitVec(component);
+      }
+    }
+  }
+  double fidelity = 0.0;
+  for (const Eigen::MatrixXcd& kraus : *krausOperators) {
+    const Eigen::VectorXcd image = kraus * unitVec;
+    const std::complex<double> overlap = unitVec.dot(image);
+    fidelity += std::norm(overlap);
+    if (!grad.empty()) {
+      const Eigen::VectorXcd adjointImage = kraus.adjoint() * unitVec;
+      for (Eigen::Index k = 0; k < derivatives.cols(); ++k) {
+        const std::complex<double> derivative = derivatives.col(k).dot(image) + adjointImage.dot(derivatives.col(k));
+        grad[k] += 2.0 * std::real(std::conj(overlap) * derivative);
+      }
+    }
+  }
+  return fidelity;
 }
 
 CompMatr1 BuildCompMatr1(const Eigen::MatrixXcd& matrix) {

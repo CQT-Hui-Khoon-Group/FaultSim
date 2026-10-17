@@ -22,7 +22,7 @@ Thank you for your interest in contributing to FaultSim! This document outlines 
 Parenthesize comparison and logical expressions used as assignment values, including
 variable initializers and compound assignments. Also parenthesize ternary assignment
 values and comparison/logical conditions within ternary expressions. Preserve existing
-parentheses rather than adding redundant pairs.
+parentheses and avoid redundant pairs.
 
 ### C++ Standards
 
@@ -32,7 +32,7 @@ parentheses rather than adding redundant pairs.
 
 ### Parallel Execution
 
-Use standard execution policies rather than direct backend parallel loops. Prefer
+Use standard execution policies for parallel loops. Prefer
 `std::execution::par_unseq` when the complete callback is safe for unsequenced
 execution; otherwise use `std::execution::par` and document the synchronization
 or other restriction requiring it. In particular, ALGLIB fits and mutex-protected
@@ -184,7 +184,11 @@ auto TransformValue = [](const auto& param) {
 
 - Use `///` for documentation (Doxygen)
 - Use `//` for inline comments
-- Always explain **why**, not just **what**
+- Explain the reasons for non-obvious choices.
+- Use direct, specific language. Avoid stock contrast formulas, rhetorical disclaimers,
+  promotional adjectives, and sentences that merely announce an explanation. State the
+  behavior first and describe any limitation explicitly; preserve safety requirements
+  and scientific uncertainty.
 
 ### Dynamic Module Registration
 
@@ -208,7 +212,7 @@ Place includes first, followed by forward declarations, independent aliases, and
 related type definitions in dependency order. Keep these out of the middle of the
 function API or implementation; group related functions together below them.
 
-Use conventional `#ifndef`/`#define` include guards, not `#pragma once`. Derive the
+Use conventional `#ifndef`/`#define` include guards. Derive the
 guard from the filename in uppercase with underscores between words, including
 the extension: `CircuitTrace.hpp` uses `CIRCUIT_TRACE_HPP`. Do not add
 namespaces. Declare and document functions in their component header and implement
@@ -224,9 +228,8 @@ Keep includes together at the start of the file, after the file banner and heade
 guard. Do not interleave includes with declarations or definitions. Preserve required
 conditional guards and configuration-macro ordering for conditional includes.
 Template implementation includes (`.tpp`) belong after the class declarations they
-define, not in the leading include group.
-Group consecutive declarations under one shared feature guard rather than repeating
-the same `#ifdef`/`#endif` around each declaration.
+define.
+Group consecutive declarations under one shared feature guard.
 Document destructors too, including explicitly defaulted destructors. Use a short
 description unless resource cleanup or lifetime behavior needs explanation.
 
@@ -243,8 +246,8 @@ numerical assumptions, ownership, or rendering-equivalence requirements.
 
 File banners identify `Mark Myers II with the aid of Codex` and `Tabsize: 2 spaces`.
 Every file banner also has a short overview after its `@brief`, separated by a blank
-`///` line. Explain what the file contains and where its responsibilities end; do
-not merely repeat the brief. Separate the overview from the author lines in the same way.
+`///` line. Explain what the file contains and where its responsibilities end,
+adding context beyond the brief. Separate the overview from the author lines in the same way.
 
 ### Documentation Block Format
 
@@ -268,7 +271,7 @@ in order: summary, context, then individual inputs and outputs.
 
 Document every named function parameter with `@param`, including private helpers,
 overloads, callbacks, and parameters with default values. Describe its role and any
-relevant units, ownership, or output behavior rather than repeating its type.
+relevant units, ownership, and output behavior.
 
 ```cpp
 ////////////////////////////////////////////////////////////
@@ -506,7 +509,7 @@ Use the repository's `.clang-format` configuration as the authority. Its include
 #include <map>
 ```
 
-Use `clang-format` for code-formatting changes rather than manually maintaining include ordering.
+Use `clang-format` for code formatting and include ordering.
 For documentation-only changes, avoid reformatting unrelated code. The formatter
 preserves explicit parentheses and does not insert braces.
 
@@ -524,10 +527,10 @@ The application and tests require no Python, Qiskit, or pybind11. Run the test b
 directly with `(cd build && ./FaultSimTests)` to retain CTest's working directory.
 
 Native Clifford tests compare signed Pauli-generator images against independent
-retained-layer interpretations, rather than only comparing the state prepared from
-all-zero input. They also check exact small-group coverage and sampling weights,
+retained-layer interpretations. State comparisons from all-zero input alone are
+insufficient. They also check exact small-group coverage and sampling weights,
 declared register width for empty or partially touched bodies, and cache reuse.
-Keep these tests mandatory, not optional runtime-dependent skips. Native seeded
+Keep these tests mandatory across runtime environments. Native seeded
 outputs are checked for reproducibility and unitary action. The large-register benchmark reports timing without imposing
 a machine-dependent timing threshold.
 
@@ -555,10 +558,10 @@ and unsupported anchor routes must fall back to the original page, never be drop
 Compare optimized PDFs against standalone TeX, including bounds, text, colors and wires.
 For the required Cairo/Poppler backend, also compare imported glyphs, common-width
 assembly, both backgrounds, and unsupported-page fallbacks. Native composition
-must retain vector artwork rather than rasterizing circuit pages.
+must preserve circuit pages as vector artwork.
 Shared-symbol tests must cover concurrent requests, reordered local symbol identifiers,
 and theme isolation. Fallback-page tests must cover exact reuse, changed content/themes,
-concurrent requests and failed-compilation retries. Share immutable atlas bytes, not mutable drawing objects.
+concurrent requests and failed-compilation retries. Share immutable atlas bytes; keep mutable drawing objects private.
 
 When public documentation changes, also verify the documentation target:
 

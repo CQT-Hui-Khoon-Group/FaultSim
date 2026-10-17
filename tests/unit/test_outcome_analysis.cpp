@@ -126,7 +126,7 @@ TEST(OutcomeAnalysisTest, ConstraintsMatchExhaustiveAssignments) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Joint sampled readout uses signs instead of mixing probabilities and collapse branches.
+/// @brief Joint sampled readout uses signs consistently with its collapse branches.
 ////////////////////////////////////////////////////////////
 TEST(OutcomeAnalysisTest, SampledFidelityCorrelations) {
   Encoding encoding("None", "StabilizerState");
@@ -164,6 +164,31 @@ TEST(OutcomeAnalysisTest, CorrelationsCopiesAndAcceptance) {
       EXPECT_DOUBLE_EQ(state.ConditionalPauliExpectation({false, {{{0}, 'Z'}, {{1}, 'Z'}}}), anticorrelated ? -1 : 1);
       EXPECT_DOUBLE_EQ(state.ConditionalPauliExpectation({true, {{{0}, 'Z'}, {{1}, 'Z'}}}), anticorrelated ? 1 : -1);
     }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Projected Pauli signs retain correlations and reject unmeasured random observables.
+////////////////////////////////////////////////////////////
+TEST(OutcomeAnalysisTest, SymbolicTerminalPauliSigns) {
+  for (std::uint64_t seed = 0; seed < 12; ++seed) {
+    StabilizerState state(2);
+    state.RegisterQubits({{0}, {1}});
+    EXPECT_THROW(state.SymbolicPauliSign({false, {{{0}, 'Z'}}}), std::logic_error);
+    state.EnableOutcomeAnalysis();
+    state.ReseedMeasurementRNG(seed);
+    state.H({0});
+    state.CNOT({0, 1});
+    EXPECT_THROW(state.SymbolicPauliSign({false, {{{0}, 'Z'}}}), std::logic_error);
+    state.MZ({0});
+    const auto left = state.SymbolicPauliSign({false, {{{0}, 'Z'}}});
+    const auto right = state.SymbolicPauliSign({false, {{{1}, 'Z'}}});
+    EXPECT_FALSE((left ^ right).Pivot().has_value());
+    EXPECT_FALSE((left ^ right).constant);
+    const auto negative = state.SymbolicPauliSign({true, {{{0}, 'Z'}}});
+    EXPECT_TRUE((left ^ negative).constant);
+    EXPECT_FALSE((left ^ negative).Pivot().has_value());
+    EXPECT_TRUE(left.Pivot().has_value());
   }
 }
 
@@ -536,7 +561,7 @@ TEST(OutcomeAnalysisTest, CliNRReadoutPoliciesReplay) {
           const auto& trials = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
           ASSERT_EQ(trials.size(), 3U);
           for (const std::string name : {"First", "Second", "Third"}) {
-            const auto& saved = trials.at(name);
+            const auto& saved = trials.at(name).at(0);
             const auto trace = clinr.ReplayTrial(name, saved, noise, decoder, backend);
             EXPECT_TRUE(trace.accepted);
             EXPECT_EQ(trace.configurationAveraged, analysis && backend == "StabilizerState");

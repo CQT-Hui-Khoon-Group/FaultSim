@@ -3,7 +3,7 @@
 /// @brief Implementation of the Phenomenological class for noise localization in a phenomenological error model.
 ///
 /// Builds candidate active and idle locations; the encoded-operation filter
-/// retains only absolute circuit cycle zero, not every measurement round.
+/// retains only absolute circuit cycle zero.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -59,7 +59,7 @@ void Phenomenological::Initialize(const Encoding& encoding, const Noise& noise) 
   }
 
   for (const auto& encodedInstructionCycle : encodedCircuit) {
-    std::unordered_set<QubitCoordinates> measuredQubits;
+    std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> measuredQubits;
     for (const auto& encodedSubcircuit : encodedInstructionCycle) {
       for (const auto& instructionCycle : encodedSubcircuit) {
         for (const auto& [operation, qubits] : instructionCycle) {

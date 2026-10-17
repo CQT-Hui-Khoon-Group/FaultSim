@@ -29,6 +29,11 @@ std::string PauliTwirling::NormalizeArgumentFormat(const std::string& channelArg
   return Channel::ConstructChannelIdentifier(RemoveWhitespace(channelArgs));
 }
 
+double PauliTwirling::ResolveChannelInfidelity(
+    double noiseParameter, std::size_t numQubits, const std::string& physicalMetric) const {
+  return innerChannel().ResolveChannelInfidelity(noiseParameter, numQubits, physicalMetric);
+}
+
 std::vector<Eigen::MatrixXcd> PauliTwirling::GetKrausOperators(double channelInfidelity, std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
   auto& cachedOperatorsForQubitCount = cachedKrausOperators[numQubits];
