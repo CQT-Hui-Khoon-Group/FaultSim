@@ -404,9 +404,11 @@ class Experiment {
     std::set<std::size_t> AdaptiveSamples(double confidenceLevel, double convergenceThreshold);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Returns experiment data paths keyed by decoder name.
+    /// @brief Returns experiment data paths keyed by canonical decoder identifier.
     ///
-    /// Uses the experiment's circuit, encoding, noise, simulator, and configured decoders.
+    /// Uses the experiment's circuit, encoding, noise, simulator, and configured decoders, plus NATIVE.
+    /// Keys use canonical identifiers: MWPM(Adaptive) becomes MWPM; uniform modes retain their arguments.
+    /// Path components are filesystem-safe (e.g. MWPM_UniformGeneral_).
     ///
     /// @return Map from decoder identifier to relative path under @c DATA_PATH / @c RESULTS_PATH.
     ////////////////////////////////////////////////////////////

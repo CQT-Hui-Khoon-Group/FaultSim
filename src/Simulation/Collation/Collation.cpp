@@ -678,7 +678,7 @@ void CollateData(
   }
 
   std::filesystem::path collatedDataDir = RESULTS_PATH / "CollatedData" /
-      experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName, true));
+      experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName));
   if (ShouldInvalidateDataCache("Collation", "")) {
     ClearCachePath(collatedDataDir);
   }
@@ -721,7 +721,7 @@ void CollateData(
   if (directSimulation) {
     std::vector<double> xValues, yValues, yVariances, yLowerCIValues, yUpperCIValues;
     const auto availableChannelInfidelities = DiscoverDirectNoiseParametersAtPath(
-        DATA_PATH / experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName, true)),
+        DATA_PATH / experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName)),
         lowerBound,
         upperBound);
     if (availableChannelInfidelities.empty()) {
@@ -889,7 +889,7 @@ void CollateData(
           if (!faultDataNIS.contains(experiment.GetFaultLocationCount())) {
             const std::size_t fitEndpointFaultCount = experiment.GetFaultLocationCount();
             const std::filesystem::path referenceEndpointStatsFile = DATA_PATH /
-                experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName, true)) /
+                experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName)) /
                 ToScientificString(noiseParameter) / (std::to_string(fitEndpointFaultCount) + "_cumulative_stats.bin");
 
             if (std::filesystem::exists(referenceEndpointStatsFile) &&

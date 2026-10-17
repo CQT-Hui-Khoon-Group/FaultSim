@@ -180,6 +180,36 @@ TEST_F(EncodingTest, DecoderFilteringPreservesSelectionsAndControlsWarnings) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Every MWPM mode survives family filtering with its spelling, order, and duplicates preserved.
+////////////////////////////////////////////////////////////
+TEST_F(EncodingTest, DecoderFilteringRetainsAllMWPMModes) {
+  const std::vector<std::string> modes = {
+      "MWPM(UniformPauli)", "MWPM(Adaptive)", "MWPM(UniformGeneral)", "MWPM", "MWPM(UniformPauli)"};
+  for (const auto& name :
+       {"RepetitionCode(X|3)",
+        "RepetitionCode(Z|5)",
+        "SteaneCode(1|1)",
+        "RotatedSurfaceCode(3)",
+        "RotatedSurfaceCode(5)",
+        "RotatedSurfaceCode(7)"}) {
+    SCOPED_TRACE(name);
+    Encoding encoding(name);
+    testing::internal::CaptureStderr();
+    EXPECT_EQ(Encoding::FilterSupportedDecoders(encoding(), modes, true), modes);
+    EXPECT_EQ(testing::internal::GetCapturedStderr(), "");
+    for (const auto& mode : modes) {
+      EXPECT_EQ(Encoding::FilterSupportedDecoders(encoding(), {mode}), std::vector<std::string>{mode});
+      EXPECT_TRUE(encoding().CheckDecoderSupport({mode}));
+    }
+  }
+  for (const auto& name : {"None", "CliNR(1|1)", "FourTwoTwoCode(1)"}) {
+    SCOPED_TRACE(name);
+    Encoding encoding(name);
+    EXPECT_TRUE(Encoding::FilterSupportedDecoders(encoding(), modes).empty());
+  }
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Initialize direct encoding for a one-qubit identity circuit.
 ////////////////////////////////////////////////////////////
 TEST_F(EncodingTest, NoneEncodingInitializes) {

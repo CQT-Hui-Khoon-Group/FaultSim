@@ -27,7 +27,9 @@ std::vector<std::string> Encoding::FilterSupportedDecoders(
   std::vector<std::string> supported;
   std::vector<std::string> unsupported;
   for (const auto& decoder : decoderNames) {
-    if (identifiers.contains(Decoding::ConstructDecoderIdentifier(decoder))) {
+    const auto canonical = Decoding::ConstructDecoderIdentifier(decoder);
+    const auto [family, argument] = ParseParameterizedIdentifier(canonical);
+    if (identifiers.contains((family == "MWPM") ? family : canonical)) {
       supported.push_back(decoder);
     } else if (warnUnsupported &&
                std::find(unsupported.begin(), unsupported.end(), decoder) == unsupported.end()) {

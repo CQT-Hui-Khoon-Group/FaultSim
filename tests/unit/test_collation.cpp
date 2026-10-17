@@ -36,6 +36,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <test_paths.hpp>
 
@@ -792,6 +793,154 @@ TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
   EXPECT_DOUBLE_EQ(fitData[0][0], 2e-5);
   EXPECT_DOUBLE_EQ(fitData[0][1], 3e-5);
 }
+
+////////////////////////////////////////////////////////////
+/// @class MWPMWorkflowTest
+/// @brief Isolates MWPM workflow data and caches while exercising both simulator storage formats.
+///
+/// Each test uses fresh directories under Testing and retains its generated evidence.
+////////////////////////////////////////////////////////////
+class MWPMWorkflowTest : public ::testing::TestWithParam<std::string> {
+  protected:
+    ////////////////////////////////////////////////////////////
+    /// @brief Give each workflow a fresh test-only output and resource directory.
+    ////////////////////////////////////////////////////////////
+    void SetUp() override {
+      ApplyTestPathRedirects();
+      const auto suffix = "MWPMWorkflow-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+      DATA_PATH /= suffix;
+      RESULTS_PATH /= suffix;
+      RESOURCES_PATH /= suffix;
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Restore test roots and retain generated regression evidence.
+    ////////////////////////////////////////////////////////////
+    void TearDown() override {
+      ApplyTestPathRedirects();
+    }
+};
+
+////////////////////////////////////////////////////////////
+/// @brief All modes survive selection, run/export, warm append, import, and collation with separate paths.
+///
+/// Z-only noise preserves Memory(+Z), providing an exact zero-infidelity check for both backends.
+////////////////////////////////////////////////////////////
+TEST_P(MWPMWorkflowTest, ExportReloadAndCollateAllModes) {
+  const std::string simulator = GetParam();
+  const std::string circuitConfig = "Memory(+Z)";
+  const std::string encodingScheme = "RepetitionCode(Z|3)";
+  const std::string noiseScheme = "Depolarizing(X:0|Y:0|Z:1)[CodeCapacity]";
+  const std::string metric = "ChannelInfidelity(AVG)";
+  const std::tuple<double, double, std::size_t> noiseRange = {0.01, 0.02, 2};
+  const std::vector<std::string> requested = {"MWPM(Adaptive)", "MWPM(UniformGeneral)", "MWPM(UniformPauli)"};
+  Encoding encoding(encodingScheme, simulator);
+  const auto selected = Encoding::FilterSupportedDecoders(encoding(), requested);
+  ASSERT_EQ(selected, requested);
+  std::set<std::filesystem::path> paths;
+  for (std::size_t modeIndex = 0; modeIndex < selected.size(); ++modeIndex) {
+    const auto& mode = selected[modeIndex];
+    SCOPED_TRACE(simulator + " / " + mode);
+    const auto canonical = Decoding::ConstructDecoderIdentifier(mode);
+    const auto safe = Decoding::ConstructDecoderIdentifier(mode, true);
+    const std::size_t initialTrials = 16 + modeIndex;
+    const std::size_t extraTrials = 4 + modeIndex;
+    std::filesystem::path relativePath;
+    std::set<std::size_t> faultCounts;
+    {
+      Experiment experiment(circuitConfig, noiseScheme, noiseRange, metric, encodingScheme, {mode}, simulator);
+      const auto experimentPaths = experiment.GetExperimentPaths();
+      ASSERT_EQ(experimentPaths.size(), 2u);
+      EXPECT_TRUE(experimentPaths.contains(NATIVE_DECODER_IDENTIFIER));
+      ASSERT_TRUE(experimentPaths.contains(canonical));
+      relativePath = experimentPaths.at(canonical);
+      EXPECT_EQ(relativePath.filename(), safe);
+      EXPECT_EQ(
+          relativePath,
+          Experiment::GetExperimentPath(circuitConfig, encodingScheme, noiseScheme, metric, simulator, mode));
+      EXPECT_TRUE(paths.insert(relativePath).second);
+      if (simulator == "StabilizerState") {
+        for (std::size_t k = 0; k <= experiment.GetFaultLocationCount(); ++k)
+          faultCounts.insert(k);
+      } else {
+        faultCounts.insert(0);
+      }
+      for (const double p : {0.01, 0.02}) {
+        for (const auto k : faultCounts) {
+          ASSERT_NO_THROW(experiment.UpdateNoiseParameter(p, k));
+          ASSERT_NO_THROW(experiment.Run(initialTrials, false));
+          ASSERT_NO_THROW(experiment.Export());
+        }
+      }
+    }
+    Experiment reloaded(circuitConfig, noiseScheme, noiseRange, metric, encodingScheme, {mode}, simulator);
+    for (const double p : {0.01, 0.02}) {
+      for (const auto k : faultCounts) {
+        const auto directory = DATA_PATH / relativePath / ToScientificString(p);
+        const auto statsPath = directory / TrialStorageFile(simulator, k, "cumulative_stats.bin");
+        ASSERT_TRUE(std::filesystem::exists(statsPath));
+        EXPECT_EQ(ReadExperimentStatsFromFile(statsPath).totalNumTrials, initialTrials);
+        ASSERT_NO_THROW(reloaded.UpdateNoiseParameter(p, k));
+        ASSERT_NO_THROW(reloaded.Run(extraTrials, false));
+        ASSERT_NO_THROW(reloaded.Export());
+        const auto stats = ReadExperimentStatsFromFile(statsPath);
+        EXPECT_EQ(stats.totalNumTrials, initialTrials + extraTrials);
+        std::ifstream input(directory / TrialStorageFile(simulator, k, "data.bin.zst"), std::ios::binary);
+        ASSERT_TRUE(input.is_open());
+        std::vector<TrialData> trials;
+        std::size_t count = 0;
+        while (ReadCompressedTrialDataBatch(input, trials))
+          count += trials.size();
+        EXPECT_EQ(count, initialTrials + extraTrials);
+      }
+    }
+    ASSERT_NO_THROW(CollateData(
+        reloaded, circuitConfig, encodingScheme, noiseScheme, noiseRange, mode, 95.0, "None", {"NIS"}, "png", 64));
+    for (const double p : {0.01, 0.02}) {
+      const auto imported = reloaded.Import(p, {p}, faultCounts, canonical, 64, false);
+      for (const auto k : faultCounts) {
+        EXPECT_EQ(imported.at(QuantizeDouble(p)).at(k).totalNumTrials, initialTrials + extraTrials);
+      }
+    }
+    const auto filename = ((simulator == "StabilizerState") ? "NIS_Collated_Data.txt" : "Collated_Data.txt");
+    const auto collated = ReadData(RESULTS_PATH / "CollatedData" / relativePath / filename);
+    ASSERT_EQ(collated.size(), 5u);
+    ASSERT_EQ(collated[0].size(), 2u);
+    EXPECT_DOUBLE_EQ(collated[0][0], 0.01);
+    EXPECT_DOUBLE_EQ(collated[0][1], 0.02);
+    EXPECT_NEAR(collated[1][0], 0.0, 1e-12);
+    EXPECT_NEAR(collated[1][1], 0.0, 1e-12);
+    for (const auto& column : collated) {
+      ASSERT_EQ(column.size(), 2u);
+      for (const double value : column)
+        EXPECT_TRUE(std::isfinite(value));
+    }
+    if (simulator == "StabilizerState") {
+      // Retain the endpoint moments while exercising reference-only endpoint recovery.
+      const auto endpoint = reloaded.GetFaultLocationCount();
+      for (const double p : {0.01, 0.02}) {
+        const auto raw =
+            DATA_PATH / relativePath / ToScientificString(p) / TrialStorageFile(simulator, endpoint, "data.bin.zst");
+        std::filesystem::rename(raw, raw.string() + ".retained");
+      }
+      EXPECT_NO_THROW(CollateData(
+          reloaded, circuitConfig, encodingScheme, noiseScheme, noiseRange, mode, 95.0, "None", {"NIS"}, "png", 64));
+      for (const double p : {0.01, 0.02}) {
+        const auto raw =
+            DATA_PATH / relativePath / ToScientificString(p) / TrialStorageFile(simulator, endpoint, "data.bin.zst");
+        std::filesystem::rename(raw.string() + ".retained", raw);
+        const auto fit =
+            ReadData(RESULTS_PATH / "CollatedData" / relativePath / ToScientificString(p) / "NIS_Data_Fit.txt");
+        ASSERT_EQ(fit.size(), 5u);
+        ASSERT_FALSE(fit[1].empty());
+        EXPECT_NEAR(fit[1].back(), 1.0, 1e-12);
+      }
+    }
+  }
+  EXPECT_EQ(paths.size(), 3u);
+}
+
+INSTANTIATE_TEST_SUITE_P(MWPMModes, MWPMWorkflowTest, ::testing::Values("StabilizerState", "FrameFactoredStateVector"));
 
 ///////////////////////////////////////////
 /// @brief Collation rejects inconsistent counts but retains genuine zero-acceptance observations.

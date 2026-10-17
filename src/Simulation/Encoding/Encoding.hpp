@@ -87,6 +87,7 @@ class Encoding {
     /// @brief Filters requested decoders against an encoding's registered capabilities.
     ///
     /// Normalizes names for lookup while retaining the original spelling, order and multiplicity.
+    /// All registered MWPM modes use the encoding's MWPM family capability.
     /// Does not initialize the encoding or construct decoders.
     ///
     /// @param encoding Concrete encoding whose registered identifiers are checked.

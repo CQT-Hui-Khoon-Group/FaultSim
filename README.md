@@ -241,6 +241,7 @@ Clifford/reset catalogue; `MWPM(UniformPauli)` uses uniform nonidentity Paulis.
 Both uniform modes use the localized sites, their actual one- or two-qubit arity,
 and their scalar `ChannelInfidelity(AVG)` or `ChannelInfidelity(WRST)` values.
 The physical simulation retains its configured channel.
+Encodings supporting MWPM accept all three modes through the `Decoders` setting.
 
 UniformGeneral exactly reduces the Clifford mixture to weighted Paulis: calibration
 uses identity plus 3 Paulis and 6 resets for one qubit, or identity plus 15 Paulis

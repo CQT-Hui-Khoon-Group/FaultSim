@@ -198,7 +198,7 @@ void Experiment::Export() {
   for (auto& [decoder, decoderData] : batchData) {
     for (auto& [circuitConfig, batchTrialData] : decoderData) {
       std::filesystem::path exportPath = DATA_PATH /
-          (circuitConfig == circuit().GetCircuitIdentifier() ? activePaths.at(Decoding::ConstructDecoderIdentifier(decoder, true)) :
+          (circuitConfig == circuit().GetCircuitIdentifier() ? activePaths.at(Decoding::ConstructDecoderIdentifier(decoder)) :
           GetExperimentPath(circuitConfig,
                             encodingScheme,
                             noiseScheme,
@@ -1930,7 +1930,7 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
     for (const auto& [circuitConfig, idealExpectation] : circuitIdeals) {
       (void)(idealExpectation);
       const std::filesystem::path statsFilePath = DATA_PATH /
-          (circuitConfig == circuit().GetCircuitIdentifier() ? activePaths.at(Decoding::ConstructDecoderIdentifier(decoder, true)) :
+          (circuitConfig == circuit().GetCircuitIdentifier() ? activePaths.at(Decoding::ConstructDecoderIdentifier(decoder)) :
           GetExperimentPath(circuitConfig,
                             encodingScheme,
                             noiseScheme,
