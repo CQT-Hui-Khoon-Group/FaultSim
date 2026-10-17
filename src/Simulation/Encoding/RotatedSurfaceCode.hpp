@@ -504,9 +504,13 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ///
     /// @param noise Noise model with initialized localization.
     /// @param circuitIdentifier Circuit identifier from the owning circuit.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     /// @return Combined fault outcomes for the configured decoder contexts.
     ////////////////////////////////////////////////////////////
-    const std::vector<FaultEvent>& GetFaultOutcomes(const Noise& noise, const std::string& circuitIdentifier) const override;
+    const std::vector<FaultEvent>& GetFaultOutcomes(
+        const Noise& noise,
+        const std::string& circuitIdentifier,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Native decoder hook; currently returns no corrections.

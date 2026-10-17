@@ -507,7 +507,7 @@ std::string ErrorCorrectionCodeBase::GetDecoderCacheIdentity() const {
   return model.dump();
 }
 
-std::string ErrorCorrectionCodeBase::GetFaultCalibrationIdentity(const Noise& noise) const {
+std::string ErrorCorrectionCodeBase::GetFaultCalibrationIdentity(const Noise& noise, DecoderFaultModelMode mode) const {
   std::string modelIdentity = GetDecoderCacheIdentity();
   if (modelIdentity.empty() && !encodedIdealInitalizationStates.empty()) {
     // Describe ideal preparation in the calibration backend while preserving the
@@ -532,15 +532,24 @@ std::string ErrorCorrectionCodeBase::GetFaultCalibrationIdentity(const Noise& no
             {"gate", location.operationType},
             {"targets", location.qubits},
             {"placement", NoisePlacementToString(noise.localization().GetEncodedLocalizedNoisePlacement(i))},
-            {"operations", FaultOutcomeOperationLabels(noise, location, channel, multipliers.at(i), reference)}});
+            {"operations", FaultOutcomeOperationLabels(noise, location, channel, multipliers.at(i), reference, mode)}});
   }
-  return nlohmann::json{{"model", modelIdentity}, {"sites", sites}}.dump();
+  if (mode == DecoderFaultModelMode::adaptive)
+    return nlohmann::json{{"model", modelIdentity}, {"sites", sites}}.dump();
+  return nlohmann::json{
+      {"model", modelIdentity},
+      {"sites", sites},
+      {"policy", DecoderFaultModelIdentifier(mode)},
+      {"oneQubitEndpoint", DecoderUniformEndpoint(mode, 1)},
+      {"twoQubitEndpoint", DecoderUniformEndpoint(mode, 2)}}
+      .dump();
 }
 
 const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomes(
     const Noise& noise,
-    const std::string& circuitIdentifier) const {
-  const auto tables = GetFaultOutcomeContextTables(noise, circuitIdentifier);
+    const std::string& circuitIdentifier,
+    DecoderFaultModelMode mode) const {
+  const auto tables = GetFaultOutcomeContextTables(noise, circuitIdentifier, mode);
   if (tables.size() == 1) {
     faultOutcomes = std::get<3>(tables.front());
     return faultOutcomes;
@@ -572,10 +581,12 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomes(
 }
 
 std::vector<ErrorCorrectionCodeBase::FaultOutcomeContextTable> ErrorCorrectionCodeBase::GetFaultOutcomeContextTables(
-    const Noise& noise, const std::string& circuitIdentifier) const {
+    const Noise& noise,
+    const std::string& circuitIdentifier,
+    DecoderFaultModelMode mode) const {
   std::vector<FaultOutcomeContextTable> tables;
   for (const auto& [initialization, observable, identifier] : ResolveFaultOutcomeCacheContexts(*this, circuitIdentifier, false)) {
-    auto events = GetFaultOutcomesForContext(noise, identifier, initialization, observable);
+    auto events = GetFaultOutcomesForContext(noise, identifier, initialization, observable, mode);
     tables.emplace_back(initialization, observable, identifier, std::move(events));
   }
   return tables;
@@ -584,23 +595,25 @@ std::vector<ErrorCorrectionCodeBase::FaultOutcomeContextTable> ErrorCorrectionCo
 const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForInit(
     const Noise& noise,
     const std::string& circuitIdentifier,
-    const PauliEigenstate& initialization) const {
+    const PauliEigenstate& initialization,
+    DecoderFaultModelMode mode) const {
   const auto contexts = ResolveFaultOutcomeCacheContexts(*this, circuitIdentifier);
   for (const auto& [contextInitialization, observable, configuredCircuitIdentifier] : contexts) {
     if (contextInitialization == initialization) {
-      return GetFaultOutcomesForContext(noise, configuredCircuitIdentifier, contextInitialization, observable);
+      return GetFaultOutcomesForContext(noise, configuredCircuitIdentifier, contextInitialization, observable, mode);
     }
   }
 
   const PauliOperator fidelityObservable{false, {}};
-  return GetFaultOutcomesForContext(noise, circuitIdentifier, initialization, fidelityObservable);
+  return GetFaultOutcomesForContext(noise, circuitIdentifier, initialization, fidelityObservable, mode);
 }
 
 const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForContext(
     const Noise& noise,
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
-    const PauliOperator& observable) const {
+    const PauliOperator& observable,
+    DecoderFaultModelMode mode) const {
   ////////////////////////////////////////////////////////////
   /// @brief Serializes fault-outcome cache access and construction of shared decoder-training state.
   ////////////////////////////////////////////////////////////
@@ -608,10 +621,10 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
   const std::lock_guard cacheLock(faultOutcomesCacheMutex);
 
   const std::filesystem::path faultOutcomesPath =
-      BuildFaultOutcomeCachePath(*this, noise, circuitIdentifier, initialization, observable);
+      BuildFaultOutcomeCachePath(*this, noise, circuitIdentifier, initialization, observable, mode);
   const std::string contextKey =
-      BuildFaultOutcomeContextCacheKey(*this, noise, circuitIdentifier, initialization, observable);
-  const std::string modelIdentity = GetFaultCalibrationIdentity(noise);
+      BuildFaultOutcomeContextCacheKey(*this, noise, circuitIdentifier, initialization, observable, mode);
+  const std::string modelIdentity = GetFaultCalibrationIdentity(noise, mode);
   const auto validationPath = std::filesystem::path(faultOutcomesPath.string() + ".model");
   const auto [channelIdentifier, localizationIdentifier] =
       ParseParameterizedIdentifier(noise.GetNoiseIdentifier(false), "[]");
@@ -627,7 +640,7 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
   if (!clearedFaultOutcomes) {
     const auto cachedIt = faultOutcomesByInitKey.find(contextKey);
     if (cachedIt != faultOutcomesByInitKey.end() && faultOutcomeModels[contextKey] == modelIdentity &&
-        FaultOutcomeCacheCoversLocalization(cachedIt->second, noise)) {
+        FaultOutcomeCacheCoversLocalization(cachedIt->second, noise, mode)) {
       faultOutcomes = cachedIt->second;
       return faultOutcomes;
     }
@@ -641,7 +654,7 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
         throw std::runtime_error("Fault calibration belongs to a different prepared model.");
       faultOutcomes = LoadFaultOutcomes(faultOutcomesPath);
       if (!faultOutcomes.empty() && FaultOutcomeCacheMatchesDetectorModel(faultOutcomes, detectors) &&
-          FaultOutcomeCacheCoversLocalization(faultOutcomes, noise)) {
+          FaultOutcomeCacheCoversLocalization(faultOutcomes, noise, mode)) {
         faultOutcomesByInitKey[contextKey] = faultOutcomes;
         faultOutcomeModels[contextKey] = modelIdentity;
         return faultOutcomes;
@@ -651,9 +664,10 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
     }
   }
 
-  faultOutcomes = const_cast<ErrorCorrectionCodeBase*>(this)->ComputeFaultOutcomes(noise, initialization, observable);
+  faultOutcomes =
+      const_cast<ErrorCorrectionCodeBase*>(this)->ComputeFaultOutcomes(noise, initialization, observable, mode);
   SaveFaultOutcomes(faultOutcomesPath, faultOutcomes);
-  const auto resolvedIdentity = GetFaultCalibrationIdentity(noise);
+  const auto resolvedIdentity = GetFaultCalibrationIdentity(noise, mode);
   std::ofstream validation(validationPath);
   validation << nlohmann::json{{"model", modelIdentity}, {"resolvedModel", resolvedIdentity}}.dump();
   validation.close();
@@ -663,7 +677,6 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
   faultOutcomeModels[contextKey] = resolvedIdentity;
   return faultOutcomes;
 }
-
 
 FaultEvent ErrorCorrectionCodeBase::BuildFaultOutcomeBranch(
     const FaultOutcomeBranchSpec& branch,
@@ -1167,7 +1180,8 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::ComputeFaultConfigurationOutc
 std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
     const Noise& noise,
     const PauliEigenstate& initialization,
-    const PauliOperator& observable) {
+    const PauliOperator& observable,
+    DecoderFaultModelMode mode) {
   const std::string simulatorIdentifier = "StabilizerState";
   PauliEigenstate referenceInitialization = initialization;
   const Simulator referenceState = MakeFaultCalibrationReference(noise, referenceInitialization);
@@ -1190,7 +1204,7 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
   for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
     const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
     const std::vector<std::string> operationLabels = FaultOutcomeOperationLabels(
-        noise, circuitLocation, channelIndex, localizedMultipliers[siteIndex], noiseParameter);
+        noise, circuitLocation, channelIndex, localizedMultipliers[siteIndex], noiseParameter, mode);
 
     const int prePostSlot =
         ((noise.localization().GetEncodedLocalizedNoisePlacement(siteIndex) == NoisePlacement::before) ? 0 : 1);
@@ -1207,6 +1221,9 @@ std::vector<FaultEvent> ErrorCorrectionCodeBase::ComputeFaultOutcomes(
   }
 
   std::vector<FaultEvent> generatedFaultEvents(branches.size());
+  if (mode != DecoderFaultModelMode::adaptive && !Quiet())
+    std::osyncstream(std::cout) << DecoderFaultModelIdentifier(mode) << ": calibrating " << localizedSchedule.size()
+                              << " noisy sites, " << branches.size() << " compact operations" << std::endl;
   // The circuit/readout context determines the clean output independently of the inserted fault.
   // Its lifetime encloses all workers; no global cache or mutable shared simulator is needed.
   std::optional<Simulator> cleanReadout;
@@ -1642,8 +1659,15 @@ std::vector<std::string> FaultOutcomeOperationLabels(
     const CircuitLocation& circuitLocation,
     const std::uint8_t channelIndex,
     const double configuredPhysicalMetricValue,
-    const double noiseParameter) {
+    const double noiseParameter,
+    DecoderFaultModelMode mode) {
   const int channelQubitArity = FaultOutcomeChannelArity(noise, circuitLocation);
+  if (mode != DecoderFaultModelMode::adaptive) {
+    std::vector<std::string> labels;
+    for (const auto& [label, probability] : DecoderUniformEndpoint(mode, channelQubitArity))
+      labels.push_back(label);
+    return labels;
+  }
   std::set<std::string> operationLabelSet;
 
   if (channelQubitArity == 1 && !noise.UseTwoQubitChannels()) {
@@ -1721,7 +1745,10 @@ std::vector<std::string> FaultOutcomeOperationLabels(
   return {operationLabelSet.begin(), operationLabelSet.end()};
 }
 
-bool FaultOutcomeCacheCoversLocalization(const std::vector<FaultEvent>& faultEvents, const Noise& noise) {
+bool FaultOutcomeCacheCoversLocalization(
+    const std::vector<FaultEvent>& faultEvents,
+    const Noise& noise,
+    DecoderFaultModelMode mode) {
   const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& localizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
   if (localizedSchedule.size() != localizedMultipliers.size()) {
@@ -1738,7 +1765,7 @@ bool FaultOutcomeCacheCoversLocalization(const std::vector<FaultEvent>& faultEve
   for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
     const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
     for (const std::string& operationLabel : FaultOutcomeOperationLabels(
-             noise, circuitLocation, channelIndex, localizedMultipliers[siteIndex], noiseParameter)) {
+             noise, circuitLocation, channelIndex, localizedMultipliers[siteIndex], noiseParameter, mode)) {
       expectedEvents.insert(FaultOutcomeEventKey(circuitLocation, operationLabel));
     }
   }
@@ -1914,7 +1941,9 @@ std::string BuildNoiseChannelCacheKey(const Noise& noise) {
   return FilesystemPathSanitizer(cacheKey);
 }
 
-std::string BuildFaultOutcomeModelCacheKey(const Noise& noise) {
+std::string BuildFaultOutcomeModelCacheKey(const Noise& noise, DecoderFaultModelMode mode) {
+  if (mode != DecoderFaultModelMode::adaptive)
+    return FilesystemPathSanitizer(DecoderFaultModelIdentifier(mode));
   if (noise.UseTwoQubitChannels()) {
     return BuildNoiseChannelCacheKey(noise);
   }
@@ -1931,15 +1960,17 @@ std::string BuildFaultOutcomeContextCacheKey(
     const Noise& noise,
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
-    const PauliOperator& observable) {
+    const PauliOperator& observable,
+    DecoderFaultModelMode mode) {
   const std::string observableContext =
       (observable.second.empty() ? std::string("Fidelity")
                                  : ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel())
                                         ? BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable)
                                         : std::string("PauliFrame")));
-  return noise.localization().GetLocalizationIdentifier(true) + "|" + BuildFaultOutcomeModelCacheKey(noise) + "|" +
-      "NoisePlacement=" + noise.GetNoisePlacementIdentifier() + "|" + BuildDecodingCircuitCacheKey(circuitIdentifier) +
-      "|" + (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") + "|" +
+  return noise.localization().GetLocalizationIdentifier(true) + "|" + BuildFaultOutcomeModelCacheKey(noise, mode) +
+      "|" + "NoisePlacement=" + noise.GetNoisePlacementIdentifier() + "|" +
+      BuildDecodingCircuitCacheKey(circuitIdentifier) + "|" +
+      (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") + "|" +
       BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) + "|" +
       (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") + "|" + observableContext;
 }
@@ -2006,7 +2037,8 @@ std::filesystem::path BuildFaultOutcomeCachePath(
     const Noise& noise,
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
-    const PauliOperator& observable) {
+    const PauliOperator& observable,
+    DecoderFaultModelMode mode) {
   const std::string observableContext =
       (observable.second.empty() ? std::string("Fidelity")
                                  : ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel())
@@ -2014,7 +2046,7 @@ std::filesystem::path BuildFaultOutcomeCachePath(
                                         : std::string("PauliFrame")));
   return GetEncodingsPath() / encoding.GetEncodingIdentifier(true) / "ExplicitReadout" /
       noise.localization().GetLocalizationIdentifier(true) / BuildDecodingCircuitCacheKey(circuitIdentifier) /
-      BuildFaultOutcomeModelCacheKey(noise) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() /
+      BuildFaultOutcomeModelCacheKey(noise, mode) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() /
       (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") /
       BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) /
       (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") / observableContext /
@@ -2026,7 +2058,8 @@ std::filesystem::path BuildMWPMTopologyCacheRoot(
     const Noise& noise,
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
-    const PauliOperator& observable) {
+    const PauliOperator& observable,
+    DecoderFaultModelMode mode) {
   const std::string observableContext =
       (observable.second.empty() ? std::string("Fidelity")
                                  : ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel())
@@ -2034,7 +2067,9 @@ std::filesystem::path BuildMWPMTopologyCacheRoot(
                                         : std::string("PauliFrame")));
   return GetEncodingsPath() / encoding.GetEncodingIdentifier(true) / "ExplicitReadout" /
       noise.localization().GetLocalizationIdentifier(true) / BuildDecodingCircuitCacheKey(circuitIdentifier) /
-      BuildNoiseChannelCacheKey(noise) / "NoisePlacement" / noise.GetNoisePlacementIdentifier() / "MWPM" /
+      (mode == DecoderFaultModelMode::adaptive ? BuildNoiseChannelCacheKey(noise)
+                                               : BuildFaultOutcomeModelCacheKey(noise, mode)) /
+      "NoisePlacement" / noise.GetNoisePlacementIdentifier() / "MWPM" /
       (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") /
       BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) /
       (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") / observableContext;
@@ -2045,15 +2080,18 @@ std::string BuildMWPMTopologyCacheContextKey(
     const Noise& noise,
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
-    const PauliOperator& observable) {
+    const PauliOperator& observable,
+    DecoderFaultModelMode mode) {
   const std::string observableContext =
       (observable.second.empty() ? std::string("Fidelity")
                                  : ((encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel())
                                         ? BuildDenseObservableCacheKey(encoding.GetLogicalQubits(), observable)
                                         : std::string("PauliFrame")));
   return encoding.GetEncodingIdentifier(true) + "|" + noise.localization().GetLocalizationIdentifier(true) + "|" +
-      BuildDecodingCircuitCacheKey(circuitIdentifier) + "|" + BuildNoiseChannelCacheKey(noise) + "|" +
-      "NoisePlacement=" + noise.GetNoisePlacementIdentifier() + "|" +
+      BuildDecodingCircuitCacheKey(circuitIdentifier) + "|" +
+      (mode == DecoderFaultModelMode::adaptive ? BuildNoiseChannelCacheKey(noise)
+                                               : BuildFaultOutcomeModelCacheKey(noise, mode)) +
+      "|" + "NoisePlacement=" + noise.GetNoisePlacementIdentifier() + "|" +
       (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") + "|" +
       BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) + "|" +
       (encoding.HasNoisyObservables() ? "ObservableNoisy" : "ObservableIdeal") + "|" + observableContext;

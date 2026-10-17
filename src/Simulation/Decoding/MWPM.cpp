@@ -57,11 +57,20 @@ std::uint64_t TopologyChecksum(const std::filesystem::path& path) {
   return hash;
 }
 
-MWPM::MWPM(const Encoding& encoding, const Noise& noise, const std::string& circuitIdentifier)
-    : MWPM(encoding(), noise, circuitIdentifier) {
+MWPM::MWPM(
+    const Encoding& encoding,
+    const Noise& noise,
+    const std::string& circuitIdentifier,
+    DecoderFaultModelMode mode)
+    : MWPM(encoding(), noise, circuitIdentifier, mode) {
 }
 
-MWPM::MWPM(const EncodingBase& encoding, const Noise& noise, const std::string& circuitIdentifier) {
+MWPM::MWPM(
+    const EncodingBase& encoding,
+    const Noise& noise,
+    const std::string& circuitIdentifier,
+    DecoderFaultModelMode mode)
+    : faultModelMode(mode) {
   cacheRoot = BuildCacheRoot(encoding, noise, circuitIdentifier);
   topologyContextKey = BuildTopologyContextKey(encoding, noise, circuitIdentifier);
   bool fullFrame = false;
@@ -78,14 +87,14 @@ MWPM::MWPM(const EncodingBase& encoding, const Noise& noise, const std::string& 
     topologyContextKey += "|JointPauliParity:" + nlohmann::json(requestedObservables).dump();
   cacheEnabled = true;
 
-  if (ShouldInvalidateCache() || ShouldInvalidateDataCache("Decoding", "MWPM")) {
+  if (ShouldInvalidateCache() || ShouldInvalidateDataCache("Decoding", DecoderFaultModelIdentifier(faultModelMode))) {
     ClearCachePath(cacheRoot);
   }
 
   const std::filesystem::path topologyPath = cacheRoot / "Topology.bin";
   const auto* correctionCode = dynamic_cast<const ErrorCorrectionCodeBase*>(&encoding);
   const std::string modelIdentity =
-      (correctionCode ? correctionCode->GetFaultCalibrationIdentity(noise) : std::string{});
+      (correctionCode ? correctionCode->GetFaultCalibrationIdentity(noise, faultModelMode) : std::string{});
   const auto validationPath = cacheRoot / "Topology.validation";
   bool loadedTopology = false;
   bool validatedModel = false;
@@ -115,7 +124,11 @@ MWPM::MWPM(const EncodingBase& encoding, const Noise& noise, const std::string& 
       std::osyncstream(std::cout) << "MWPM: validating fault outcomes ("
                                   << (loadedTopology ? "resolved model not validated" : "topology missing or rejected")
                                   << ") | " << cacheRoot.string() << std::endl;
-    const auto& faultEvents = encoding.GetFaultOutcomes(noise, circuitIdentifier);
+    const auto& literalEvents = encoding.GetFaultOutcomes(noise, circuitIdentifier, faultModelMode);
+    const auto faultEvents =
+        (faultModelMode == DecoderFaultModelMode::adaptive
+             ? literalEvents
+             : CanonicalizeDecoderFaults({faultModelMode, literalEvents}, noise));
     if (!loadedTopology || !TopologyMatchesFaultEvents(faultEvents)) {
       ClearTopology();
       BuildTopologyFromFaultEvents(faultEvents, noise);
@@ -126,7 +139,7 @@ MWPM::MWPM(const EncodingBase& encoding, const Noise& noise, const std::string& 
       // Training lazily binds terminal detectors and synthetic reference probes.
       // Both exact identities describe this validation, before and after that binding.
       validation
-          << nlohmann::json{{"model", modelIdentity}, {"resolvedModel", correctionCode->GetFaultCalibrationIdentity(noise)}, {"checksum", TopologyChecksum(topologyPath)}}
+          << nlohmann::json{{"model", modelIdentity}, {"resolvedModel", correctionCode->GetFaultCalibrationIdentity(noise, faultModelMode)}, {"checksum", TopologyChecksum(topologyPath)}}
                  .dump();
       if (!validation)
         throw std::runtime_error("Cannot save topology validation.");
@@ -149,8 +162,20 @@ MWPM::MWPM(const std::vector<FaultEvent>& faultEvents, const Noise& noise,
   BuildUserGraph();
 }
 
+MWPM::MWPM(
+    const DecoderFaultCalibration& calibration,
+    const Noise& noise,
+    const std::vector<PauliOperator>& observables)
+    : faultModelMode(calibration.mode), requestedObservables(observables) {
+  const auto events = CanonicalizeDecoderFaults(calibration, noise);
+  BuildTopologyFromFaultEvents(events, noise);
+  ComputeWeights(noise);
+  BuildUserGraph();
+}
+
 MWPM::MWPM(const MWPM& other)
-    : requestedObservables(other.requestedObservables),
+    : faultModelMode(other.faultModelMode),
+      requestedObservables(other.requestedObservables),
       logicalRowProjection(other.logicalRowProjection),
       detectorToRow(other.detectorToRow),
       rowToDetector(other.rowToDetector),
@@ -923,7 +948,9 @@ MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(const Noise& nois
     topologyEventKeys.insert(DecoderFaultEventKey(descriptor.circuitLocation, descriptor.operationLabel));
   }
 
-  const double noiseParameter = ActiveNoiseParameter(noise);
+  const double noiseParameter =
+      (faultModelMode == DecoderFaultModelMode::adaptive ? ActiveNoiseParameter(noise)
+                                                         : std::get<0>(noise.localization().GetNoiseParameter()));
   for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
     const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
     const double configuredPhysicalMetricValue = localizedMultipliers[siteIndex];
@@ -931,6 +958,12 @@ MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(const Noise& nois
         (noise.RelativePhysicalMetricValues() ? (configuredPhysicalMetricValue * noiseParameter)
                                               : configuredPhysicalMetricValue);
     const int channelQubitArity = DecoderFaultChannelArity(noise, circuitLocation);
+    if (faultModelMode != DecoderFaultModelMode::adaptive) {
+      context.operationProbabilities[DecoderFaultEventKey(circuitLocation, "UniformEffects")] +=
+          DecoderUniformMixtureParameter(
+              faultModelMode, channelQubitArity, effectivePhysicalMetricValue, noise.GetPhysicalMetric());
+      continue;
+    }
     const auto& channel = noise.GetChannel(channelIndex);
     const double channelInfidelity =
         channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, channelQubitArity, noise.GetPhysicalMetric());
@@ -976,6 +1009,11 @@ bool MWPM::TopologyCoversLocalization(const Noise& noise) const {
   const double noiseParameter = ActiveNoiseParameter(noise);
   for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
     const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
+    if (faultModelMode != DecoderFaultModelMode::adaptive) {
+      if (!topologyEventKeys.contains(DecoderFaultEventKey(circuitLocation, "UniformEffects")))
+        return false;
+      continue;
+    }
     for (const std::string& operationLabel : FaultOutcomeOperationLabels(
              noise, circuitLocation, channelIndex, localizedMultipliers[siteIndex], noiseParameter)) {
       if (!topologyEventKeys.contains(DecoderFaultEventKey(circuitLocation, operationLabel))) {
@@ -1440,26 +1478,29 @@ std::string MWPM::ObservableKey(const QubitCoordinates& logicalQubit, char obser
 std::filesystem::path MWPM::BuildCacheRoot(
     const EncodingBase& encoding,
     const Noise& noise,
-    const std::string& circuitIdentifier) {
+    const std::string& circuitIdentifier) const {
   const auto contexts = ResolveFaultOutcomeCacheContexts(encoding, circuitIdentifier);
   if (!contexts.empty()) {
     const auto& [initialization, observable, configuredCircuitIdentifier] = contexts.front();
-    return BuildMWPMTopologyCacheRoot(encoding, noise, configuredCircuitIdentifier, initialization, observable);
+    return BuildMWPMTopologyCacheRoot(
+        encoding, noise, configuredCircuitIdentifier, initialization, observable, faultModelMode);
   }
-  return BuildMWPMTopologyCacheRoot(encoding, noise, circuitIdentifier, PauliEigenstate{}, PauliOperator{false, {}});
+  return BuildMWPMTopologyCacheRoot(
+      encoding, noise, circuitIdentifier, PauliEigenstate{}, PauliOperator{false, {}}, faultModelMode);
 }
 
 std::string MWPM::BuildTopologyContextKey(
     const EncodingBase& encoding,
     const Noise& noise,
-    const std::string& circuitIdentifier) {
+    const std::string& circuitIdentifier) const {
   const auto contexts = ResolveFaultOutcomeCacheContexts(encoding, circuitIdentifier);
   if (!contexts.empty()) {
     const auto& [initialization, observable, configuredCircuitIdentifier] = contexts.front();
-    return BuildMWPMTopologyCacheContextKey(encoding, noise, configuredCircuitIdentifier, initialization, observable);
+    return BuildMWPMTopologyCacheContextKey(
+        encoding, noise, configuredCircuitIdentifier, initialization, observable, faultModelMode);
   }
   return BuildMWPMTopologyCacheContextKey(
-      encoding, noise, circuitIdentifier, PauliEigenstate{}, PauliOperator{false, {}});
+      encoding, noise, circuitIdentifier, PauliEigenstate{}, PauliOperator{false, {}}, faultModelMode);
 }
 
 double MWPM::ActiveNoiseParameter(const Noise& noise) {

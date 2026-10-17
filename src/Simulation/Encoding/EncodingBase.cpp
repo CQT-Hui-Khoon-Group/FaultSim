@@ -392,8 +392,10 @@ const std::unordered_set<std::string>& EncodingBase::GetSupportedDecoderIdentifi
 bool EncodingBase::CheckDecoderSupport(const std::vector<std::string>& decoderIdentifiers) const {
   bool supportsNonNativeDecoder = false;
   for (const auto& decoderIdentifier : decoderIdentifiers) {
-    const bool isSupported = supportedDecoderIdentifiers.contains(decoderIdentifier);
-    if (decoderIdentifier != NATIVE_DECODER_IDENTIFIER && isSupported) {
+    const auto canonical = Decoding::ConstructDecoderIdentifier(decoderIdentifier);
+    const auto [family, argument] = ParseParameterizedIdentifier(canonical);
+    const bool isSupported = supportedDecoderIdentifiers.contains(family == "MWPM" ? family : canonical);
+    if (canonical != NATIVE_DECODER_IDENTIFIER && isSupported) {
       supportsNonNativeDecoder = true;
     }
     if (!isSupported) {
@@ -405,7 +407,7 @@ bool EncodingBase::CheckDecoderSupport(const std::vector<std::string>& decoderId
 }
 
 bool EncodingBase::DecoderPreservesCodeDistance(const std::string& decoderIdentifier) const {
-  return distancePreservingDecoderIdentifiers.contains(decoderIdentifier);
+  return distancePreservingDecoderIdentifiers.contains(Decoding::ConstructDecoderIdentifier(decoderIdentifier));
 }
 
 std::set<char> EncodingBase::GetRelevantErrorTypes(const Noise& noise, const std::string& circuitIdentifier) const {
@@ -423,10 +425,13 @@ std::set<char> EncodingBase::GetRelevantErrorTypes(const Noise& noise, const std
   return types;
 }
 
-const std::vector<FaultEvent>& EncodingBase::GetFaultOutcomes(const Noise& noise, const std::string& circuitIdentifier)
-    const {
+const std::vector<FaultEvent>& EncodingBase::GetFaultOutcomes(
+    const Noise& noise,
+    const std::string& circuitIdentifier,
+    DecoderFaultModelMode mode) const {
   (void)(noise);
   (void)(circuitIdentifier);
+  (void)mode;
 
   ////////////////////////////////////////////////////////////
   /// @brief Stable empty event collection returned by the base fault-outcome implementation.

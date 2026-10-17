@@ -3724,10 +3724,11 @@ std::vector<FaultEvent> RotatedSurfaceCode::CombineMemoryProbeOutcomes(
 
 const std::vector<FaultEvent>& RotatedSurfaceCode::GetFaultOutcomes(
     const Noise& noise,
-    const std::string& circuitIdentifier) const {
+    const std::string& circuitIdentifier,
+    DecoderFaultModelMode mode) const {
   const auto contexts = ResolveFaultOutcomeCacheContexts(*this, circuitIdentifier);
   if (contexts.empty()) {
-    return ErrorCorrectionCodeBase::GetFaultOutcomes(noise, circuitIdentifier);
+    return ErrorCorrectionCodeBase::GetFaultOutcomes(noise, circuitIdentifier, mode);
   }
 
   if (!noisyInitalization && !noisyObservables && BuildDecodingCircuitCacheKey(circuitIdentifier) == "Memory") {
@@ -3763,11 +3764,11 @@ const std::vector<FaultEvent>& RotatedSurfaceCode::GetFaultOutcomes(
     mutableThis->encodedIdealObservableCircuits.try_emplace(
         std::make_pair(zInitialization, zObservable), primaryObservableCircuits);
     const std::vector<FaultEvent> primaryFaultOutcomes =
-        GetFaultOutcomesForContext(noise, configuredCircuitIdentifier, primaryInitialization, primaryObservable);
+        GetFaultOutcomesForContext(noise, configuredCircuitIdentifier, primaryInitialization, primaryObservable, mode);
     const std::vector<FaultEvent> xFaultOutcomes =
-        GetFaultOutcomesForContext(noise, configuredCircuitIdentifier, xInitialization, xObservable);
+        GetFaultOutcomesForContext(noise, configuredCircuitIdentifier, xInitialization, xObservable, mode);
     const std::vector<FaultEvent> zFaultOutcomes =
-        GetFaultOutcomesForContext(noise, configuredCircuitIdentifier, zInitialization, zObservable);
+        GetFaultOutcomesForContext(noise, configuredCircuitIdentifier, zInitialization, zObservable, mode);
 
     faultOutcomes =
         CombineMemoryProbeOutcomes(primaryFaultOutcomes, xFaultOutcomes, zFaultOutcomes, primaryInitialization);
@@ -3779,7 +3780,7 @@ const std::vector<FaultEvent>& RotatedSurfaceCode::GetFaultOutcomes(
   for (const auto& [initialization, observable, configuredCircuitIdentifier] : contexts) {
     EnsureDecoderTrainingInitialization(noise, initialization);
     const std::vector<FaultEvent>& contextFaultOutcomes =
-        GetFaultOutcomesForContext(noise, configuredCircuitIdentifier, initialization, observable);
+        GetFaultOutcomesForContext(noise, configuredCircuitIdentifier, initialization, observable, mode);
     for (const FaultEvent& contextFaultOutcome : contextFaultOutcomes) {
       const RotatedFaultEventFingerprint contextFaultOutcomeFingerprint =
           BuildRotatedFaultEventFingerprint(contextFaultOutcome);

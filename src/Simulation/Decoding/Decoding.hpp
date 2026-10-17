@@ -189,8 +189,9 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a standardized decoder identifier.
     ///
-    /// Maps case-insensitive native/none aliases to the native sentinel. Other names
-    /// are preserved without validation, with optional filename sanitization.
+    /// Maps case-insensitive native/none aliases to the native sentinel and validates
+    /// MWPM modes. Bare MWPM and MWPM(Adaptive) share the MWPM identifier.
+    /// Other names are preserved, with optional filename sanitization.
     ///
     /// @param decoderName Registered decoder name or native-correction identifier.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.

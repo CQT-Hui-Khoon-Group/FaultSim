@@ -228,6 +228,7 @@ class ScopedDecodingResourcesRoot {
     explicit ScopedDecodingResourcesRoot(const std::filesystem::path& resourcesPath)
         : priorResourcesPath(RESOURCES_PATH),
           priorResetCache(RESET_CACHE),
+          priorClearDataTargets(CLEAR_DATA_TARGETS),
           priorLogging(LOGGING),
           resourcesPath(resourcesPath) {
       RESOURCES_PATH = resourcesPath;
@@ -240,6 +241,7 @@ class ScopedDecodingResourcesRoot {
     ////////////////////////////////////////////////////////////
     ~ScopedDecodingResourcesRoot() {
       RESET_CACHE = priorResetCache;
+      CLEAR_DATA_TARGETS = priorClearDataTargets;
       LOGGING = priorLogging;
       RESOURCES_PATH = priorResourcesPath;
       std::filesystem::remove_all(resourcesPath);
@@ -267,6 +269,11 @@ class ScopedDecodingResourcesRoot {
     bool priorResetCache = false;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Selective cache targets saved for restoration.
+    ////////////////////////////////////////////////////////////
+    decltype(CLEAR_DATA_TARGETS) priorClearDataTargets;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Logging level saved for restoration.
     ////////////////////////////////////////////////////////////
     Logging priorLogging = Logging::INFO;
@@ -276,6 +283,52 @@ class ScopedDecodingResourcesRoot {
     ////////////////////////////////////////////////////////////
     std::filesystem::path resourcesPath;
 };
+
+////////////////////////////////////////////////////////////
+/// @brief Mode-specific clearing rebuilds only the selected topology; broad targets rebuild all modes.
+////////////////////////////////////////////////////////////
+TEST_F(DecodingTest, MWPMModeSpecificCacheInvalidation) {
+  ScopedDecodingResourcesRoot resources(GetTestResourcesPath() / "MWPMModeSpecificCacheInvalidation");
+  RESET_CACHE = false;
+  const std::vector<DecoderFaultModelMode> modes{
+      DecoderFaultModelMode::adaptive, DecoderFaultModelMode::uniformGeneral, DecoderFaultModelMode::uniformPauli};
+  for (const std::string target : {"MWPM(UniformGeneral)", "MWPM(UniformPauli)", "MWPM", "Decoding"}) {
+    SCOPED_TRACE(target);
+    CLEAR_DATA_TARGETS.clear();
+    Noise noise("Depolarizing[CodeCapacity]", {.001, .001, 1}, "ChannelInfidelity(AVG)");
+    Encoding encoding("RepetitionCode(Z|3)");
+    const PauliEigenstate initialization{{{0, 0}, {'Z', true}}};
+    const PauliOperator observable{false, {{{0, 0}, 'Z'}}};
+    const std::string circuitId = "SelectiveClear" + target;
+    encoding().Initialize(
+        {{circuitId, {{{"I", {{0, 0}}}}}}},
+        {{initialization, {{observable, circuitId}}}},
+        noise,
+        false,
+        false,
+        "StabilizerState");
+    noise.localization().Initialize(encoding, noise);
+    noise.localization().UpdateNoiseParameter(.001, 0);
+    std::vector<std::filesystem::file_time_type> timestamps;
+    for (const auto mode : modes) {
+      MWPM first(encoding, noise, circuitId, mode);
+      const auto path = BuildMWPMTopologyCacheRoot(encoding(), noise, circuitId, initialization, observable, mode) / "Topology.bin";
+      ASSERT_TRUE(std::filesystem::exists(path));
+      std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now() - std::chrono::hours(24));
+      timestamps.push_back(std::filesystem::last_write_time(path));
+    }
+    CLEAR_DATA_TARGETS = {ConstructDataCacheClearTargetIdentifier(target)};
+    for (std::size_t i = 0; i < modes.size(); ++i) {
+      const auto mode = modes[i];
+      SCOPED_TRACE(DecoderFaultModelIdentifier(mode));
+      MWPM reopened(encoding, noise, circuitId, mode);
+      const auto path = BuildMWPMTopologyCacheRoot(encoding(), noise, circuitId, initialization, observable, mode) / "Topology.bin";
+      ASSERT_TRUE(std::filesystem::exists(path));
+      const bool expectedClear = target == "MWPM" || target == "Decoding" || target == DecoderFaultModelIdentifier(mode);
+      EXPECT_EQ(std::filesystem::last_write_time(path) != timestamps[i], expectedClear);
+    }
+  }
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Parse bare decoder names and arbitrary parameterized names without factory validation.
@@ -557,6 +610,9 @@ TEST_F(DecodingTest, MWPMValidatedTopologySkipsOutcomeRetrieval) {
   /// @brief Counts fault-table requests without altering generated outcomes.
   ////////////////////////////////////////////////////////////
   struct CountedSurface : RotatedSurfaceCode {
+      ////////////////////////////////////////////////////////////
+      /// @brief Constructs the distance-three cache-reuse fixture.
+      ////////////////////////////////////////////////////////////
       CountedSurface() : RotatedSurfaceCode("3") {
       }
 
@@ -564,9 +620,21 @@ TEST_F(DecodingTest, MWPMValidatedTopologySkipsOutcomeRetrieval) {
       /// @brief Calls to the ordinary outcome provider.
       ////////////////////////////////////////////////////////////
       mutable std::size_t requests = 0;
-      const std::vector<FaultEvent>& GetFaultOutcomes(const Noise& noise, const std::string& id) const override {
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Counts retrievals while preserving the selected calibration policy.
+      ///
+      /// @param noise Initialized localized noise model.
+      /// @param id Circuit/readout identifier.
+      /// @param mode Calibration policy forwarded to the surface code.
+      /// @return Ordinary calibrated fault outcomes.
+      ////////////////////////////////////////////////////////////
+      const std::vector<FaultEvent>& GetFaultOutcomes(
+          const Noise& noise,
+          const std::string& id,
+          DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const override {
         ++requests;
-        return RotatedSurfaceCode::GetFaultOutcomes(noise, id);
+        return RotatedSurfaceCode::GetFaultOutcomes(noise, id, mode);
       }
   };
   LOGGING = Logging::NONE;
@@ -635,13 +703,18 @@ TEST_F(DecodingTest, SurfaceCalibrationIsIndependentOfExecutionBackend) {
 
       ////////////////////////////////////////////////////////////
       /// @brief Counts provider calls without changing the returned calibration.
+      ///
       /// @param noise Initialized localized noise model.
       /// @param id Circuit/readout identifier.
+      /// @param mode Calibration policy forwarded to the surface code.
       /// @return Ordinary calibrated fault outcomes.
       ////////////////////////////////////////////////////////////
-      const std::vector<FaultEvent>& GetFaultOutcomes(const Noise& noise, const std::string& id) const override {
+      const std::vector<FaultEvent>& GetFaultOutcomes(
+          const Noise& noise,
+          const std::string& id,
+          DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const override {
         ++requests;
-        return RotatedSurfaceCode::GetFaultOutcomes(noise, id);
+        return RotatedSurfaceCode::GetFaultOutcomes(noise, id, mode);
       }
   };
 
@@ -1350,17 +1423,25 @@ TEST_F(DecodingTest, MWPMSelectsReadoutsBeforeCacheCoalescing) {
       /// @brief Constructs the unencoded context-selection fixture.
       ////////////////////////////////////////////////////////////
       ReadoutFixture() : None("") {}
+
       ////////////////////////////////////////////////////////////
       /// @brief Synthetic branches; no physical fault calibration is needed for this unit test.
       ////////////////////////////////////////////////////////////
       std::vector<FaultEvent> events;
+
       ////////////////////////////////////////////////////////////
       /// @brief Returns the fixture's known branches without physical calibration.
+      ///
       /// @param noise Unused configured noise.
       /// @param circuitIdentifier Unused selected circuit identifier.
+      /// @param mode Unused calibration policy.
       /// @return Owned synthetic fault events.
       ////////////////////////////////////////////////////////////
-      const std::vector<FaultEvent>& GetFaultOutcomes(const Noise& noise, const std::string& circuitIdentifier) const override {
+      const std::vector<FaultEvent>& GetFaultOutcomes(
+          const Noise& noise,
+          const std::string& circuitIdentifier,
+          DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const override {
+        (void)mode;
         (void)noise;
         (void)circuitIdentifier;
         return events;

@@ -32,7 +32,7 @@ class Simulator;
 
 ////////////////////////////////////////////////////////////
 /// @struct FaultOutcomeBranchSpec
-/// @brief Work item for one non-identity single-fault outcome simulation.
+/// @brief Work item for one literal single-site calibration operation.
 ///
 /// The fault-outcome generator flattens the localized schedule into these
 /// branch specs before parallel simulation. Each spec contains the immutable
@@ -180,26 +180,35 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ///
     /// @param noise The noise object (localization must already be initialized).
     /// @param circuitIdentifier Circuit layout identifier used for cache paths.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     /// @return The shared working table, populated from the resolved contexts, or empty if none.
     ///         Subsequent fault-outcome retrieval can replace its contents.
     /// @throws std::invalid_argument If constituent contexts assign different effects to one physical event.
     ////////////////////////////////////////////////////////////
-    virtual const std::vector<FaultEvent>& GetFaultOutcomes(const Noise& noise, const std::string& circuitIdentifier) const override;
+    virtual const std::vector<FaultEvent>& GetFaultOutcomes(
+        const Noise& noise,
+        const std::string& circuitIdentifier,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Owned calibration tables with their preparation and measurement contexts.
+    ///
     /// Each tuple holds initialization, observable, circuit identifier and physical events.
     ////////////////////////////////////////////////////////////
     using FaultOutcomeContextTable = std::tuple<PauliEigenstate, PauliOperator, std::string, std::vector<FaultEvent>>;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves each requested calibration context without pooling physical probabilities.
+    ///
     /// @param noise Initialized noise localization.
     /// @param circuitIdentifier Requested context or aggregate memory identifier.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     /// @return Owned context tables, safe across later calibration retrievals.
     ////////////////////////////////////////////////////////////
     std::vector<FaultOutcomeContextTable> GetFaultOutcomeContextTables(
-        const Noise& noise, const std::string& circuitIdentifier) const;
+        const Noise& noise,
+        const std::string& circuitIdentifier,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Identifies the resolved detector model without generating fault outcomes.
@@ -218,9 +227,12 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// Non-stabilizer ideal states are described in the calibration backend on a copy.
     ///
     /// @param noise Initialized noise localization supplying sites and fault operations.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     /// @return Exact calibration identity, independent of probability-only weight changes.
     ////////////////////////////////////////////////////////////
-    std::string GetFaultCalibrationIdentity(const Noise& noise) const;
+    std::string GetFaultCalibrationIdentity(
+        const Noise& noise,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves fault outcomes for a specific logical initialization.
@@ -231,12 +243,14 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param noise The noise object (localization must already be initialized).
     /// @param circuitIdentifier Circuit layout identifier used for cache paths.
     /// @param initialization Pauli eigenstate label for the logical register.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     /// @return Cached or freshly generated fault events for @p initialization.
     ////////////////////////////////////////////////////////////
     const std::vector<FaultEvent>& GetFaultOutcomesForInit(
         const Noise& noise,
         const std::string& circuitIdentifier,
-        const PauliEigenstate& initialization) const;
+        const PauliEigenstate& initialization,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Calculates the joint detector/logical distribution of explicit literal faults.
@@ -418,11 +432,12 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         const Simulator& referenceState, const PauliEigenstate& initialization) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Generates fault outcomes by enumerating non-identity channel branches.
+    /// @brief Generates fault outcomes by enumerating literal calibration branches.
     ///
-    /// Uses FaultOutcomeOperationLabels() at every localized site: the full nonidentity
+    /// Adaptive uses FaultOutcomeOperationLabels() at every localized site: the full nonidentity
     /// single-qubit stabilizer label set when two-qubit channels are disabled, otherwise
-    /// positive-probability labels of the active decomposition. Builds a dedicated
+    /// positive-probability labels of the active decomposition. Uniform modes enumerate
+    /// their fixed compact catalogues at each site's actual arity. Builds a dedicated
     /// StabilizerState reference without replacing cached ordinary-trial states.
     /// Outside verbose mode, branches execute with std::execution::par and
     /// synchronized outcome extraction and error handling. Artificial boundary events are
@@ -431,16 +446,18 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param noise The noise object (localization must already be initialized).
     /// @param initialization Logical preparation label for ideal-state setup.
     /// @param observable Logical observable used when extracting detector and logical flips.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     /// @return Fault hypergraph columns for decoder initialization.
     /// @note Encoding must have completed @c EncodeCircuit before calling this function.
     ////////////////////////////////////////////////////////////
     std::vector<FaultEvent> ComputeFaultOutcomes(
         const Noise& noise,
         const PauliEigenstate& initialization,
-        const PauliOperator& observable);
+        const PauliOperator& observable,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Enumerates exact measurement outcomes for one non-identity fault label.
+    /// @brief Enumerates exact measurement outcomes for one literal operation label.
     ///
     /// Uses one symbolic execution when the encoding supplies output expressions;
     /// otherwise reconstructs affine effects using conditioned measurement probes.
@@ -516,13 +533,15 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param circuitIdentifier Circuit identifier used in the cache path and context key.
     /// @param initialization Logical preparation context for fault-outcome extraction.
     /// @param observable Logical observable context for detector/logical flip extraction.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     /// @return Cached or newly generated fault events for the context.
     ////////////////////////////////////////////////////////////
     const std::vector<FaultEvent>& GetFaultOutcomesForContext(
         const Noise& noise,
         const std::string& circuitIdentifier,
         const PauliEigenstate& initialization,
-        const PauliOperator& observable) const;
+        const PauliOperator& observable,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads fault outcomes from a cache file.
@@ -686,10 +705,11 @@ std::string FaultOutcomeEventKey(const CircuitLocation& circuitLocation, const s
 ////////////////////////////////////////////////////////////
 /// @brief Lists operation labels required in a single-fault outcome table.
 ///
-/// Single-qubit-only localization uses all single-qubit stabilizer-channel
+/// Adaptive single-qubit-only localization uses all single-qubit stabilizer-channel
 /// labels. Genuine two-qubit localization uses the union of stable channel
 /// supports needed across the configured noise range so one decoder topology
 /// remains valid when weights are refreshed between physical-metric points.
+/// Uniform policies use their fixed compact catalogues independently of channel support.
 ///
 /// @param noise Noise object whose channel/localization settings are active.
 /// @param circuitLocation Localized circuit operation.
@@ -697,24 +717,30 @@ std::string FaultOutcomeEventKey(const CircuitLocation& circuitLocation, const s
 /// @param configuredPhysicalMetricValue Configured localization multiplier or absolute value.
 /// @param noiseParameter Current physical noise parameter, included in addition
 ///        to the configured range when positive.
-/// @return Sorted non-identity operation labels.
+/// @param mode Calibration policy; Adaptive retains the configured channel model.
+/// @return Sorted calibration operation labels; uniform policies include identity.
 ////////////////////////////////////////////////////////////
 std::vector<std::string> FaultOutcomeOperationLabels(
     const Noise& noise,
     const CircuitLocation& circuitLocation,
     std::uint8_t channelIndex,
     double configuredPhysicalMetricValue,
-    double noiseParameter);
+    double noiseParameter,
+    DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
 ////////////////////////////////////////////////////////////
 /// @brief Verifies a cached fault table covers the active localization.
 ///
 /// @param faultEvents Cached fault events.
 /// @param noise Noise object whose localization defines expected sites.
+/// @param mode Calibration policy; Adaptive retains the configured channel model.
 /// @return Whether every required location/label key is present. Extra events are permitted;
 /// outcome probabilities and branch contents are not checked.
 ////////////////////////////////////////////////////////////
-bool FaultOutcomeCacheCoversLocalization(const std::vector<FaultEvent>& faultEvents, const Noise& noise);
+bool FaultOutcomeCacheCoversLocalization(
+    const std::vector<FaultEvent>& faultEvents,
+    const Noise& noise,
+    DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
 ////////////////////////////////////////////////////////////
 /// @brief Verifies cached fault outcomes cover the registered detector model.
@@ -794,14 +820,17 @@ std::string BuildNoiseChannelCacheKey(const Noise& noise);
 ////////////////////////////////////////////////////////////
 /// @brief Builds the fault-outcome model segment for the active localization.
 ///
-/// Single-qubit stabilizer-expanded localization uses
-/// @c SingleQubitStabilizerFaults. Genuine two-qubit channel localization uses
-/// the noise-channel key.
+/// Adaptive uses @c SingleQubitStabilizerFaults for single-qubit stabilizer-expanded
+/// localization and the noise-channel key for genuine two-qubit localization.
+/// Uniform modes use their canonical decoder identifier across physical channels.
 ///
 /// @param noise Noise object whose localization/channel settings are active.
+/// @param mode Calibration policy; Adaptive retains the configured channel model.
 /// @return Filesystem-safe fault model key.
 ////////////////////////////////////////////////////////////
-std::string BuildFaultOutcomeModelCacheKey(const Noise& noise);
+std::string BuildFaultOutcomeModelCacheKey(
+    const Noise& noise,
+    DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds the in-memory key for one init/observable cache context.
@@ -811,6 +840,7 @@ std::string BuildFaultOutcomeModelCacheKey(const Noise& noise);
 /// @param circuitIdentifier Circuit identifier used for cache identity.
 /// @param initialization Initialization label.
 /// @param observable Observable label.
+/// @param mode Calibration policy; Adaptive retains the configured channel model.
 /// @return Stable context key for in-memory cache lookup.
 ////////////////////////////////////////////////////////////
 std::string BuildFaultOutcomeContextCacheKey(
@@ -818,7 +848,8 @@ std::string BuildFaultOutcomeContextCacheKey(
     const Noise& noise,
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
-    const PauliOperator& observable);
+    const PauliOperator& observable,
+    DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
 ////////////////////////////////////////////////////////////
 /// @brief Resolves configured init/observable rows for a requested circuit id.
@@ -848,6 +879,7 @@ std::vector<std::tuple<PauliEigenstate, PauliOperator, std::string>> ResolveFaul
 /// @param circuitIdentifier Circuit identifier used for cache identity.
 /// @param initialization Initialization label.
 /// @param observable Observable label.
+/// @param mode Calibration policy; Adaptive retains the configured channel model.
 /// @return Full @c FaultOutcomes.bin path under @c Resources/Encodings.
 ////////////////////////////////////////////////////////////
 std::filesystem::path BuildFaultOutcomeCachePath(
@@ -855,7 +887,8 @@ std::filesystem::path BuildFaultOutcomeCachePath(
     const Noise& noise,
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
-    const PauliOperator& observable);
+    const PauliOperator& observable,
+    DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds the full MWPM topology cache root for one context.
@@ -865,6 +898,7 @@ std::filesystem::path BuildFaultOutcomeCachePath(
 /// @param circuitIdentifier Circuit identifier used for cache identity.
 /// @param initialization Initialization label.
 /// @param observable Observable label.
+/// @param mode Calibration policy; Adaptive retains the configured channel model.
 /// @return Directory containing @c Topology.bin.
 ////////////////////////////////////////////////////////////
 std::filesystem::path BuildMWPMTopologyCacheRoot(
@@ -872,7 +906,8 @@ std::filesystem::path BuildMWPMTopologyCacheRoot(
     const Noise& noise,
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
-    const PauliOperator& observable);
+    const PauliOperator& observable,
+    DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds the stored MWPM topology context key for stale-cache rejection.
@@ -882,6 +917,7 @@ std::filesystem::path BuildMWPMTopologyCacheRoot(
 /// @param circuitIdentifier Circuit identifier used for cache identity.
 /// @param initialization Initialization label.
 /// @param observable Observable label.
+/// @param mode Calibration policy; Adaptive retains the configured channel model.
 /// @return Stable topology context key.
 ////////////////////////////////////////////////////////////
 std::string BuildMWPMTopologyCacheContextKey(
@@ -889,6 +925,7 @@ std::string BuildMWPMTopologyCacheContextKey(
     const Noise& noise,
     const std::string& circuitIdentifier,
     const PauliEigenstate& initialization,
-    const PauliOperator& observable);
+    const PauliOperator& observable,
+    DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
 #endif  // ERROR_CORRECTION_CODE_BASE_HPP

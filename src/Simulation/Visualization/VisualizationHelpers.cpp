@@ -761,7 +761,8 @@ MetricSeriesStyle MetricSeriesStyles::Get(
     color = RGBtoHEX(HSVtoRGB({hue, 0.45 + 0.45 * rank, darkMode ? 1.0 - 0.22 * rank : 0.9 - 0.35 * rank}));
   }
   const auto normalizedDecoder = Decoding::ConstructDecoderIdentifier(decoder);
-  if (normalizedDecoder != "MWPM" && normalizedDecoder != "NATIVE") {
+  const auto decoderFamily = ParseParameterizedIdentifier(normalizedDecoder).first;
+  if (decoderFamily != "MWPM" && normalizedDecoder != "NATIVE") {
     throw std::invalid_argument("MetricSeriesStyles: unsupported decoder " + decoder);
   }
   const auto pattern = patterns.find(
@@ -769,8 +770,8 @@ MetricSeriesStyle MetricSeriesStyles::Get(
   const std::map<std::string, int> estimators{{"", 0}, {"NIS", 0}, {"IS", 1}, {"RIS", 2}};
   const int patternIndex = static_cast<int>(std::distance(patterns.begin(), pattern)) +
       static_cast<int>(patterns.size()) * estimators.at(estimator);
-  const int dash = 1 + patternIndex * (compareDecoders ? 2 : 1) +
-      ((compareDecoders && normalizedDecoder == "MWPM") ? 1 : 0);
+  const std::map<std::string, int> decoderPatterns{{"NATIVE", 0}, {"MWPM", 1}, {"MWPM(UniformGeneral)", 2}, {"MWPM(UniformPauli)", 3}};
+  const int dash = 1 + patternIndex * (compareDecoders ? 4 : 1) + (compareDecoders ? decoderPatterns.at(normalizedDecoder) : 0);
   const std::array<int, 6> markers{7, 5, 9, 13, 11, 3};
   const auto encodingIndex = static_cast<std::size_t>(std::distance(encodings.begin(), encodings.find(family)));
   int marker = markers[encodingIndex % markers.size()];

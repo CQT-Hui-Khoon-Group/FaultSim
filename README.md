@@ -235,7 +235,30 @@ The decoding system implements error correction algorithms:
 - **`DecoderBase`**: Abstract decoder interface
 - **`MWPM`**: Minimum Weight Perfect Matching backed by PyMatching/libstim
 
-Matching-model priors retain the configured operation labels and their conditional measurement branches. Decoder construction does not automatically Pauli-twirl a channel. MWPM uses singleton fault models, which do not, by themselves, reproduce every multi-fault Clifford interaction.
+`MWPM` and `MWPM(Adaptive)` use the configured channel's operation probabilities.
+`MWPM(UniformGeneral)` assumes a uniform mixture over the existing nonidentity
+Clifford/reset catalogue; `MWPM(UniformPauli)` uses uniform nonidentity Paulis.
+Both uniform modes use the localized sites, their actual one- or two-qubit arity,
+and their scalar `ChannelInfidelity(AVG)` or `ChannelInfidelity(WRST)` values.
+The physical simulation retains its configured channel.
+
+UniformGeneral exactly reduces the Clifford mixture to weighted Paulis: calibration
+uses identity plus 3 Paulis and 6 resets for one qubit, or identity plus 15 Paulis
+and 30 resets for two qubits.
+Each reset keeps its original weight; adjusted identity probability preserves total
+mass. Identity calibration retains intrinsic cross-basis readout randomness.
+Joint detector/logical effects are combined before graph construction.
+The two-qubit reset catalogue retains its original axis/sign convention. Uniform
+weights match across channels with identical circuit/readout contexts, localized
+schedules, and scalar metrics. Compatible topology is reused across strengths. Initial calibration can still be
+expensive, with progress reported through the existing logging controls.
+
+The uniform mixture parameter is derived from its own metric, with targets outside
+its attainable range rejected. Uniform modes have separate result/cache identifiers.
+`--clear-data 'MWPM(UniformGeneral)'` or `--clear-data 'MWPM(UniformPauli)'` clears
+the selected mode's topology caches; `MWPM` and `Decoding` target all MWPM modes.
+Uniform modes carry no certified distance-preservation guarantee. MWPM uses singleton
+fault models; multi-fault Clifford interactions can exceed that approximation.
 
 For explicit Pauli readouts, MWPM preserves the vector of requested joint-observable
 parities; corrections indistinguishable under those measurements share a label.

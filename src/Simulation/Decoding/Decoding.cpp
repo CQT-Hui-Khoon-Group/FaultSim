@@ -35,6 +35,8 @@ void Decoding::Initialize(const std::vector<FaultEvent>& faultEvents, const Nois
     if (decoderType == NATIVE_DECODER_IDENTIFIER) {
       continue;
     } else if (decoderType == "MWPM") {
+      if (ParseDecoderFaultModel(decoderIdentifier) != DecoderFaultModelMode::adaptive)
+        throw std::invalid_argument("Uniform MWPM requires encoding context or policy-tagged complete calibration.");
       decoders[decoderIdentifier] = std::make_unique<MWPM>(faultEvents, noise);
     } else {
       throw std::invalid_argument(
@@ -61,7 +63,8 @@ void Decoding::Initialize(const Encoding& encoding, const Noise& noise, const st
       if (ShouldDeferContextDecoder(encoding(), circuitIdentifier)) {
         continue;
       }
-      decoders[decoderIdentifier] = std::make_unique<MWPM>(encoding, noise, circuitIdentifier);
+      decoders[decoderIdentifier] =
+          std::make_unique<MWPM>(encoding, noise, circuitIdentifier, ParseDecoderFaultModel(decoderIdentifier));
     } else {
       throw std::invalid_argument(
           "The specified decoder '" + decoderIdentifier +
@@ -202,6 +205,8 @@ std::string Decoding::ConstructDecoderIdentifier(const std::string& decoderName,
     decoderIdentifier = NATIVE_DECODER_IDENTIFIER;
   }
 
+  if (ParseParameterizedIdentifier(decoderIdentifier).first == "MWPM")
+    decoderIdentifier = DecoderFaultModelIdentifier(ParseDecoderFaultModel(decoderIdentifier));
   if (filesystemSafe) {
     decoderIdentifier = FilesystemPathSanitizer(decoderIdentifier);
   }
@@ -235,7 +240,7 @@ std::unique_ptr<DecoderBase> Decoding::BuildDecoderForContext(
   auto [decoderType, decoderArgs] = ParseParameterizedIdentifier(decoderIdentifier);
   (void)decoderArgs;
   if (decoderType == "MWPM") {
-    return std::make_unique<MWPM>(encoding, noise, circuitIdentifier);
+    return std::make_unique<MWPM>(encoding, noise, circuitIdentifier, ParseDecoderFaultModel(decoderIdentifier));
   }
   throw std::invalid_argument(
       "The specified decoder '" + decoderIdentifier +

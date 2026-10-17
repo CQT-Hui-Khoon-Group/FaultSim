@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "DecoderBase.hpp"
+#include "DecoderFaultModel.hpp"
 
 class Encoding;
 class EncodingBase;
@@ -171,8 +172,13 @@ class MWPM : public DecoderBase {
     /// @param encoding Initialized encoding supplying cached or generated fault outcomes.
     /// @param noise Active noise model used to validate topology and weight edges.
     /// @param circuitIdentifier Circuit identifier used in decoder cache paths.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     ////////////////////////////////////////////////////////////
-    MWPM(const Encoding& encoding, const Noise& noise, const std::string& circuitIdentifier);
+    MWPM(
+        const Encoding& encoding,
+        const Noise& noise,
+        const std::string& circuitIdentifier,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs MWPM directly from a concrete encoding implementation.
@@ -183,14 +189,20 @@ class MWPM : public DecoderBase {
     /// @param encoding Concrete encoding that owns fault-outcome generation.
     /// @param noise Active noise model used to validate topology and weight edges.
     /// @param circuitIdentifier Component circuit identifier used for decoder cache paths.
+    /// @param mode Calibration policy; Adaptive retains the configured channel model.
     ////////////////////////////////////////////////////////////
-    MWPM(const EncodingBase& encoding, const Noise& noise, const std::string& circuitIdentifier);
+    MWPM(
+        const EncodingBase& encoding,
+        const Noise& noise,
+        const std::string& circuitIdentifier,
+        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs MWPM from transient fault events for tests/benchmarks.
     ///
     /// Builds compact topology and weights from @p faultEvents without using
     /// decoder-derived disk caches and without retaining the input vector.
+    /// This overload uses the Adaptive probability model.
     ///
     /// @param faultEvents Synthetic or precomputed fault outcomes.
     /// @param noise Active noise model used to resolve initial edge weights.
@@ -198,6 +210,18 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     MWPM(const std::vector<FaultEvent>& faultEvents, const Noise& noise,
          const std::vector<PauliOperator>& observables = {});
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Constructs uniform MWPM from complete, explicitly tagged literal outcomes.
+    ///
+    /// @param calibration Catalogue policy and complete conditional outcomes.
+    /// @param noise Localized schedule and scalar metric values.
+    /// @param observables Requested Pauli parities, or full frame when empty.
+    ////////////////////////////////////////////////////////////
+    MWPM(
+        const DecoderFaultCalibration& calibration,
+        const Noise& noise,
+        const std::vector<PauliOperator>& observables = {});
 
     ////////////////////////////////////////////////////////////
     /// @brief Copy constructor rebuilding non-copyable PyMatching state.
@@ -237,6 +261,11 @@ class MWPM : public DecoderBase {
     void RefreshDecoderWeights(const Noise& noise) override;
 
   private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Probability and calibration policy retained through cloning and refresh.
+    ////////////////////////////////////////////////////////////
+    DecoderFaultModelMode faultModelMode = DecoderFaultModelMode::adaptive;
+
     ////////////////////////////////////////////////////////////
     /// @brief Requested joint Pauli parities; empty preserves full-frame decoding.
     ////////////////////////////////////////////////////////////
@@ -614,10 +643,10 @@ class MWPM : public DecoderBase {
     /// @return Topology cache directory for the first resolved initialization/observable
     /// context, or an empty-state/observable context if none resolves.
     ////////////////////////////////////////////////////////////
-    static std::filesystem::path BuildCacheRoot(
+    std::filesystem::path BuildCacheRoot(
         const EncodingBase& encoding,
         const Noise& noise,
-        const std::string& circuitIdentifier);
+        const std::string& circuitIdentifier) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds the topology-cache context key used to reject stale files.
@@ -627,10 +656,10 @@ class MWPM : public DecoderBase {
     /// @param circuitIdentifier Circuit identifier for component-specific caches.
     /// @return Stable topology context key.
     ////////////////////////////////////////////////////////////
-    static std::string BuildTopologyContextKey(
+    std::string BuildTopologyContextKey(
         const EncodingBase& encoding,
         const Noise& noise,
-        const std::string& circuitIdentifier);
+        const std::string& circuitIdentifier) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the active scalar noise parameter used for decoder probabilities.

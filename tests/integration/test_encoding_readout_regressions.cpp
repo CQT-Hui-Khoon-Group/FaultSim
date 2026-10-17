@@ -284,8 +284,9 @@ TEST(EncodingReadoutRegression, CrossPauliMatchingContexts) {
     for (const std::string scheme :
          {"RepetitionCode(X|3)", "RepetitionCode(Z|5)", "SteaneCode(1|1)", "RotatedSurfaceCode(3)"}) {
       SCOPED_TRACE(backend + scheme);
-      const auto decoders = scheme.starts_with("RotatedSurfaceCode") ? std::vector<std::string>{"MWPM"}
-                                                                     : std::vector<std::string>{"NATIVE", "MWPM"};
+      std::vector<std::string> decoders{"MWPM", "MWPM(UniformGeneral)", "MWPM(UniformPauli)"};
+      if (!scheme.starts_with("RotatedSurfaceCode"))
+        decoders.push_back("NATIVE");
       Circuit circuit(
           "Memory(WRST)",
           "Depolarizing[CodeCapacity]",

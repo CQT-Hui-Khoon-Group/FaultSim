@@ -579,6 +579,11 @@ TEST_F(VisualizationTest, MetricStylesSeparateVisualDimensions) {
     const auto native = get("RotatedSurfaceCode(3)", "Native", "NIS", dark);
     EXPECT_EQ(native.color, d3.color);
     EXPECT_NE(native.dashType, d3.dashType);
+    const auto general = get("RotatedSurfaceCode(3)", "MWPM(UniformGeneral)", "NIS", dark);
+    const auto pauli = get("RotatedSurfaceCode(3)", "MWPM(UniformPauli)", "NIS", dark);
+    EXPECT_NE(general.dashType, d3.dashType);
+    EXPECT_NE(pauli.dashType, d3.dashType);
+    EXPECT_NE(general.dashType, pauli.dashType);
     const auto is = get("RotatedSurfaceCode(3)", "MWPM", "IS", dark);
     const auto ris = get("RotatedSurfaceCode(3)", "MWPM", "RIS", dark);
     EXPECT_EQ(is.color, d3.color);
