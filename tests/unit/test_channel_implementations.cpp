@@ -54,8 +54,10 @@
 #include <Simulation/Utility/Utility.hpp>
 
 #include <Eigen/Dense>
+#include <Eigen/Eigenvalues>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <exception>
@@ -76,17 +78,25 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// @brief RAII resource-directory redirection with fixture-directory cleanup.
+/// @brief RAII resource-directory redirection that preserves failed fixtures.
 ////////////////////////////////////////////////////////////
 class TestChannelImplementationsScopedResourcesPath {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Save the resource root and select this scope's test directory, clearing its existing contents.
+    /// @brief Select a fresh test directory, archiving any earlier failure at this path.
     ///
     /// @param resourcesPath Isolated resource directory used by the fixture.
     ////////////////////////////////////////////////////////////
     explicit TestChannelImplementationsScopedResourcesPath(std::filesystem::path resourcesPath)
         : priorResourcesPath(RESOURCES_PATH), resourcesPath(std::move(resourcesPath)) {
+      if (std::filesystem::exists(this->resourcesPath / "Failure.txt")) {
+        std::size_t suffix = 1;
+        std::filesystem::path archive;
+        do {
+          archive = this->resourcesPath.string() + ".failed-" + std::to_string(suffix++);
+        } while (std::filesystem::exists(archive));
+        std::filesystem::rename(this->resourcesPath, archive);
+      }
       std::error_code ec;
       std::filesystem::remove_all(this->resourcesPath, ec);
       std::filesystem::create_directories(this->resourcesPath);
@@ -94,10 +104,15 @@ class TestChannelImplementationsScopedResourcesPath {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Restore the saved resource root and remove this scope's fixture directory.
+    /// @brief Restore the resource root; retain seeds and caches on assertion failure or exception.
     ////////////////////////////////////////////////////////////
     ~TestChannelImplementationsScopedResourcesPath() {
       RESOURCES_PATH = priorResourcesPath;
+      if (::testing::Test::HasFailure() || std::uncaught_exceptions() > exceptionsOnEntry) {
+        std::ofstream(resourcesPath / "Failure.txt") << "Failed test fixture; retain seeds and derived caches.\n";
+        std::cerr << "Preserved failed channel fixture: " << resourcesPath << '\n';
+        return;
+      }
       std::error_code ec;
       std::filesystem::remove_all(resourcesPath, ec);
     }
@@ -112,7 +127,41 @@ class TestChannelImplementationsScopedResourcesPath {
     /// @brief Resource directory owned by this test scope.
     ////////////////////////////////////////////////////////////
     std::filesystem::path resourcesPath;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Exception depth at construction, used to detect unwinding through this scope.
+    ////////////////////////////////////////////////////////////
+    int exceptionsOnEntry = std::uncaught_exceptions();
 };
+
+////////////////////////////////////////////////////////////
+/// @brief Failed fixture seeds survive unwinding and the next use of the same path.
+////////////////////////////////////////////////////////////
+TEST(ChannelFixturePreservation, ExceptionRetainsSeedsAcrossNextRun) {
+  const auto root = std::filesystem::absolute(GetTestResourcesPath()) /
+      ("FailedFixture_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  const auto prior = RESOURCES_PATH;
+  EXPECT_THROW({
+    TestChannelImplementationsScopedResourcesPath scope(root);
+    std::ofstream(root / "Seed.bin") << "retained-seed";
+    throw std::runtime_error("fixture preservation probe");
+  }, std::runtime_error);
+  EXPECT_EQ(RESOURCES_PATH, prior);
+  ASSERT_TRUE(std::filesystem::exists(root / "Failure.txt"));
+  const auto archivedSeed = std::filesystem::path(root.string() + ".failed-1") / "Seed.bin";
+  {
+    TestChannelImplementationsScopedResourcesPath scope(root);
+    ASSERT_TRUE(std::filesystem::exists(archivedSeed));
+    std::ifstream input(archivedSeed);
+    std::string contents;
+    std::getline(input, contents);
+    EXPECT_EQ(contents, "retained-seed");
+    EXPECT_FALSE(std::filesystem::exists(root / "Seed.bin"));
+  }
+  EXPECT_EQ(RESOURCES_PATH, prior);
+  EXPECT_FALSE(std::filesystem::exists(root));
+  EXPECT_TRUE(std::filesystem::exists(archivedSeed));
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Exposes per-instance membership and shared snapshot identity without changing channel calculations.
@@ -2725,7 +2774,39 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitCorrelatedLabelsRespectSel
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Fixed-ratio two-qubit quasi-distribution reconstructs the direct PTM.
+/// @brief Write a retained three-term ensemble with a correlated Clifford and signed reset terms.
+///
+/// @param seedDirectory Destination for the shared ratios and weighted correlated-label map.
+////////////////////////////////////////////////////////////
+static void TestChannelImplementationsWriteFixedRatioFixture(const std::filesystem::path& seedDirectory) {
+  std::filesystem::create_directories(seedDirectory / "TwoQubitSeeds");
+  std::ofstream ratios(seedDirectory / "NonidentityRatios.bin", std::ios::binary);
+  const std::vector<std::pair<std::string, double>> coefficients = {
+      {"V", 0.7271015855941098}, {"R_X", 0.2918993583916512}, {"R_Y", -0.01900094398576095}};
+  for (const auto& [label, value] : coefficients) {
+    const auto length = label.size();
+    ratios.write(reinterpret_cast<const char*>(&length), sizeof(length));
+    ratios.write(label.data(), static_cast<std::streamsize>(length));
+    ratios.write(reinterpret_cast<const char*>(&value), sizeof(value));
+  }
+  std::ofstream labels(seedDirectory / "TwoQubitSeeds/TwoQubitCorrelatedLabels_2_1_5.bin", std::ios::binary);
+  const std::vector<std::pair<std::string, std::string>> correlated = {
+      {"V", "V|ISWAPI|I"}, {"R_X", "R_XI"}, {"R_Y", "R_YI"}};
+  for (const auto& [label, operation] : correlated) {
+    const auto length = label.size();
+    const auto operationLength = operation.size();
+    labels.write(reinterpret_cast<const char*>(&length), sizeof(length));
+    labels.write(label.data(), static_cast<std::streamsize>(length));
+    labels.write(reinterpret_cast<const char*>(&operationLength), sizeof(operationLength));
+    labels.write(operation.data(), static_cast<std::streamsize>(operationLength));
+  }
+  ratios.close();
+  labels.close();
+  if (!ratios || !labels) throw std::runtime_error("Cannot write fixed-ratio test fixture.");
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Reproducible two-qubit reconstruction and metric conversion over the same physical channels.
 ////////////////////////////////////////////////////////////
 TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitQuasiDistributionReconstructsGeneratedPtm) {
   const auto& stabilizerChannelPTMs = GetStabilizerChannelPTMs(2);
@@ -2733,11 +2814,19 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitQuasiDistributionReconstru
   const std::tuple<double, double, std::size_t> noiseRange = {
       targetInfidelities.front(), targetInfidelities.back(), targetInfidelities.size()};
 
+  TestChannelImplementationsScopedResourcesPath scopedResources(
+      std::filesystem::temp_directory_path() / "FaultSimFixedRatiosQuasiDistributionReproducible");
+  const auto seedDirectory = GetChannelDir() / "NonunitaryWithFixedRatios_3_92004_";
+  TestChannelImplementationsWriteFixedRatioFixture(seedDirectory);
+  const auto seedBytes = TestChannelImplementationsReadBinaryFile(seedDirectory / "NonidentityRatios.bin");
+  const auto labelBytes = TestChannelImplementationsReadBinaryFile(
+      seedDirectory / "TwoQubitSeeds/TwoQubitCorrelatedLabels_2_1_5.bin");
+
+  // The second pass reloads exactly the same ensemble and its derived caches.
   for (std::size_t attempt = 0; attempt < 2; ++attempt) {
-    TestChannelImplementationsScopedResourcesPath scopedResources(
-        std::filesystem::temp_directory_path() / ("FaultSimFixedRatiosQuasiDistribution_" + std::to_string(attempt)));
     NonunitaryWithFixedRatios channel("3|92004|2|1|5", noiseRange);
     double wrstStrengthPerInfidelity = 0.0;
+    std::vector<double> targetAverageInfidelities;
 
     for (const double targetInfidelity : targetInfidelities) {
       SCOPED_TRACE(
@@ -2759,6 +2848,15 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitQuasiDistributionReconstru
       }
 
       const Eigen::MatrixXd channelPTM = channel.GetPauliTransferMatrix(targetInfidelity, 2);
+      const auto kraus = channel.GetKrausOperators(targetInfidelity, 2);
+      Eigen::MatrixXcd completeness = Eigen::MatrixXcd::Zero(4, 4);
+      for (const auto& operation : kraus) completeness += operation.adjoint() * operation;
+      EXPECT_TRUE(completeness.isApprox(Eigen::MatrixXcd::Identity(4, 4), 1e-8));
+      Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd> eigen(ConstructChoiFromPTM(channelPTM));
+      ASSERT_EQ(eigen.info(), Eigen::Success);
+      EXPECT_GE(eigen.eigenvalues().minCoeff(), -1e-12);
+      // For d=4, r_AVG=(d^2-Tr(PTM))/(d(d+1)); derive AVG targets from validated WRST channels.
+      targetAverageInfidelities.push_back((16.0 - channelPTM.trace()) / 20.0);
       EXPECT_NEAR(probabilitySum, 1.0, 1e-8);
       EXPECT_TRUE(channelPTM.isApprox(reconstructedPTM, 1e-8))
           << "Two-qubit fixed-ratio quasi-distribution should reconstruct the generated PTM";
@@ -2773,17 +2871,37 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, TwoQubitQuasiDistributionReconstru
       }
     }
 
-    for (const double targetAverageInfidelity : targetInfidelities) {
+    for (std::size_t index = 0; index < targetAverageInfidelities.size(); ++index) {
+      const double targetAverageInfidelity = targetAverageInfidelities[index];
       SCOPED_TRACE(
           "attempt=" + std::to_string(attempt) +
           ", target average infidelity=" + ToScientificString(targetAverageInfidelity));
-      const double resolvedWrstInfidelity =
-          channel.ResolveChannelInfidelity(targetAverageInfidelity, 2, "ChannelInfidelity(AVG)");
+      double resolvedWrstInfidelity = 0.0;
+      ASSERT_NO_THROW(resolvedWrstInfidelity =
+          channel.ResolveChannelInfidelity(targetAverageInfidelity, 2, "ChannelInfidelity(AVG)"));
+      EXPECT_NEAR(resolvedWrstInfidelity, targetInfidelities[index], std::max(1e-12, targetInfidelities[index] * 1e-9));
       const double achievedAverageInfidelity =
           CalculateAverageChannelInfidelity(channel.GetKrausOperators(resolvedWrstInfidelity, 2));
       EXPECT_NEAR(achievedAverageInfidelity, targetAverageInfidelity, std::max(1e-12, targetAverageInfidelity * 1e-9));
     }
+    EXPECT_EQ(TestChannelImplementationsReadBinaryFile(seedDirectory / "NonidentityRatios.bin"), seedBytes);
+    EXPECT_EQ(TestChannelImplementationsReadBinaryFile(
+        seedDirectory / "TwoQubitSeeds/TwoQubitCorrelatedLabels_2_1_5.bin"), labelBytes);
   }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Unreachable AVG targets remain rejected by the physical-channel resolver.
+////////////////////////////////////////////////////////////
+TEST(NonunitaryWithFixedRatiosGenerationTest, FixedFixtureRejectsUnreachableAverageTarget) {
+  TestChannelImplementationsScopedResourcesPath scopedResources(
+      std::filesystem::temp_directory_path() / "FaultSimFixedRatiosUnreachableAverage");
+  TestChannelImplementationsWriteFixedRatioFixture(GetChannelDir() / "NonunitaryWithFixedRatios_3_92004_");
+  NonunitaryWithFixedRatios channel("3|92004|2|1|5", {1e-5, 0.1, 5});
+  // A trace-preserving d=4 channel has average infidelity at most d/(d+1)=0.8.
+  EXPECT_THROW(channel.ComputeChannelStrengthAtTargetAverageInfidelity(0.9, 2), std::runtime_error);
+  EXPECT_DOUBLE_EQ(channel.ComputeChannelStrengthAtTargetAverageInfidelity(0.0, 2), 0.0);
+  EXPECT_DOUBLE_EQ(channel.ComputeChannelStrengthAtTargetInfidelity(0.0, 2), 0.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -2803,6 +2921,11 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, OneAndTwoQubitMetricMappingsAreLin
     for (const std::size_t numQubits : std::vector<std::size_t>{1, 2}) {
       double wrstStrengthPerInfidelity = 0.0;
       double averageStrengthPerInfidelity = 0.0;
+      const double dimension = static_cast<double>(std::size_t{1} << numQubits);
+      const auto upperPTM = channel.GetPauliTransferMatrix(targetInfidelities.back(), numQubits);
+      const double averagePerWrst = (dimension * dimension - upperPTM.trace()) /
+          (dimension * (dimension + 1.0) * targetInfidelities.back());
+      ASSERT_GT(averagePerWrst, 0.0);
 
       for (const double targetInfidelity : targetInfidelities) {
         SCOPED_TRACE(
@@ -2815,21 +2938,24 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, OneAndTwoQubitMetricMappingsAreLin
           EXPECT_NEAR(wrstStrength / targetInfidelity, wrstStrengthPerInfidelity, wrstStrengthPerInfidelity * 1e-12);
         }
 
+        const double targetAverageInfidelity = averagePerWrst * targetInfidelity;
         const double averageStrength =
-            channel.ComputeChannelStrengthAtTargetAverageInfidelity(targetInfidelity, numQubits);
+            channel.ComputeChannelStrengthAtTargetAverageInfidelity(targetAverageInfidelity, numQubits);
         if (averageStrengthPerInfidelity == 0.0) {
-          averageStrengthPerInfidelity = averageStrength / targetInfidelity;
+          averageStrengthPerInfidelity = averageStrength / targetAverageInfidelity;
         } else {
           EXPECT_NEAR(
-              averageStrength / targetInfidelity, averageStrengthPerInfidelity, averageStrengthPerInfidelity * 1e-12);
+              averageStrength / targetAverageInfidelity, averageStrengthPerInfidelity,
+              averageStrengthPerInfidelity * 1e-12);
         }
 
         const double resolvedWrstInfidelity =
-            channel.ResolveChannelInfidelity(targetInfidelity, numQubits, "ChannelInfidelity(AVG)");
+            channel.ResolveChannelInfidelity(targetAverageInfidelity, numQubits, "ChannelInfidelity(AVG)");
+        EXPECT_NEAR(resolvedWrstInfidelity, targetInfidelity, std::max(1e-12, targetInfidelity * 1e-9));
         EXPECT_NEAR(
             CalculateAverageChannelInfidelity(channel.GetKrausOperators(resolvedWrstInfidelity, numQubits)),
-            targetInfidelity,
-            std::max(1e-12, targetInfidelity * 1e-9));
+            targetAverageInfidelity,
+            std::max(1e-12, targetAverageInfidelity * 1e-9));
       }
     }
   }
