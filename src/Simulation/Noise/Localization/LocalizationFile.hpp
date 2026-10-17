@@ -54,7 +54,7 @@ class LocalizationFile : public LocalizationBase {
     /// JSON ordering and gaps between sequence values do not affect the fingerprint;
     /// the resulting channel order does.
     ///
-    /// @return Configuration hash for cache identity, not a cryptographic checksum.
+    /// @return Noncryptographic configuration hash used for cache identity.
     ////////////////////////////////////////////////////////////
     std::string GetConfigurationFingerprint() const;
 

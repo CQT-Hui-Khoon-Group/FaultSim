@@ -49,7 +49,7 @@ int RunShellCommand(
 ////////////////////////////////////////////////////////////
 /// @brief Returns the shell-quoted private GNUplot executable.
 ///
-/// The private build changes lossless PNG encoding, not Cairo rasterization.
+/// The private build changes lossless PNG encoding while preserving Cairo rasterization.
 ///
 /// @return Shell-quoted path of the configured GNUplot executable.
 ////////////////////////////////////////////////////////////

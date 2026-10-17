@@ -125,7 +125,8 @@ class Experiment {
     /// The requested count is the number of encoding runs to attempt. Exceptions are retried
     /// up to 100 times per run; exhausted runs are reported and skipped, so fewer results may
     /// be collected. Rejection-capable encodings may internally attempt additional fault configurations;
-    /// those attempts and their seeds are retained separately in @c batchRejectedConfigurations.
+    /// all acceptances and rejections are retained, including extra acceptances from shared proposals.
+    /// Ordered proposal/context seeds preserve paired run membership in the exported sidecar.
     /// Both batch containers are replaced when worker results are gathered. Completed worker
     /// records transfer ownership to the batch, preserving decoder/circuit grouping and merge order.
     ///
@@ -144,7 +145,7 @@ class Experiment {
     /// of jointly simulated circuits, allowing independent component collation.
     ///
     /// @param decoderName When nonempty, selects only references with nonempty raw strata for
-    ///        this decoder; uncovered targets throw rather than creating unsampled references.
+    ///        this decoder; uncovered targets throw; every selected reference must have samples.
     /// @return Noise parameters at which reference trials are simulated or collated.
     ////////////////////////////////////////////////////////////
     std::vector<double> GetNoiseParameters(const std::string& decoderName = "") const;
@@ -253,7 +254,7 @@ class Experiment {
     /// @p convergenceThreshold. An absolute-width exception, stable cumulative moments, or
     /// increasing high variance with an unphysical mean can also stop sampling. Consecutive
     /// strongly noise-limited estimates with worsening variance also stop, even for physical
-    /// means; they are marked stalled, not precision-converged. Improving uncertainty does
+    /// means; they retain a stalled status without precision convergence. Improving uncertainty does
     /// not trigger this rule. Statistics are collapsed to one cumulative record. A zero
     /// threshold commits a probe without requiring precision; this is not evidence of
     /// statistical convergence.
@@ -321,7 +322,7 @@ class Experiment {
     ///     - Parameter CIs: @c {B,C,G} for Steane/surface logistic fits, or @c {a,beta}
     ///       for None/CliNR stretched exponentials, each as @c {value, half-width} from the fit covariance
     ///       or the empirical parameter variances of endpoint bootstrap refits. Here
-    ///       @c a = -beta*log(tau); its interval is in log-rate coordinates, not scale units.
+    ///       @c a = -beta*log(tau); its interval is expressed in log-rate coordinates.
     ///     - Fit series: @c {k, mean, variance, lower, upper} for @c *_Data_Fit.txt (empty if
     ///       @p faultCounts is empty). Bands come from constrained samples of fitted curves;
     ///       the variance column is reconstructed from the
@@ -347,7 +348,7 @@ class Experiment {
     ///       FourTwoTwo instead uses a protected robust decay with the unconditional density,
     ///       a supported-zero or assumed-0.5 asymptote, and bounded two-dimensional
     ///       likelihood/penalty quadrature. Its parameter order is log(lambda), beta;
-    ///       intervals are conditional on that model and its shared penalties, not Gaussian
+    ///       intervals are conditional on that model and its shared penalties, without Gaussian
     ///       covariance or endpoint bootstrap intervals. No synthetic endpoint row is added.
     ///       Joint parameter samples retain the same index across all evaluated fault counts.
     ///
@@ -426,6 +427,7 @@ class Experiment {
     /// @param noisePlacement Configured placement for noise around ordinary operations.
     /// @param decompositionApproximationTolerance Relative PTM allowance used
     ///        to isolate decomposition-dependent result paths.
+    /// @param loadedNoiseIdentity Optional identity captured by an existing Noise object.
     /// @return Relative filesystem path to the experiment folder.
     ////////////////////////////////////////////////////////////
     static std::filesystem::path GetExperimentPath(
@@ -436,7 +438,8 @@ class Experiment {
         const std::string& simulatorIdentifier,
         const std::string& decoderName,
         NoisePlacement noisePlacement = NoisePlacement::after,
-        double decompositionApproximationTolerance = 0.0);
+        double decompositionApproximationTolerance = 0.0,
+        const std::string& loadedNoiseIdentity = "");
 
     ////////////////////////////////////////////////////////////
     /// @brief Checks whether the collated experiment data is up-to-date.
@@ -445,7 +448,7 @@ class Experiment {
     /// For direct backends, compares a saved timestamp against the lowest available fault-count
     /// file, using the later accepted/rejected-file timestamp when rejection is supported.
     /// Missing coverage, strata, rejection files, or mismatched timestamps return false.
-    /// This is a representative-file check, not a check of every stratum or output file.
+    /// This checks a representative file; other strata and output files are unchecked.
     ///
     /// @param circuitConfig The circuit configuration string (e.g., "Memory(AVG)").
     /// @param encodingScheme The quantum encoding scheme used in the experiment.
@@ -508,6 +511,10 @@ class Experiment {
 
     ////////////////////////////////////////////////////////////
     /// @brief Target-specific weight denormalization, evaluated without changing decoder calibration.
+    ///
+    /// @param targetParameter Target physical parameter.
+    /// @param faultCount Number of faults in the sampled stratum.
+    /// @return Multiplicative factor restoring normalized stored trial weights.
     ////////////////////////////////////////////////////////////
     double GetTrialWeightDenormalizationFactor(double targetParameter, std::size_t faultCount) const;
 
@@ -540,13 +547,15 @@ class Experiment {
 
   private:
     ////////////////////////////////////////////////////////////
-    /// @brief Builds the versioned request, effective-context and source-content cache identity.
+    /// @brief Builds the request, effective-context and source-content cache identity.
+    ///
     /// Sorts and exactly deduplicates target bit representations; records native lanes as well.
     /// Reads presence and checksums of accepted, rejected and cumulative files for every requested
     /// stratum under the canonical source root. Called before lookup and before publication.
+    ///
     /// @param referenceNoiseParameter Saved reference strength.
     /// @param targetNoiseParameters Requested strengths; ordering and exact duplicates are immaterial.
-    /// @param relevantFaultCounts All requested strata, not just the first.
+    /// @param relevantFaultCounts Complete set of requested strata.
     /// @param decoderIdentifier Normalized decoder identifying the source experiment.
     /// @return Deterministic complete identity, including effective localization import factors.
     /// @throws std::runtime_error On unreadable inputs or invalid context.
@@ -576,7 +585,7 @@ class Experiment {
         double anchorVariance = 0.0;
 
         ////////////////////////////////////////////////////////////
-        /// @brief Whether the high-fault anchor uses a fixed 0.5 instead of a resolved estimator.
+        /// @brief Whether the high-fault anchor uses the fixed 0.5 assumption; false selects a resolved estimator.
         ////////////////////////////////////////////////////////////
         bool assumedEndpoint = false;
 
@@ -627,7 +636,7 @@ class Experiment {
     /// Uses the smallest floor((d-1)/2) among the relevant error-sector distances.
     /// Missing guarantees remain distinct from a valid zero. Physical fitting does
     /// not depend on the QuickSimulation execution shortcut. Empty support or an
-    /// absent/zero advertised distance yields no guarantee rather than an unlimited one.
+    /// absent or zero advertised distance yields no correction guarantee.
     ///
     /// @param decoderIdentifier Requested decoder identifier.
     /// @param circuitIdentifier Constituent circuit context.
@@ -776,6 +785,12 @@ class Experiment {
     /// clears it.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<RejectedTrialData>>> batchRejectedConfigurations;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Ordered proposal/context seeds for each completed run in the current batch.
+    /// Export writes these alongside trial records to preserve cross-initialization pairing.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::vector<std::map<std::string, std::uint64_t>>> batchProposalSeeds;
 
     ////////////////////////////////////////////////////////////
     /// @brief Per-batch statistics accumulators for convergence checks.

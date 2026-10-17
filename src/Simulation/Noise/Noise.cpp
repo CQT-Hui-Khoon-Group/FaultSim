@@ -56,7 +56,8 @@ Noise::Noise(
 
   // Parse as a configuration file
   std::filesystem::path configPath = NOISE_CONFIG_DIR / noiseScheme;
-  if (std::filesystem::exists(configPath)) {
+  const bool fileDriven = std::filesystem::exists(configPath);
+  if (fileDriven) {
     noiseIdentifier = noiseScheme;
     ParseNoiseSchemeFile(configPath);
   } else {
@@ -72,13 +73,20 @@ Noise::Noise(
     channels.emplace_back(channelScheme, noiseRange, this->physicalMetric);
     channelLabelToIndex[channelScheme] = 0;
   }
+  loadedNoiseCacheIdentifier = noiseIdentifier;
+  if (fileDriven)
+    loadedNoiseCacheIdentifier += "__" + static_cast<const LocalizationFile&>(localization()).GetConfigurationFingerprint();
+  if (decompositionApproximationTolerance != 0.0)
+    loadedNoiseCacheIdentifier += "__DecompositionApproximationTolerance_" +
+        std::to_string(QuantizeDouble(decompositionApproximationTolerance));
+  localization().RegisterChannelCacheDependencies(*this);
 }
 
 std::string Noise::GetNoiseIdentifier(bool filesystemSafe) const {
   if (!filesystemSafe) {
     return noiseIdentifier;
   }
-  return ConstructNoiseIdentifier(noiseIdentifier, true);
+  return FilesystemPathSanitizer(noiseIdentifier);
 }
 
 double Noise::GetDecompositionApproximationTolerance() const {
@@ -86,7 +94,7 @@ double Noise::GetDecompositionApproximationTolerance() const {
 }
 
 std::string Noise::GetNoiseCacheIdentifier(const bool filesystemSafe) const {
-  return ConstructNoiseCacheIdentifier(noiseIdentifier, decompositionApproximationTolerance, filesystemSafe);
+  return filesystemSafe ? FilesystemPathSanitizer(loadedNoiseCacheIdentifier) : loadedNoiseCacheIdentifier;
 }
 
 std::string Noise::ConstructNoiseCacheIdentifier(

@@ -3526,7 +3526,7 @@ std::unordered_map<std::string, double> ChannelCalculationsStabilizeRestrictedDi
     return true;
   };
 
-  // The region records a compact exact basis, not a fixed quasi-probability
+  // The region records a compact exact basis without fixing a quasi-probability
   // sign branch. A target coefficient may cross zero because rejection only
   // requires the target sampling support to be contained in the selected
   // reference support. Stored region references are validated separately to
@@ -3864,7 +3864,7 @@ double CalculateChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOper
     } catch (const std::runtime_error&) {
       result = nlopt::FAILURE;
     }
-    // A budget stop or roundoff can still leave a useful candidate, not a
+    // A budget stop or roundoff can leave a useful candidate without a
     // convergence certificate. Re-evaluate it independently of NLopt's output.
     const double fidelity = RecordCandidate(angles);
     if (solver != nlopt::GN_DIRECT_L && result > 0 && result < nlopt::MAXEVAL_REACHED && std::isfinite(fidelity)) {
@@ -4041,7 +4041,7 @@ double ObjectiveChannelFidelityKraus(const std::vector<double>& angles, std::vec
       if (component < polarCount) {
         derivatives(component, component) = -0.25 * phase * prefix[component] * sine[component];
       }
-      // Products, rather than division by sin(theta), remain valid at basis states.
+      // Products remain valid at basis states, where division by sin(theta) can be undefined.
       double suffix = tail;
       for (Eigen::Index k = component; k-- > 0;) {
         derivatives(component, k) = 0.25 * phase * prefix[k] * cosine[k] * suffix;

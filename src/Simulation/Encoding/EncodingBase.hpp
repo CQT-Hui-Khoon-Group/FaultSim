@@ -50,14 +50,21 @@ class Noise;
 ////////////////////////////////////////////////////////////
 struct EncodingRunResult {
     ////////////////////////////////////////////////////////////
-    /// @brief Accepted trial data keyed by decoder and circuit configuration.
+    /// @brief All accepted trials keyed by decoder and circuit configuration.
+    /// Shared proposals continue through complete initialization passes until every state accepts.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<std::string, TrialData>> acceptedTrials;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<TrialData>>> acceptedTrials;
 
     ////////////////////////////////////////////////////////////
     /// @brief Rejected attempts, including faults and seeds, keyed by result and circuit identifiers.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<RejectedTrialData>>> rejectedConfigurations;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Ordered shared proposals, mapping each readout context to its attempt seed.
+    /// Seeds identify records in the accepted/rejected streams, including repeated fault configurations.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::map<std::string, std::uint64_t>> proposalSeeds;
 };
 
 ////////////////////////////////////////////////////////////
@@ -291,7 +298,7 @@ class EncodingBase {
         const std::string& simulatorIdentifier) = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether fault labels predict the requested readout parity rather than a shared Pauli frame.
+    /// @brief Whether fault labels predict the requested readout parity; false selects a shared Pauli frame.
     ///
     /// @return True when decoding uses terminal readout-parity fault outcomes.
     ////////////////////////////////////////////////////////////
@@ -311,8 +318,8 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Gets physically relevant error components for correction-distance selection.
     ///
-    /// The base implementation retains every advertised component. Overrides may
-    /// exclude a sector only with a structural guarantee, not from absent detector flips.
+    /// The base implementation retains every advertised component. Excluding a sector
+    /// requires a structural guarantee. Absent detector flips alone are insufficient.
     ///
     /// @param noise Prepared localized noise and configured target range.
     /// @param circuitIdentifier Circuit context being fitted or sampled.

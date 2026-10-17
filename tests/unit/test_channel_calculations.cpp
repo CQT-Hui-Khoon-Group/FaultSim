@@ -1378,7 +1378,7 @@ TEST_F(ChannelCalculationsTest, SparseChannelDistributionReturnsExactBasisEndpoi
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief A nearby channel continues through decomposition instead of the endpoint fast path.
+/// @brief A nearby channel takes the decomposition path.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, SparseChannelDistributionDoesNotCollapseNearBasisChannel) {
   const std::unordered_map<std::string, Eigen::MatrixXd> basis = {
@@ -1963,7 +1963,7 @@ TEST_F(ChannelCalculationsTest, GetGhzCircuitLayoutStructure) {
 ///
 /// This test checks that the CheckChannelsFormBasis function correctly
 /// determines whether channels span the trace-preserving PTM space; the spanning
-/// family may be redundant rather than linearly independent.
+/// family may contain linearly dependent elements.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, CheckChannelsFormBasis) {
   // Test with empty basis
@@ -2559,7 +2559,7 @@ TEST_F(ChannelCalculationsTest, ApproximateNonstabilizerReconstructionsAreCptp) 
 ///
 /// The three independently constructed diagonal PTMs are linearly independent,
 /// so their mixture has unique coefficients. The interior target exercises the
-/// sparse solver rather than its exact-basis endpoint shortcut.
+/// sparse solver, bypassing its exact-basis endpoint shortcut.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, SparseTwoQubitDistributionRecoversKnownPauliMixture) {
   const Eigen::MatrixXd identityPTM = Eigen::MatrixXd::Identity(16, 16);

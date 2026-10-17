@@ -21,8 +21,7 @@
 ////////////////////////////////////////////////////////////
 /// @brief Enumerates all measurement branches of a small stabilizer circuit.
 ///
-/// Prefix expansion follows actual random decisions instead of assuming identical
-/// branch positions in different fault configurations. Intended only for small tests.
+/// Prefix expansion follows each fault configuration's actual random decisions. Intended only for small tests.
 ///
 /// @param circuit Circuit including the measurements whose joint distribution is returned.
 /// @param numQubits Register size; coordinates are initialized in ascending order.

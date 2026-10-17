@@ -20,11 +20,17 @@
 #include <functional>
 #include <initializer_list>
 #include <map>
+
 #include <string>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+////////////////////////////////////////////////////////////
+/// @brief Covariance of component estimators, keyed by physical parameter and context pair.
+////////////////////////////////////////////////////////////
+using ComponentCovariances = std::map<double, std::map<std::pair<std::string, std::string>, double>>;
 
 ////////////////////////////////////////////////////////////
 /// @enum NoisePlacement
@@ -537,7 +543,7 @@ bool ReadSampledFaultConfiguration(std::istream& in, SampledFaultConfiguration& 
 /// @struct RejectedTrialData
 /// @brief One rejected attempt with its own faults and measurement seed.
 ///
-/// Replaying this record reproduces the rejected attempt, not a later successful retry.
+/// Replaying this record reproduces the original rejected attempt without retrying it.
 /// The saved circuit/backend context is still required; the seed alone is not a model.
 ////////////////////////////////////////////////////////////
 struct RejectedTrialData {
@@ -578,7 +584,7 @@ struct TrialData {
     ////////////////////////////////////////////////////////////
     /// @brief Logical contribution, sampled or conditionally averaged by the encoding.
     ///
-    /// Fractional values can be exact conditional expectations rather than sampled
+    /// Fractional values can represent exact conditional expectations in place of sampled
     /// binary outcomes. The configured observable determines whether signs are meaningful.
     ////////////////////////////////////////////////////////////
     double trialExpectation;
@@ -587,7 +593,7 @@ struct TrialData {
     /// @brief Product of required-check probabilities along the sampled internal history.
     ///
     /// Earlier internal branches are already realized; this is not generally the marginalized
-    /// acceptance probability. It is diagnostic metadata, not an importance-sampling weight.
+    /// acceptance probability. It is diagnostic metadata and is excluded from importance-sampling weights.
     ////////////////////////////////////////////////////////////
     double configurationAcceptanceProbability = 1.0;
 
@@ -600,7 +606,7 @@ struct TrialData {
     /// @brief Seed applied before the accepted attempt's first stochastic simulator operation; zero is valid.
     ///
     /// Replay also requires the saved fault configuration and matching prepared context.
-    /// This seed controls execution randomness, not the later visualization selection.
+    /// This seed controls execution randomness; visualization selection uses separate randomness.
     ////////////////////////////////////////////////////////////
     std::uint64_t randomSeed = 0;
 

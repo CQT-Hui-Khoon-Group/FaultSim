@@ -354,7 +354,7 @@ class ChannelBase {
     ///
     /// Resolves the channel strength for the requested WRST infidelity, then
     /// invokes the derived Kraus generator. Validation is performed by those
-    /// called routines, not by an additional check in this wrapper.
+    /// called routines; this wrapper performs no additional check.
     /// Derived channels may provide an exact strength-resolution override.
     ///
     /// @param targetInfidelity Desired WRST channel infidelity.
@@ -645,7 +645,7 @@ class ChannelBase {
     /// Builds compact exact supports by normalized candidate pruning, restores
     /// required witness labels, and partitions the validated WRST domain into
     /// contiguous half-open regions that pass continuation and sampled interior
-    /// checks. These are numerical checks, not an exhaustive test of every lane.
+    /// checks. These numerical checks cover a subset of lanes.
     /// When support expansion recovers all unrestricted labels, reuses their
     /// coefficients if reconstruction passes, then applies the same reference
     /// cleanup and region checks. Compact support selection retains only
@@ -837,6 +837,13 @@ class ChannelBase {
     void ClearCacheIndexes() const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Clears an invalidated seed family's channel and dependent localization caches.
+    ///
+    /// @param seedIdentifier Canonical identifier of the shared seed or derived variant.
+    ////////////////////////////////////////////////////////////
+    void ClearSeedFamilyCaches(const std::string& seedIdentifier) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Shared disk-index snapshot captured during construction, or null before loading/after clearing.
     ///
     /// Later disk writes do not mutate this snapshot; instance-local overrides track local changes.
@@ -923,7 +930,7 @@ class ChannelBase {
     /// @brief Reads the five index files and reuses the last parsed snapshot when bytes match.
     ///
     /// Serializes reads with in-process index writes. Missing files supply empty indexes.
-    /// Every call reads the files; matching bytes reuse parsing results, not file reads.
+    /// Every call reads the files; matching bytes allow reuse of parsed results.
     /// Live instances retain their prior snapshots. File-open and read failures throw.
     ///
     /// @param directory Channel-cache directory, resolved before comparison.
@@ -937,7 +944,7 @@ class ChannelBase {
     /// Membership records contain uint64 arity and double infidelity; strength records
     /// append a double strength. Infidelities are quantized with QuantizeDouble.
     /// Duplicate strengths use the last record. Incomplete membership tails are ignored;
-    /// incomplete strength records throw rather than publishing an undefined value.
+    /// incomplete strength records throw before publication.
     ///
     /// @param serializedFiles Four membership files followed by the strength file.
     /// @return Parsed indexes retaining their source bytes for exact reuse checks.

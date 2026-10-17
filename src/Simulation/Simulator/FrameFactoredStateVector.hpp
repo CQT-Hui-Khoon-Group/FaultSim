@@ -10,7 +10,7 @@
 /// Farrokh Labib in "Clifft: Fast Exact Simulation of Near-Clifford Quantum Circuits"
 /// (2026), and the accompanying Clifft implementation. This backend adapts the
 /// approach to FaultSim's online evolution, intermediate state inspection, and
-/// localized Kraus-noise interface rather than wrapping Clifft's compiled sampler.
+/// localized Kraus-noise interface independently of Clifft's compiled sampler.
 ///
 /// - Paper: https://arxiv.org/abs/2604.27058
 /// - Reference implementation: https://github.com/unitaryfoundation/clifft
@@ -36,11 +36,11 @@
 ///
 /// Represents @f$F(|\phi\rangle\otimes|0\rangle)@f$, where @f$F@f$ is a signed
 /// Clifford frame and @f$|\phi\rangle@f$ contains the active amplitudes. Pauli
-/// corrections reside in the frame signs rather than a second coordinate map.
+/// frame signs store corrections without a second coordinate map.
 /// Physical Clifford gates update the frame; general channels act coherently
 /// on promoted virtual coordinates. Inherited composite gates and resets use
 /// these same primitives; direct noise follows the existing localization schedule.
-/// Kraus sampling is exact up to floating-point error, not Pauli twirling.
+/// Kraus sampling preserves the channel up to floating-point error without Pauli twirling.
 /// Storage is exponential in active width, which can reach physical width.
 ////////////////////////////////////////////////////////////
 class FrameFactoredStateVector : public SimulatorBase {
@@ -97,7 +97,7 @@ class FrameFactoredStateVector : public SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Returns current amplitude-vector width for resource diagnostics.
     ///
-    /// @return Number of active virtual coordinates, not the physical register size.
+    /// @return Number of active virtual coordinates; physical register size is tracked separately.
     ////////////////////////////////////////////////////////////
     std::size_t GetNumActiveQubits() const;
 
@@ -284,16 +284,16 @@ class FrameFactoredStateVector : public SimulatorBase {
     };
 
     ////////////////////////////////////////////////////////////
-    /// @brief FIFO of at most 32 small plans; disposable and not copied between states.
+    /// @brief Content-keyed plans retained for this state and omitted when copying states.
     ////////////////////////////////////////////////////////////
     std::vector<ChannelPlan> probabilityPlans;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Finds or compiles a bounded content-keyed local probability plan.
+    /// @brief Finds or compiles a content-keyed one- or two-qubit probability plan.
     ///
     /// @param expansion Original ordered branch decomposition.
     /// @param arity Number of physical targets.
-    /// @return Cached plan, or null when the expansion exceeds the cache budget.
+    /// @return Cached plan, or null for more than two targets.
     ////////////////////////////////////////////////////////////
     const ChannelPlan* GetProbabilityPlan(const KrausPauliExpansion& expansion, std::size_t arity);
 
@@ -435,7 +435,7 @@ class FrameFactoredStateVector : public SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Applies one validated, cached Kraus expansion on physical targets.
     ///
-    /// Samples a Kraus branch, not individual Pauli terms. Updates the frame and
+    /// Samples a complete Kraus branch with coherent Pauli terms. Updates the frame and
     /// normalized active state, preserving coherent interference within the branch.
     ///
     /// @param expansion Original ordered channel decomposition.

@@ -3,7 +3,7 @@
 /// @brief Implementation of the Phenomenological class for noise localization in a phenomenological error model.
 ///
 /// Builds candidate active and idle locations; the encoded-operation filter
-/// retains only absolute circuit cycle zero, not every measurement round.
+/// retains only absolute circuit cycle zero.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces

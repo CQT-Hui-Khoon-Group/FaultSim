@@ -33,7 +33,7 @@
 /// @brief Record localization setup costs without machine-dependent failures.
 ///
 /// Correctness remains covered by LocalizationTest. These measurements are
-/// diagnostics, not evidence of an end-to-end simulation speed improvement.
+/// diagnostics. End-to-end simulation speed requires separate measurement.
 ////////////////////////////////////////////////////////////
 TEST(LocalizationPerformance, ConstructionAndIdentifiers) {
   const auto start = std::chrono::steady_clock::now();

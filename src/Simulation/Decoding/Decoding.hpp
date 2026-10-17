@@ -135,7 +135,7 @@ class Decoding {
     /// This method runs all initialized decoders on the given defect vector,
     /// returning Pauli correction labels by logical qubit. A readout-specific
     /// decoder may return an equivalent representative preserving the requested
-    /// observable parities, rather than reconstructing the complete error frame.
+    /// observable parities without reconstructing the complete error frame.
     ///
     /// @param defects Structured detector identities observed in a shot.
     /// @return Decoder names mapped to logical-qubit Pauli correction labels.
@@ -230,10 +230,9 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     /// @brief Returns whether a context decoder should be built lazily.
     ///
-    /// Aggregate memory circuits with ideal initialization and observables skip
-    /// parent-decoder construction and build component contexts on demand.
+    /// Requests spanning several calibration contexts build constituent decoders on demand.
     ///
-    /// @param encoding Concrete encoding used to inspect noise placement.
+    /// @param encoding Concrete encoding supplying preparation and readout contexts.
     /// @param circuitIdentifier Circuit layout identifier.
     /// @return True when decoder construction should be deferred.
     ////////////////////////////////////////////////////////////
@@ -242,10 +241,9 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     /// @brief Builds the cache key for a context-specific decoder.
     ///
-    /// @param encoding Concrete encoding supplying boundary-noise and readout-parity policies.
+    /// @param encoding Concrete encoding; retained for the context-key interface.
     /// @param circuitIdentifier Circuit layout identifier.
-    /// @return Key grouped by memory readout axis for ideal boundaries with shared Pauli-frame labels;
-    ///         readout-parity models and other contexts retain the sanitized circuit identifier.
+    /// @return Sanitized constituent circuit identifier, retaining preparation and readout identity.
     ////////////////////////////////////////////////////////////
     static std::string BuildContextDecoderKey(const EncodingBase& encoding, const std::string& circuitIdentifier);
 

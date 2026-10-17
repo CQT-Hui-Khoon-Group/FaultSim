@@ -248,7 +248,7 @@ class Configurator {
     bool sweptAxisLogScale;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether uncertainty is shown as a shaded region instead of error bars.
+    /// @brief Whether to shade uncertainty regions; false selects error bars.
     ////////////////////////////////////////////////////////////
     bool displayShadedUncertainty;
 

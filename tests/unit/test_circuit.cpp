@@ -1486,7 +1486,7 @@ TEST_F(CircuitTest, CircuitConstruction) {
 /// - Circuit type and argument extraction (not constructor validation)
 ///
 /// The test checks that the parameter parsing correctly extracts circuit
-/// types and arguments, which is crucial for expected circuit initialization
+/// types and arguments for circuit initialization
 /// and configuration in the simulation framework.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterParsing) {
@@ -2314,4 +2314,21 @@ TEST_F(CircuitTest, RandomDataAggregation) {
   EXPECT_NEAR(brickworkAggregated[0][1], 2.0, 1e-12);
   EXPECT_NEAR(brickworkAggregated[1][0], 4.0, 1e-12);
   EXPECT_NEAR(brickworkAggregated[1][1], 5.0, 1e-12);
+}
+////////////////////////////////////////////////////////////
+/// @brief Full 36-context covariance propagates a common shift through the worst-state projection.
+////////////////////////////////////////////////////////////
+TEST(RevisedFixes, WorstMemoryUsesCrossPauliCovariance) {
+  std::unordered_map<std::string, std::vector<std::vector<double>>> series;
+  ComponentCovariances covariance;
+  const auto contexts = Memory::GetComponentCircuitConfigurations("WRST");
+  ASSERT_EQ(contexts.size(), 36U);
+  for (const auto& context : contexts) {
+    series[context] = {{0.01}, {0.2}, {0.04}};
+    for (const auto& other : contexts) covariance[0.01][{context, other}] = 0.04;
+  }
+  const auto result = Memory::AggregateData("WRST", series, {2, -1, -1}, 95, &covariance);
+  EXPECT_NEAR(result[1][0], 0.2, 1e-6);
+  EXPECT_NEAR(result[2][0], 0.04, 1e-6);
+  EXPECT_GE(Memory::AggregateData("WRST", series, {2, -1, -1}, 95)[2][0], result[2][0] - 1e-6);
 }

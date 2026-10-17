@@ -513,7 +513,7 @@ void ExecuteGnuplotCommand(const std::string& gnuplotCommands);
 /// Uses parallel execution, waits for all scripts, and reports
 /// the first captured failure in input order. Scripts must write distinct outputs.
 /// An empty queue does nothing; a captured failure does not cancel other scripts.
-/// Uses @c par rather than @c par_unseq because renderer launch locks a mutex
+/// Uses @c par because renderer launch locks a mutex
 /// and process I/O blocks.
 /// Plotting inputs and generated outputs are staged under LogsDirectory/Temporary.
 /// Completed outputs are published atomically to their original destinations.

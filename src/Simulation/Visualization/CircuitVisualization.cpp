@@ -295,7 +295,7 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
       border[j] *= .72;
     // Keep a visible border on every eligible spatial sheet, including views
     // rotated in Preview. Thin strips have no useful interior to cut away.
-    constexpr double inset = .06;  // Constant distance in the normalized model, not a face percentage.
+    constexpr double inset = .06;  // Constant distance measured in normalized model coordinates.
     bool window = !defect.temporal && (defect.type == 'X' || defect.type == 'Z') && p.size() == 4;
     auto inner = p;
     if (window) {
@@ -629,7 +629,7 @@ void RenderCircuitSpacetime(
     cairo_show_text(cr, value.c_str());
   };
   // Match comparison-plot context labels, without an additional generic title.
-  // Long identifiers shrink to fit rather than clipping the page margin.
+  // Long identifiers shrink to fit within the page margins.
   const auto heading = [&](double y, const std::string& value, double size) {
     cairo_set_font_size(cr, size);
     cairo_text_extents_t bounds;
@@ -697,7 +697,7 @@ void RenderCircuitSpacetime(
       cairo_fill(cr);
   }
   cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
-  // Dimensions follow the projected bounding edges, not a detached time ruler.
+  // Dimensions follow the projected bounding edges.
   const auto dimension = [&](const auto& from, const auto& to, const std::string& label, double shiftX, double shiftY) {
     const auto a = project(from), b = project(to);
     const double length = std::hypot(b[0] - a[0], b[1] - a[1]);
@@ -2131,7 +2131,7 @@ bool RenderNativeCircuitBatch(
   const auto compiledFallback = fallbackProducers.size();
   // Publish independent atlas chunks promptly. A slow composite symbol/fallback
   // must not hold every reusable glyph promise until one large TeX job finishes.
-  // The chunk size controls work granularity, not the number of parallel workers.
+  // Chunk size controls work granularity independently of the number of parallel workers.
   std::vector<std::pair<std::vector<std::size_t>, std::vector<std::size_t>>> batches;
   for (const auto& [id, producer] : producers) {
     if (batches.empty() || batches.back().first.size() == 16)
@@ -2375,7 +2375,7 @@ bool RenderNativeCircuitBatch(
       cairo_show_page(context.get());
     }
     NativeCircuitPdfFinish(output.get());
-    // Publish one complete document, not thousands of small writes to a visible
+    // Publish one complete document to avoid thousands of small writes to a visible
     // PDF that preview/indexing services may try to read while it is unfinished.
     const auto publishStart = std::chrono::steady_clock::now();
     const auto partial = std::filesystem::path(path.string() + ".part");
@@ -2394,7 +2394,7 @@ bool RenderNativeCircuitBatch(
   };
   publishReady = [&] {
     // Never occupy a worker waiting for another context's compiler. Imports and
-    // Cairo surfaces are serialized only within this context, not across exports.
+    // Cairo surfaces are serialized within this context; exports remain independent.
     std::unique_lock lock(assemblyMutex, std::try_to_lock);
     if (!lock.owns_lock())
       return;

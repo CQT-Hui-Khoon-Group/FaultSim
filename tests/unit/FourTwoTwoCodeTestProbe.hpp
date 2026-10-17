@@ -38,6 +38,16 @@ class FourTwoTwoCodeTestProbe : public FourTwoTwoCode {
     ////////////////////////////////////////////////////////////
     void SetRejectionsPerInitialization(std::size_t count);
 
+    /// @brief Overrides deterministic rejection count for one preparation.
+    /// @param initialization Preparation to configure.
+    /// @param count Initial rejected attempts.
+    void SetRejectionsForInitialization(const PauliEigenstate& initialization, std::size_t count);
+
+    /// @brief Returns every fault proposal evaluated for one preparation.
+    /// @param initialization Preparation to inspect.
+    /// @return Ordered evaluated configurations.
+    const std::vector<SampledFaultConfiguration>& GetAttemptFaults(const PauliEigenstate& initialization) const;
+
     ////////////////////////////////////////////////////////////
     /// @brief Sets the probability returned after deterministic rejections are exhausted.
     /// @param probability Acceptance probability, including invalid values for validation tests.
@@ -94,6 +104,16 @@ class FourTwoTwoCodeTestProbe : public FourTwoTwoCode {
     /// @brief Attempt counts keyed by logical preparation.
     ////////////////////////////////////////////////////////////
     mutable std::unordered_map<PauliEigenstate, std::size_t, ProjectHash<PauliEigenstate>> attemptCounts;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Rejection-count overrides keyed by logical preparation.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<PauliEigenstate, std::size_t, ProjectHash<PauliEigenstate>> rejectionOverrides;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Sampled fault proposals observed for each logical preparation.
+    ////////////////////////////////////////////////////////////
+    mutable std::unordered_map<PauliEigenstate, std::vector<SampledFaultConfiguration>, ProjectHash<PauliEigenstate>> attemptFaults;
 };
 
 #endif

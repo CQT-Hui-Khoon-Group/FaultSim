@@ -2,8 +2,7 @@
 /// @file test_numeric_boundary_contract.cpp
 /// @brief Checks numerical input boundaries against compiled production helpers.
 ///
-/// Calls production entry points rather than duplicating their validation in the
-/// test translation unit. This detects compiler-option interactions that can
+/// Calls the compiled production entry points directly. This detects compiler-option interactions that can
 /// disappear when only a test-local implementation is exercised.
 ///
 /// Author: Mark Myers II with the aid of Codex

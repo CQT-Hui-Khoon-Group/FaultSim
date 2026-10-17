@@ -14,6 +14,8 @@
 
 #include "ChannelBase.hpp"
 
+#include <Simulation/Noise/Localization/LocalizationBase.hpp>
+
 #include <cstring>
 #include <mutex>
 #include <numeric>
@@ -58,16 +60,6 @@ constexpr double STABLE_DISTRIBUTION_BOUNDARY_LOG_TOLERANCE = 1e-6;
 ////////////////////////////////////////////////////////////
 constexpr double STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE = 1e-7;
 
-////////////////////////////////////////////////////////////
-/// @brief Maximum accepted cached label length in bytes.
-////////////////////////////////////////////////////////////
-constexpr std::size_t MAXIMUM_DISTRIBUTION_LABEL_LENGTH = 1U << 20U;
-
-////////////////////////////////////////////////////////////
-/// @brief Maximum accepted entry count when loading a distribution cache.
-////////////////////////////////////////////////////////////
-constexpr std::size_t MAXIMUM_DISTRIBUTION_ENTRY_COUNT = 1U << 20U;
-
 bool ChannelBaseIsFiniteChannelDouble(double value) {
   constexpr std::uint64_t exponentMask = 0x7ff0000000000000ULL;
   return (std::bit_cast<std::uint64_t>(value) & exponentMask) != exponentMask;
@@ -99,8 +91,7 @@ std::unordered_map<std::string, double> ChannelBaseLoadDistributionMap(const std
   }
 
   std::size_t mapSize = 0;
-  if (!file.read(reinterpret_cast<char*>(&mapSize), sizeof(std::size_t)) ||
-      mapSize > MAXIMUM_DISTRIBUTION_ENTRY_COUNT) {
+  if (!file.read(reinterpret_cast<char*>(&mapSize), sizeof(std::size_t))) {
     throw std::runtime_error("LoadDistributionMap: invalid entry count in " + filePath.string() + ".");
   }
 
@@ -108,13 +99,12 @@ std::unordered_map<std::string, double> ChannelBaseLoadDistributionMap(const std
   distribution.reserve(mapSize);
   for (std::size_t entryIndex = 0; entryIndex < mapSize; ++entryIndex) {
     std::size_t nameLength = 0;
-    if (!file.read(reinterpret_cast<char*>(&nameLength), sizeof(std::size_t)) || nameLength == 0 ||
-        nameLength > MAXIMUM_DISTRIBUTION_LABEL_LENGTH) {
+    if (!file.read(reinterpret_cast<char*>(&nameLength), sizeof(std::size_t)) || nameLength == 0) {
       throw std::runtime_error("LoadDistributionMap: invalid label length in " + filePath.string() + ".");
     }
 
     std::string name(nameLength, ' ');
-    if (!file.read(name.data(), nameLength)) {
+    if (!file.read(name.data(), CheckedIntegerCast<std::streamsize>(nameLength, "LoadDistributionMap label length"))) {
       throw std::runtime_error("LoadDistributionMap: truncated label in " + filePath.string() + ".");
     }
 
@@ -154,7 +144,7 @@ void ChannelBaseSaveDistributionMap(
     const std::size_t mapSize = distribution.size();
     file.write(reinterpret_cast<const char*>(&mapSize), sizeof(std::size_t));
     for (const auto& [name, value] : distribution) {
-      if (name.empty() || name.size() > MAXIMUM_DISTRIBUTION_LABEL_LENGTH || !ChannelBaseIsFiniteChannelDouble(value)) {
+      if (name.empty() || !ChannelBaseIsFiniteChannelDouble(value)) {
         throw std::runtime_error("SaveDistributionMap: invalid distribution entry.");
       }
 
@@ -324,6 +314,22 @@ void ChannelBase::ClearCacheIndexes() const {
     overrides.clear();
   }
   cachedChannelStrengths.clear();
+}
+
+void ChannelBase::ClearSeedFamilyCaches(const std::string& seedIdentifier) const {
+  const auto token = FilesystemPathSanitizer(seedIdentifier);
+  std::vector<std::filesystem::path> paths;
+  if (std::filesystem::exists(GetChannelDir()))
+    for (const auto& entry : std::filesystem::directory_iterator(GetChannelDir())) {
+      const auto name = entry.path().filename().string();
+      const auto position = name.find(token);
+      if (position != std::string::npos && (position == 0 || name[position - 1] == '_'))
+        paths.push_back(entry.path());
+    }
+  for (const auto& path : paths)
+    ClearCachePath(path);
+  ClearChannelDependentLocalizationCaches(seedIdentifier);
+  ClearCacheIndexes();
 }
 
 ChannelBase::ChannelBase(
@@ -780,8 +786,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
         !file.read(
             reinterpret_cast<char*>(&region.referenceChannelInfidelityLane),
             sizeof(region.referenceChannelInfidelityLane)) ||
-        !file.read(reinterpret_cast<char*>(&entryCount), sizeof(entryCount)) || entryCount == 0 ||
-        entryCount > MAXIMUM_DISTRIBUTION_ENTRY_COUNT) {
+        !file.read(reinterpret_cast<char*>(&entryCount), sizeof(entryCount)) || entryCount == 0) {
       throw std::runtime_error("ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid region metadata.");
     }
 
@@ -789,8 +794,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
         CheckedIntegerCast<std::size_t>(entryCount, "stable channel-distribution entry count"));
     for (std::uint64_t entryIndex = 0; entryIndex < entryCount; ++entryIndex) {
       std::uint64_t labelLength = 0;
-      if (!file.read(reinterpret_cast<char*>(&labelLength), sizeof(labelLength)) || labelLength == 0 ||
-          labelLength > MAXIMUM_DISTRIBUTION_LABEL_LENGTH) {
+      if (!file.read(reinterpret_cast<char*>(&labelLength), sizeof(labelLength)) || labelLength == 0) {
         throw std::runtime_error("ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid label length.");
       }
       std::string label(CheckedIntegerCast<std::size_t>(labelLength, "stable channel-distribution label length"), ' ');

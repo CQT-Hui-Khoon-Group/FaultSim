@@ -714,7 +714,7 @@ class StabilizerState : public SimulatorBase {
     /// when collapse is needed; each collapse determines its own random/deterministic status.
     /// Other unforced measurements use native measurement gates; requested random branches
     /// use kickback to select the required collapsed state. Conditioned sessions retain
-    /// per-target peeking and branch records rather than sharing the ordinary Z batch path.
+    /// per-target peeking and branch records through a separate path from ordinary Z batches.
     ///
     /// @param gate Stim measurement gate (@c M, @c MX, or @c MY).
     /// @param qubits Backend qubit indices in circuit order.

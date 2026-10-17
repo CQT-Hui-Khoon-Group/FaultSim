@@ -239,8 +239,7 @@ TEST(CircuitPdfTest, FaultOutlineMatchesPgfScaledPointGeometry) {
     ASSERT_NE(start, std::string::npos);
     const auto end = text.find("};\n", start);
     ASSERT_NE(end, std::string::npos);
-    // Compare against the existing normalized symbol dimensions, not the
-    // original coordinates before the compositor's fixed-point normalization.
+    // Compare dimensions after the compositor's fixed-point normalization.
     const auto scaled = [](const std::string& value, double basis) {
       return static_cast<long long>(std::round(std::round(std::stod(value) * 65536) * basis / 65536));
     };
@@ -476,8 +475,7 @@ TEST(CircuitPdfTest, NativeFailureRetainsAtlasDiagnostics) {
           {TestCircuitPdfPage("\\node[draw=fsForeground] at (1,0) {H};\n"),
            TestCircuitPdfPage("\\begin{scope}\\UndefinedFaultSimFallbackCommand\\end{scope}\n")}),
       1U);
-  // Failed producers must be removed so another request retries compilation
-  // rather than consuming a permanently failed or unresolved cached promise.
+  // Remove failed producers so subsequent requests can retry compilation.
   for (int attempt = 0; attempt < 2; ++attempt) {
     std::filesystem::remove(directory / "atlas.tex");
     EXPECT_THROW(RenderNativeCircuitBatch(directory, {}, fallback.str()), std::runtime_error);

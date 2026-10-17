@@ -1251,7 +1251,7 @@ CircuitDiagramDescription SteaneCode::DescribeCircuit(
       region.ancillas = ancillas;
       description.topologyRegions.push_back(std::move(region));
     }
-    // Start at the first check's actual coupling layout, not a placeholder square.
+    // Start at the first check's actual coupling layout.
     std::pair<double, double> center{};
     for (const auto i : STEANE_CHECK_DATA_INDICES[0]) {
       center.first += description.positions.at(data[i]).first / 4;
@@ -1920,9 +1920,20 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
     const std::int8_t expectedSign = (plusEigen ? static_cast<std::int8_t>(1) : static_cast<std::int8_t>(-1));
     const std::size_t blockId = logicalQubitID.at(logicalQubit);
     std::int8_t measuredSign = 0;
-    try {
-      measuredSign = ReadLogicalMeasurementOutcome(state, blockId, axis, true);
-    } catch (const std::runtime_error&) {
+    // Ideal Pauli calibration has already applied full CSS recovery and resolved
+    // the logical measurement. Do not reinterpret its parity measurements as a
+    // destructive seven-data-qubit readout (or apply Hamming recovery twice).
+    const bool resolvedIdealPauli =
+        (!noisyObservables && activeFaultOutcomeReadout != nullptr &&
+         !activeFaultOutcomeReadout->second.second.empty());
+    if (!resolvedIdealPauli) {
+      try {
+        measuredSign = ReadLogicalMeasurementOutcome(state, blockId, axis, true);
+      } catch (const std::runtime_error&) {
+        // Non-destructive readout: use its resolved logical expectation below.
+      }
+    }
+    if (measuredSign == 0) {
       const double measuredExpectation =
           PeekSignedPauliExpectation(state, BuildReadoutLogicalPauli(logicalQubit, axis));
       constexpr double deterministicTolerance = 1e-6;
@@ -2279,7 +2290,7 @@ std::unordered_map<std::string, double> SteaneCode::DecodeObservableExpectations
   std::unordered_map<std::string, double> expectationsByDecoder;
   if (observable.second.empty()) {
     const auto registers = DecodeLogicalRegisters(decoding, workState, observable, initialization);
-    // This helper's native projector uses analytical terminal recovery, not the
+    // This helper's native projector uses analytical terminal recovery independently of the
     // sampled lookup used for external decoders or production fidelity runs.
     RecordTerminalRecoveryDiagnostic(decoding, state, workState);
     for (const auto& decoderIdentifier : decoding.GetDecoderIdentifiers()) {
@@ -2311,7 +2322,7 @@ std::unordered_map<std::string, double> SteaneCode::DecodeObservableExpectations
       expectationsByDecoder[decoderIdentifier] = recoveredExpectation;
       continue;
     }
-    double expectation = PeekSignedPauliExpectation(workState, *readoutObservable);
+    double expectation = recoveredExpectation;
     for (const auto& [qubit, letters] : predictions.at(decoderIdentifier)) {
       const auto axis = observable.second.find(qubit);
       if (axis == observable.second.end())
@@ -2324,6 +2335,32 @@ std::unordered_map<std::string, double> SteaneCode::DecodeObservableExpectations
     expectationsByDecoder[decoderIdentifier] = expectation;
   }
   return expectationsByDecoder;
+}
+
+void SteaneCode::ResolveFaultOutcomeLogicalMeasurements(Simulator& state, const PauliEigenstate& initialization) const {
+  if (!noisyObservables && activeFaultOutcomeReadout != nullptr && !activeFaultOutcomeReadout->second.second.empty()) {
+    for (const auto& logicalQubit : logicalQubits) {
+      if (!activeFaultOutcomeReadout->second.second.contains(logicalQubit))
+        continue;
+      const auto block = logicalQubitID.at(logicalQubit);
+      std::array<std::int8_t, 3> xSigns{}, zSigns{};
+      for (std::size_t check = 0; check < STEANE_CHECK_COUNT; ++check) {
+        for (const bool xCheck : {false, true}) {
+          const auto pauli = PauliOperatorFromSteanePauliString(
+              xCheck ? SteanePauliString::SteaneXCheck(check) : SteanePauliString::SteaneZCheck(check), block);
+          ResolveFaultOutcomePauliMeasurement(state, pauli);
+          const double expectation = PeekSignedPauliExpectation(state, pauli);
+          if (!std::isfinite(expectation) || std::abs(std::abs(expectation) - 1.0) > 1e-6)
+            throw std::runtime_error("Steane terminal calibration syndrome was not resolved");
+          (xCheck ? xSigns : zSigns)[check] = ((expectation < 0.0) ? -1 : 1);
+        }
+      }
+      const auto correction = BuildTerminalRecoveryCorrectionPauli(block, xSigns, zSigns);
+      for (const auto& [qubit, letter] : correction.second)
+        state().Evolve(CircuitLayout{{{std::string(1, letter), {qubit}}}});
+    }
+  }
+  ErrorCorrectionCodeBase::ResolveFaultOutcomeLogicalMeasurements(state, initialization);
 }
 
 void SteaneCode::RecordTerminalRecoveryDiagnostic(

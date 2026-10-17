@@ -64,7 +64,7 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Gets the encoding's configured-estimator fidelity model and paired uncertainty.
     ///
-    /// Uses a zero-tail stretched exponential, not a synthetic endpoint anchor.
+    /// Uses a zero-tail stretched exponential without a synthetic endpoint anchor.
     ///
     /// @param args Normalized encoding arguments.
     /// @param request Constituent estimator observations and structural fit metadata.
@@ -195,12 +195,11 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Runs the CliNR encoding with the given noise and decoding.
     ///
-    /// For each initialization, retries until all stabilizer checks pass. Stabilizer simulation
-    /// draws a fresh complete fault configuration per attempt; other backends evolve the channel
-    /// directly with unit trial weight. Failed configurations are returned under the native result
-    /// identifier for every observable associated with that initialization. The accepted trial
-    /// stores its importance weight, logical expectation, and the product of its conditional
-    /// check-outcome probabilities.
+    /// Every shared fault proposal is tested on every initialization. Complete passes continue
+    /// until each initialization has accepted at least once; all extra acceptances and rejections
+    /// are retained. Stabilizer simulation samples explicit faults; direct backends evolve channels
+    /// with unit trial weight. Each accepted record stores its importance weight, expectation and
+    /// conditional check-outcome probability. Proposal/context seeds preserve paired membership.
     /// Corrections and block swaps are applied ideally. There is no attempt limit.
     ///
     /// @param noise The noise object that determines some structures of the encoding.
@@ -367,7 +366,7 @@ class CliNR : public EncodingBase {
     ///
     /// Does not mutate encoding state; order of @p stabilizers matches measurement slots.
     /// Uses RX, one native controlled-Pauli per stored term in coordinate order, H, then MZ.
-    /// Global signs are checked classically by Run(), not encoded into these gates.
+    /// Run() checks global signs classically; these gates omit global signs.
     ///
     /// @param stabilizers Post-entangled random stabilizers to measure.
     /// @return Controlled-Pauli check layout on ancilla @c {0}.

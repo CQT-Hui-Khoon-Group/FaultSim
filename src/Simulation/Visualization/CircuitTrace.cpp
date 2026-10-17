@@ -3140,7 +3140,7 @@ std::vector<TrialData> SampleDiagramRecords(
     if (recordCount)
       *recordCount = total;
     const auto amount = std::min<std::uint64_t>(limit, total);
-    // Floyd's algorithm samples record indices, not frames, so unequal batch sizes
+    // Floyd's algorithm samples record indices across frames, so unequal batch sizes
     // do not bias the selection. Sorting only determines the display order.
     std::set<std::uint64_t> chosen;
     for (auto j = total - amount; j < total; ++j) {

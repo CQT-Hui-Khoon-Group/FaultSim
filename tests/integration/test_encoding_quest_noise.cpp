@@ -41,7 +41,7 @@ constexpr std::size_t SHOTS_PER_CASE = 3;
 /// @brief Absolute roundoff allowance for direct-backend probability bounds.
 ///
 /// Unitary products and Pauli contractions can differ from an exact endpoint
-/// by a few floating-point ulps. This is not a statistical confidence tolerance;
+/// by a few floating-point ulps. This tolerance accounts only for floating-point error;
 /// finite-value checks and the independent backend comparison remain separate.
 ////////////////////////////////////////////////////////////
 constexpr double QUEST_PROBABILITY_ROUNDOFF_TOLERANCE = 1e-12;
@@ -180,7 +180,7 @@ static double TestEncodingQuestNoiseRunNativeExpectation(
   if (!byCircuit.contains(BRICKWORK_CIRCUIT_ID)) {
     throw std::runtime_error("RunNativeExpectation: missing brickwork circuit result");
   }
-  return byCircuit.at(BRICKWORK_CIRCUIT_ID).trialExpectation;
+  return byCircuit.at(BRICKWORK_CIRCUIT_ID).at(0).trialExpectation;
 }
 
 ////////////////////////////////////////////////////////////

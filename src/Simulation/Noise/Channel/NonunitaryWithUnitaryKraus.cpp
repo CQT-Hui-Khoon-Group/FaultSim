@@ -176,23 +176,7 @@ void NonunitaryWithUnitaryKraus::LoadRandomAxesFromFile(const std::filesystem::p
 
 void NonunitaryWithUnitaryKraus::InvalidateEnsembleCaches() const {
   const std::string baseArgs = std::to_string(numKrausOperators) + "|" + std::to_string(identifier);
-  const std::string seedDirectoryName =
-      ConstructParameterizedIdentifier("NonunitaryWithUnitaryKraus", baseArgs, "()", true);
-  const std::filesystem::path channelDirectory = GetChannelDir();
-  if (!std::filesystem::exists(channelDirectory)) {
-    return;
-  }
-
-  std::vector<std::filesystem::path> matchingCachePaths;
-  for (const auto& entry : std::filesystem::directory_iterator(channelDirectory)) {
-    const std::string entryName = entry.path().filename().string();
-    if (entryName.starts_with(seedDirectoryName)) {
-      matchingCachePaths.push_back(entry.path());
-    }
-  }
-  for (const std::filesystem::path& matchingCachePath : matchingCachePaths) {
-    ClearCachePath(matchingCachePath);
-  }
+  ClearSeedFamilyCaches(ConstructParameterizedIdentifier("NonunitaryWithUnitaryKraus", baseArgs));
 }
 
 std::string NonunitaryWithUnitaryKraus::FormatProbability(double value) {

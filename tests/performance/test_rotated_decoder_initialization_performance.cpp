@@ -41,7 +41,7 @@
 /// @brief Measures uncached symbolic Clifford/reset calibration for Bell preparation and ZZ readout.
 ///
 /// Samples early, middle and late physical sites without building the full graph.
-/// Reports timings rather than imposing machine-dependent speed thresholds.
+/// Reports timings without machine-dependent speed thresholds.
 ////////////////////////////////////////////////////////////
 TEST(DecodingPerformance, SurfaceBellSingleFaultCalibration) {
   const CircuitLayout circuit{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}};

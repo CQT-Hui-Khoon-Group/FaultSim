@@ -120,7 +120,7 @@ TEST_F(EncodingTest, DecoderCapabilitiesRequireExplicitRegistration) {
     EXPECT_EQ(encoding().GetSupportedDecoderIdentifiers(), expected);
     EXPECT_EQ(&encoding().GetSupportedDecoderIdentifiers(), &encoding().GetSupportedDecoderIdentifiers());
     if (native) {
-      // The return value indicates algorithmic decoder initialization, not support.
+      // The return value indicates whether an algorithmic decoder was initialized; support is checked separately.
       EXPECT_FALSE(encoding().CheckDecoderSupport({NATIVE_DECODER_IDENTIFIER}));
     } else {
       EXPECT_THROW(encoding().CheckDecoderSupport({NATIVE_DECODER_IDENTIFIER}), std::invalid_argument);
@@ -268,7 +268,7 @@ TEST_F(EncodingTest, SameLogicalCircuitHasSameIdealRandomPauliProjectorAcrossEnc
 /// - None encoding scheme
 ///
 /// The test checks that the parameter parsing correctly extracts encoding
-/// types and arguments, which is crucial for expected encoding scheme
+/// types and arguments for encoding scheme
 /// initialization and configuration.
 ////////////////////////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterParsing) {

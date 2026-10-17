@@ -59,9 +59,9 @@ struct CircuitDiagramDescription;
 /// @brief One boundary surface or twist worldline of a compiled spacetime schedule.
 ///
 /// Coordinates are physical layout x/y and physical circuit cycle. X/Z name the
-/// detection-event parity absorbed by the boundary, not a neighboring check.
+/// detection-event parity absorbed by the boundary independently of neighboring checks.
 /// H denotes a domain wall; Y is a twist or ideal temporal Y face. P denotes a
-/// joint fidelity projector, not a local Pauli readout. Physical coordinates are
+/// joint fidelity projector. Physical coordinates are
 /// retained here and normalized only when building the display mesh.
 ////////////////////////////////////////////////////////////
 struct CircuitSpacetimeDefect {
@@ -76,7 +76,7 @@ struct CircuitSpacetimeDefect {
     std::vector<std::array<double, 3>> vertices;
 
     ////////////////////////////////////////////////////////////
-    /// @brief True for a preparation or measurement boundary rather than a spatial side.
+    /// @brief True for a preparation or measurement boundary; false selects a spatial side.
     ////////////////////////////////////////////////////////////
     bool temporal = false;
 
@@ -186,7 +186,7 @@ std::vector<CircuitSpacetimeTriangle> GetCircuitSpacetimeDrawOrder(
 /// @brief Publishes self-contained USDA with standard preview materials and ideal opacity.
 ///
 /// No USD library, external textures or browser is required. X/Y are spatial;
-/// Z is normalized time. Diagnostic notes are metadata, not labels in the model.
+/// Z is normalized time. Diagnostic notes are stored as metadata and omitted from model labels.
 ///
 /// @param description Experiment identifiers, endpoint policies and diagnostic metadata.
 /// @param mesh Shared camera-independent triangles.
@@ -218,7 +218,7 @@ using NativeCircuitPdfContext = std::unique_ptr<cairo_t, decltype(&cairo_destroy
 ////////////////////////////////////////////////////////////
 /// @brief Immutable atlas bytes and TeX measurements shared by cached artwork.
 ///
-/// Sharing bytes, rather than Cairo objects, keeps drawing state job-local.
+/// Sharing bytes keeps Cairo drawing state job-local.
 ////////////////////////////////////////////////////////////
 struct NativeCircuitPdfAtlas {
     ////////////////////////////////////////////////////////////
@@ -475,7 +475,7 @@ void ExportCircuitDiagram(const CircuitDiagramExportParams& params);
 ///
 /// @param s Raw label text (may contain LaTeX special characters).
 /// @return Copy with a backslash prefixed to each recognized special character; this is
-///         minimal label escaping, not a general LaTeX sanitizer.
+///         minimal label escaping with no general LaTeX sanitization.
 ////////////////////////////////////////////////////////////
 std::string EscapeLatex(const std::string& s);
 
@@ -662,7 +662,7 @@ Column MakeConceptualNoiseColumn(
     NoisePlacement placement);
 
 ////////////////////////////////////////////////////////////
-/// @brief True if the column places any conceptual noise (`fsnoisechannel` gate), not plain wire.
+/// @brief True if the column places a conceptual noise (`fsnoisechannel`) gate; plain wire returns false.
 ///
 /// @param col Column to inspect.
 /// @return True when at least one cell embeds the `fsnoisechannel` style marker.
@@ -689,7 +689,7 @@ void AppendSliceToColumn(Column& sliceColumn, std::uint64_t sliceLabelAfterTimes
 /// @brief Compiles TeX in logging-directory scratch and publishes a successful PDF.
 ///
 /// Invokes pdflatex twice, resolving input assets from the source directory.
-/// Failed compilation retains its diagnostic log beside the source, not scratch files.
+/// Failed compilation retains its diagnostic log beside the source; scratch files are removed.
 ///
 /// @param texPath Path to the standalone `.tex` file to compile.
 /// @return 0 when a fresh PDF was successfully compiled and published; non-zero otherwise.
@@ -727,8 +727,8 @@ std::size_t WriteCircuitPdfBatch(
 ////////////////////////////////////////////////////////////
 /// @brief Compiles a symbol atlas and composes generated numeric pages natively.
 ///
-/// Complex pages retain TikZ rendering. Renderer failures throw instead of
-/// silently substituting incomplete output. No simulation data is modified.
+/// Complex pages retain TikZ rendering. Renderer failures throw and prevent
+/// publication of incomplete output. No simulation data is modified.
 /// Outputs share a common width per diagram and a four-millimeter border.
 /// With no outputs, writes the unbordered batch to pages.pdf instead.
 ///
@@ -773,7 +773,7 @@ void CircuitPdfWriteFaultOutline(std::ostream& out, double width, double height)
 ///
 /// The original source remains the fallback for every unrecognized construct;
 /// unknown scopes stay in TikZ. Named anchors and the recovery flowchart use exact TikZ artwork.
-/// The source view borrows page text for this call rather than copying a batch slice.
+/// The source view borrows page text for this call without copying a batch slice.
 ///
 /// @param source Borrowed generated TikZ page source.
 /// @param symbols Shared symbol registry, extended for newly encountered artwork.
@@ -808,7 +808,7 @@ std::string NativeCircuitPdfReadFile(const std::filesystem::path& path);
 NativeCircuitPdfDocument NativeCircuitPdfOpenPdf(const std::string& contents);
 
 ////////////////////////////////////////////////////////////
-/// @brief Imports one page as reusable vector drawing operations, not a raster image.
+/// @brief Imports one page as reusable vector drawing operations, preserving vector output.
 ///
 /// @param document Source Poppler document.
 /// @param index Zero-based page index.

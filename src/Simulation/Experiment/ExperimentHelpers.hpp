@@ -18,6 +18,7 @@
 #include <Simulation/Numerics/FidelityFitting.hpp>
 
 #include <Eigen/Dense>
+
 #include <alglib/ap.h>
 #include <alglib/interpolation.h>
 #include <algorithm>
@@ -47,13 +48,31 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
+/// @brief Computes run-cluster covariance of paired, unweighted component infidelity means.
+///
+/// Shared proposal groups preserve acceptance stopping and measurement dependencies.
+/// Missing pairing, repeated seeds, weighted trials or mismatched means return no covariance.
+///
+/// @param componentDirectories Context identifiers mapped to their strength directories.
+/// @param expectedMeans Collated infidelity means used to verify the raw records.
+/// @param simulatorIdentifier Backend selecting the trial storage layout.
+/// @param faultCount Sampled stratum; ignored for direct backends.
+/// @return Context-pair covariance, or no value when the paired estimate is unavailable.
+////////////////////////////////////////////////////////////
+std::optional<std::map<std::pair<std::string, std::string>, double>> ReadSharedComponentCovariance(
+    const std::map<std::string, std::filesystem::path>& componentDirectories,
+    const std::map<std::string, double>& expectedMeans,
+    const std::string& simulatorIdentifier,
+    std::size_t faultCount = 0);
+
+////////////////////////////////////////////////////////////
 /// @brief Resolves the trial/statistics path beneath an experiment's strength directory.
 ///
 /// Direct backends use Direct/; sampled-fault records use a fault-count filename prefix.
 ///
 /// @param simulatorIdentifier Backend selecting sampled faults or direct channels.
 /// @param faultCount Sampled stratum, ignored for direct backends.
-/// @param suffix data.bin.zst, rejected_configurations.bin.zst, or cumulative_stats.bin.
+/// @param suffix Trial, rejection, statistics or proposal-group filename.
 /// @return Relative backend-specific file path.
 ////////////////////////////////////////////////////////////
 std::filesystem::path TrialStorageFile(
@@ -67,7 +86,7 @@ class Noise;
 ////////////////////////////////////////////////////////////
 /// @brief Accumulated moments and counts used by simulation batches and imported results.
 ///
-/// Moments are sums, not normalized estimates, so independent batches can be combined.
+/// Moments are stored as sums so independent batches can be combined before normalization.
 /// Accepted-trial counts and attempted-configuration counts have different denominators.
 ////////////////////////////////////////////////////////////
 struct ExperimentStats {
@@ -135,7 +154,9 @@ std::optional<double> GetConstantTrialExpectation(const ExperimentStats& stats);
 
 ////////////////////////////////////////////////////////////
 /// @brief Checksums bytes from the current stream position to EOF using FNV-1a.
-/// This detects accidental changes, not adversarial collisions or tampering.
+///
+/// This detects accidental changes and provides no protection against adversarial collisions or tampering.
+///
 /// @param input Stream whose remaining bytes are consumed.
 /// @return Noncryptographic checksum of the consumed bytes.
 /// @throws std::runtime_error If reading fails before EOF.
@@ -144,11 +165,14 @@ std::uint64_t CalculateImportCacheChecksum(std::istream& input);
 
 ////////////////////////////////////////////////////////////
 /// @brief Reads a complete import-cache entry with exact request membership.
-/// Missing, malformed, legacy, incomplete, checksum-mismatched or differently
+///
+/// Metadata must contain the full request identity and an unsigned payload checksum.
+/// Missing, malformed, incomplete, checksum-mismatched or differently
 /// identified entries are cache misses. Filesystem/open/read failures propagate.
 /// Payload sizes and counts are bounded by the requested key sets before parsing.
+///
 /// @param directory Immutable published entry containing identity.json and results.bin.
-/// @param expectedIdentity Full serialized request and source identity, not only its hash.
+/// @param expectedIdentity Full serialized request and source identity, compared in addition to its hash.
 /// @param targetLanes Exact required outer keys.
 /// @param faultCounts Exact required inner keys for every target.
 /// @return Validated statistics, or std::nullopt for an unusable derived entry.
@@ -162,12 +186,14 @@ std::optional<std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>> Re
     const std::set<std::size_t>& faultCounts);
 
 ////////////////////////////////////////////////////////////
-/// @brief Publishes a complete, versioned import-cache directory atomically.
+/// @brief Publishes a complete import-cache directory atomically.
+///
 /// Uses the existing stratified serializer, verifies the written payload, then
 /// renames a unique sibling staging directory. A valid same-identity entry wins;
 /// conflicting identities are never replaced. Unusable same-identity/incomplete
 /// entries are moved to unique preserved siblings before publication. Staging
 /// and displaced evidence are retained on failure; legacy files are untouched.
+///
 /// @param directory Destination entry, on the same filesystem as its staging sibling.
 /// @param identity Full serialized request/source identity.
 /// @param results Target-lane and fault-count keyed statistics to persist.
@@ -319,7 +345,7 @@ void AccumulateExperimentStats(
 /// @brief Writes experiment statistics to a binary file.
 ///
 /// Writes the ten @c double members of @c ExperimentStats in declaration order using their host
-/// binary representation. The destination is replaced rather than appended.
+/// binary representation. Replaces the destination's contents.
 ///
 /// @param path Output binary file path.
 /// @param data Experiment statistics to serialize.
@@ -378,7 +404,7 @@ bool StratifiedResultsFileMatchesStatsValueCount(const std::filesystem::path& fi
 /// @brief Validates the current stats record width in a stratified result file.
 ///
 /// Files store ten double values per ExperimentStats record. Older derived files
-/// must be regenerated from trial records rather than interpreted as current statistics.
+/// must be regenerated from trial records before use as current statistics.
 ///
 /// @param filename Stratified rejection result file to inspect.
 /// @return Current stats value count, `10`.
@@ -401,7 +427,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRej
 ////////////////////////////////////////////////////////////
 /// @brief Computes the unweighted fidelity of accepted trials represented by sufficient statistics.
 ///
-/// Uses the expectation sum and accepted-trial count, not importance weights or rejected attempts.
+/// Uses the expectation sum and accepted-trial count; importance weights and rejected attempts are excluded.
 /// This describes the sampled trajectories and need not equal a signed channel estimator.
 ///
 /// @param stats Statistics for one fault count and target physical-metric value.
@@ -421,11 +447,11 @@ std::optional<double> ComputeUnweightedFidelity(const ExperimentStats& stats);
 /// by max(abs(mean), abs(1-mean)) meets the supplied positive tolerance. Otherwise,
 /// pinned means with variance at or above VARIANCE_GIVE_UP_CEILING are noise-limited.
 /// Interior means are noise-limited when estimator variance exceeds
-/// one quarter of mean*(1-mean). These are stopping heuristics, not a guarantee that
+/// one quarter of mean*(1-mean). These stopping heuristics provide no guarantee that
 /// variance increases at every larger fault count.
 ///
 /// @param mean Estimated projector fidelity; signed-weight estimates may lie outside `[0,1]`.
-/// @param variance Variance of the fidelity estimator, not the variance of individual trials.
+/// @param variance Variance of the fidelity estimator after averaging trials.
 /// @param idealLogicalSuccess Noise-free logical success for the circuit.
 /// @param canonicalEndpointOnly Whether to classify only canonical max-k endpoints.
 /// @param confidenceLevel Confidence percentage for ordinary precision classification.
@@ -577,7 +603,7 @@ void AppendImportTrialBatch(
 /// A rejected configuration contributes a row with zero estimator weight and expectation,
 /// @p configurationAccepted set to false, and the same reference/target configuration log
 /// probabilities calculated for accepted rows. Keeping both kinds of row permits the retained
-/// target population to estimate configuration acceptance rather than conditioning prematurely on
+/// target population to estimate configuration acceptance before conditioning on
 /// success. The input batch is cleared after its records are appended.
 ///
 /// @param configurationBatch Pending rejected configurations, cleared after processing.
@@ -678,7 +704,7 @@ std::size_t ExperimentHelpersReadSize(
 /// @brief Appends sorted schedule-index deltas and labels for one cycle side.
 ///
 /// @param payload Destination byte buffer, extended in place.
-/// @param cycleFaults Parallel schedule-index and label-index vectors; not modified.
+/// @param cycleFaults Parallel schedule-index and label-index vectors, read-only.
 /// @throws std::runtime_error If the vector lengths differ.
 ////////////////////////////////////////////////////////////
 void ExperimentHelpersAppendCompactCycleFaults(

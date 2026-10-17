@@ -11,6 +11,7 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
+#include <iostream>
 #include <Simulation/Numerics/Statistics.hpp>
 
 #include <cmath>
@@ -330,4 +331,30 @@ TEST_F(StatisticsTest, NISMatchesRawResidualVarianceAndWeightScaling) {
     EXPECT_NEAR(upper, expectedMean + halfWidth, 1e-10);
   }
   EXPECT_THROW(ComputeNISEstimators(0, 0, 0, 0, 0, 95), std::runtime_error);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Checks binomial point masses at probabilities zero and one.
+////////////////////////////////////////////////////////////
+TEST(RevisedFixes, BinomialEndpointsRemainFinite) {
+  for (double p : {0.0, 0.25, 1.0})
+    EXPECT_EQ(BinomialPMF(0, p), std::vector<double>{1.0});
+  for (double p : {0.0, 1.0}) {
+    auto values = BinomialPMF(3, p);
+    for (std::size_t k=0; k<values.size(); ++k) {
+      std::cout << "binomial p=" << p << " k=" << k << " probability=" << values[k] << '\n';
+      EXPECT_DOUBLE_EQ(values[k], k == (p == 0 ? 0U : 3U) ? 1.0 : 0.0);
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Checks normalization and finite probabilities near binomial endpoints.
+////////////////////////////////////////////////////////////
+TEST(RevisedFixes, BinomialNearEndpointsNormalizes) {
+  for (double p : {1e-12, 0.3, 1.0 - 1e-12}) {
+    const auto pmf = BinomialPMF(30, p);
+    EXPECT_NEAR(std::accumulate(pmf.begin(), pmf.end(), 0.0), 1.0, 1e-12);
+    for (double value : pmf) EXPECT_TRUE(std::isfinite(value));
+  }
 }

@@ -534,7 +534,7 @@ TEST_F(SimulationTest, RandomComponentConfigExpansionUsesQubitAndIDCartesianProd
 ////////////////////////////////////////////////////////////
 /// @brief Uniform random config expansion forms Cartesian product of qubit and ID ranges.
 ///
-/// This ensures Uniform keeps nearest-neighbor/depth fixed while expanding
+/// Checks that Uniform keeps nearest-neighbor/depth fixed while expanding
 /// all qubit-count and circuit-ID combinations.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulationTest, RandomUniformExpansionUsesQubitAndIDCartesianProduct) {
@@ -662,7 +662,7 @@ TEST_F(SimulationTest, DirectSimulationKeepsBeforeAndAfterRawDataSeparate) {
 ////////////////////////////////////////////////////////////
 /// @brief Brickwork random config expansion forms Cartesian product of qubit and ID ranges.
 ///
-/// This ensures Brickwork keeps depth fixed while expanding all qubit-count
+/// Checks that Brickwork keeps depth fixed while expanding all qubit-count
 /// and circuit-ID combinations.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulationTest, RandomBrickworkExpansionUsesQubitAndIDCartesianProduct) {

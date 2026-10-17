@@ -299,7 +299,7 @@ class SimulatorBase {
     /// @brief Prepares one layout against the current registered qubit mapping.
     ///
     /// Does not change state, measurements, RNG, or cycle counters. Generic labels
-    /// retain ordinary dispatch and are validated when executed, not during preparation.
+    /// retain ordinary dispatch, with validation deferred until execution.
     ///
     /// @param circuitLayout Readable circuit; its storage need not outlive this call.
     /// @return Immutable instructions reusable by compatible simulators.
@@ -1176,7 +1176,7 @@ void ValidateOperationPairs(const std::vector<std::uint64_t>& targets);
 ///
 /// @param targets Ordered physical targets, grouped into consecutive occurrences.
 /// @param width One for single-qubit operations or two for paired operations.
-/// @param apply Callback applying one complete occurrence, not one decomposition primitive.
+/// @param apply Callback applying all primitives of one complete occurrence.
 /// @return Whether the overlapping batch was executed.
 ////////////////////////////////////////////////////////////
 template <typename Apply>

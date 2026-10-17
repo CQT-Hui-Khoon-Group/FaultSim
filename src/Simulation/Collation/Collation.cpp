@@ -281,14 +281,40 @@ void Collation(
     }
     std::filesystem::create_directories(collatedDataDir);
     for (const auto& [estimator, componentCircuitFitResults] : componentCircuitFitResultsByEstimator) {
+      ComponentCovariances covariance;
+      nlohmann::json uncertainty = {{"fallback", "Cauchy-Schwarz variance bound from component uncertainties"},
+          {"fit", "component uncertainty bound; cross-component fit covariance unavailable"},
+          {"worstState", "conditional on selected state"}};
+      if (simulatorIdentifier != "StabilizerState" && ParseParameterizedIdentifier(circuitConfig).first == "Memory") {
+        const auto& components = componentCircuitCollatedResultsByEstimator.at(estimator);
+        for (double parameter : components.begin()->second.at(0)) {
+          std::map<std::string, std::filesystem::path> directories;
+          std::map<std::string, double> means;
+          for (const auto& [context, values] : components) {
+            const auto point = std::find(values[0].begin(), values[0].end(), parameter);
+            if (point == values[0].end()) break;
+            means[context] = values[1][std::distance(values[0].begin(), point)];
+            directories[context] = DATA_PATH / Experiment::GetExperimentPath(context, encodingScheme, noiseScheme,
+                physicalMetric, simulatorIdentifier, decoderName, noisePlacement, decompositionApproximationTolerance) /
+                ToScientificString(parameter);
+          }
+          if (means.size() == components.size()) {
+            if (auto joint = ReadSharedComponentCovariance(directories, means, simulatorIdentifier)) {
+              covariance[parameter] = std::move(*joint);
+              uncertainty["pairedParameters"].push_back(parameter);
+            }
+          }
+        }
+      }
       auto circuitCollatedResults = Circuit::AggregateData(
           circuitConfig,
           componentCircuitCollatedResultsByEstimator.at(estimator),
           std::tuple<int, int, int>{2, 3, 4},
-          confidenceLevel);
+          confidenceLevel, &covariance);
       auto circuitFitResults = Circuit::AggregateData(
           circuitConfig, componentCircuitFitResults, std::tuple<int, int, int>{2, 3, 4}, confidenceLevel);
       const std::string prefix = (estimator.empty() ? "" : estimator + "_");
+      std::ofstream(collatedDataDir / (prefix + "Component_Uncertainty.json")) << uncertainty.dump(2) << '\n';
       WriteData(collatedDataDir / (prefix + "Collated_Data.txt"), circuitCollatedResults);
       WriteData(collatedDataDir / (prefix + "Fit_Data.txt"), circuitFitResults);
       if (!estimator.empty() && estimators.size() == 1) {

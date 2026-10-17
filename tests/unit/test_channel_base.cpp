@@ -69,6 +69,32 @@ TEST(ChannelCoherentExpansion, ReconstructionAndCacheLifetime) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Distribution labels round-trip beyond the former one-mebibyte limit.
+////////////////////////////////////////////////////////////
+TEST(ChannelDistributionCache, LargeLabelRoundTrip) {
+  const auto path = std::filesystem::path("Testing") / "Resources" / "large-distribution-label.bin";
+  const std::unordered_map<std::string, double> expected{{std::string((1U << 20U) + 1, 'X'), 0.25}};
+  ChannelBaseSaveDistributionMap(path, expected);
+  EXPECT_EQ(ChannelBaseLoadDistributionMap(path), expected);
+  std::filesystem::remove(path);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Distribution entry counts round-trip beyond the former fixed limit.
+////////////////////////////////////////////////////////////
+TEST(ChannelDistributionCache, LargeEntryCountRoundTrip) {
+  const auto path = std::filesystem::path("Testing") / "Resources" / "large-distribution-count.bin";
+  const std::size_t count = (1U << 20U) + 1;
+  std::unordered_map<std::string, double> expected;
+  expected.reserve(count);
+  for (std::size_t i = 0; i < count; ++i)
+    expected.emplace(std::to_string(i), static_cast<double>(i));
+  ChannelBaseSaveDistributionMap(path, expected);
+  EXPECT_EQ(ChannelBaseLoadDistributionMap(path), expected);
+  std::filesystem::remove(path);
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Validation rejects mismatched large dimensions before allocating a completeness matrix.
 ////////////////////////////////////////////////////////////
 TEST(ChannelCoherentExpansion, InvalidInputsFailBeforeAllocation) {
@@ -90,7 +116,7 @@ TEST(ChannelCoherentExpansion, InvalidInputsFailBeforeAllocation) {
 ///
 /// Channel caches use the configured resource directory and may persist between tests.
 /// The temporary directory is separate from those caches; the nonunitary index identifies
-/// cached random-channel data rather than a deterministic generator seed.
+/// cached random-channel data. The index does not seed the generator.
 ////////////////////////////////////////////////////////////
 class ChannelBaseTest : public ::testing::Test {
   protected:

@@ -11,7 +11,7 @@
 /// Farrokh Labib in "Clifft: Fast Exact Simulation of Near-Clifford Quantum Circuits"
 /// (2026), and the accompanying Clifft implementation. This backend adapts the
 /// approach to FaultSim's online evolution, intermediate state inspection, and
-/// localized Kraus-noise interface rather than wrapping Clifft's compiled sampler.
+/// localized Kraus-noise interface independently of Clifft's compiled sampler.
 ///
 /// - Paper: https://arxiv.org/abs/2604.27058
 /// - Reference implementation: https://github.com/unitaryfoundation/clifft
@@ -658,7 +658,7 @@ double FrameFactoredStateVector::ChannelProbability(
     const double cross = 2.0 * (std::conj(coefficients[begin]) * coefficients[begin + 1] * phases[phase]).real();
     const double probability = diagonal + cross * Expectation(product);
     // Near destructive cancellation, use the positive norm computation below
-    // rather than losing a small, nonzero branch by subtracting close numbers.
+    // to preserve small, nonzero branches when the operands are close.
     if (probability > 64.0 * std::numeric_limits<double>::epsilon() * diagonal)
       return probability;
   }
@@ -719,16 +719,12 @@ FrameFactoredStateVector::Pauli FrameFactoredStateVector::MapPauli(
 const FrameFactoredStateVector::ChannelPlan* FrameFactoredStateVector::GetProbabilityPlan(
     const KrausPauliExpansion& expansion,
     const std::size_t arity) {
-  // Bound both entry count and entry size; unusual higher-arity/large Kraus
-  // lists retain the positive-norm path instead of growing a sweep-sized cache.
-  if (arity > 2 || expansion.size() > 64)
+  // The local Hermitian basis uses sixteen slots for up to two targets.
+  if (arity > 2)
     return nullptr;
-  std::size_t hash = arity, size = 0;
+  std::size_t hash = arity;
   const auto mix = [&](const std::size_t value) { hash ^= value + 0x9e3779b97f4a7c15ULL + (hash << 6) + (hash >> 2); };
   for (const auto& branch : expansion) {
-    size += branch.terms.size();
-    if (size > 1024)
-      return nullptr;
     mix(branch.terms.size());
     for (const auto& term : branch.terms) {
       mix(term.x);
@@ -782,8 +778,6 @@ const FrameFactoredStateVector::ChannelPlan* FrameFactoredStateVector::GetProbab
     }
     plan.branches.push_back(std::move(effect));
   }
-  if (probabilityPlans.size() == 32)
-    probabilityPlans.erase(probabilityPlans.begin());
   probabilityPlans.push_back(std::move(plan));
   return &probabilityPlans.back();
 }
@@ -1068,7 +1062,7 @@ void FrameFactoredStateVector::ContractChannelOutput(
     physical.xs[targets[q]] = bool(stabilizer.x & bit);
     physical.zs[targets[q]] = bool(stabilizer.z & bit);
   }
-  // This constraint is certified from K K^dagger, not inferred by a tolerance.
+  // K K^dagger certifies this constraint without a tolerance-based inference.
   // It adds no measurement record and consumes no extra random draw.
   ProjectPauli(inverseFrame(physical), 1);
 }

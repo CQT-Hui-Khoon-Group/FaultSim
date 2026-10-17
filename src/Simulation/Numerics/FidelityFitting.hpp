@@ -120,7 +120,7 @@ struct BoundedLogisticFitContext {
     /// @brief Correctable-fault prefix removed before evaluating the logistic shape.
     ///
     /// The shift B can extend the ideal region beyond this prefix. Adaptive eligibility
-    /// uses this prefix plus the structural lower bound of B, not its fitted value.
+    /// uses this prefix plus the structural lower bound of B; the fitted value of B has no effect.
     ////////////////////////////////////////////////////////////
     std::size_t idealFaultCount = 0;
 
@@ -262,7 +262,7 @@ struct LogisticFitResult {
     double endpointVariance = 0.0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether the endpoint is the fixed 0.5 assumption rather than a resolved estimator.
+    /// @brief Whether the endpoint uses the fixed 0.5 assumption; false selects a resolved estimator.
     ////////////////////////////////////////////////////////////
     bool endpointAnchorAssumed = false;
 
@@ -363,7 +363,7 @@ Eigen::Matrix3d GetFitInformation(const LogisticFitResult& fit, std::size_t& inf
 /// @brief Gets the structural shift imposed by correction order and fault-probability scaling.
 ///
 /// The same lower bound defines the fitted ideal prefix and which observed strata
-/// count toward the stopping minimum, not the first fault count executed. It does
+/// count toward the stopping minimum; the first executed fault count is separate. It does
 /// not depend on fitted sensitivity or QuickSimulation.
 ///
 /// @param correctableFaultCount Noise-aware correction guarantee, absent when unavailable.
@@ -498,7 +498,7 @@ void ValidateConfidenceBandContainsMean(
 ///
 /// Eigenvalues below 1e-12 times the larger of one and the largest normalized eigenvalue
 /// are raised to that floor. This numerical assumption gives broad finite uncertainty,
-/// rather than discarding null directions. Materially negative information is rejected.
+/// while retaining null directions. Materially negative information is rejected.
 ///
 /// @param information Fisher/information matrix.
 /// @param covariance Output covariance estimate when inversion succeeds.
@@ -630,7 +630,7 @@ struct FidelityFitRequest {
     ////////////////////////////////////////////////////////////
     /// @brief Unconditional E[K]/Kmax for the protected model, before acceptance conditioning.
     ///
-    /// Required by protected fitting; absent metadata is an error, not zero noise.
+    /// Required by protected fitting; absent metadata raises an error.
     /// Other models ignore it. Kmax is the circuit's full fault-location count.
     ////////////////////////////////////////////////////////////
     std::optional<double> meanFaultProbability;
@@ -716,7 +716,7 @@ FidelityPredictor GetLogisticFidelityPredictor(const FidelityFitRequest& request
 ////////////////////////////////////////////////////////////
 struct ProtectedFidelityFitContext {
     ////////////////////////////////////////////////////////////
-    /// @brief Faults harmless conditional on acceptance, not the advertised code distance.
+    /// @brief Count of faults guaranteed harmless conditional on acceptance, specified separately from code distance.
     ////////////////////////////////////////////////////////////
     std::size_t protectedFaultCount = 1;
 
@@ -778,7 +778,7 @@ void ProtectedFidelityCallback(const alglib::real_1d_array& parameters, alglib::
 ////////////////////////////////////////////////////////////
 /// @brief Integrates the bounded two-parameter likelihood and penalties into paired draws.
 ///
-/// Uses deterministic area-weighted quadrature, not a Gaussian covariance approximation.
+/// Uses deterministic area-weighted quadrature without a Gaussian covariance approximation.
 /// A global grid plus mode-centered nonuniform cells resolve narrow and broad regions.
 /// The caller checks refinement before exporting model-conditional uncertainty bands.
 ///

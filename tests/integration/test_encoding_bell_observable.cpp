@@ -41,7 +41,7 @@ TEST(BellPairIntegration, IdealTargetsAcrossDirectBackends) {
         circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
         for (int shot = 0; shot < 4; ++shot) {
           const auto result = circuit().Run(backend);
-          EXPECT_NEAR(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).trialExpectation, 1, 1e-12);
+          EXPECT_NEAR(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0).trialExpectation, 1, 1e-12);
         }
       }
 }
@@ -50,7 +50,7 @@ TEST(BellPairIntegration, IdealTargetsAcrossDirectBackends) {
 /// @brief Encoded fidelity and YY readout preserve all four signed Bell inputs.
 ///
 /// Checks Native on CliNR, Steane and FourTwoTwo, and MWPM on surface d=3 at zero noise.
-/// Empty-fault Phi+/Psi- MWPM traces test context handling, not correction performance.
+/// Empty-fault Phi+/Psi- MWPM traces test context handling; correction performance is untested.
 ////////////////////////////////////////////////////////////
 TEST(BellPairIntegration, EncodedSignedTargetsAndSurfaceMwpm) {
   for (const std::string encoding : {"CliNR(2|1)", "SteaneCode(1|3)", "FourTwoTwoCode(1)", "RotatedSurfaceCode(3)"})
@@ -65,7 +65,7 @@ TEST(BellPairIntegration, EncodedSignedTargetsAndSurfaceMwpm) {
         circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
         for (int shot = 0; shot < 4; ++shot) {
           const auto result = circuit().Run("StabilizerState");
-          EXPECT_NEAR(result.acceptedTrials.at(decoder).at(id).trialExpectation, 1, 1e-12);
+          EXPECT_NEAR(result.acceptedTrials.at(decoder).at(id).at(0).trialExpectation, 1, 1e-12);
         }
       }
   for (const std::string target : {"Phi+", "Psi-"}) {
@@ -128,7 +128,7 @@ TEST(BellPairIntegration, FinalPauliErrorsDistinguishFidelityFromParity) {
 /// @brief Explicit SPAM layouts preserve target fidelity and YY success at zero noise.
 ///
 /// Enables noisy logical endpoints at zero physical strength, testing explicit
-/// boundary execution and joint return to nonzero inputs, not SPAM robustness.
+/// boundary execution and joint return to nonzero inputs. SPAM robustness is untested.
 ////////////////////////////////////////////////////////////
 TEST(BellPairIntegration, ExplicitPreparationAndAnalysisAcrossBackends) {
   const auto noiseId = WriteTestNoiseConfigFile("bell_spam_execution.json", R"({
@@ -156,7 +156,7 @@ TEST(BellPairIntegration, ExplicitPreparationAndAnalysisAcrossBackends) {
         circuit().noise.localization().UpdateNoiseParameter(0, 0);
         circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
         const auto result = circuit().Run(backend);
-        EXPECT_NEAR(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).trialExpectation, 1, 1e-12);
+        EXPECT_NEAR(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0).trialExpectation, 1, 1e-12);
       }
 }
 
@@ -178,7 +178,7 @@ TEST(BellPairIntegration, DepolarizingFidelityMatchesDensityReference) {
                       "None", {NATIVE_DECODER_IDENTIFIER}, "DensityMatrix", false);
       circuit().noise.localization().UpdateNoiseParameter(strength, 0);
       circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
-      reference += 0.5 * circuit().Run("DensityMatrix").acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).trialExpectation;
+      reference += 0.5 * circuit().Run("DensityMatrix").acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0).trialExpectation;
     }
     ASSERT_GT(reference, 0.25);
     ASSERT_LT(reference, 1.0);
@@ -199,7 +199,7 @@ TEST(BellPairIntegration, DepolarizingFidelityMatchesDensityReference) {
         const auto k = backend == "StabilizerState" ? distribution.at(sample(rng)).first : 0;
         circuit().noise.localization().UpdateNoiseParameter(strength, k);
         const auto result = circuit().Run(backend);
-        const auto& trial = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id);
+        const auto& trial = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0);
         EXPECT_DOUBLE_EQ(trial.trialWeight, 1.0);
         sum += trial.trialExpectation;
       }
@@ -313,7 +313,7 @@ static double TestEncodingBellObservableRunSingleShot(
   if (!byCircuit.contains(circuitConfig)) {
     throw std::runtime_error("RunSingleShot: missing circuit result for config: " + circuitConfig);
   }
-  return byCircuit.at(circuitConfig).trialExpectation;
+  return byCircuit.at(circuitConfig).at(0).trialExpectation;
 }
 
 ////////////////////////////////////////////////////////////

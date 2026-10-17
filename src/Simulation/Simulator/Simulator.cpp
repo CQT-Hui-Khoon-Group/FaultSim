@@ -4,7 +4,7 @@
 ///
 /// Selects the configured backend and forwards state, gate, measurement and
 /// noise operations through SimulatorBase. Copying the facade clones its backend
-/// state rather than sharing a mutable quantum register.
+/// state without sharing a mutable quantum register.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces

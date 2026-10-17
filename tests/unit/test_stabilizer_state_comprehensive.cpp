@@ -601,7 +601,7 @@ TEST_F(StabilizerStateComprehensiveTest, StabilizerGenerators) {
     EXPECT_TRUE(generators.empty());
   });
 
-  // Directly prepared Bell state still uses backend indices rather than registered coordinates.
+  // Directly prepared Bell state uses backend indices; coordinates have not been registered.
   StabilizerState bellState = CreateBellState();
   EXPECT_NO_THROW({
     const auto& generators = bellState.GetStabilizerGenerators();
@@ -806,8 +806,8 @@ TEST_F(StabilizerStateComprehensiveTest, ComplexCircuitConstruction) {
     EXPECT_TRUE(std::abs(results[0]) == 1 || std::abs(results[0]) == 2) << "GHZ state measurement should be ±1 or ±2";
   });
 
-  // Exercise a short three-qubit Clifford sequence. This is not a W-state
-  // preparation check; W states are non-stabilizer states.
+  // Exercise a short three-qubit Clifford sequence. W-state preparation is
+  // outside this test because W states are non-stabilizer states.
   StabilizerState wState(3, rng);
 
   EXPECT_NO_THROW(wState.H({0}));

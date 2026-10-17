@@ -204,8 +204,8 @@ void PauliFrame::ToggleY(const std::vector<QubitCoordinates>& qubits) {
   for (const auto& qubitID : qubitIDs) {
     bool xVal = GetXBit(qubitID);
     bool zVal = GetZBit(qubitID);
-    SetXBit(qubitID, !zVal);
-    SetZBit(qubitID, !xVal);
+    SetXBit(qubitID, !xVal);
+    SetZBit(qubitID, !zVal);
   }
 }
 

@@ -108,13 +108,13 @@ void Nonunitary::SetKrausOperatorSeed() {
   const std::filesystem::path correlatedSeedDir = seedDir / "TwoQubitSeeds";
   const std::filesystem::path correlatedFilePath =
       correlatedSeedDir / ("TwoQubitKrausSeed_" + twoQubitSeedKey + ".bin");
-  std::filesystem::create_directories(seedDir);
-  std::filesystem::create_directories(correlatedSeedDir);
-  if (ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false)) ||
-      ShouldInvalidateDataCache("Channel", seedIdentifier)) {
-    ClearCachePath(filePath);
+  if (ShouldInvalidateDataCache("Channel", seedIdentifier)) {
+    ClearSeedFamilyCaches(seedIdentifier);
+  } else if (ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false))) {
+    ClearSeedFamilyCaches(GetChannelIdentifier(false));
     ClearCachePath(correlatedFilePath);
   }
+  std::filesystem::create_directories(correlatedSeedDir);
   if (std::filesystem::exists(filePath)) {
     LoadKrausOperatorSeedFromFile(filePath);
   } else {

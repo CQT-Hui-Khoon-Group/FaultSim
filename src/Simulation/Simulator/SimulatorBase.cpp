@@ -303,16 +303,16 @@ std::uint64_t SimulatorBase::GetQubitID(const QubitCoordinates& qubit) {
 }
 
 void SimulatorBase::AddQubits(const std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>& qubits) {
-  std::uint64_t additionalQubits = 0;
   for (const auto& qubit : qubits) {
     if (!qubitCoordinateToID.contains(qubit)) {
-      additionalQubits++;
       const std::uint64_t newId = qubitCoordinateToID.size();
       qubitCoordinateToID[qubit] = newId;
       qubitIDToCoordinate[newId] = qubit;
     }
   }
-  AddQubits(additionalQubits);
+  if (qubitCoordinateToID.size() > GetNumQubits()) {
+    AddQubits(qubitCoordinateToID.size() - GetNumQubits());
+  }
 }
 
 void SimulatorBase::RegisterQubits(const std::vector<QubitCoordinates>& qubits) {

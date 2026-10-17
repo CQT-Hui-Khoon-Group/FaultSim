@@ -296,7 +296,7 @@ class StateVector : public SimulatorBase {
     Qureg trajectoryScratch{};
 
     ////////////////////////////////////////////////////////////
-    /// @brief Allocated register width, updated when qubits are appended; not coordinate-map size.
+    /// @brief Allocated register width, updated when qubits are appended and tracked independently of coordinate-map size.
     ////////////////////////////////////////////////////////////
     uint64_t allocatedQubits = 0;
 };

@@ -11,12 +11,14 @@
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
+#include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Numeric.hpp>
 #include <Simulation/Utility/Pauli.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -450,17 +452,11 @@ std::vector<CircuitLayout> RepetitionCode::EncodeLogicalOperation(
     return operations;
   }
   throw std::invalid_argument(
-      "RepetitionCode::EncodeLogicalOperation: unsupported logical operation: " +
-      logicalOperation);
+      "RepetitionCode::EncodeLogicalOperation: unsupported logical operation: " + logicalOperation);
 }
 
-CircuitLayout RepetitionCode::BuildLogicalReadoutCircuit(
-    const PauliEigenstate& initialization,
-    const PauliOperator& observable) {
+CircuitLayout RepetitionCode::BuildIdealInverseCircuit() const {
   CircuitLayout readout;
-  if (!observable.second.empty()) {
-    return readout;
-  }
   CircuitLayout inverseLogical = logicalCircuit;
   if (noisyInitalization && !inverseLogical.empty()) {
     inverseLogical.erase(inverseLogical.begin());
@@ -477,9 +473,7 @@ CircuitLayout RepetitionCode::BuildLogicalReadoutCircuit(
       }
       if (TWO_QUBIT_OPERATIONS.contains(operation)) {
         for (std::size_t index = 0; index < blocks.size(); index += 2) {
-          const CircuitLayout encoded = EncodeTwoQubitOperation(
-              operation,
-              {blocks[index], blocks[index + 1]});
+          const CircuitLayout encoded = EncodeTwoQubitOperation(operation, {blocks[index], blocks[index + 1]});
           readout.insert(readout.end(), encoded.begin(), encoded.end());
         }
       } else {
@@ -490,6 +484,19 @@ CircuitLayout RepetitionCode::BuildLogicalReadoutCircuit(
       }
     }
   }
+  return readout;
+}
+
+CircuitLayout RepetitionCode::BuildLogicalReadoutCircuit(
+    const PauliEigenstate& initialization,
+    const PauliOperator& observable) {
+  if (!observable.second.empty())
+    return {};
+  // Keep the perfect syndrome in ancilla records while the inverse and data
+  // measurements run. Its Pauli correction is transported into that readout frame.
+  CircuitLayout readout = BuildAllBlockSyndromeRounds(1, false);
+  const auto inverse = BuildIdealInverseCircuit();
+  readout.insert(readout.end(), inverse.begin(), inverse.end());
   std::vector<CircuitLayout> blockMeasurements;
   for (const QubitCoordinates& logicalQubit : logicalQubits) {
     char axis = 'Z';
@@ -500,8 +507,7 @@ CircuitLayout RepetitionCode::BuildLogicalReadoutCircuit(
       plusEigen = target->second.second;
     }
     const std::size_t block = logicalQubitID.at(logicalQubit);
-    const std::string measurement =
-        SINGLE_QUBIT_BASIS_TO_MEASUREMENT_PRIMITIVE.at(axis);
+    const std::string measurement = SINGLE_QUBIT_BASIS_TO_MEASUREMENT_PRIMITIVE.at(axis);
     blockMeasurements.push_back(EncodeMeasurement(measurement, block));
     destructiveReadoutExpectedSignByBlock[block] = plusEigen ? 1 : -1;
   }
@@ -510,13 +516,13 @@ CircuitLayout RepetitionCode::BuildLogicalReadoutCircuit(
   return readout;
 }
 
-void RepetitionCode::EncodeCircuit(
-    Noise& noise) {
+void RepetitionCode::EncodeCircuit(Noise& noise) {
   syndromeMeasurementRecords.clear();
   destructiveReadoutBasisByBlock.clear();
   destructiveReadoutExpectedSignByBlock.clear();
   detectors.clear();
   encodedIdealObservableCircuits.clear();
+  recoveredObservableTerms.clear();
   syndromeCycleBindingComplete = false;
   nextSyndromeMeasurementOrdinal = 0;
 
@@ -526,11 +532,7 @@ void RepetitionCode::EncodeCircuit(
   for (const InstructionCycle& logicalInstructionCycle : logicalCircuit) {
     encodedCircuitLocal.emplace_back();
     for (const auto& [operation, qubits] : logicalInstructionCycle) {
-      const auto encodedOperations = EncodeLogicalOperation(
-          operation,
-          qubits,
-          logicalCycleIndex,
-          noise);
+      const auto encodedOperations = EncodeLogicalOperation(operation, qubits, logicalCycleIndex, noise);
       for (const CircuitLayout& encodedOperation : encodedOperations) {
         const auto operationQubits = GetQubitCoordinates(encodedOperation);
         encodedQubits.insert(operationQubits.begin(), operationQubits.end());
@@ -561,11 +563,10 @@ void RepetitionCode::EncodeCircuit(
         if (encodedIdealObservableCircuits.contains(key)) {
           continue;
         }
-        const CircuitLayout readout =
-            BuildLogicalReadoutCircuit(initialization, observable);
-        encodedIdealObservableCircuits.emplace(
-            key,
-            std::vector<std::vector<CircuitLayout>>{{readout}});
+        const CircuitLayout readout = BuildLogicalReadoutCircuit(initialization, observable);
+        encodedIdealObservableCircuits.emplace(key, std::vector<std::vector<CircuitLayout>>{{readout}});
+        if (!observable.second.empty() && !recoveredObservableTerms.contains(observable))
+          recoveredObservableTerms.emplace(observable, BuildRecoveredObservable(observable));
       }
     }
   }
@@ -576,8 +577,7 @@ Simulator RepetitionCode::EncodeState(
     Noise& noise,
     const std::string& simulatorIdentifier) {
   (void)(noise);
-  const std::uint64_t qubitCount = encodedQubitCount > 0 ?
-      encodedQubitCount : logicalQubitCount * (2 * distance - 1);
+  const std::uint64_t qubitCount = encodedQubitCount > 0 ? encodedQubitCount : logicalQubitCount * (2 * distance - 1);
   Simulator state(simulatorIdentifier, qubitCount);
   for (const QubitCoordinates& logicalQubit : logicalQubits) {
     char axis = 'Z';
@@ -775,10 +775,28 @@ std::int8_t RepetitionCode::ReadLogicalSign(
   return sign;
 }
 
+char RepetitionCode::ResolveReadoutAxis(
+    const QubitCoordinates& logicalQubit,
+    const PauliOperator& observable,
+    const PauliEigenstate& initialization) const {
+  if (const auto axis = observable.second.find(logicalQubit); axis != observable.second.end())
+    return axis->second;
+  if (!noisyObservables && observable.second.empty()) {
+    const auto target = initialization.find(logicalQubit);
+    return target == initialization.end() ? 'Z' : target->second.first;
+  }
+  const auto axis = destructiveReadoutBasisByBlock.find(logicalQubitID.at(logicalQubit));
+  return axis == destructiveReadoutBasisByBlock.end() ? 'Z' : axis->second;
+}
+
 void RepetitionCode::ApplyLogicalCorrections(
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>>& registers,
-    const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>>& decodedFlipsByDecoder,
-    const PauliOperator& observable) const {
+    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>>&
+        registers,
+    const std::unordered_map<
+        std::string,
+        std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>>& decodedFlipsByDecoder,
+    const PauliOperator& observable,
+    const PauliEigenstate& initialization) const {
   for (const auto& [decoderIdentifier, corrections] : decodedFlipsByDecoder) {
     if (!registers.contains(decoderIdentifier)) {
       continue;
@@ -786,28 +804,21 @@ void RepetitionCode::ApplyLogicalCorrections(
     for (const auto& [correctionQubit, correctionLetters] : corrections) {
       for (const QubitCoordinates& logicalQubit : logicalQubits) {
         const std::size_t block = logicalQubitID.at(logicalQubit);
-        char readoutAxis = destructiveReadoutBasisByBlock.contains(block) ?
-            destructiveReadoutBasisByBlock.at(block) : 'Z';
-        const auto observableAxis = observable.second.find(logicalQubit);
-        if (observableAxis != observable.second.end()) {
-          readoutAxis = observableAxis->second;
-        }
+        const char readoutAxis = ResolveReadoutAxis(logicalQubit, observable, initialization);
         const PauliOperator logical = BuildLogicalPauliOperator(block, readoutAxis);
         for (const char correctionLetter : correctionLetters) {
           bool anticommutes = false;
-          if (correctionQubit.size() == 1 && correctionQubit == logicalQubit) {
-            anticommutes =
-                (readoutAxis == 'X' && correctionLetter == 'Z') ||
+          if (decoderIdentifier != NATIVE_DECODER_IDENTIFIER && correctionQubit == logicalQubit) {
+            anticommutes = (readoutAxis == 'X' && correctionLetter == 'Z') ||
                 (readoutAxis == 'Z' && correctionLetter == 'X') ||
-                (readoutAxis == 'Y' && correctionLetter != 'Y');
-          } else if (logical.second.contains(correctionQubit)) {
+                (readoutAxis == 'Y' && correctionLetter != 'Y' && correctionLetter != 'I');
+          } else if (decoderIdentifier == NATIVE_DECODER_IDENTIFIER && logical.second.contains(correctionQubit)) {
             const char measuredLetter = logical.second.at(correctionQubit);
-            anticommutes = measuredLetter != correctionLetter &&
-                measuredLetter != 'I' && correctionLetter != 'I';
+            anticommutes = measuredLetter != correctionLetter && measuredLetter != 'I' && correctionLetter != 'I';
           }
           if (anticommutes) {
-            registers[decoderIdentifier][logicalQubit] = static_cast<std::int8_t>(
-                -registers[decoderIdentifier][logicalQubit]);
+            registers[decoderIdentifier][logicalQubit] =
+                static_cast<std::int8_t>(-registers[decoderIdentifier][logicalQubit]);
           }
         }
       }
@@ -820,30 +831,31 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t
     const Simulator& state,
     const PauliOperator& observable,
     const PauliEigenstate& initialization) {
-  (void)initialization;
   const std::vector<Detector> defects = ExtractDetectorFlips(state);
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> correctionsByDecoder;
-  correctionsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(defects, state);
-  for (const auto& [decoderIdentifier, corrections] : decoding.Decode(defects)) {
-    correctionsByDecoder[decoderIdentifier] = corrections;
+  auto correctionsByDecoder = DecodeReadoutContext(decoding, defects, initialization, observable);
+  if (!noisyObservables && observable.second.empty()) {
+    for (const auto& [qubit, letter] : BuildReadoutCorrection(state).second)
+      correctionsByDecoder[NATIVE_DECODER_IDENTIFIER][qubit].push_back(letter);
+  } else {
+    correctionsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(defects, state);
   }
+  correctionsByDecoder.try_emplace(NATIVE_DECODER_IDENTIFIER);
 
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> registers;
+  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>>
+      registers;
   for (const auto& [decoderIdentifier, corrections] : correctionsByDecoder) {
     (void)(corrections);
     for (const QubitCoordinates& logicalQubit : logicalQubits) {
       const std::size_t block = logicalQubitID.at(logicalQubit);
-      char axis = destructiveReadoutBasisByBlock.contains(block) ?
-          destructiveReadoutBasisByBlock.at(block) : 'Z';
-      const auto observableAxis = observable.second.find(logicalQubit);
-      if (observableAxis != observable.second.end()) {
-        axis = observableAxis->second;
-      }
-      registers[decoderIdentifier][logicalQubit] =
-          ReadLogicalSign(state, block, axis);
+      const char axis = ResolveReadoutAxis(logicalQubit, observable, initialization);
+      registers[decoderIdentifier][logicalQubit] = ReadLogicalSign(state, block, axis);
+      if (decoderIdentifier != NATIVE_DECODER_IDENTIFIER && !noisyObservables && observable.second.empty() &&
+          PauliOperatorsAnticommute(BuildReadoutCorrection(state), BuildLogicalPauliOperator(block, axis)))
+        registers[decoderIdentifier][logicalQubit] =
+            static_cast<std::int8_t>(-registers[decoderIdentifier][logicalQubit]);
     }
   }
-  ApplyLogicalCorrections(registers, correctionsByDecoder, observable);
+  ApplyLogicalCorrections(registers, correctionsByDecoder, observable, initialization);
   return registers;
 }
 
@@ -852,36 +864,23 @@ std::unordered_map<std::string, double> RepetitionCode::DecodeObservableExpectat
     const Simulator& state,
     const PauliEigenstate& initialization,
     const PauliOperator& observable) {
-  (void)(initialization);
   const std::vector<Detector> defects = ExtractDetectorFlips(state);
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> correctionsByDecoder;
-  correctionsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(defects, state);
-  for (const auto& [decoderIdentifier, corrections] : decoding.Decode(defects)) {
-    correctionsByDecoder[decoderIdentifier] = corrections;
-  }
-  const PauliOperator encodedObservable = EncodeObservable(observable);
-  const double expectation =
-      (encodedObservable.first ? -1.0 : 1.0) *
-      state().PeekPauliExpectation(encodedObservable);
+  auto correctionsByDecoder = DecodeReadoutContext(decoding, defects, initialization, observable);
+  correctionsByDecoder[NATIVE_DECODER_IDENTIFIER] = {};
+  const auto cached = recoveredObservableTerms.find(observable);
+  const auto terms = cached == recoveredObservableTerms.end() ? BuildRecoveredObservable(observable) : cached->second;
+  double expectation = 0.0;
+  for (const auto& [coefficient, pauli] : terms)
+    expectation += coefficient * (pauli.first ? -1.0 : 1.0) * state().PeekPauliExpectation({false, pauli.second});
   std::unordered_map<std::string, double> expectations;
   for (const auto& [decoderIdentifier, corrections] : correctionsByDecoder) {
     double corrected = expectation;
     for (const auto& [correctionQubit, correctionLetters] : corrections) {
       for (const char correctionLetter : correctionLetters) {
         bool anticommutes = false;
-        if (correctionQubit.size() == 1) {
-          const auto logicalAxis = observable.second.find(correctionQubit);
-          if (logicalAxis != observable.second.end()) {
-            anticommutes =
-                (logicalAxis->second == 'X' && correctionLetter == 'Z') ||
-                (logicalAxis->second == 'Z' && correctionLetter == 'X') ||
-                (logicalAxis->second == 'Y' && correctionLetter != 'Y');
-          }
-        } else if (encodedObservable.second.contains(correctionQubit)) {
-          const char observableLetter = encodedObservable.second.at(correctionQubit);
-          anticommutes = observableLetter != correctionLetter &&
-              observableLetter != 'I' && correctionLetter != 'I';
-        }
+        const auto logicalAxis = observable.second.find(correctionQubit);
+        if (logicalAxis != observable.second.end())
+          anticommutes = correctionLetter != 'I' && correctionLetter != logicalAxis->second;
         if (anticommutes) {
           corrected = -corrected;
         }
@@ -892,13 +891,10 @@ std::unordered_map<std::string, double> RepetitionCode::DecodeObservableExpectat
   return expectations;
 }
 
-PauliOperator RepetitionCode::EncodeObservable(
-    const PauliOperator& observable) const {
+PauliOperator RepetitionCode::EncodeObservable(const PauliOperator& observable) const {
   PauliOperator encoded{false, {}};
   for (const auto& [logicalQubit, axis] : observable.second) {
-    encoded = MultiplyPauliOperators(
-        encoded,
-        BuildLogicalPauliOperator(logicalQubitID.at(logicalQubit), axis));
+    encoded = MultiplyPauliOperators(encoded, BuildLogicalPauliOperator(logicalQubitID.at(logicalQubit), axis));
   }
   return encoded;
 }
@@ -908,6 +904,9 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
     const PauliEigenstate& referenceInitialization) const {
   std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> flips;
   for (const QubitCoordinates& logicalQubit : logicalQubits) {
+    if (activeFaultOutcomeReadout != nullptr && !activeFaultOutcomeReadout->second.second.empty() &&
+        !activeFaultOutcomeReadout->second.second.contains(logicalQubit))
+      continue;
     char axis = 'Z';
     bool plusEigen = true;
     const auto target = referenceInitialization.find(logicalQubit);
@@ -917,14 +916,13 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
     }
     const std::size_t block = logicalQubitID.at(logicalQubit);
     const PauliOperator logical = BuildLogicalPauliOperator(block, axis);
-    bool hasDestructiveReadout = true;
+    bool hasDestructiveReadout =
+        noisyObservables || activeFaultOutcomeReadout == nullptr || activeFaultOutcomeReadout->second.second.empty();
     const auto& measurementRegister = state().GetMeasurementRegister();
     for (const auto& [physicalQubit, letter] : logical.second) {
       (void)(letter);
       bool found = false;
-      for (auto cycle = measurementRegister.rbegin();
-           cycle != measurementRegister.rend();
-           ++cycle) {
+      for (auto cycle = measurementRegister.rbegin(); cycle != measurementRegister.rend(); ++cycle) {
         if (cycle->second.contains(physicalQubit)) {
           found = true;
           break;
@@ -938,17 +936,128 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
     std::int8_t measured = 0;
     if (hasDestructiveReadout) {
       measured = ReadLogicalSign(state, block, axis);
+      if (!noisyObservables && PauliOperatorsAnticommute(BuildReadoutCorrection(state), logical))
+        measured = static_cast<std::int8_t>(-measured);
     } else {
-      const double expectation =
-          (logical.first ? -1.0 : 1.0) * state().PeekPauliExpectation(logical);
+      const double expectation = (logical.first ? -1.0 : 1.0) * state().PeekPauliExpectation(logical);
+      if (!std::isfinite(expectation) || std::abs(std::abs(expectation) - 1.0) > 1e-6)
+        throw std::runtime_error("RepetitionCode::ExtractObservableFlips: unresolved logical measurement branch");
       measured = expectation < 0.0 ? -1 : 1;
     }
     const std::int8_t expected = plusEigen ? 1 : -1;
     if (measured != expected) {
-      flips[logicalQubit].push_back(GetPrimaryCorrectionAxis());
+      flips[logicalQubit].push_back(axis == 'X' ? 'Z' : 'X');
     }
   }
   return flips;
+}
+
+PauliOperator RepetitionCode::BuildReadoutCorrection(const Simulator& state) const {
+  PauliOperator correction{false, {}};
+  for (std::size_t block = 0; block < logicalQubitCount; ++block) {
+    std::vector<std::int8_t> syndrome;
+    for (const auto& ancilla : GetAncillaryQubits(block)) {
+      bool found = false;
+      const auto& measurements = state().GetMeasurementRegister();
+      for (auto cycle = measurements.rbegin(); cycle != measurements.rend(); ++cycle) {
+        const auto value = cycle->second.find(ancilla);
+        if (value != cycle->second.end()) {
+          syndrome.push_back(value->second < 0 ? -1 : 1);
+          found = true;
+          break;
+        }
+      }
+      if (!found)
+        throw std::runtime_error("RepetitionCode::BuildReadoutCorrection: missing terminal syndrome");
+    }
+    const auto data = GetDataQubits(block);
+    for (auto index : FindMinimumWeightBitCorrection(syndrome))
+      correction.second[data[index]] = GetPrimaryCorrectionAxis();
+  }
+  return StabilizerState::ConjugatePauliOperators({correction}, BuildIdealInverseCircuit()).front();
+}
+
+std::vector<std::pair<double, PauliOperator>> RepetitionCode::BuildRecoveredObservable(
+    const PauliOperator& observable) const {
+  std::vector<std::pair<double, PauliOperator>> terms{{1.0, {false, {}}}};
+  for (const auto& [qubit, axis] : observable.second) {
+    const auto block = logicalQubitID.at(qubit);
+    const auto logical = BuildLogicalPauliOperator(block, axis);
+    const auto data = GetDataQubits(block);
+    std::vector<std::pair<double, PauliOperator>> localTerms;
+    const bool invariant = std::all_of(logical.second.begin(), logical.second.end(), [&](const auto& entry) {
+      return entry.second == GetPrimaryCorrectionAxis() || entry.second == 'I';
+    });
+    if (invariant) {
+      localTerms.emplace_back(1.0, logical);
+    } else {
+      if (distance - 1 >= std::numeric_limits<std::size_t>::digits)
+        throw std::length_error("RepetitionCode: terminal recovery expansion exceeds addressable size");
+      const std::size_t count = std::size_t{1} << (distance - 1);
+      std::vector<double> coefficients(count);
+      for (std::size_t mask = 0; mask < count; ++mask) {
+        std::vector<std::int8_t> syndrome(distance - 1, 1);
+        for (std::size_t check = 0; check < distance - 1; ++check)
+          if ((mask >> check) & 1)
+            syndrome[check] = -1;
+        PauliOperator correction{false, {}};
+        for (auto index : FindMinimumWeightBitCorrection(syndrome))
+          correction.second[data[index]] = GetPrimaryCorrectionAxis();
+        coefficients[mask] = PauliOperatorsAnticommute(correction, logical) ? -1.0 : 1.0;
+      }
+      // Walsh transform of the recovery parity gives the syndrome-projector
+      // expansion without sampling a terminal measurement in ordinary trials.
+      for (std::size_t width = 1; width < count; width *= 2)
+        for (std::size_t start = 0; start < count; start += 2 * width)
+          for (std::size_t index = 0; index < width; ++index) {
+            const double left = coefficients[start + index];
+            const double right = coefficients[start + index + width];
+            coefficients[start + index] = left + right;
+            coefficients[start + index + width] = left - right;
+          }
+      for (std::size_t mask = 0; mask < count; ++mask) {
+        if (coefficients[mask] == 0.0)
+          continue;
+        auto pauli = logical;
+        for (std::size_t check = 0; check < distance - 1; ++check)
+          if ((mask >> check) & 1)
+            pauli = MultiplyPauliOperators(
+                pauli, {false, {{data[check], stabilizerCheckType}, {data[check + 1], stabilizerCheckType}}});
+        localTerms.emplace_back(coefficients[mask] / static_cast<double>(count), std::move(pauli));
+      }
+    }
+    std::vector<std::pair<double, PauliOperator>> product;
+    for (const auto& [coefficient, pauli] : terms)
+      for (const auto& [localCoefficient, localPauli] : localTerms)
+        product.emplace_back(coefficient * localCoefficient, MultiplyPauliOperators(pauli, localPauli));
+    terms = std::move(product);
+  }
+  return terms;
+}
+
+void RepetitionCode::ResolveFaultOutcomeLogicalMeasurements(Simulator& state, const PauliEigenstate& initialization)
+    const {
+  if (!noisyObservables && activeFaultOutcomeReadout != nullptr && !activeFaultOutcomeReadout->second.second.empty()) {
+    for (std::size_t block = 0; block < logicalQubitCount; ++block) {
+      const auto data = GetDataQubits(block);
+      std::vector<std::int8_t> syndrome;
+      for (std::size_t check = 0; check < distance - 1; ++check) {
+        const PauliOperator pauli{false, {{data[check], stabilizerCheckType}, {data[check + 1], stabilizerCheckType}}};
+        ResolveFaultOutcomePauliMeasurement(state, pauli);
+        const double expectation = state().PeekPauliExpectation(pauli);
+        if (!std::isfinite(expectation) || std::abs(std::abs(expectation) - 1.0) > 1e-6)
+          throw std::runtime_error("RepetitionCode: unresolved terminal calibration syndrome");
+        syndrome.push_back(expectation < 0.0 ? -1 : 1);
+      }
+      for (auto index : FindMinimumWeightBitCorrection(syndrome))
+        state().Evolve(CircuitLayout{{{std::string(1, GetPrimaryCorrectionAxis()), {data[index]}}}});
+    }
+  }
+  ErrorCorrectionCodeBase::ResolveFaultOutcomeLogicalMeasurements(state, initialization);
+}
+
+bool RepetitionCode::UsesReadoutParityFaultModel() const {
+  return true;
 }
 
 std::unique_ptr<EncodingBase> RepetitionCode::Clone() const {

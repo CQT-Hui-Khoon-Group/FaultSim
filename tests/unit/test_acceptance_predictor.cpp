@@ -64,7 +64,7 @@ TEST(AcceptancePredictorTest, FourTwoTwoPchipSparseAndBoundaryCounts) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Invalid FourTwoTwo accounting is rejected rather than interpreted as an acceptance rate.
+/// @brief Invalid FourTwoTwo accounting fails acceptance-rate validation.
 ////////////////////////////////////////////////////////////
 TEST(AcceptancePredictorTest, FourTwoTwoPchipRejectsInvalidObservations) {
   using Counts = std::vector<std::pair<std::size_t, double>>;

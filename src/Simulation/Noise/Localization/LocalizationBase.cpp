@@ -13,6 +13,7 @@
 #include "LocalizationBase.hpp"
 
 #include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Noise/Localization/LocalizationFile.hpp>
 
 #include <atomic>
 #include <bit>
@@ -26,6 +27,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <set>
 #include <sstream>
@@ -35,6 +37,9 @@
 namespace {
 ////////////////////////////////////////////////////////////
 /// @brief Sums the largest fixed-count log-ratio contributions, respecting group multiplicities.
+///
+/// @param contributions Log-ratio bounds and their available location counts.
+/// @param count Number of fault locations whose contributions are required.
 /// @return Negative infinity when fewer than count fault locations have target support.
 ////////////////////////////////////////////////////////////
 double MaximumFixedCountContribution(std::vector<std::pair<double, std::size_t>> contributions, std::size_t count) {
@@ -1307,7 +1312,7 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
   // support between nearby parameters. Such distributions cannot safely
   // share rejection samples, because a target-only operation has zero
   // probability under the reference. Use each configured point as its own
-  // exact reference instead of claiming continuous rejection coverage.
+  // exact reference; continuous rejection coverage remains unverified.
   if (noise.GetDecompositionApproximationTolerance() > 0.0) {
     const std::vector<double> configuredParameters =
         GenerateRange(requestedLowerBound, requestedUpperBound, configuredResolution);
@@ -2570,6 +2575,8 @@ const LocalizationBase::EventLogProbabilityData& LocalizationBase::GetEventLogPr
     const double identityLogProbability = ((identityProbability > 0.0) ? std::log(identityProbability) : 0.0);
     if (identityProbability > 0.0) {
       probabilityData.allIdentityLogProbability += identityLogProbability;
+    } else {
+      probabilityData.forcedFaultSites.insert(scheduleIndex);
     }
 
     auto& faultLogRatios = probabilityData.faultLogRatios[scheduleIndex];
@@ -2599,8 +2606,10 @@ const LocalizationBase::EventLogProbabilityData& LocalizationBase::GetEventLogPr
 }
 
 std::string LocalizationBase::GetImportContextIdentity(const Noise& noise, const std::vector<double>& noiseParameters) const {
-  nlohmann::json identity = {{"version", 1}, {"labels", GetSerializedFaultOperationLabelTable()},
-                            {"relative", relativePhysicalMetricValues}, {"twoQubit", useTwoQubitChannels}};
+  nlohmann::json identity = {
+      {"labels", GetSerializedFaultOperationLabelTable()},
+      {"relative", relativePhysicalMetricValues},
+      {"twoQubit", useTwoQubitChannels}};
   identity["schedule"] = nlohmann::json::array();
   for (std::size_t index = 0; index < encodedLocalizedInfo.size(); ++index) {
     const auto& [location, channel] = encodedLocalizedInfo[index];
@@ -2637,6 +2646,8 @@ double LocalizationBase::GetImportLogEnvelope(
     const Noise& noise, double referenceParameter, double targetParameter, std::size_t faultCount) const {
   const auto& reference = GetEventLogProbabilityData(noise, referenceParameter);
   const auto& target = GetEventLogProbabilityData(noise, targetParameter);
+  if (!reference.forcedFaultSites.empty() || !target.forcedFaultSites.empty())
+    throw std::runtime_error("Import envelope requires positive localized identity probabilities.");
   if (faultCount == 0) {
     return target.allIdentityLogProbability - reference.allIdentityLogProbability;
   }
@@ -2704,7 +2715,8 @@ double LocalizationBase::GetTrialWeightDenormalizationFactor(
 }
 
 double LocalizationBase::GetAllIdentityLogProbability(const Noise& noise, const double& noiseParameter) const {
-  return GetEventLogProbabilityData(noise, noiseParameter).allIdentityLogProbability;
+  const auto& data = GetEventLogProbabilityData(noise, noiseParameter);
+  return data.forcedFaultSites.empty() ? data.allIdentityLogProbability : -std::numeric_limits<double>::infinity();
 }
 
 double LocalizationBase::GetEventLogProbability(
@@ -2712,6 +2724,12 @@ double LocalizationBase::GetEventLogProbability(
     const double& noiseParameter,
     const TrialData& trialData,
     double allIdentityLogProbability) const {
+  const auto& data = GetEventLogProbabilityData(noise, noiseParameter);
+  if (!data.forcedFaultSites.empty()) {
+    if (trialData.trialFaultConfiguration.empty())
+      return -std::numeric_limits<double>::infinity();
+    allIdentityLogProbability = data.allIdentityLogProbability;
+  }
   if (allIdentityLogProbability > 0.0) {
     allIdentityLogProbability = GetAllIdentityLogProbability(noise, noiseParameter);
   }
@@ -2727,14 +2745,18 @@ double LocalizationBase::GetEventLogProbability(
     const double& noiseParameter,
     const SampledFaultConfiguration& faultConfiguration,
     double allIdentityLogProbability) const {
-  if (allIdentityLogProbability > 0.0) {
-    allIdentityLogProbability = GetAllIdentityLogProbability(noise, noiseParameter);
-  }
-
   const auto& probabilityData = GetEventLogProbabilityData(noise, noiseParameter);
+  if (allIdentityLogProbability > 0.0) {
+    allIdentityLogProbability = probabilityData.allIdentityLogProbability;
+  } else if (allIdentityLogProbability == -std::numeric_limits<double>::infinity() &&
+             !probabilityData.forcedFaultSites.empty()) {
+    allIdentityLogProbability = probabilityData.allIdentityLogProbability;
+  }
   double eventLogProbability = allIdentityLogProbability;
+  auto missingForcedSites = probabilityData.forcedFaultSites;
 
   const auto ApplyFaultProbability = [&](const std::size_t scheduleIndex, const std::uint16_t labelIndex) {
+    missingForcedSites.erase(scheduleIndex);
     if (scheduleIndex >= encodedLocalizedInfo.size()) {
       throw std::runtime_error(
           "LocalizationBase::GetEventLogProbability: faulted schedule index is out of range: " +
@@ -2761,7 +2783,7 @@ double LocalizationBase::GetEventLogProbability(
     }
   }
 
-  return eventLogProbability;
+  return missingForcedSites.empty() ? eventLogProbability : -std::numeric_limits<double>::infinity();
 }
 
 bool LocalizationBase::CheckLocalizedSamplingDistributionEquality(
@@ -3028,4 +3050,81 @@ void LocalizationBase::SaveNoiseParameters(const std::string& filename, const st
 
 std::filesystem::path GetLocalizationDir() {
   return RESOURCES_PATH / "Noise/Localization";
+}
+
+void LocalizationBase::RegisterChannelCacheDependencies(const Noise& noise) const {
+  ////////////////////////////////////////////////////////////
+  /// @brief Serializes dependency-file registration by concurrent noise constructors.
+  ////////////////////////////////////////////////////////////
+  static std::mutex dependencyMutex;
+  const std::lock_guard lock(dependencyMutex);
+  const auto directory = GetLocalizationDir() / GetLocalizationIdentifier(true) / noise.GetNoiseCacheIdentifier(true);
+  const auto path = directory / "ChannelDependencies.json";
+  std::set<std::string> channels;
+  for (std::size_t index = 0; index < noise.GetChannelCount(); ++index)
+    channels.insert(noise.GetChannel(index)().GetChannelIdentifier());
+  const nlohmann::json dependencies = channels;
+  if (std::ifstream input(path); input && nlohmann::json::parse(input) == dependencies)
+    return;
+  std::filesystem::create_directories(directory);
+  std::ofstream output(path);
+  output << dependencies.dump() << '\n';
+  output.close();
+  if (!output)
+    throw std::runtime_error("Cannot write localization channel dependencies: " + path.string());
+}
+
+void ClearChannelDependentLocalizationCaches(const std::string& seedIdentifier) {
+  const auto root = GetLocalizationDir();
+  if (!std::filesystem::exists(root))
+    return;
+  const auto token = FilesystemPathSanitizer(seedIdentifier);
+  const auto DependsOnSeed = [&](const std::string& identifier) {
+    const auto name = FilesystemPathSanitizer(identifier);
+    const auto position = name.find(token);
+    return (position != std::string::npos && (position == 0 || name[position - 1] == '_'));
+  };
+  std::vector<std::filesystem::path> paths;
+  for (const auto& localizationEntry : std::filesystem::directory_iterator(root)) {
+    if (!localizationEntry.is_directory())
+      continue;
+    std::optional<std::pair<std::string, std::vector<std::string>>> fileDependencies;
+    for (const auto& noiseEntry : std::filesystem::directory_iterator(localizationEntry.path())) {
+      if (!noiseEntry.is_directory())
+        continue;
+      bool affected = false;
+      if (std::ifstream input(noiseEntry.path() / "ChannelDependencies.json"); input) {
+        const auto channels = nlohmann::json::parse(input).get<std::vector<std::string>>();
+        affected = std::any_of(channels.begin(), channels.end(), DependsOnSeed);
+      } else if (!localizationEntry.path().filename().string().starts_with("LocalizationFile_")) {
+        affected = DependsOnSeed(noiseEntry.path().filename().string());
+      } else if (std::filesystem::exists(NOISE_CONFIG_DIR)) {
+        // Older file-backed caches can be identified from the matching current
+        // configuration fingerprint without constructing or regenerating channels.
+        if (!fileDependencies) {
+          for (const auto& config : std::filesystem::directory_iterator(NOISE_CONFIG_DIR)) {
+            if (!config.is_regular_file())
+              continue;
+            const auto name = config.path().filename().string();
+            if (FilesystemPathSanitizer("LocalizationFile(" + name + ")") != localizationEntry.path().filename())
+              continue;
+            const LocalizationFile file(name);
+            fileDependencies = {FilesystemPathSanitizer(name + "__" + file.GetConfigurationFingerprint()),
+                                file.GetRequiredChannelIdentifiers()};
+            break;
+          }
+        }
+        if (fileDependencies) {
+          const auto& [identity, channels] = *fileDependencies;
+          const auto name = noiseEntry.path().filename().string();
+          affected = ((name == identity || name.starts_with(identity + "__DecompositionApproximationTolerance_")) &&
+                      std::any_of(channels.begin(), channels.end(), DependsOnSeed));
+        }
+      }
+      if (affected)
+        paths.push_back(noiseEntry.path());
+    }
+  }
+  for (const auto& path : paths)
+    ClearCachePath(path);
 }

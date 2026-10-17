@@ -16,6 +16,7 @@
 
 #include <nlohmann/json.hpp>
 
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -30,6 +31,84 @@
 #include <stdexcept>
 #include <string>
 #include <zstd.h>
+
+std::optional<std::map<std::pair<std::string, std::string>, double>> ReadSharedComponentCovariance(
+    const std::map<std::string, std::filesystem::path>& componentDirectories,
+    const std::map<std::string, double>& expectedMeans,
+    const std::string& simulatorIdentifier,
+    std::size_t faultCount) {
+  using Proposal = std::map<std::string, std::uint64_t>;
+  std::vector<std::vector<Proposal>> groups;
+  std::map<std::string, std::map<std::uint64_t, double>> accepted;
+  std::map<std::string, std::set<std::uint64_t>> rejected;
+  std::map<std::string, double> counts, means;
+  bool first = true;
+  for (const auto& [context, directory] : componentDirectories) {
+    std::ifstream membership(directory / TrialStorageFile(simulatorIdentifier, faultCount, "proposal_groups.jsonl"));
+    if (!membership) return std::nullopt;
+    std::vector<std::vector<Proposal>> contextGroups;
+    std::string line;
+    while (std::getline(membership, line))
+      contextGroups.push_back(nlohmann::json::parse(line).get<std::vector<Proposal>>());
+    if (first) {
+      groups = std::move(contextGroups);
+      first = false;
+    } else if (groups != contextGroups) {
+      return std::nullopt;
+    }
+    std::ifstream input(directory / TrialStorageFile(simulatorIdentifier, faultCount, "data.bin.zst"), std::ios::binary);
+    if (!input) return std::nullopt;
+    std::vector<TrialData> trials;
+    while (ReadCompressedTrialDataBatch(input, trials)) {
+      for (const auto& trial : trials) {
+        // Signed fitting/importance estimators require their own joint estimator projection.
+        if (trial.trialWeight != 1.0 || !accepted[context].emplace(trial.randomSeed, 1.0 - trial.trialExpectation).second)
+          return std::nullopt;
+        means[context] += 1.0 - trial.trialExpectation;
+        counts[context] += 1.0;
+      }
+    }
+    if (counts[context] < 2) return std::nullopt;
+    means[context] /= counts[context];
+    if (std::abs(means[context] - expectedMeans.at(context)) > 1e-9) return std::nullopt;
+    std::ifstream rejectionInput(directory / TrialStorageFile(simulatorIdentifier, faultCount, "rejected_configurations.bin.zst"), std::ios::binary);
+    if (rejectionInput) {
+      std::vector<RejectedTrialData> rows;
+      while (ReadCompressedRejectedConfigurationBatch(rejectionInput, rows))
+        for (const auto& row : rows)
+          if (accepted[context].contains(row.randomSeed) || !rejected[context].insert(row.randomSeed).second)
+            return std::nullopt;
+    }
+  }
+  if (groups.size() < 2) return std::nullopt;
+  std::map<std::pair<std::string, std::string>, double> covariance;
+  for (const auto& group : groups) {
+    std::map<std::string, double> influence;
+    for (const auto& [context, directory] : componentDirectories) {
+      (void)directory;
+      influence[context] = 0.0;
+      for (const auto& proposal : group) {
+        if (!proposal.contains(context)) return std::nullopt;
+        const auto seed = proposal.at(context);
+        const auto found = accepted[context].find(seed);
+        if (found != accepted[context].end()) {
+          influence[context] += (found->second - means.at(context)) / counts.at(context);
+          accepted[context].erase(found);
+        } else if (rejected[context].erase(seed) == 0) {
+          return std::nullopt;
+        }
+      }
+    }
+    for (const auto& [left, a] : influence)
+      for (const auto& [right, b] : influence)
+        covariance[{left, right}] += a * b;
+  }
+  for (const auto& [context, directory] : componentDirectories)
+    if (!accepted[context].empty() || !rejected[context].empty()) return std::nullopt;
+  for (auto& [pair, value] : covariance)
+    value *= static_cast<double>(groups.size()) / (groups.size() - 1);
+  return covariance;
+}
 
 ////////////////////////////////////////////////////////////
 /// @brief Compression level for accepted-trial and rejection-configuration frames.
@@ -526,8 +605,8 @@ std::optional<std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>> Re
   nlohmann::json metadata;
   try {
     metadata = nlohmann::json::parse(metadataInput);
-    if (metadata.at("version") != 1 || metadata.at("identity").get<std::string>() != expectedIdentity ||
-        !metadata.at("checksum").is_number_unsigned()) return std::nullopt;
+    if (metadata.at("identity").get<std::string>() != expectedIdentity || !metadata.at("checksum").is_number_unsigned())
+      return std::nullopt;
   } catch (const nlohmann::json::exception&) {
     if (metadataInput.bad()) throw std::runtime_error("Cannot read import-cache metadata.");
     return std::nullopt;
@@ -595,7 +674,7 @@ void WriteImportCache(
   if (!payloadInput) throw std::runtime_error("Cannot verify written import-cache payload.");
   const auto checksum = CalculateImportCacheChecksum(payloadInput);
   std::ofstream metadataOutput(staging / "identity.json");
-  metadataOutput << nlohmann::json{{"version", 1}, {"identity", identity}, {"checksum", checksum}}.dump();
+  metadataOutput << nlohmann::json{{"identity", identity}, {"checksum", checksum}}.dump();
   metadataOutput.flush();
   if (!metadataOutput) throw std::runtime_error("Cannot write import-cache metadata.");
   metadataOutput.close();
@@ -614,7 +693,7 @@ void WriteImportCache(
         throw std::runtime_error("Import-cache identity collision; existing entry preserved.");
       }
     }
-    // Preserve unusable evidence rather than deleting it or overwriting its files.
+    // Preserve unusable evidence in separate files.
     std::filesystem::rename(directory, staging.string() + ".previous");
   }
   std::error_code error;

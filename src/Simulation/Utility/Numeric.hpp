@@ -26,7 +26,7 @@
 ////////////////////////////////////////////////////////////
 /// @brief Project-owned hash customization, forwarding scalar and user-defined keys to std::hash.
 ///
-/// Compound standard-library keys specialize this template rather than adding
+/// Compound standard-library keys specialize this template to avoid adding
 /// nonconforming specializations to namespace std. Containers opt in explicitly.
 ///
 /// @tparam T Key type.

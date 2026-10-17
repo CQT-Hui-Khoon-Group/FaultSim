@@ -190,7 +190,7 @@ class Unitary : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Tries up to 200 random axes, retaining one with valid generators and stable decompositions.
     ///
-    /// Proposes theta and phi from scaled normal samples, not a uniform sphere distribution.
+    /// Proposes theta and phi from scaled normal samples, giving a nonuniform sphere distribution.
     /// Checks both arities and tests restricted-distribution normalization and nonzero negativity
     /// on a fixed infidelity grid. Successful stable regions are retained in memory.
     ///

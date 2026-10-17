@@ -4,7 +4,7 @@
 ///
 /// Retains logistic and None/CliNR zero-tail policies, and supplies a protected
 /// robust decay for FourTwoTwo. Its uncertainty integrates the bounded likelihood
-/// and shared penalties rather than reusing a Gaussian fit covariance.
+/// and shared penalties without reusing a Gaussian fit covariance.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -37,7 +37,7 @@ double EvaluateProtectedFidelity(
     throw std::invalid_argument("EvaluateProtectedFidelity: invalid metadata or parameters");
   if (k <= context.protectedFaultCount || context.meanFaultProbability == 0.0) return context.idealFidelity;
   const double deficit = std::max(0.0, (context.protectedFaultCount + 1.0) / context.scalingExponent - k);
-  // One shared density crossover, not a per-channel or AVG/WRST threshold.
+  // One density crossover is shared across channels and AVG/WRST metrics.
   const double logSuppression = deficit * std::log(std::min(1.0, context.meanFaultProbability / 0.3));
   const double logHazard = beta * (std::log(k - context.protectedFaultCount) - logScale) + logSuppression;
   if (logHazard > std::log(745.0)) return context.asymptote;
@@ -151,7 +151,7 @@ std::vector<Eigen::Vector2d> GetProtectedFidelityParameterSamples(
     const double cellBefore = node == 0 ? 0.0 : logMasses[node-1];
     const double xFraction = (xTarget-before) / (logMasses[rowEnds[row]-1]-before);
     const double yFraction = (yTarget-cellBefore) / (logMasses[node]-cellBefore);
-    // The quadrature approximates density as constant within a cell, not a point
+    // The quadrature approximates density as constant within a cell, avoiding a point
     // mass at its center. Inverting within that cell avoids stair-stepped tail quantiles.
     samples.push_back(nodes[node] + cellWidths[node].cwiseProduct(Eigen::Vector2d(xFraction-0.5, yFraction-0.5)));
   }

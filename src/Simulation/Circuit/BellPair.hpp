@@ -20,7 +20,7 @@
 /// Each identifier represents exactly one preparation/readout configuration.
 ///
 /// Omitted readout selects joint return to the input after ideal inversion,
-/// or the encoding's equivalent projector, not a product of marginal returns.
+/// or the encoding's equivalent joint projector. Return probability is evaluated jointly.
 /// Explicit XX/YY/ZZ readouts instead return @f$q=(1+s\langle P\rangle)/2@f$,
 /// where @f$s@f$ is the target's eigenvalue of @f$P@f$; every ideal target returns one.
 ///

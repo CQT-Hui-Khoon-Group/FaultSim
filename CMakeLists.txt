@@ -61,7 +61,7 @@ pkg_check_modules(FAULTSIM_GLPK_PC QUIET IMPORTED_TARGET glpk)
 add_library(faultsim_glpk INTERFACE)
 # Homebrew's glpk.pc usually sets Cflags to -I/opt/homebrew/include. That is searched before FetchContent
 # gtest's -I and pulls Homebrew's gtest/gtest.h while linking FetchContent libgtest (ABI mismatch).
-# On Apple, always use a narrow GLPK prefix (opt/glpk/include or CMAKE_PREFIX_PATH) instead of PkgConfig.
+# On Apple, resolve GLPK through a narrow prefix (opt/glpk/include or CMAKE_PREFIX_PATH).
 if(FAULTSIM_GLPK_PC_FOUND AND NOT APPLE)
   target_link_libraries(faultsim_glpk INTERFACE PkgConfig::FAULTSIM_GLPK_PC)
 else()
@@ -551,7 +551,7 @@ add_custom_target(docs
 )
 message(STATUS "Documentation: `cmake --build <dir> --target docs` — Doxygen: ${DOXYGEN_EXECUTABLE}")
 
-# Clean only generator-owned build products, not caches, run data or source directories.
+# Clean only generator-owned build products; preserve caches, run data and source directories.
 add_custom_target(clear
   COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}" --target clean --config "$<CONFIG>"
   COMMENT "Cleaning generated build products; preserving configuration and user data"

@@ -210,7 +210,7 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Decodes parity with calibrated single-fault lifting or correlated two-pass matching.
     ///
-    /// Repeated defects cancel in pairs. Empty resulting parity returns no flips;
+    /// Repeated defects cancel in pairs. Matching includes negative-weight cycles at empty parity;
     /// an unregistered detector throws std::invalid_argument.
     ///
     /// @param defects Detector identities observed in one shot.
@@ -250,7 +250,7 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Builds a binary-linear projection preserving every requested Pauli parity.
     ///
-    /// Uses only Pauli anticommutation, not an assumed output state. The representative
+    /// Uses Pauli anticommutation without assuming an output state. The representative
     /// is expressed in existing correction rows so the decoder's return type is unchanged.
     ////////////////////////////////////////////////////////////
     void BuildLogicalRowProjection();
@@ -294,7 +294,7 @@ class MWPM : public DecoderBase {
     /// observable columns, and graph edge specs.  The resulting state is
     /// sufficient for later graph rebuilds and weight refreshes.
     /// Independent column construction uses par_unseq; worker exceptions are rethrown
-    /// after each parallel stage rather than escaping its callback.
+    /// after each parallel stage; callbacks retain exceptions until then.
     ///
     /// @param faultEvents Fault outcomes produced or loaded by the encoding.
     /// @param noise Unused; topology is derived entirely from the supplied outcomes.
@@ -363,7 +363,7 @@ class MWPM : public DecoderBase {
         const std::vector<double>& columnProbabilities) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Recomputes weights for @p noise rather than loading persisted weights.
+    /// @brief Recomputes weights from @p noise without reading persisted weights.
     ///
     /// Resolving channel probabilities may read or populate channel caches.
     ///
@@ -402,7 +402,7 @@ class MWPM : public DecoderBase {
     ///
     /// Uses the configured sampling labels without Pauli substitution. Each column
     /// retains its original operation and conditional measurement-branch probability.
-    /// For signed decompositions these are proposal probabilities, not a CPTP fault model.
+    /// For signed decompositions these probabilities describe the proposal distribution; they do not define a CPTP fault model.
     ///
     /// @param noise Active noise model whose localization schedule is initialized.
     /// @return Lookup used by @c ResolveColumnProbability.
@@ -424,7 +424,7 @@ class MWPM : public DecoderBase {
     ///
     /// Reads the native binary layout documented by SaveTopology. Checks context,
     /// outcome probabilities, flags, column/edge references, truncation, and trailing
-    /// bytes. This is a structural check, not proof of equivalence to the circuit.
+    /// bytes. This checks structure; circuit equivalence requires separate verification.
     ///
     /// @param topologyPath Path to @c Topology.bin.
     /// @param expectedContextKey Cache context key expected for this decoder.
@@ -512,7 +512,7 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Splits a multi-detector fault outcome into graph-edge pairs.
     ///
-    /// This is a deterministic graph projection, not an assertion that the produced edges are
+    /// This deterministic graph projection provides no guarantee that the produced edges are
     /// independent. Rows are paired greedily by spacetime distance within one detector family;
     /// an odd remaining row is paired to the boundary. The column-to-edge index preserves their
     /// common parent for correlated decoding.
@@ -713,6 +713,11 @@ class MWPM : public DecoderBase {
     std::vector<double> edgeWeights;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Whether final merged weights require bypassing the single-fault shortcut.
+    ////////////////////////////////////////////////////////////
+    bool hasNegativeWeights = false;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Root directory for the cached MWPM topology.
     ////////////////////////////////////////////////////////////
     std::filesystem::path cacheRoot;
@@ -731,7 +736,7 @@ class MWPM : public DecoderBase {
 ////////////////////////////////////////////////////////////
 /// @brief Detects changes to a previously validated topology, including readable corruption.
 ///
-/// This noncryptographic checksum is an integrity guard, not a security boundary.
+/// This noncryptographic checksum detects accidental corruption and offers no protection against deliberate tampering.
 ///
 /// @param path Serialized decoder topology file.
 /// @return Checksum of the complete file contents.

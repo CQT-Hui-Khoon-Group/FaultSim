@@ -298,7 +298,7 @@ TEST(CliffordUnitaryCircuitGeneration, RandomProperties) {
         before == TestCliffordUnitaryCircuitGenerationSignedImages(5, operations), "Random-word signed equivalence");
   }
   // Fixed-seed distribution regression: n=1 has 24 equally likely Cliffords.
-  // The test is intentionally loose (8 standard deviations), not a proof of uniformity.
+  // The loose 8-standard-deviation threshold can detect gross bias but cannot establish uniformity.
   std::map<std::vector<TestCliffordUnitaryCircuitGenerationPauliImage>, unsigned int> frequencies;
   unsigned int hadamards = 0;
   constexpr unsigned int samples = 24000;
@@ -460,7 +460,7 @@ static std::vector<PauliOperator> TestCliffordUnitaryCircuitGenerationIntendedSi
   return StabilizerState::ConjugatePauliOperators(images, suffix);
 }
 
-// Small-n exhaustive enumeration of the canonical free bits, not random draws.
+// Exhaustively enumerate the canonical free bits for small n.
 
 ////////////////////////////////////////////////////////////
 /// @brief One independent packed-matrix bit in a Clifford parameterization.
@@ -611,7 +611,7 @@ static void TestCliffordUnitaryCircuitGenerationCheckExhaustiveGroup(
     }
   } while (std::next_permutation(permutation.begin(), permutation.end()));
   EXPECT_EQ(total, expectedSize);
-  EXPECT_EQ(distinct.size(), expectedSize);  // Equal weights + bijection, not just coverage.
+  EXPECT_EQ(distinct.size(), expectedSize);  // Require equal weights and a bijection as well as coverage.
 }
 
 ////////////////////////////////////////////////////////////
@@ -724,7 +724,7 @@ TEST(CliffordUnitaryCircuitGeneration, DeclaredWidthSurvivesEmptyAndUntouchedBod
   const std::unordered_map<std::string, CircuitLayout> malformed = {{circuitId, {{{"H", {{0, 0, 0, 0, 1}}}}}}};
   EXPECT_THROW(
       encoding().Initialize(malformed, configs, noise, false, false, "StabilizerState", 3), std::invalid_argument);
-  // One-qubit identity is a valid uniform sample, not grounds to resample.
+  // Retain one-qubit identity as a valid uniform sample.
   for (const std::string scheme : {"None", "CliNR(1|960113)"}) {
     Encoding single(scheme);
     single().Initialize(identity, configs, noise, false, false, "StabilizerState", 1);

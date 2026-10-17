@@ -45,6 +45,68 @@
 #include <visualization_test_theme.hpp>
 
 ////////////////////////////////////////////////////////////
+/// @brief Rejection encodings evaluate shared signed fault proposals on every state and preserve replay.
+////////////////////////////////////////////////////////////
+TEST(CliNRSharedProposals, PairedConfigurationsAndSeeds) {
+  for (const std::string scheme : {"CliNR(1|1)", "FourTwoTwoCode(1)"}) {
+    for (const std::string backend : {"StabilizerState", "FrameFactoredStateVector"}) {
+      SCOPED_TRACE(scheme + " " + backend);
+      Encoding encoding(scheme, backend);
+      Noise noise("AmplitudeDamping[CircuitLevel(0)]", {0.02, 0.02, 1});
+      const CircuitLayout layout = {{{"H", {{0}}}}, {{"S", {{0}}}}};
+      const PauliEigenstate a{{{0}, {'Z', true}}}, b{{{0}, {'X', true}}};
+      encoding().Initialize({{"Shared", layout}},
+          {{a, {{{false, {}}, "A"}}}, {b, {{{false, {}}, "B"}}}}, noise, false, false, backend);
+      noise.localization().Initialize(encoding, noise);
+      noise.localization().UpdateNoiseParameter(0.02, 2);
+      noise.localization().ConstructNoiseMap(encoding, noise);
+      Decoding decoding({"Native"});
+      for (std::size_t run = 0; run < 24; ++run) {
+        const auto result = encoding().Run(noise, decoding, backend);
+        ASSERT_FALSE(result.proposalSeeds.empty());
+        for (const auto& proposal : result.proposalSeeds) {
+          ASSERT_EQ(proposal.size(), 2U);
+          std::optional<SampledFaultConfiguration> sharedFaults;
+          std::optional<double> sharedWeight;
+          for (const std::string id : {"A", "B"}) {
+            std::size_t matches = 0;
+            SampledFaultConfiguration faults;
+            for (const auto& trial : result.acceptedTrials.at("NATIVE").at(id)) {
+              if (trial.randomSeed != proposal.at(id)) continue;
+              ++matches;
+              faults = trial.trialFaultConfiguration.at(0);
+              if (sharedWeight) {
+                EXPECT_DOUBLE_EQ(trial.trialWeight, *sharedWeight);
+              }
+              sharedWeight = trial.trialWeight;
+            }
+            if (result.rejectedConfigurations.contains("NATIVE") && result.rejectedConfigurations.at("NATIVE").contains(id)) {
+              for (const auto& trial : result.rejectedConfigurations.at("NATIVE").at(id)) {
+                if (trial.randomSeed != proposal.at(id)) continue;
+                ++matches;
+                faults = trial.faultConfiguration;
+              }
+            }
+            ASSERT_EQ(matches, 1U);
+            if (sharedFaults) {
+              EXPECT_EQ(faults, *sharedFaults);
+            }
+            sharedFaults = faults;
+          }
+        }
+        for (const std::string id : {"A", "B"}) {
+          const auto& accepted = result.acceptedTrials.at("NATIVE").at(id);
+          ASSERT_FALSE(accepted.empty());
+          const auto trace = encoding().ReplayTrial(id, accepted.back(), noise, decoding, backend);
+          EXPECT_TRUE(trace.accepted);
+          EXPECT_DOUBLE_EQ(trace.expectations.at("NATIVE"), accepted.back().trialExpectation);
+        }
+      }
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
 /// @brief One point on a fault-count versus expectation sweep for CliNR integration plots.
 ///
 /// Stores aggregate statistics over Monte Carlo shots at a fixed injected fault count.
@@ -138,7 +200,7 @@ static double TestEncodingClinrRunSingleCliNRShot(
     const std::string& circuitConfig,
     const std::string& simulatorIdentifier = "StabilizerState") {
   const auto results = TestEncodingClinrRunSingleCliNRResult(enc, noise, circuitConfig, simulatorIdentifier);
-  return results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitConfig).trialExpectation;
+  return results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitConfig).at(0).trialExpectation;
 }
 
 ////////////////////////////////////////////////////////////
@@ -244,7 +306,7 @@ static std::string TestEncodingClinrSanitizePathToken(const std::string& raw) {
 ////////////////////////////////////////////////////////////
 /// @brief Delete all persisted CliNR stabilizer sets for one circuit name beneath GetEncodingsPath().
 ///
-/// The cache is keyed by the logical-circuit name string, not the concrete layout. Tests
+/// The cache uses the logical-circuit name string as its key. Tests
 /// that call `Random::GenerateRandomUniformCliffordCircuit` for a fixed name each run
 /// would otherwise read stale products from a previous run.
 ///
@@ -479,7 +541,7 @@ TEST_F(CliNREncodingStabilizerFileTest, ClearCacheLoadsSavedRandomStabilizers) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Cache identity compares the full signed basis, not merely its size or filename.
+/// @brief Cache identity compares every element of the signed basis.
 ////////////////////////////////////////////////////////////
 TEST_F(CliNREncodingStabilizerFileTest, CircuitBasisMismatchRejectsCachedChecks) {
   const auto path = testDir / "basis.bin";
@@ -743,7 +805,7 @@ TEST(CliNREncoding, MultipleCliNRStabilizerSetsIdealCaseAlwaysUnityExpectation) 
         EXPECT_NO_THROW({ noise.localization().ConstructNoiseMap(enc, noise); });
 
         const auto runResult = TestEncodingClinrRunSingleCliNRResult(enc, noise, circuitConfig);
-        const TrialData& trial = runResult.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitConfig);
+        const TrialData& trial = runResult.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitConfig).at(0);
         EXPECT_DOUBLE_EQ(trial.trialExpectation, 1.0);
         EXPECT_DOUBLE_EQ(trial.configurationAcceptanceProbability, 1.0);
         EXPECT_TRUE(runResult.rejectedConfigurations.empty());
@@ -773,8 +835,8 @@ TEST(CliNREncoding, RejectionsPreserveAllObservableRecipients) {
     const auto result = TestEncodingClinrRunSingleCliNRResult(encoding, noise, "First");
     const auto& accepted = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
     ASSERT_EQ(accepted.size(), 3u);
-    EXPECT_EQ(accepted.at("First").trialFaultConfiguration, accepted.at("Second").trialFaultConfiguration);
-    EXPECT_EQ(accepted.at("First").trialFaultConfiguration, accepted.at("Third").trialFaultConfiguration);
+    EXPECT_EQ(accepted.at("First").at(0).trialFaultConfiguration, accepted.at("Second").at(0).trialFaultConfiguration);
+    EXPECT_EQ(accepted.at("First").at(0).trialFaultConfiguration, accepted.at("Third").at(0).trialFaultConfiguration);
     if (result.rejectedConfigurations.empty()) {
       continue;
     }
@@ -1565,7 +1627,7 @@ TEST(CliNRSubcircuitSizing, NoiseRangeResolvesEveryIntermediateSubcircuitCount) 
 /// @brief CliNR excludes idle qubits when counting nonidentity gates for its check count.
 ///
 /// The circuit contains twelve active operations on four logical qubits. Inactive qubits in
-/// each cycle are scheduling gaps, not identity operations, so @f$s=12@f$ and the protocol
+/// each cycle are scheduling gaps without identity operations, so @f$s=12@f$ and the protocol
 /// selects @f$\lceil\ln(s/n)\rceil=2@f$ random stabilizers per subcircuit.
 ////////////////////////////////////////////////////////////
 TEST(CliNRSubcircuitSizing, ParameterGateCountExcludesInactiveQubits) {

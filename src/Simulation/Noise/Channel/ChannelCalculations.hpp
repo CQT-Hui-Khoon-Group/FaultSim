@@ -80,7 +80,7 @@ struct KrausPauliTerm {
     std::size_t z = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Complex amplitude, not a sampling probability.
+    /// @brief Complex coefficient in the channel expansion.
     ////////////////////////////////////////////////////////////
     std::complex<double> coefficient = 0.0;
 };
@@ -504,7 +504,7 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetSingleQubitStabilizer
 /// For each nonidentity Pauli pair, identity factors are left unchanged. A lone
 /// nonidentity factor is reset to either sign. When both factors are nonidentity,
 /// the first is reset to its positive eigenstate and the second to either sign.
-/// These are local resets, not joint parity projections preserving an eigenspace.
+/// These local resets do not preserve a joint parity eigenspace.
 ///
 /// @return Reference to a process-lifetime map of stabilizer channel names to their PTM.
 ////////////////////////////////////////////////////////////
@@ -822,7 +822,7 @@ double CalculateChannelInfidelity(const Eigen::MatrixXd& channelPTM);
 /// distinct starting points. Weak-noise objectives are scaled for optimization;
 /// budget-limited local searches are retried, with derivative-free fallback and
 /// polishing. The result is `1 - min_fidelity`, clamped to [0, 1], without a
-/// global-optimality certificate. Trace preservation is assumed, not checked.
+/// global-optimality certificate. Callers must supply a trace-preserving input; this is unchecked.
 ///
 /// @param krausOperators A vector of Kraus operators as complex matrices with dimension d x d.
 /// @return The computed channel infidelity as a double.
@@ -994,7 +994,7 @@ bool CertifyApproximateDistribution(
 /// @param exactIncumbent Exact decomposition used as the allowed-negativity baseline.
 /// @param basisChannelPTMs PTM representation of every supported basis label.
 /// @return Best certified candidate in the searched set, preferring one term to
-///         two. Pair weights are searched on a fixed 0.1 grid, not optimized continuously.
+///         two. Pair weights are searched on a fixed 0.1 grid without continuous optimization.
 ///         Returns @c std::nullopt if no candidate passes.
 ////////////////////////////////////////////////////////////
 std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticApproximation(

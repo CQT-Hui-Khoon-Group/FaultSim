@@ -139,8 +139,7 @@ TEST(SpacetimeVisualization, InvalidGeometryDoesNotPublish) {
 ////////////////////////////////////////////////////////////
 /// @brief Vector and raster exports cover surfaces, temporal faces, walls, and twist paths.
 ///
-/// This is a renderer fixture, not a claim that the synthetic geometry implements
-/// a fault-tolerant operation. Physical schedules are verified by encoding tests.
+/// This synthetic fixture tests rendering only. Physical schedules are verified by encoding tests.
 ////////////////////////////////////////////////////////////
 TEST(SpacetimeVisualization, BoundaryStylesRenderInBothThemes) {
   const std::vector<CircuitSpacetimeDefect> defects{
@@ -192,7 +191,7 @@ TEST(SpacetimeVisualization, BoundaryStylesRenderInBothThemes) {
 ///
 /// H and idle memory cross the complete conceptual export path. S and Bell exercise the
 /// same native spacetime renderer without duplicating their large wire PDFs.
-/// The fixtures use ordinary encoding descriptions, not handwritten geometry.
+/// The fixtures derive geometry from ordinary encoding descriptions.
 ////////////////////////////////////////////////////////////
 TEST(SpacetimeVisualization, SurfaceCompilerExportsDeferredGeometry) {
   for (const std::string operation : {"H", "S", "Bell", "I"}) {
@@ -584,7 +583,7 @@ class TestVisualizationPipelineScopedStreamCapture {
     ////////////////////////////////////////////////////////////
     /// @brief Concatenate the captured stdout and stderr buffers.
     ///
-    /// @return Stdout text followed by stderr text, not chronological interleaving.
+    /// @return Stdout text followed by stderr text; chronological order across streams is lost.
     ////////////////////////////////////////////////////////////
     std::string Output() const {
       return coutSink_.str() + cerrSink_.str();
@@ -1389,7 +1388,7 @@ TEST_F(VisualizationPipelineTest, ChannelStrength_RealChannel) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify strength plots use achieved composite infidelity rather than child reference values.
+/// @brief Verify strength plots use achieved composite infidelity.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, ScaledCompositionStrengthUsesAchievedInfidelity) {
   const std::string scheme = "ScaledComposition(1|Depolarizing|2|Depolarizing)[GateLevel]";
@@ -2646,7 +2645,7 @@ TEST_F(VisualizationPipelineTest, FaultCountSweep_OverlayPlotPipeline) {
   const auto fitExpectationData = ReadData(fitExpectationFile);
   ASSERT_EQ(fitExpectationData.size(), 5u);
   EXPECT_DOUBLE_EQ(fitExpectationData[2][0], 0.001);
-  // Visible bins plus the immediate upper clipping endpoint, not the entire fit.
+  // Restrict the fixture to visible bins plus the immediate upper clipping endpoint.
   ASSERT_EQ(fitExpectationData[0].size(), 3u);
   EXPECT_DOUBLE_EQ(fitExpectationData[0][0], 1.0);
   EXPECT_DOUBLE_EQ(fitExpectationData[0][1], 2.0);

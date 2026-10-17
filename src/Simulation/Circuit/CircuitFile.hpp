@@ -301,7 +301,7 @@ class CircuitFile : public CircuitBase {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a content-sensitive filesystem identity for a parsed circuit file.
     ///
-    /// Hashes deterministic serialized operations and coordinates, not the file timestamp.
+    /// Hashes deterministic serialized operations and coordinates; timestamps are excluded.
     /// Editing a circuit at the same filename therefore selects different data and cache
     /// paths; comment-only edits leave the parsed-layout identity unchanged. Before
     /// returning, validates/publishes the full identity under the configured data,

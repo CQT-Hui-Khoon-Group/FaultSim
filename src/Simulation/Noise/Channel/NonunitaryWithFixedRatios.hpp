@@ -43,7 +43,8 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     /// Accepts `count|index` or `count|index|left|right|correlated`.
     /// Integer weights are reduced by their greatest common divisor; equal
     /// weights are omitted. The count must exceed one, and weights cannot all
-    /// be zero. The index identifies cached coefficients, not a PRNG seed.
+    /// be zero. The index identifies cached coefficients; reproducibility requires
+    /// retaining those coefficients.
     ///
     /// @param encodingArgs Channel arguments to normalize.
     /// @return The normalized channel arguments.
@@ -152,7 +153,7 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     /// @f$\sum_i K_i^\dagger K_i = I@f$ and agreement between the analytic
     /// and Kraus-derived PTMs.
     ///
-    /// Validation covers the sampled infidelity grid, not every strength.
+    /// Validation is limited to the sampled infidelity grid.
     ////////////////////////////////////////////////////////////
     void GenerateRandomNonidentityRatios();
 

@@ -80,7 +80,7 @@ struct FaultCountData {
     std::vector<std::vector<double>> acceptanceObservations = std::vector<std::vector<double>>(3);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Marks independently averaged component probabilities, not a conditioning identity.
+    /// @brief Marks component probabilities averaged independently, so they cannot define a joint conditioning identity.
     ////////////////////////////////////////////////////////////
     bool averagedAcceptance = false;
 };

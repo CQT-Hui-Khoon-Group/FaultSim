@@ -415,7 +415,7 @@ struct CircuitDiagramDescription {
     ////////////////////////////////////////////////////////////
     /// @brief Whether terminal observation is ideal, including analytical readout.
     ///
-    /// Recorded from the encoding policy, not inferred from an empty readout layout.
+    /// Recorded directly from the encoding policy; readout layout emptiness has no effect.
     ////////////////////////////////////////////////////////////
     bool idealReadout = false;
 
@@ -489,7 +489,7 @@ struct CircuitExecutionTrace {
     bool accepted = false;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether this record is structural rather than a sampled execution.
+    /// @brief Whether this record describes structure; false indicates a sampled execution.
     ////////////////////////////////////////////////////////////
     bool conceptual = false;
 
@@ -724,7 +724,7 @@ DetectorPlotLayout BuildDetectorPlotLayout(
 /// @brief Draws one check family as separated, vertically stacked detector-event layers.
 ///
 /// Defects are red and corrections green; neutral nodes follow the theme.
-/// Native links show check adjacency/history, not matching decisions.
+/// Native links show check adjacency and history; no matching is performed.
 /// Steane checks share a layer per syndrome round; matching boundary stubs are not
 /// physical code boundaries. Calibrated single-fault lifts are identified in the heading.
 ///
@@ -1046,7 +1046,7 @@ std::map<std::uint64_t, std::map<QubitCoordinates, std::pair<double, double>>> T
 /// @param y1 Top edge.
 /// @param color Already-quoted outline color.
 /// @param background Already-quoted fill color.
-/// @param ideal Whether to draw a dashed rather than solid border.
+/// @param ideal Whether to draw a dashed border; false selects solid.
 /// @param filled Whether to mask the box interior; group outlines leave their qubits visible.
 ////////////////////////////////////////////////////////////
 void WriteTopologyBox(
@@ -1070,7 +1070,7 @@ void WriteTopologyBox(
 /// @param start First endpoint in topology coordinates.
 /// @param end Second endpoint in topology coordinates.
 /// @param color Already-quoted stroke color.
-/// @param ideal Whether to segment the connector instead of drawing a solid line.
+/// @param ideal Whether to segment the connector; false selects a solid line.
 /// @param width Stroke width, preserving the caller's physical-operation styling.
 ////////////////////////////////////////////////////////////
 void WriteTopologyConnector(
@@ -1194,7 +1194,7 @@ void RenderTopology(
 ///
 /// Detector positions are centroids of their measurement supports. Encoding-resolved execution
 /// cycles are used when available; otherwise fault overlays are omitted.
-/// Edge labels describe possible physical causes, not a unique sampled-fault identification.
+/// Edge labels describe possible physical causes; the sampled fault need not be uniquely identifiable.
 ///
 /// @param description Encoding geometry and concrete circuit identity.
 /// @param trace Recorded execution, measurements, and decoder diagnostics.
@@ -1214,7 +1214,7 @@ void RenderDecodingGraph(
     PlotFrameCache* cache);
 
 ////////////////////////////////////////////////////////////
-/// @brief Shows native check history beside physical recovery marginals, not a fictitious matching graph.
+/// @brief Shows native check history beside physical recovery marginals without constructing a matching graph.
 ///
 /// @param description Encoding geometry and concrete circuit identity.
 /// @param diagnostic Recorded syndrome and recovery diagnostics.

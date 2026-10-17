@@ -164,7 +164,7 @@ double ScaledComposition::GetMaximumStrength(std::size_t numQubits) const {
       bound = std::min(bound, 1.0 / weight);
   }
   // Restrict inverse/region construction to the initial numerically increasing
-  // branch for both metrics. The strength coordinate is infidelity, not a unitary angle.
+  // branch for both metrics. The strength coordinate is channel infidelity.
   double previousWrst = 0, previousAverage = 0, endpoint = 0;
   for (int i = 1; i <= 64; ++i) {
     const double s = bound * i / 64.0;

@@ -274,7 +274,8 @@ std::vector<std::vector<double>> Memory::AggregateData(
     const std::string& circuitArgs,
     const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
     std::tuple<int, int, int> uncertaintyColumns,
-    double confidenceLevel) {
+    double confidenceLevel,
+    const ComponentCovariances* componentCovariances) {
   if (componentResults.empty()) {
     throw std::invalid_argument("Memory::AggregateData: empty input map");
   }
@@ -319,21 +320,42 @@ std::vector<std::vector<double>> Memory::AggregateData(
   const std::size_t upperCIColumn = (hasUpperCI ? static_cast<std::size_t>(upperCICol) : 0);
   const double zScore = (hasLowerCI ? NormalDistributionQuantile(confidenceLevel) : 0.0);
 
+  const auto AggregateVariance = [&](std::size_t point, const std::map<std::string, double>& weights) {
+    const auto parameter = alignedComponentResults.begin()->second[0][point];
+    if (componentCovariances && componentCovariances->contains(parameter)) {
+      const auto& covariance = componentCovariances->at(parameter);
+      double variance = 0.0;
+      for (const auto& [left, a] : weights)
+        for (const auto& [right, b] : weights)
+          variance += a * b * covariance.at({left, right});
+      return std::max(0.0, variance);
+    }
+    // Cauchy-Schwarz bounds unknown cross-component covariance, including historical data.
+    double deviationBound = 0.0;
+    for (const auto& [context, weight] : weights) {
+      const auto& values = alignedComponentResults.at(context);
+      const double variance = hasVariance ? values[varianceColumn][point]
+          : std::pow(0.5 * (values[upperCIColumn][point] - values[lowerCIColumn][point]) / zScore, 2);
+      deviationBound += std::abs(weight) * std::sqrt(std::max(0.0, variance));
+    }
+    return deviationBound * deviationBound;
+  };
+
   if (normalizedArgs == MEMORY_WRST) {
     const std::size_t referenceIndex = Memory::SelectWorstCaseReferencePhysicalMetricIndex(
         alignedComponentResults, MEMORY_REFERENCE_RELATIVE_TOLERANCE);
     const Eigen::MatrixXd referenceInfidelityMatrix =
         Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(alignedComponentResults, referenceIndex, 1);
     const Eigen::VectorXd worstStateCoefficients = Memory::SolveWorstInfidelityStateWithScip(referenceInfidelityMatrix);
-    const double worstInfidelity = worstStateCoefficients.dot(referenceInfidelityMatrix * worstStateCoefficients);
-
-    Eigen::VectorXd selectedStateCoefficients = worstStateCoefficients;
-    if (hasVariance) {
-      const Eigen::MatrixXd referenceVarianceMatrix =
-          Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(alignedComponentResults, referenceIndex, varianceColumn);
-      selectedStateCoefficients = Memory::SolveLowestVarianceWorstStateWithScip(
-          referenceInfidelityMatrix, referenceVarianceMatrix, worstInfidelity);
-    }
+    // Keep the bounded canonical decomposition; diagonal-only variance bounds cannot
+    // constrain equivalent decompositions when shared measurements cancel.
+    const Eigen::VectorXd selectedStateCoefficients = worstStateCoefficients;
+    const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+    std::map<std::string, double> weights;
+    for (std::size_t a = 0; a < states.size(); ++a)
+      for (std::size_t b = 0; b < states.size(); ++b)
+        weights["Memory(" + NormalizeArgumentFormat(states[a] + "|" + states[b]) + ")"] =
+            selectedStateCoefficients[a] * selectedStateCoefficients[b];
 
     std::vector<std::vector<double>> aggregatedData(numDataVectors, std::vector<double>(numDataPoints, 0.0));
     aggregatedData[0] = alignedComponentResults.begin()->second[0];
@@ -341,32 +363,8 @@ std::vector<std::vector<double>> Memory::AggregateData(
     for (std::size_t physicalMetricIndex = 0; physicalMetricIndex < numDataPoints; ++physicalMetricIndex) {
       const Eigen::MatrixXd pointInfidelityMatrix =
           Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(alignedComponentResults, physicalMetricIndex, 1);
-      Eigen::VectorXd pointFreeCoefficients = selectedStateCoefficients;
-      Eigen::MatrixXd pointVarianceMatrix;
-      bool hasPointVarianceMatrix = false;
-      if (hasVariance) {
-        pointVarianceMatrix = Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(
-            alignedComponentResults, physicalMetricIndex, varianceColumn);
-        pointFreeCoefficients =
-            Memory::SolveMinimumVarianceDecompositionWithScip(selectedStateCoefficients, pointVarianceMatrix);
-        hasPointVarianceMatrix = true;
-      } else if (hasLowerCI) {
-        const Eigen::MatrixXd pointLowerCIMatrix = Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(
-            alignedComponentResults, physicalMetricIndex, lowerCIColumn);
-        const Eigen::MatrixXd pointUpperCIMatrix = Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(
-            alignedComponentResults, physicalMetricIndex, upperCIColumn);
-        pointVarianceMatrix =
-            ((0.5 * (pointUpperCIMatrix - pointLowerCIMatrix).array().abs()) / zScore).square().matrix();
-        hasPointVarianceMatrix = true;
-      }
-
-      aggregatedData[1][physicalMetricIndex] = pointFreeCoefficients.dot(pointInfidelityMatrix * pointFreeCoefficients);
-
-      double aggregateVariance = 0.0;
-      if (hasPointVarianceMatrix) {
-        const Eigen::VectorXd squaredPointFreeCoefficients = pointFreeCoefficients.array().square().matrix();
-        aggregateVariance = squaredPointFreeCoefficients.dot(pointVarianceMatrix * squaredPointFreeCoefficients);
-      }
+      aggregatedData[1][physicalMetricIndex] = selectedStateCoefficients.dot(pointInfidelityMatrix * selectedStateCoefficients);
+      const double aggregateVariance = (hasVariance || hasLowerCI) ? AggregateVariance(physicalMetricIndex, weights) : 0.0;
       if (hasVariance) {
         aggregatedData[varianceColumn][physicalMetricIndex] = aggregateVariance;
       }
@@ -410,19 +408,7 @@ std::vector<std::vector<double>> Memory::AggregateData(
 
   if (hasVariance || hasLowerCI) {
     for (std::size_t k = 0; k < numDataPoints; k++) {
-      double aggregateVariance = 0.0;
-      for (const auto& [componentConfig, componentDataVectors] : alignedComponentResults) {
-        const double weight = componentWeight.at(componentConfig);
-        double componentVariance = 0.0;
-        if (hasVariance) {
-          componentVariance = componentDataVectors[varianceColumn][k];
-        } else {
-          const double componentHalfCI =
-              0.5 * std::fabs(componentDataVectors[upperCIColumn][k] - componentDataVectors[lowerCIColumn][k]);
-          componentVariance = (componentHalfCI / zScore) * (componentHalfCI / zScore);
-        }
-        aggregateVariance += weight * weight * std::max(0.0, componentVariance);
-      }
+      const double aggregateVariance = AggregateVariance(k, {componentWeight.begin(), componentWeight.end()});
       if (hasVariance) {
         aggregatedData[varianceColumn][k] = aggregateVariance;
       }

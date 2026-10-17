@@ -1189,7 +1189,7 @@ TEST_F(UtilityTest, ConstantSets) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Clifford expansion preserves execution order, not visual label order.
+/// @brief Clifford expansion preserves execution order independently of visual labels.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, CliffordPrimitiveExpansionUsesExecutionOrder) {
   const QubitCoordinates q0{0};

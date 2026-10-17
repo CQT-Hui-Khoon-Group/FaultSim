@@ -317,11 +317,11 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Evaluates ideal terminal recovery after evolving a copy through ideal readout.
     ///
-    /// Native decoding uses exact terminal CSS recovery. For a Pauli observable, algorithmic
-    /// decoding adjusts the unrecovered expectation with its own parity prediction. Empty
+    /// All decoders use exact terminal CSS recovery for ideal Pauli observables. Algorithmic
+    /// decoding adjusts that recovered expectation with its calibrated residual parity. Empty
     /// support selects fidelity after the ideal inverse, using decoder-specific registers
     /// for algorithmic decoding and the exact recovered projector for native decoding.
-    /// Production fidelity runs use DecodeLogicalRegisters instead of this analytical helper.
+    /// Production fidelity runs use DecodeLogicalRegisters.
     ///
     /// @param decoding Decoder registry supplying native recovery or matching predictions.
     /// @param state Simulator state after circuit evolution.
@@ -401,6 +401,20 @@ class SteaneCode : public ErrorCorrectionCodeBase {
 
   protected:
     ////////////////////////////////////////////////////////////
+    /// @brief Calibrates logical readout branches after the execution path's ideal CSS recovery.
+    ///
+    /// For ideal, nonempty Pauli readout, resolves the six terminal stabilizer checks on each
+    /// observed logical block and applies its canonical recovery before resolving logical Paulis.
+    /// Detector extraction must precede this step. Terminal checks resolve conditioned
+    /// branches without adding matching detectors. Other readouts use the base logical-measurement path.
+    ///
+    /// @param state Calibration state with an active conditioned-measurement session.
+    /// @param initialization Logical preparation axes passed to the base readout resolver.
+    /// @throws std::runtime_error If a terminal check does not resolve to a finite unit-magnitude expectation.
+    ////////////////////////////////////////////////////////////
+    void ResolveFaultOutcomeLogicalMeasurements(Simulator& state, const PauliEigenstate& initialization) const override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Resolves diagnostic detector identities to their bound syndrome-measurement cycles.
     ///
     /// @param trace Recorded execution, measurements, and decoder diagnostics.
@@ -421,7 +435,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Extracts absolute or round-difference body defects, with optional terminal comparison.
     ///
-    /// Initialization records are references, not emitted defects. Fault-tolerant
+    /// Initialization records supply references and emit no defects. Fault-tolerant
     /// localization selects absolute comparisons; terminal comparison is skipped
     /// for that mode and for ideal observables.
     ///
@@ -571,7 +585,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @brief Encodes an ideal logical Clifford layout without adding syndrome rounds.
     ///
     /// Used for fault-free observable inversion, where logical inverse gates must still
-    /// act on Steane data blocks rather than on unencoded logical coordinates.
+    /// act on encoded Steane data-block coordinates.
     ///
     /// @param logicalCircuitLayout Logical Clifford layout to map onto data qubits.
     /// @return Transversal Steane data-qubit implementation of @p logicalCircuitLayout.

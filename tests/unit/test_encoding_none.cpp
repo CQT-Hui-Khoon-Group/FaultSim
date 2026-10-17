@@ -161,7 +161,7 @@ static double TestEncodingNoneRunSingleNoneShot(
   if (!byCircuit.contains(circuitConfig)) {
     throw std::runtime_error("RunSingleNoneShot: missing circuit result for config: " + circuitConfig);
   }
-  return byCircuit.at(circuitConfig).trialExpectation;
+  return byCircuit.at(circuitConfig).at(0).trialExpectation;
 }
 
 ////////////////////////////////////////////////////////////
@@ -432,7 +432,7 @@ TEST(NoneEncoding, InitializeEncodeRun_NoNoiseOnInitOrObs) {
   const auto& byCircuit = results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
   ASSERT_FALSE(byCircuit.empty());
   ASSERT_TRUE(byCircuit.contains("Memory(+X)"));
-  const TrialData& trial = byCircuit.at("Memory(+X)");
+  const TrialData& trial = byCircuit.at("Memory(+X)").at(0);
 
   // With no physical noise and +X -> MX, expect sample fidelity 1
   EXPECT_DOUBLE_EQ(trial.trialExpectation, 1.0);

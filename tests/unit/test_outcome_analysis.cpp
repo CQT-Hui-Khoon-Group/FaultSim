@@ -126,7 +126,7 @@ TEST(OutcomeAnalysisTest, ConstraintsMatchExhaustiveAssignments) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Joint sampled readout uses signs instead of mixing probabilities and collapse branches.
+/// @brief Joint sampled readout uses signs consistently with its collapse branches.
 ////////////////////////////////////////////////////////////
 TEST(OutcomeAnalysisTest, SampledFidelityCorrelations) {
   Encoding encoding("None", "StabilizerState");
@@ -561,7 +561,7 @@ TEST(OutcomeAnalysisTest, CliNRReadoutPoliciesReplay) {
           const auto& trials = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
           ASSERT_EQ(trials.size(), 3U);
           for (const std::string name : {"First", "Second", "Third"}) {
-            const auto& saved = trials.at(name);
+            const auto& saved = trials.at(name).at(0);
             const auto trace = clinr.ReplayTrial(name, saved, noise, decoder, backend);
             EXPECT_TRUE(trace.accepted);
             EXPECT_EQ(trace.configurationAveraged, analysis && backend == "StabilizerState");

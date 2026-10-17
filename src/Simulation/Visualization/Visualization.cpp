@@ -2322,7 +2322,7 @@ std::string BuildGnuplotCommand(const PlotCommandConfig& cfg, bool withBoxes) {
   });
   const bool bottomLegend = (legendEntries > 12);
   std::string plotSize = cfg.plotSize;
-  // Dense comparison legends need their own space, not the plot's horizontal area.
+  // Reserve separate space for dense comparison legends to preserve the plot's horizontal area.
   if (bottomLegend && (cfg.plotExtension == "png" || cfg.plotExtension == "svg")) {
     std::istringstream dimensions(cfg.plotSize);
     double width = 0, height = 0;

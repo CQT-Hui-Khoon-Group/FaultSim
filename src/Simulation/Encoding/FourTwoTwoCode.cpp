@@ -856,16 +856,17 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t
     const Simulator& state,
     const PauliOperator& observable,
     const PauliEigenstate& initialization) {
-  (void)initialization;
   (void)(decoding);
   std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> logicalRegister;
   if (observable.second.empty()) {
     for (const QubitCoordinates& logicalQubit : logicalQubits) {
       const std::size_t block = logicalQubitID.at(logicalQubit);
-      const char axis = destructiveReadoutBasisByBlock.contains(block) ?
-          destructiveReadoutBasisByBlock.at(block) : 'Z';
-      logicalRegister[logicalQubit] =
-          ReadInternalLogicalSign(state, block, 0, axis);
+      char axis = destructiveReadoutBasisByBlock.contains(block) ? destructiveReadoutBasisByBlock.at(block) : 'Z';
+      if (!noisyObservables) {
+        const auto target = initialization.find(logicalQubit);
+        axis = target == initialization.end() ? 'Z' : target->second.first;
+      }
+      logicalRegister[logicalQubit] = ReadInternalLogicalSign(state, block, 0, axis);
     }
   } else {
     std::int8_t firstProduct = 1;

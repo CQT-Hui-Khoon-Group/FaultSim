@@ -36,7 +36,7 @@
 ////////////////////////////////////////////////////////////
 /// @brief Measures repeated readable and prepared execution on identical Clifford circuits.
 ///
-/// Includes local state copies and mapping validation; timings are reported, not thresholds.
+/// Includes local state copies and mapping validation; timings are reported without pass/fail thresholds.
 ////////////////////////////////////////////////////////////
 TEST(StabilizerPreparedPerformance, RepeatedCircuitExecution) {
   for (const unsigned width : {5u, 20u, 35u}) {
@@ -87,7 +87,7 @@ TEST(StabilizerPreparedPerformance, RepeatedCircuitExecution) {
 /// not exact accounting.
 ///
 /// @param layout Clifford circuit layout whose memory footprint is estimated.
-/// @return Approximate byte count for logging; not a guaranteed lower or upper bound.
+/// @return Approximate byte count for logging, with no guaranteed error bound.
 ////////////////////////////////////////////////////////////
 static std::size_t TestStabilizerPerformanceApproximateCircuitLayoutBytes(const CircuitLayout& layout) {
   std::size_t n = sizeof(layout) + layout.capacity() * sizeof(InstructionCycle);

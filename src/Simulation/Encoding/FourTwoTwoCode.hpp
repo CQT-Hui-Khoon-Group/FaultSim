@@ -271,7 +271,7 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Periodic noisy syndrome repetitions requested by the encoding identifier.
     ///
-    /// Applies per eligible operation and touched block, not once per complete circuit.
+    /// Applies once for each eligible operation and touched block.
     /// Defaults to two; localizations not requiring fault tolerance omit these rounds.
     /// The mandatory gadget/preparation checks and ideal closing round are not counted here.
     ////////////////////////////////////////////////////////////
@@ -537,7 +537,7 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     ///
     /// @param state State after ideal inverse computation.
     /// @param initialization Target input eigenstates.
-    /// @return Joint data fidelity, not a product of marginal fidelities.
+    /// @return Joint data fidelity, including correlations between data qubits.
     ////////////////////////////////////////////////////////////
     double EvaluateDataInitializationProjector(
         const Simulator& state,

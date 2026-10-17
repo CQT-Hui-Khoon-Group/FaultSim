@@ -4,7 +4,7 @@
 ///
 /// General diagram artifacts use FAULTSIM_CIRCUIT_VIZ_TEST_ARTIFACT_DIR.
 /// Bell examples use GetTestResultsPath()/BellPair. Outputs persist for inspection;
-/// tests check export structure and files, not visual appearance.
+/// tests check export structure and files. Visual appearance requires separate review.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces

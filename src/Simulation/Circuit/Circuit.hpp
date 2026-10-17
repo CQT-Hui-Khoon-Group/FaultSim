@@ -139,7 +139,7 @@ class Circuit {
     /// BellPair returns true because it has exactly one component.
     ///
     /// @param circuitConfig Full circuit configuration string (same form as `ResolveCompositeCircuitConfigurations`).
-    /// @param noise Noise model (passed through for a uniform signature; not all implementations use it).
+    /// @param noise Noise model (passed through for a uniform signature; use depends on the implementation).
     /// @return Whether `ResolveCompositeCircuitConfigurations` may keep the composite intact after SPAM checks pass.
     ////////////////////////////////////////////////////////////
     static bool ComponentsShareCircuitBody(const std::string& circuitConfig, Noise& noise);
@@ -177,6 +177,7 @@ class Circuit {
     /// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column};
     ///        use -1 for absent columns. Column 0 is x and column 1 is mean when uncertainty is present.
     /// @param confidenceLevel Confidence level used for CI/variance conversion.
+    /// @param componentCovariances Optional joint memory-component covariance at each x-value.
     /// @return A matrix (vector of vectors) representing the aggregated data.
     /// @throws std::invalid_argument If the circuit type is unknown for aggregation, or BellPair
     ///         is supplied anything other than its single matching component.
@@ -185,7 +186,8 @@ class Circuit {
         const std::string& circuitConfig,
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
         std::tuple<int, int, int> uncertaintyColumns = std::tuple<int, int, int>{-1, -1, -1},
-        double confidenceLevel = 95.0);
+        double confidenceLevel = 95.0,
+        const ComponentCovariances* componentCovariances = nullptr);
 
     ////////////////////////////////////////////////////////////
     /// @brief Extracts and formats sweep-factor information for circuit layouts.

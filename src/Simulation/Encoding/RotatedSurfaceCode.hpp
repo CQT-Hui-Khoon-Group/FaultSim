@@ -30,7 +30,7 @@
 /// @brief Signed measurement product relating the input and output of a surgery primitive.
 ///
 /// For a verified Pauli flow, input = sign * output * product(measurements).
-/// Cycle indices are local to the physical primitive, not simulator-global cycles.
+/// Cycle indices are relative to the start of the physical primitive.
 /// These records describe ordinary random outcomes; they do not postselect them.
 ////////////////////////////////////////////////////////////
 struct RotatedMeasurementParity {
@@ -50,7 +50,7 @@ struct RotatedMeasurementParity {
 ///
 /// Input and output operators have positive signs; the parity owns any constant
 /// minus sign. A basis of these relations retains surviving products of checks
-/// at merges and moving boundaries, not only individually surviving checks.
+/// at merges and moving boundaries as well as individually surviving checks.
 ////////////////////////////////////////////////////////////
 struct RotatedSurgeryFlow {
     ////////////////////////////////////////////////////////////
@@ -582,12 +582,12 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ///
     /// Exchanges resets and measurements and inverts each Clifford layer. The
     /// final patch has the input geometry of BuildYReadoutSurgery. Its logical-Y
-    /// sign is a signed measurement parity, not a postselection condition;
+    /// sign records measurement parity without postselection;
     /// callers must propagate that parity as a logical Pauli-frame correction.
     /// No X-prepared resource, logical S gate, or patch extension is required.
     /// Stages contain physical gate layers; their count is not a count of
     /// equal-duration syndrome rounds. Ideal memory initialization uses EncodeState
-    /// instead of this noisy-boundary construction.
+    /// without this noisy-boundary construction.
     ///
     /// @param codeDistance Odd patch distance, at least three.
     /// @return floor(d/2)+2 nearest-neighbor preparation stages.
@@ -622,7 +622,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// columns to its right, and the target sits 2d+2 rows above the ancilla.
     /// Horizontal ZZ and vertical XX merges retain d syndrome rounds, followed
     /// by splits and ancilla Z readout. Random parity outcomes must be retained
-    /// as logical Pauli byproducts, not postselected. Output data/check metadata
+    /// as logical Pauli byproducts without postselection. Output data/check metadata
     /// excludes the measured ancilla. No direct nonlocal transversal gate is used.
     ///
     /// @param codeDistance Odd patch distance, at least three.
@@ -654,8 +654,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ///
     /// Retains surviving products at changing boundaries and shortens the parity
     /// basis before publication. All indices refer to concatenated physical layers.
-    /// Initial checks are assumptions about ideal code preparation, not conditions
-    /// imposed on noisy outcomes. Pass no initial checks for noisy preparation.
+    /// Initial checks describe ideal code preparation without constraining
+    /// noisy outcomes. Pass no initial checks for noisy preparation.
     /// Each stage's exact basis and endpoint factorization serve all output queries;
     /// this compile-local reuse preserves the signed measurement references.
     ///
@@ -671,7 +671,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Resolves a primitive's exact signed Pauli flow into physical measurement records.
     ///
-    /// Uses Clifford stabilizer elimination at compilation time, not sampled
+    /// Uses Clifford stabilizer elimination at compilation time without sampled
     /// outcomes or postselection. The returned parity is deterministic but is not
     /// promised to have minimum weight; callers choose local input/output checks
     /// and must separately verify detector geometry and circuit fault distance.
@@ -821,12 +821,12 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @brief Describes the finalized physical schedule as boundary sheets and twist worldlines.
     ///
     /// Called only when a visualization description is requested. X/Z denote
-    /// missing detection-event parity, not the adjacent check's Pauli letter.
+    /// missing detection-event parity independently of the adjacent check's Pauli letter.
     /// Preparation/readout faces follow actual reset/measurement bases; primitive
     /// domain walls follow the corresponding boundary-type exchange; prefix H
-    /// sheets meet the stage interface instead of floating half a cycle above it.
+    /// sheets meet the stage interface without a half-cycle gap.
     /// External ideal boundaries remain open here; DescribeExperimentSpacetime
-    /// adds their caps from the resolved initialization and observation, not a title.
+    /// derives their caps from the resolved initialization and observation; titles have no effect.
     /// Destructive branches persist through their readout layer. Resets and
     /// vacated sites of physical SWAP motion do not create logical temporal caps.
     /// A rectangular patch's omitted corner sites are suppressed in the conceptual
@@ -886,7 +886,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ///
     /// Binding skips the selected ideal preparation's measurements and uses each
     /// site's ordinal, so differing preparation lengths do not shift detector
-    /// references. Missing required records are errors, not assumed plus outcomes.
+    /// references. Missing required records raise errors; plus outcomes cannot be assumed.
     ///
     /// @param state Simulator containing body measurements.
     /// @param parity Compiled signed measurement expression.
@@ -939,9 +939,9 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @brief Builds one CSS boundary patch and its six-layer syndrome round.
     ///
     /// Bounds give inclusive odd data coordinates; boundary letters name the
-    /// checks retained on left, right, bottom and top edges, not absorbing-boundary
-    /// colors. Sites touching fewer than two checks are removed for Y-boundary
-    /// terminal patches. Used only by physical surgery construction.
+    /// checks retained on left, right, bottom and top edges. Absorbing-boundary
+    /// colors use a separate convention. For Y-boundary terminal patches, sites
+    /// touching fewer than two checks are removed. Used only by physical surgery construction.
     ///
     /// @param bounds Inclusive data bounds {minimum x, maximum x, minimum y, maximum y}.
     /// @param boundaries Check letters on {left, right, bottom, top} edges.

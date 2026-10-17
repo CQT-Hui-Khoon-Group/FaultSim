@@ -13,7 +13,7 @@
 ///
 /// INI/CLI tests construct Configurator and inspect normalized settings or
 /// expected exceptions. Older identifier and file smoke tests exercise only
-/// generic string splitting or filesystem operations, not component validation.
+/// generic string splitting or filesystem operations; they leave component validation untested.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces

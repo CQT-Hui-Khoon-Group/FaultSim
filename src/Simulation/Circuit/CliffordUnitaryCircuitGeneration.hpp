@@ -53,7 +53,7 @@ using QuantumOperation = std::pair<std::uint32_t, std::vector<std::uint32_t>>;
 
 ////////////////////////////////////////////////////////////
 /// @struct BravyiMaslovLayers
-/// @brief Retained canonical sampling choices, not an exponential unitary matrix.
+/// @brief Canonical sampling choices stored without materializing the unitary matrix.
 ///
 /// For n = numQubits and stride = ceil(n/64), each bit vector has stride words
 /// and each matrix has n*stride words in row-major order. Bit q uses bit q%64
@@ -280,7 +280,7 @@ std::uint64_t CliffordUnitaryCircuitGenerationRandomSeed();
 /// @param layers Valid-width Hadamard bits and destination-to-source permutation.
 /// @param i Lower-triangle row index.
 /// @param j Column index, strictly less than i.
-/// @return True when gamma1(i,j) may be sampled rather than forced to zero.
+/// @return True when gamma1(i,j) is eligible for sampling; false fixes it at zero.
 ////////////////////////////////////////////////////////////
 bool CliffordUnitaryCircuitGenerationAllowsGamma1(const BravyiMaslovLayers& layers, std::size_t i, std::size_t j);
 
@@ -290,7 +290,7 @@ bool CliffordUnitaryCircuitGenerationAllowsGamma1(const BravyiMaslovLayers& laye
 /// @param layers Valid-width Hadamard bits and destination-to-source permutation.
 /// @param i Lower-triangle row index.
 /// @param j Column index, strictly less than i.
-/// @return True when delta1(i,j) may be sampled rather than forced to zero.
+/// @return True when delta1(i,j) is eligible for sampling; false fixes it at zero.
 ////////////////////////////////////////////////////////////
 bool CliffordUnitaryCircuitGenerationAllowsDelta1(const BravyiMaslovLayers& layers, std::size_t i, std::size_t j);
 

@@ -573,7 +573,7 @@ TEST_F(NoiseTest, ChannelIdentifiersPreserveArgumentsAndAreRepeatable) {
 /// @brief Test for noise range validation and edge cases
 ///
 /// This test checks successful channel construction for the following input ranges;
-/// its bounds assertions validate the fixture values, not constructor rejection behavior:
+/// its bounds assertions validate only the fixture values; constructor rejection is untested:
 /// - Valid ranges across different scales
 /// - Boundary conditions (0.0, 1.0, single points)
 /// - High-resolution scenarios
@@ -1528,7 +1528,7 @@ TEST_F(NoiseTest, EventProbabilityHandlesZeroIdentityFaultLocations) {
 
   const double expectedProbability = distribution.at("X") * distribution.at("X");
   const double allIdentityLogProbability = noise.localization().GetAllIdentityLogProbability(noise, noiseParameter);
-  EXPECT_NEAR(allIdentityLogProbability, 0.0, 1e-12);
+  EXPECT_EQ(allIdentityLogProbability, -std::numeric_limits<double>::infinity());
 
   EXPECT_NEAR(
       std::exp(noise.localization().GetEventLogProbability(noise, noiseParameter, trialData)),

@@ -524,7 +524,7 @@ TEST_F(CollationTest, FitHill) {
 /// @brief Recover an exact rational Hill curve at training and held-out coordinates.
 ///
 /// The curve matches the fitter's initial parameters, isolating prediction and fit-result
-/// handling from optimizer basin selection. This is not a general parameter-identifiability test.
+/// handling from optimizer basin selection. General parameter identifiability is outside this test.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, FitHillRecoversExactRationalCurve) {
   const std::vector<double> x = {0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0};
@@ -1134,7 +1134,7 @@ TEST_F(CollationTest, ApplyPredictor) {
   };
 
   std::vector<double> inputValues = {0.0, 1.0, 2.0};
-  double confidenceLevel = 95.0;  // Confidence levels are given as 99.0, not 0.99
+  double confidenceLevel = 95.0;  // Confidence levels are expressed as percentages.
 
   auto result = ApplyPredictor(Predictor, inputValues, confidenceLevel);
 
@@ -1184,7 +1184,7 @@ TEST_F(CollationTest, ComputeStratifiedEstimator) {
       {3, 0.2}  // 20% probability of 3 faults
   };
 
-  double confidenceLevel = 95.0;  // Confidence levels are given as 99.0, not 0.99
+  double confidenceLevel = 95.0;  // Confidence levels are expressed as percentages.
 
   auto result = ComputeStratifiedEstimator(StrataPredictor, faultDistribution, confidenceLevel);
 
@@ -1485,7 +1485,7 @@ TEST_F(CollationTest, DiagnosticNISOmitsZeroTrialEndpointFromModelData) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Direct estimator uses exact expectation moments, not Bernoulli moments.
+/// @brief Direct estimator uses exact expectation moments.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, ComputeDirectEstimatorUsesExactExpectationMoments) {
   constexpr double confidenceLevel = 95.0;
@@ -1534,7 +1534,7 @@ TEST_F(CollationTest, FaultDistributionAnalysis) {
   std::function<std::tuple<double, double>(std::size_t)> StrataPredictor =
       [](const std::size_t faultCount) -> std::tuple<double, double> { return {faultCount * 0.1, faultCount * 0.01}; };
 
-  double confidenceLevel = 95.0;  // Confidence levels are given as 99.0, not 0.99
+  double confidenceLevel = 95.0;  // Confidence levels are expressed as percentages.
 
   // Test single fault count
   auto result1 = ComputeStratifiedEstimator(StrataPredictor, distribution1, confidenceLevel);
@@ -1622,7 +1622,7 @@ TEST_F(CollationTest, ApplyPredictorPreservesPositiveVariancesAndOrderedBounds) 
 
   // Use test data that stays within [0, 1] range to avoid clamping issues
   std::vector<double> inputValues = {0.1, 0.5, 0.9};
-  double confidenceLevel = 95.0;  // Confidence levels are given as 99.0, not 0.99
+  double confidenceLevel = 95.0;  // Confidence levels are expressed as percentages.
 
   auto result = ApplyPredictor(Predictor, inputValues, confidenceLevel);
   auto variances = std::get<1>(result);

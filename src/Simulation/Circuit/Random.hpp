@@ -136,7 +136,7 @@ class Random : public CircuitBase {
     ///
     /// Loads one concrete body and queries every registered Pauli reset and readout
     /// operation at cycle 0 and body depth + 1, respectively, using operation level
-    /// `Logical`. This is a hypothetical-site check, not an inspection of appended
+    /// `Logical`. This check evaluates hypothetical sites without inspecting appended
     /// RZ/MZ operations. Every declared wire is checked, including untouched wires.
     ///
     /// @param randomArgs Concrete argument string inside `Random(...)`.
@@ -207,7 +207,7 @@ class Random : public CircuitBase {
     ///
     /// @param numQubits Register width, including untouched qubits.
     /// @param optimizationLevel 0 preserves the sequence; 1 cancels dependency-adjacent HH
-    ///        and identical oriented CX/CX pairs. These are native levels, not a full transpiler.
+    ///        and identical oriented CX/CX pairs. These native levels implement a limited set of transformations.
     /// @param seed Optional reproducible native seed; omission uses fresh randomness.
     /// @return Dependency-respecting H/S/CX cycles; identity may return an empty layout.
     /// @throws std::invalid_argument For unsupported widths or optimization levels.
@@ -222,7 +222,7 @@ class Random : public CircuitBase {
     ////////////////////////////////////////////////////////////
     /// @brief Generate a fixed-depth circuit by sampling local Clifford gates and CX pairs.
     ///
-    /// This is not uniform sampling from the full n-qubit Clifford group.
+    /// Sampling is nonuniform over the full n-qubit Clifford group.
     /// Each cycle visits qubits in shuffled order. Each unoccupied qubit chooses
     /// a single-qubit gate or attempts a CX with equal probability; if no partner
     /// is available, it receives a single-qubit gate instead.
@@ -276,14 +276,14 @@ class Random : public CircuitBase {
     /// @brief Generates (or loads) a random Clifford circuit layout from an attribute vector.
     ///
     /// Supports Uniform, Brickwork, and Unitary types. Attributes are read in ParseAttributes
-    /// order, not looked up by name, and their values form the binary cache filename.
+    /// order without name lookup; their values form the binary cache filename.
     /// Existing bodies are loaded unless explicit cache invalidation is requested. A missing
     /// Unitary body is generated at native optimization level 1 with fresh randomness.
     /// CircuitID selects the cache entry and is not a seed; the declared width comes from
-    /// QubitCount, not from the cached layout's support. Thus an empty identity body is valid.
+    /// QubitCount independently of the cached layout's support. Thus an empty identity body is valid.
     ///
     /// @param attributes Non-empty vector from ParseAttributes for one concrete configuration,
-    ///        with scalar values rather than unexpanded ranges.
+    ///        with ranges expanded to scalar values.
     /// @return Tuple of (CircuitLayout, declared numQubits, depth). Unitary depth is the
     ///         layout's cycle count; layered generators return their requested depth.
     /// @throws std::invalid_argument For an unsupported generator, incorrect field count,

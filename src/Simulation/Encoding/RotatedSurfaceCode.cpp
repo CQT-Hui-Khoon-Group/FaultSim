@@ -464,8 +464,8 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildYReadoutSurgery(const 
   const auto transition = BuildYBoundaryTransition(codeDistance);
   const int edge = static_cast<int>(2 * codeDistance);
   auto boundary = BuildSurgeryBoundaryPatch({1, edge - 1, 1, edge - 1}, {'Z', 'X', 'Z', 'X'}, 2);
-  // This primitive's hook ordering follows its Y boundary, not the ordinary
-  // rectangular-memory order. Preserve the published orientation explicitly.
+  // This primitive's Y boundary requires its own hook ordering.
+  // Preserve the published orientation explicitly.
   boundary.circuit.assign(6, {});
   for (auto& check : boundary.checks) {
     const auto order = check.pauliType == 'X'
@@ -489,7 +489,7 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildYReadoutSurgery(const 
   stages.back().label = "Y: boundary transition";
   stages.back().circuit = transition;
   // The walking upper-right region exchanges X/Z check flows, including their
-  // locations. Its diagonal seam is a spacelike twist, not a transversal-H shortcut.
+  // locations. Its diagonal seam implements a spacelike twist without transversal H.
   const double extent = edge;
   const double middle = transition.size() / 2.0;
   stages.back().transitions = {
@@ -847,7 +847,7 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildPhaseSurgery(const std
         std::swap(vertex[0], vertex[1]);
         vertex[0] += offset;
       }
-    // The surviving data patch is checked concurrently, not stored idle while
+    // The surviving data patch is checked concurrently while
     // its branch is measured. The branch is never re-prepared after readout.
     const auto start = stage.circuit.size() - control.circuit.size();
     for (std::size_t layer = 0; layer < control.circuit.size(); ++layer)
@@ -1078,7 +1078,7 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
       previous.emplace(q[0], q[1]);
     previousChecks.insert(previousChecks.end(), patch.checks.begin(), patch.checks.end());
   }
-  // Omitted corner sites are microscopic check-layout detail, not notches in
+  // Omitted corner sites affect the microscopic check layout without introducing notches in
   // the conceptual volume. Fill only components missing rectangular corners;
   // never bridge separate patches or surgery arms.
   const auto closeDisplayCorners = [](std::set<Point>& sites) {
@@ -1320,7 +1320,7 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
       }
     }
     // Prefix readout finishes after the prior stage boundary. Carry retiring
-    // walls to that measurement cap instead of leaving a one-cycle air gap.
+    // walls to that measurement cap, closing the one-cycle gap.
     if (interfaceTime > time)
       for (const auto& [key, index] : openSheets)
         if (!nextSheets.contains(key)) {
@@ -1456,7 +1456,7 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
     if (stage.label.ends_with("Y: mixed-basis readout") && result.size() > temporalBegin) {
       // The mixed physical readout is a microscopic staircase with omitted
       // corner sites. Its conceptual cap is two solid triangles, meeting along
-      // the remaining diagonal, not a perforated grid of measured data cells.
+      // the remaining diagonal; measured data cells do not perforate this surface.
       double left = INFINITY, bottom = INFINITY, right = -INFINITY, top = -INFINITY, t = 0;
       for (std::size_t i = temporalBegin; i < result.size(); ++i)
         for (const auto& p : result[i].vertices) {
@@ -1592,7 +1592,7 @@ RotatedSurgeryDetectorModel RotatedSurfaceCode::BuildSurgeryDetectorModel(
       return combined.size();
     };
     // Echelon rows span the correct detector space but may be extensive. Shorten
-    // representatives before choosing an independent basis, rather than exposing
+    // representatives before choosing an independent basis, avoiding
     // those arbitrary elimination combinations to the matching decoder.
     bool shortened = true;
     while (shortened) {
@@ -1651,7 +1651,7 @@ RotatedSurgeryDetectorModel RotatedSurfaceCode::BuildSurgeryDetectorModel(
       const auto& output = outputQueries[i].second;
       // Prefer a reference within this physical stage. Reducing it with earlier
       // closed detectors can replace a recent syndrome by its initial value,
-      // creating long temporal error strings instead of adjacent-round checks.
+      // creating long temporal error strings that span multiple rounds.
       // Batched stage queries already carry absolute cycle offsets and share
       // one factorization; earlier closed detectors remain excluded.
       if (localParities[i]) {
@@ -2678,10 +2678,10 @@ void RotatedSurfaceCode::DescribeExperimentSpacetime(CircuitDiagramDescription& 
                                                                      : "-") +
         axis;
     if (axis == 'Y' && ideal) {
-      // A Y endpoint pairs opposite corners, rather than the adjacent pairs of
+      // A Y endpoint pairs opposite corners, unlike the adjacent pairs of
       // X/Z readout. Show its topology inside the existing ideal interval: an
       // H half-sheet joins one diagonal; the mixed cap joins the other. This is
-      // an ideal projector schematic, not an additional noisy surgery schedule.
+      // an ideal projector schematic with no additional noisy surgery schedule.
       const bool initial = time == 0;
       const double inner = initial ? preparation : preparation + body;
       const double middle = (time + inner) / 2;
@@ -3306,7 +3306,7 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
   std::map<QubitCoordinates, std::pair<char, std::int8_t>> outputReference;
   if (!surgeryStages.empty() && activeFaultOutcomeReadout != nullptr &&
       !activeFaultOutcomeReadout->second.second.empty()) {
-    // Fault labels describe the requested output, not the input Pauli basis.
+    // Fault labels describe the requested output Pauli basis.
     // A tiny ideal logical simulation fixes deterministic signs; for entangled
     // outputs the joint sign is retained even when individual marginals vanish.
     Simulator ideal("StabilizerState", logicalQubits.size(), std::mt19937(911));

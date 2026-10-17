@@ -33,6 +33,14 @@ void FourTwoTwoCodeTestProbe::SetAcceptanceProbability(const double probability)
   acceptanceProbability = probability;
 }
 
+void FourTwoTwoCodeTestProbe::SetRejectionsForInitialization(const PauliEigenstate& initialization, std::size_t count) {
+  rejectionOverrides[initialization] = count;
+}
+
+const std::vector<SampledFaultConfiguration>& FourTwoTwoCodeTestProbe::GetAttemptFaults(const PauliEigenstate& initialization) const {
+  return attemptFaults.at(initialization);
+}
+
 std::size_t FourTwoTwoCodeTestProbe::GetAttemptCount(const PauliEigenstate& initialization) const {
   const auto found = attemptCounts.find(initialization);
   return found == attemptCounts.end() ? 0 : found->second;
@@ -54,7 +62,10 @@ double FourTwoTwoCodeTestProbe::EvolveAttemptAndConditionOnAcceptance(
   ErrorCorrectionCodeBase::EvolveAttemptAndConditionOnAcceptance(
       state, initialization, faultConfiguration, noise, endingCycleIndex);
   ++finalizeAttemptCallCount;
-  if (++attemptCounts[initialization] <= rejectionsPerInitialization) {
+  attemptFaults[initialization].push_back(faultConfiguration);
+  const auto override = rejectionOverrides.find(initialization);
+  const auto rejected = (override == rejectionOverrides.end() ? rejectionsPerInitialization : override->second);
+  if (++attemptCounts[initialization] <= rejected) {
     return 0.0;
   }
   if (remainingRejectedAttempts > 0) {

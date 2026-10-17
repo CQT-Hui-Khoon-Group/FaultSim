@@ -292,7 +292,7 @@ static double TestSteaneCodeRunSteaneUnitaryMemoryExpectation(const std::string&
       simulatorIdentifier,
       true);
   const auto results = memory.Run(simulatorIdentifier);
-  return results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation;
+  return results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).at(0).trialExpectation;
 }
 
 ////////////////////////////////////////////////////////////
@@ -360,7 +360,7 @@ TEST_F(SteaneCodeTest, IdealInitializationYieldsUnitFidelity) {
   const auto results = encoding().Run(noise, decoding);
   ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
   ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("Memory(+Z)"));
-  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("Memory(+Z)").trialExpectation, 1.0);
+  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("Memory(+Z)").at(0).trialExpectation, 1.0);
 }
 
 ////////////////////////////////////////////////////////////

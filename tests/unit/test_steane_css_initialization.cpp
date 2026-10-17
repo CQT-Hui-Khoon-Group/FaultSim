@@ -4,7 +4,7 @@
 ///
 /// Checks product-state preparation followed by complementary CSS syndrome
 /// measurements. The resulting logical states are validated through stabilizers
-/// and observables rather than only their computational-basis probabilities.
+/// and observables beyond their computational-basis probabilities.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -267,7 +267,7 @@ TEST_F(SteaneCssInitializationTest, IdealRun_AllSixPauliLabels_SameBasisFidelity
     const auto results = encoding().Run(noise, decoding, "StabilizerState");
     ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
     ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains(circuitId));
-    EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).trialExpectation, 1.0);
+    EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitId).at(0).trialExpectation, 1.0);
   }
 }
 

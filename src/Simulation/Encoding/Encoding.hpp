@@ -144,7 +144,7 @@ class Encoding {
     /// CliNR uses its stretched-exponential model; FourTwoTwo uses shape-preserving
     /// PCHIP interpolation with a constant extension beyond its last observation.
     ///
-    /// @param encodingScheme Concrete encoding identifier, not an overhead sweep.
+    /// @param encodingScheme Concrete encoding identifier; overhead sweeps must be resolved first.
     /// @param circuitConfig Concrete constituent circuit identifier.
     /// @param successesByFaultCount Accepted proposal counts at sampled fault counts.
     /// @param trialsByFaultCount Corresponding total proposal counts.

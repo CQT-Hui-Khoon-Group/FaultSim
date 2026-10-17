@@ -155,11 +155,12 @@ std::vector<std::vector<double>> Circuit::AggregateData(
     const std::string& circuitConfig,
     const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
     std::tuple<int, int, int> uncertaintyColumns,
-    double confidenceLevel) {
+    double confidenceLevel,
+    const ComponentCovariances* componentCovariances) {
   auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
 
   if (circuitType == "Memory") {
-    return Memory::AggregateData(circuitArgs, componentResults, uncertaintyColumns, confidenceLevel);
+    return Memory::AggregateData(circuitArgs, componentResults, uncertaintyColumns, confidenceLevel, componentCovariances);
   } else if (circuitType == "BellPair") {
     const auto component = BellPair::GetComponentCircuitConfigurations(circuitArgs).front();
     if (componentResults.size() != 1 || !componentResults.contains(component))

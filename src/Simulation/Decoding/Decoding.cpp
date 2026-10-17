@@ -219,33 +219,12 @@ std::vector<std::string> Decoding::ConstructDecoderIdentifiers(
 }
 
 bool Decoding::ShouldDeferContextDecoder(const EncodingBase& encoding, const std::string& circuitIdentifier) {
-  if (encoding.HasNoisyInitalization() || encoding.HasNoisyObservables()) {
-    return false;
-  }
-  return circuitIdentifier == "Memory(AVG)" || circuitIdentifier == "Memory(WRST)";
+  return ResolveFaultOutcomeCacheContexts(encoding, circuitIdentifier).size() > 1;
 }
 
 std::string Decoding::BuildContextDecoderKey(const EncodingBase& encoding, const std::string& circuitIdentifier) {
-  if (encoding.HasNoisyInitalization() || encoding.HasNoisyObservables() || encoding.UsesReadoutParityFaultModel() ||
-      circuitIdentifier.rfind("Memory(", 0) != 0) {
-    return FilesystemPathSanitizer(circuitIdentifier);
-  }
-
-  const std::size_t openParen = circuitIdentifier.find('(');
-  const std::size_t closeParen = circuitIdentifier.rfind(')');
-  if (openParen == std::string::npos || closeParen == std::string::npos || closeParen <= openParen) {
-    return "Memory";
-  }
-
-  const std::string args = circuitIdentifier.substr(openParen + 1, closeParen - openParen - 1);
-  const std::size_t readoutSeparator = args.find('|');
-  const std::string readoutArgs = ((readoutSeparator == std::string::npos) ? args : args.substr(readoutSeparator + 1));
-  for (const char character : readoutArgs) {
-    if (character == 'X' || character == 'Y' || character == 'Z') {
-      return std::string("Memory(") + character + ")";
-    }
-  }
-  return "Memory";
+  (void)encoding;
+  return FilesystemPathSanitizer(circuitIdentifier);
 }
 
 std::unique_ptr<DecoderBase> Decoding::BuildDecoderForContext(

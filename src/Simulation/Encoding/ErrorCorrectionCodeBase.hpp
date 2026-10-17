@@ -108,14 +108,14 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Runs the ECC with the given noise and decoding backends.
     ///
-    /// Samples a fault configuration, evolves the encoded circuit, and records trial expectations
-    /// per decoder and circuit id. The decoder registry must already be configured by the caller.
+    /// Evaluates shared proposals on all initializations until each has accepted. All outcomes
+    /// and extra acceptances are retained per decoder and circuit id. The decoder registry
+    /// must already be configured by the caller.
     ///
     /// @param noise Fault localization and channel sampling for trial evolution.
     /// @param decoding Decoder registry (native and/or MWPM, etc.).
     /// @param simulatorIdentifier Quantum simulator backend for trial evolution.
-    /// @return Accepted trial data keyed by decoder then circuit configuration; the rejected map
-    ///         is empty because this base does not reject sampled configurations.
+    /// @return Accepted trial vectors, rejected attempts and shared-proposal membership.
     ////////////////////////////////////////////////////////////
     EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState") override;
 
@@ -150,7 +150,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         const PauliOperator& observable) = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Gets code distances, not correctable-fault counts, for each Pauli component.
+    /// @brief Gets the code distance for each Pauli component; correction capacity must be derived separately.
     ///
     /// @return @c codeDistances (Pauli error type to code distance).
     ////////////////////////////////////////////////////////////
@@ -182,8 +182,24 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param circuitIdentifier Circuit layout identifier used for cache paths.
     /// @return The shared working table, populated from the resolved contexts, or empty if none.
     ///         Subsequent fault-outcome retrieval can replace its contents.
+    /// @throws std::invalid_argument If constituent contexts assign different effects to one physical event.
     ////////////////////////////////////////////////////////////
     virtual const std::vector<FaultEvent>& GetFaultOutcomes(const Noise& noise, const std::string& circuitIdentifier) const override;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Owned calibration tables with their preparation and measurement contexts.
+    /// Each tuple holds initialization, observable, circuit identifier and physical events.
+    ////////////////////////////////////////////////////////////
+    using FaultOutcomeContextTable = std::tuple<PauliEigenstate, PauliOperator, std::string, std::vector<FaultEvent>>;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Retrieves each requested calibration context without pooling physical probabilities.
+    /// @param noise Initialized noise localization.
+    /// @param circuitIdentifier Requested context or aggregate memory identifier.
+    /// @return Owned context tables, safe across later calibration retrievals.
+    ////////////////////////////////////////////////////////////
+    std::vector<FaultOutcomeContextTable> GetFaultOutcomeContextTables(
+        const Noise& noise, const std::string& circuitIdentifier) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Identifies the resolved detector model without generating fault outcomes.
@@ -226,7 +242,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @brief Calculates the joint detector/logical distribution of explicit literal faults.
     ///
     /// Does not multiply by occurrence probabilities or write fault-outcome caches.
-    /// Executes the combined faults rather than convolving singleton outcomes.
+    /// Executes combined faults jointly; singleton outcomes cannot simply be convolved.
     /// Like ordinary extraction, this mutates encoding extraction bookkeeping and
     /// must not run concurrently on the same encoding instance.
     ///
@@ -290,7 +306,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @brief Returns the active extraction reference or the ordinary cached preparation.
     ///
     /// During synchronized fault extraction, derived detector bookkeeping must use
-    /// this reference rather than an ordinary trial backend's initialization cache.
+    /// this calibration reference independently of ordinary trial initialization caches.
     ///
     /// @param initialization Logical preparation whose cached state is requested outside extraction.
     /// @return Reference state, or nullptr when no ordinary preparation is cached.
@@ -320,7 +336,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Resolves random logical readout as part of conditioned fault-outcome extraction.
     ///
-    /// Measures only nondeterministic encoded logical Paulis using existing data qubits.
+    /// The default implementation measures only nondeterministic encoded logical Paulis using existing data qubits.
     /// Basis changes and parity-accumulation gates are undone after measurement;
     /// the measurement collapse is retained. Detector extraction must precede this ideal readout.
     /// This helper is not used by ordinary Monte Carlo trials.
@@ -328,7 +344,20 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param state Post-circuit extraction state with an active conditioned-measurement session.
     /// @param initialization Logical axes whose signs are used by ExtractObservableFlips.
     ////////////////////////////////////////////////////////////
-    void ResolveFaultOutcomeLogicalMeasurements(Simulator& state, const PauliEigenstate& initialization) const;
+    virtual void ResolveFaultOutcomeLogicalMeasurements(Simulator& state, const PauliEigenstate& initialization) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Resolves a nondeterministic encoded Pauli during conditioned calibration.
+    ///
+    /// Deterministic expectations are left unchanged. Otherwise, measures the joint parity
+    /// on existing data qubits, then undoes the basis changes and parity-accumulation gates.
+    /// The measurement collapse and its conditioned branch remain; no detector is added.
+    ///
+    /// @param state Calibration state with an active conditioned-measurement session.
+    /// @param pauli Encoded Pauli whose eigenstate branch must be resolved.
+    /// @throws std::logic_error If a nondeterministic Pauli has empty nonidentity support.
+    ////////////////////////////////////////////////////////////
+    static void ResolveFaultOutcomePauliMeasurement(Simulator& state, const PauliOperator& pauli);
 
     ////////////////////////////////////////////////////////////
     /// @brief Lists detectors whose measured syndrome disagrees with the predicted frame.
@@ -448,7 +477,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// of the affine output map. Other encodings retain zero, basis, and all-minus
     /// branch probes; random decisions are local to each fault configuration.
     /// Nondeterministic logical readout is measured after detector extraction and
-    /// included in the conditional branches, rather than treated as a certain flip.
+    /// included in the conditional branches with its branch probability.
     ///
     /// @param faultConfiguration Literal single- or multi-fault insertion.
     /// @param noise Noise localization used to execute inserted operations.

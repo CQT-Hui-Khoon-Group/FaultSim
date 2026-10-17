@@ -113,7 +113,7 @@ void CodeCapacity::Initialize(const Encoding& encoding, const Noise& noise) {
               circuitLocation.qubits.push_back(qubits[i]);
             }
 
-            // Filter each operation instance, not all disjoint targets sharing
+            // Filter each operation instance separately, including disjoint targets sharing
             // its label; a reset/ancilla site must not suppress unrelated data.
             if (std::any_of(circuitLocation.qubits.begin(), circuitLocation.qubits.end(),
                 [&](const auto& q) { return excludedQubits.contains(q); })) continue;

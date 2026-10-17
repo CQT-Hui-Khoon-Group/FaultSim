@@ -73,7 +73,7 @@ class ScaledComposition : public ChannelBase {
     /// @brief Finds and caches the numerical endpoint used for inverse calibration.
     ///
     /// Probes the initial increasing branch subject to child-domain limits. This
-    /// is a numerical domain selection, not a proof of monotonicity between probes.
+    /// selects a numerical domain; monotonicity between probes remains unproven.
     ///
     /// @param numQubits Channel arity (one or two).
     /// @return Maximum supported reference child infidelity.
@@ -84,7 +84,7 @@ class ScaledComposition : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs Kraus operators by composing children at their weighted targets.
     ///
-    /// @param referenceChannelInfidelity Reference child infidelity s, not composite infidelity.
+    /// @param referenceChannelInfidelity Child infidelity s used as the reference strength; composite infidelity is measured separately.
     /// @param numQubits Channel arity (one or two).
     /// @return Kraus representation of the ordered composite channel.
     /// @throws std::invalid_argument If the reference, arity, or child target is invalid.
@@ -142,7 +142,7 @@ class ScaledComposition : public ChannelBase {
     std::vector<std::pair<Channel, double>> components;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether weighted child targets are AVG rather than WRST infidelities.
+    /// @brief Whether weighted child targets use AVG infidelity; false selects WRST.
     ////////////////////////////////////////////////////////////
     bool averageChildren = false;
 

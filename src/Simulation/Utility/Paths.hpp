@@ -125,7 +125,7 @@ bool FileTimestampMatches(const std::filesystem::path& referenceFile, const std:
 /// @brief Writes a file's modification timestamp to a timestamp file.
 ///
 /// Stores one native binary std::time_t value after converting the file clock to
-/// system-clock time. This is not a portable timestamp format.
+/// system-clock time. This timestamp format is platform-dependent.
 ///
 /// @param referenceFile The file whose timestamp to store.
 /// @param timestampFile The file to store the timestamp in.

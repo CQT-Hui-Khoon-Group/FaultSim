@@ -55,7 +55,7 @@ TEST(RotatedSurfaceSurgery, YTransitionValidatesDistance) {
 ////////////////////////////////////////////////////////////
 /// @brief Ideal memory endpoints retain basis/sign and do not mutate any physical layer.
 ///
-/// Concrete context, not the display name, determines boundaries. Ideal analytical
+/// Concrete context determines boundaries independently of the display name. Ideal analytical
 /// readout must terminate the volume even without a terminal physical M gate.
 ////////////////////////////////////////////////////////////
 TEST(RotatedSurfaceSpacetime, IdealMemoryBoundaries) {
@@ -289,8 +289,7 @@ TEST(RotatedSurfaceSpacetime, PartialAndJointObservation) {
 ////////////////////////////////////////////////////////////
 /// @brief Spacetime descriptions retain finalized physical timing without changing the circuit.
 ///
-/// Uses compiled H/S and a two-block Clifford schedule, not synthetic renderer
-/// geometry. Boundaries, temporal caps and primitive-owned domain walls are all
+/// Derives geometry from compiled H/S and a two-block Clifford schedule. Boundaries, temporal caps and primitive-owned domain walls are all
 /// required. Repeated description requests must leave every physical layer intact.
 ////////////////////////////////////////////////////////////
 TEST(RotatedSurfaceSurgery, CompiledSpacetimeUsesPhysicalTiming) {
@@ -411,7 +410,7 @@ TEST(RotatedSurfaceSpacetime, MovingCornersAndTransferredSites) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Prefix measurements close the outgoing volume at the cap, not one cycle early.
+/// @brief Prefix measurements close the outgoing volume exactly at the cap.
 ////////////////////////////////////////////////////////////
 TEST(RotatedSurfaceSpacetime, PrefixReadoutClosesVolume) {
   const auto stages = RotatedSurfaceCode::BuildHadamardSurgery(3);
@@ -1635,7 +1634,7 @@ static std::string RotatedObservableKey(const QubitCoordinates& logicalQubit, co
 /// @brief Sort serialized fault/outcome records for cache comparisons, excluding branch identifiers.
 ///
 /// @param faultEvents Localized fault events and their conditional outcomes.
-/// @return Canonical textual digest, not a cryptographic hash.
+/// @return Canonical text representation for comparison; provides no cryptographic integrity guarantee.
 ////////////////////////////////////////////////////////////
 static std::string RotatedFaultOutcomesCanonicalDigest(const std::vector<FaultEvent>& faultEvents) {
   std::vector<std::string> rows;
@@ -2614,7 +2613,7 @@ TEST_F(RotatedSurfaceCodeTest, DirectNoisyYPreparationPreservesLogicalSigns) {
         Decoding decoding({"Native"});
         for (int sample = 0; sample < 16; ++sample) {
           const auto results = encoding().Run(noise, decoding);
-          EXPECT_NEAR(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("test").trialExpectation, 1.0, 1e-12);
+          EXPECT_NEAR(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("test").at(0).trialExpectation, 1.0, 1e-12);
         }
       }
 }
@@ -2645,7 +2644,7 @@ TEST_F(RotatedSurfaceCodeTest, ParallelYPreparationsRemainIndependent) {
   EXPECT_EQ(caps, 4U);
   Decoding decoding({"Native"});
   for (int sample = 0; sample < 16; ++sample)
-    EXPECT_DOUBLE_EQ(encoding().Run(noise, decoding).acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("test").trialExpectation, 1.0);
+    EXPECT_DOUBLE_EQ(encoding().Run(noise, decoding).acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("test").at(0).trialExpectation, 1.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -2663,7 +2662,7 @@ TEST_F(RotatedSurfaceCodeTest, DirectYMemoryStateVectorAgrees) {
     noise.localization().ConstructNoiseMap(encoding, noise);
     Decoding decoding({"Native"});
     for (int sample = 0; sample < 4; ++sample)
-      EXPECT_NEAR(encoding().Run(noise, decoding, "StateVector").acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("test").trialExpectation, 1.0, 1e-10);
+      EXPECT_NEAR(encoding().Run(noise, decoding, "StateVector").acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("test").at(0).trialExpectation, 1.0, 1e-10);
   }
 }
 
@@ -2794,7 +2793,7 @@ TEST_F(RotatedSurfaceCodeTest, FaultFreeMemoryProducesUnitFidelity) {
   const auto results = encoding().Run(noise, decoding);
   ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
   ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("Memory(+Z)"));
-  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("Memory(+Z)").trialExpectation, 1.0);
+  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("Memory(+Z)").at(0).trialExpectation, 1.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -3663,7 +3662,7 @@ TEST_F(RotatedSurfaceCodeTest, LogicalHadamardMapsZPreparationToXObservable) {
   const auto results = encoding().Run(noise, decoding);
   ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
   ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("HMapsZToX"));
-  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("HMapsZToX").trialExpectation, 1.0);
+  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("HMapsZToX").at(0).trialExpectation, 1.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -3684,7 +3683,7 @@ TEST_F(RotatedSurfaceCodeTest, PhaseSurgeryImplementsLogicalYObservable) {
   const auto results = encoding().Run(noise, decoding);
   ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
   ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("SMapsXToY"));
-  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("SMapsXToY").trialExpectation, 1.0);
+  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("SMapsXToY").at(0).trialExpectation, 1.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -3702,7 +3701,7 @@ TEST_F(RotatedSurfaceCodeTest, CnotCreatesBellStabilizerExpectation) {
   const auto results = encoding().Run(noise, decoding);
   ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
   ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("BellXX"));
-  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("BellXX").trialExpectation, 1.0);
+  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("BellXX").at(0).trialExpectation, 1.0);
 }
 
 

@@ -12,6 +12,8 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
+#include <Simulation/Encoding/RepetitionCode.hpp>
+#include <iostream>
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Encoding/None.hpp>
@@ -117,7 +119,7 @@ static Eigen::VectorXcd ApplyFactoredDenseReference(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief General two-qubit orbits, content-cache eviction and clones match dense trajectories.
+/// @brief General two-qubit orbits, retained content caches and clones match dense trajectories.
 ///
 /// Fixed complex matrices provide non-product Kraus maps without channel-generation
 /// randomness. Repeated and changing plans are interleaved with changing Clifford frames.
@@ -192,6 +194,32 @@ TEST(FrameFactoredStateVectorTest, GeneralChannelTilesAndProbabilityCache) {
       }
       EXPECT_NEAR(simulator.PeekPauliExpectation({false, {}}), 1.0, 2e-13);
     }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Large Kraus lists preserve dense evolution beyond the former plan-size limits.
+////////////////////////////////////////////////////////////
+TEST(FrameFactoredStateVectorTest, LargeProbabilityPlanMatchesDense) {
+  const std::complex<double> imaginary(0, 1);
+  const Eigen::MatrixXcd a = std::cos(.31) * I - imaginary * std::sin(.31) * (X + Y + Z) / std::sqrt(3.0);
+  const Eigen::MatrixXcd b = std::cos(.27) * I - imaginary * std::sin(.27) * (X + Y + Z) / std::sqrt(3.0);
+  const Eigen::MatrixXcd unitary = Eigen::kroneckerProduct(a, b).eval();
+  const std::vector<Eigen::MatrixXcd> operators(128, unitary / std::sqrt(128.0));
+  const auto expansion = ExpandKrausOperators(operators, 2);
+  std::size_t terms = 0;
+  for (const auto& branch : expansion)
+    terms += branch.terms.size();
+  ASSERT_GT(expansion.size(), 64U);
+  ASSERT_GT(terms, 1024U);
+  TestFrameFactoredProbe simulator(2, std::mt19937(81));
+  simulator.RegisterQubits({{0}, {1}});
+  Eigen::VectorXcd state = Eigen::VectorXcd::Zero(4);
+  state[0] = 1.0;
+  for (unsigned step = 0; step < 3; ++step) {
+    simulator.Channel(operators, {0, 1});
+    state = ApplyFactoredDenseReference(state, unitary, {0, 1});
+    ExpectFactoredDenseEqual(simulator, state);
   }
 }
 
@@ -1129,7 +1157,7 @@ TEST(SimulatorPreparedTest, EncodingRunsPreserveIdealAndNoisyInitializationReado
         ASSERT_EQ(result.acceptedTrials.size(), 1U);
         const auto& trials = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER);
         ASSERT_EQ(trials.size(), 1U);
-        const auto& trial = trials.at(circuitId);
+        const auto& trial = trials.at(circuitId).at(0);
         EXPECT_NEAR(trial.trialExpectation, 1.0, 1e-12);
         EXPECT_NEAR(trial.configurationAcceptanceProbability, 1.0, 1e-12);
         EXPECT_TRUE(result.rejectedConfigurations.empty());
@@ -1894,7 +1922,7 @@ TEST_F(SimulatorTest, SingleLayoutMatchesVectorEvolutionForEveryBackend) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Unequal-depth vector layouts remain interleaved rather than executing sequentially.
+/// @brief Unequal-depth vector layouts preserve interleaved execution.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulatorTest, VectorEvolutionPreservesInterleavingForEveryBackend) {
   for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
@@ -2319,5 +2347,58 @@ TEST(SimulatorPostselection, ConditionsBeforeLaterGatesAndKeepsSessionsSeparate)
     EXPECT_TRUE(state().EndConditionedMeasurements().empty());
     state().BeginPostselectedMeasurements({});
     EXPECT_DOUBLE_EQ(state().EndPostselectedMeasurements(), 1.0);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Checks coordinate registration reuses allocated qubits and preserves their state.
+////////////////////////////////////////////////////////////
+TEST(RevisedFixes, RegisteringCoordinatesUsesExistingCapacity) {
+  for (const std::string backend : {"StabilizerState", "FrameFactoredStateVector", "StateVector", "DensityMatrix"}) {
+    SCOPED_TRACE(backend);
+    Simulator state(backend, 3);
+    state().AddQubits(std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>{{0}, {1}, {2}});
+    EXPECT_EQ(state().GetNumQubits(), 3U);
+    EXPECT_EQ(state().GetRegisteredQubits().size(), 3U);
+    state().ApplyInstructionCycle({{"X", {{0}}}});
+    state().AddQubits(std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>{{0}, {1}, {2}});
+    EXPECT_EQ(state().GetNumQubits(), 3U);
+    state().AddQubits(std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>{{3}});
+    EXPECT_EQ(state().GetNumQubits(), 4U);
+    EXPECT_NEAR(state().PeekPauliExpectation({false, {{{0}, 'Z'}}}), -1.0, 1e-12);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Exposes the allocated register width of a prepared repetition-code state.
+////////////////////////////////////////////////////////////
+class ReviewRepetition : public RepetitionCode {
+ public:
+  using RepetitionCode::RepetitionCode;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Returns the simulator width retained for an ideal logical preparation.
+  ///
+  /// @param init Logical preparation identifying the cached ideal state.
+  /// @return Allocated physical-qubit count.
+  ////////////////////////////////////////////////////////////
+  std::uint64_t PreparedWidth(const PauliEigenstate& init) const {
+    return encodedIdealInitalizationStates.at(init)().GetNumQubits();
+  }
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Checks repetition preparation allocates only the declared data and ancilla qubits.
+////////////////////////////////////////////////////////////
+TEST(RevisedFixes, RepetitionDoesNotAllocateUnusedAncillaCopies) {
+  for (const std::size_t distance : {3U, 5U}) {
+    ReviewRepetition encoding("Z|" + std::to_string(distance), "StabilizerState");
+    Noise noise("Depolarizing[CodeCapacity]", {0.001, 0.001, 1});
+    const PauliEigenstate init{{{0}, {'Z', true}}};
+    encoding.Initialize({{"one", {{{"I", {{0}}}}}}},
+        {{init, {{{false, {{{0}, 'Z'}}}, "one"}}}}, noise, false, false, "StabilizerState");
+    std::cout << "repetition distance=" << distance << " declared=" << encoding.GetEncodedQubitCount()
+              << " allocated=" << encoding.PreparedWidth(init) << '\n';
+    EXPECT_EQ(encoding.PreparedWidth(init), 2 * distance - 1);
   }
 }

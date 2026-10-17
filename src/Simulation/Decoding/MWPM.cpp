@@ -171,9 +171,6 @@ MWPM::MWPM(const MWPM& other)
 
 std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> MWPM::Decode(const std::vector<Detector>& defects) {
   std::vector<std::uint64_t> detectionEvents = DefectsToRows(defects);
-  if (detectionEvents.empty()) {
-    return {};
-  }
   if (!userGraph) {
     throw std::runtime_error("MWPM::Decode: matching graph is not initialized.");
   }
@@ -248,10 +245,8 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
     return result;
   }
   std::vector<std::int64_t> selected;
-  if (!diagnostic.flips.empty()) {
-    pm::decode_detection_events_to_edges_with_edge_correlations(
-        userGraph->get_mwpm_with_search_graph(), diagnostic.flips, selected);
-  }
+  pm::decode_detection_events_to_edges_with_edge_correlations(
+      userGraph->get_mwpm_with_search_graph(), diagnostic.flips, selected);
   std::set<std::pair<std::size_t, std::size_t>> selectedPairs;
   for (std::size_t i = 0; i < selected.size(); i += 2) {
     const auto first = static_cast<std::size_t>(selected[i]);
@@ -293,7 +288,7 @@ void MWPM::RefreshDecoderWeights(const Noise& noise) {
   LoadOrComputeWeights(noise);
   if (previous == effectiveColumnProbabilities)
     return;
-  // Single-fault lift ambiguity depends on support, not the positive weights.
+  // Support determines single-fault lift ambiguity independently of positive weights.
   const bool supportChanged =
       (previous.size() != effectiveColumnProbabilities.size() ||
        !std::equal(
@@ -456,7 +451,7 @@ void MWPM::BuildTopologyFromFaultEvents(const std::vector<FaultEvent>& faultEven
           continue;
         }
         std::vector<std::uint64_t> detectorRows(detectorRowSet.begin(), detectorRowSet.end());
-        // PyMatching accepts graph edges rather than hyperedges. Project a multi-detector
+        // PyMatching requires graph edges. Project a multi-detector
         // outcome into deterministic nearby pairs; edgeIndicesByColumn later preserves their
         // common parent so correlated decoding can still treat the pairs as joint evidence.
         const auto pairedEdges = PairMultiDetectorOutcome(std::move(detectorRows));
@@ -575,6 +570,7 @@ void MWPM::BuildUserGraph(bool rebuildLifts) {
     ComputeMergedEdgeWeights();
   }
   userGraph = CreateUserGraph(edgeWeights, effectiveColumnProbabilities, &representativeGraphEdges);
+  hasNegativeWeights = std::any_of(edgeWeights.begin(), edgeWeights.end(), [](double weight) { return weight < 0.0; });
   if (rebuildLifts)
     BuildSingleFaultLifts();
 }
@@ -607,6 +603,8 @@ void MWPM::BuildSingleFaultLifts() {
 }
 
 std::optional<std::size_t> MWPM::SingleFaultLift(const std::vector<std::uint64_t>& rows) const {
+  if (hasNegativeWeights)
+    return std::nullopt;
   auto key = rows;
   std::sort(key.begin(), key.end());
   const auto it = singleFaultLifts.find(key);

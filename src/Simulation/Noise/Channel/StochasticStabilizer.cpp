@@ -141,22 +141,7 @@ void StochasticStabilizer::InvalidateEnsembleCaches() const {
   twoQubitCorrelatedLabels.clear();
 
   const std::string baseArgs = std::to_string(stabilizerCount) + "|" + std::to_string(identifier);
-  const std::string ensembleName = ConstructParameterizedIdentifier("StochasticStabilizer", baseArgs, "()", true);
-  const std::filesystem::path channelDirectory = GetChannelDir();
-  if (!std::filesystem::exists(channelDirectory)) {
-    return;
-  }
-
-  std::vector<std::filesystem::path> matchingPaths;
-  for (const auto& entry : std::filesystem::directory_iterator(channelDirectory)) {
-    const std::string entryName = entry.path().filename().string();
-    if (entryName.starts_with(ensembleName)) {
-      matchingPaths.push_back(entry.path());
-    }
-  }
-  for (const std::filesystem::path& path : matchingPaths) {
-    ClearCachePath(path);
-  }
+  ClearSeedFamilyCaches(ConstructParameterizedIdentifier("StochasticStabilizer", baseArgs));
 }
 
 void StochasticStabilizer::GenerateRandomStabilizerRatios() {
@@ -237,12 +222,10 @@ void StochasticStabilizer::LoadStabilizerRatiosFromFile(const std::filesystem::p
     throw std::runtime_error("StochasticStabilizer::LoadStabilizerRatiosFromFile: unable to open " + filePath.string());
   }
 
-  constexpr std::size_t maximumLabelLength = 1U << 20U;
   std::unordered_map<std::string, double> loadedRatios;
   while (file.peek() != std::char_traits<char>::eof()) {
     std::size_t labelLength = 0;
-    if (!file.read(reinterpret_cast<char*>(&labelLength), sizeof(labelLength)) || labelLength == 0 ||
-        labelLength > maximumLabelLength) {
+    if (!file.read(reinterpret_cast<char*>(&labelLength), sizeof(labelLength)) || labelLength == 0) {
       throw std::runtime_error("StochasticStabilizer::LoadStabilizerRatiosFromFile: invalid label length.");
     }
     std::string label(labelLength, ' ');
@@ -437,12 +420,10 @@ void StochasticStabilizer::LoadTwoQubitCorrelatedLabelsFromFile(const std::files
         "StochasticStabilizer::LoadTwoQubitCorrelatedLabelsFromFile: unable to open " + filePath.string());
   }
 
-  constexpr std::size_t maximumLabelLength = 1U << 20U;
   std::unordered_map<std::string, std::string> loadedLabels;
   while (file.peek() != std::char_traits<char>::eof()) {
     std::size_t labelLength = 0;
-    if (!file.read(reinterpret_cast<char*>(&labelLength), sizeof(labelLength)) || labelLength == 0 ||
-        labelLength > maximumLabelLength) {
+    if (!file.read(reinterpret_cast<char*>(&labelLength), sizeof(labelLength)) || labelLength == 0) {
       throw std::runtime_error("StochasticStabilizer::LoadTwoQubitCorrelatedLabelsFromFile: invalid key length.");
     }
     std::string label(labelLength, ' ');
@@ -450,8 +431,7 @@ void StochasticStabilizer::LoadTwoQubitCorrelatedLabelsFromFile(const std::files
     if (!file.read(
             label.data(),
             CheckedIntegerCast<std::streamsize>(labelLength, "StochasticStabilizer correlated key bytes")) ||
-        !file.read(reinterpret_cast<char*>(&valueLength), sizeof(valueLength)) || valueLength == 0 ||
-        valueLength > maximumLabelLength) {
+        !file.read(reinterpret_cast<char*>(&valueLength), sizeof(valueLength)) || valueLength == 0) {
       throw std::runtime_error("StochasticStabilizer::LoadTwoQubitCorrelatedLabelsFromFile: invalid entry.");
     }
     std::string twoQubitLabel(valueLength, ' ');

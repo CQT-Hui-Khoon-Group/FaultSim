@@ -519,7 +519,7 @@ CircuitExecutionTrace CliNR::TraceFaultConfiguration(
     const auto found = circuits.find(circuitConfig);
     if (found != circuits.end()) {
       trace.accepted = true;
-      trace.expectations[decoder] = found->second.trialExpectation;
+      trace.expectations[decoder] = found->second.at(0).trialExpectation;
     }
   }
   return trace;
@@ -540,28 +540,30 @@ EncodingRunResult CliNR::RunImpl(
 
   const bool isStabilizerSimulation = (simulatorIdentifier == "StabilizerState");
 
-  for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
+  std::unordered_set<PauliEigenstate, ProjectHash<PauliEigenstate>> acceptedInitializations;
+  while (acceptedInitializations.size() < circuitConfigurations.size()) {
+    SampledFaultConfiguration faultConfiguration;
+    double trialWeight = 1.0;
     if constexpr (recordExecution) {
-      if (std::none_of(observableConfigs.begin(), observableConfigs.end(), [&](const auto& item) {
-            return item.second == trace->circuitConfig;
-          })) {
-        continue;
-      }
+      faultConfiguration = trace->faults;
+    } else if (isStabilizerSimulation) {
+      std::tie(faultConfiguration, trialWeight) = noise.localization().SampleCircuit();
     }
-    const auto& prepared = *preparedEncodedCircuits.at(initialization);
-    const auto& preparedCircuitRef = prepared.batches;
-    bool accepted = false;
-    while (!accepted) {
-      SampledFaultConfiguration faultConfiguration;
-      double trialWeight = 1.0;
+    results.proposalSeeds.emplace_back();
+    for (const auto& [initialization, observableConfigs] : circuitConfigurations) {
       if constexpr (recordExecution) {
-        faultConfiguration = trace->faults;
-      } else if (isStabilizerSimulation) {
-        std::tie(faultConfiguration, trialWeight) = noise.localization().SampleCircuit();
+        if (std::none_of(observableConfigs.begin(), observableConfigs.end(), [&](const auto& item) {
+              return item.second == trace->circuitConfig;
+            })) {
+          continue;
+        }
       }
-
+      const auto& prepared = *preparedEncodedCircuits.at(initialization);
+      const auto& preparedCircuitRef = prepared.batches;
       const std::uint64_t numEncodedQubits = encodedQubitCount;
       const auto attemptSeed = (recordExecution ? *trace->seed : GenerateTrialSeed());
+      for (const auto& [observable, circuitConfig] : observableConfigs)
+        results.proposalSeeds.back()[circuitConfig] = attemptSeed;
       Simulator state;
       double configurationAcceptanceProbability = 1.0;
       bool reject = false;
@@ -696,7 +698,6 @@ EncodingRunResult CliNR::RunImpl(
         state().Evolve(*prepared.auxiliary.at(0));
       }
       if (reject) {
-        std::size_t remainingRecipients = observableConfigs.size();
         for (const auto& [observable, circuitConfig] : observableConfigs) {
           if constexpr (recordExecution) {
             if (circuitConfig != trace->circuitConfig) {
@@ -705,16 +706,14 @@ EncodingRunResult CliNR::RunImpl(
           }
           (void)(observable);
           auto& configurations = results.rejectedConfigurations[NATIVE_DECODER_IDENTIFIER][circuitConfig];
-          if (--remainingRecipients == 0) {
-            configurations.push_back({std::move(faultConfiguration), attemptSeed});
-          } else {
-            configurations.push_back({faultConfiguration, attemptSeed});
-          }
+          configurations.push_back({faultConfiguration, attemptSeed});
         }
+        if constexpr (recordExecution)
+          return results;
         continue;
       }
 
-      accepted = true;
+      acceptedInitializations.insert(initialization);
       if (analyzed && !analyzed->GetOutcomeAnalysis()->acceptance.IsConsistent()) {
         throw std::logic_error("Accepted CliNR reference violates symbolic check constraints.");
       }
@@ -769,7 +768,7 @@ EncodingRunResult CliNR::RunImpl(
         }
 
         trialData.trialExpectation = trialSample;
-        results.acceptedTrials[NATIVE_DECODER_IDENTIFIER][circuitConfig] = trialData;
+        results.acceptedTrials[NATIVE_DECODER_IDENTIFIER][circuitConfig].push_back(trialData);
         if constexpr (recordExecution) {
           if (circuitConfig == trace->circuitConfig)
             return results;

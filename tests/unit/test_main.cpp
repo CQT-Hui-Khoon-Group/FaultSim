@@ -375,7 +375,7 @@ TEST_F(MainTest, SupportedDecoderDoesNotSuppressCircuitErrors) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief The CLI executes nonunitary StateVector configurations instead of skipping them.
+/// @brief The CLI executes nonunitary StateVector configurations.
 ////////////////////////////////////////////////////////////
 TEST_F(MainTest, StateVectorAmplitudeDampingIsNotSkipped) {
   const auto configPath = WriteExecutionConfig("trajectory.ini", true, false, true);
@@ -532,7 +532,7 @@ TEST_F(MainTest, ArithmeticMeansStayWithinInputBounds) {
   for (const auto& data : testDataSets) {
     for (const auto& confidence : confidenceLevels) {
       (void)confidence;  // Suppress unused variable warning
-      // This test exercises Mean rather than a confidence-interval estimator.
+      // This test exercises the Mean estimator.
       double mean = Mean(data);
 
       // Basic validation

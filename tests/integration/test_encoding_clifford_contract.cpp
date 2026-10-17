@@ -5,7 +5,7 @@
 /// Checks preparation, encoding, execution and readout together. Signed Pauli
 /// preparations distinguish gates that agree only on the all-zero input. A
 /// direct unencoded run is the reference; an accepted but incorrect logical
-/// operation is a failure, not an expected implementation limitation.
+/// operation fails the test.
 /// Surface-code cases also compare literal Clifford/reset fault calibration with
 /// physical replay and matching recovery. A seeded brickwork circuit separately
 /// checks fault-free detectors; Bell ZZ supplies exhaustive circuit-level recovery.
@@ -125,7 +125,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgerySignedReadout) {
 ///
 /// Zero-strength physical noise isolates encoding correctness while retaining
 /// the noisy initialization/readout layouts. Y preparation and Y readout use
-/// physical surgery, not a transversal phase shortcut or postselection.
+/// physical surgery without a transversal phase shortcut or postselection.
 ////////////////////////////////////////////////////////////
 TEST(EncodingCliffordContractSmoke, SurfaceSurgeryNoisyPreparationAndReadout) {
   for (const bool prepare : {false, true})
@@ -499,7 +499,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceBrickworkNoFaultDetectors) {
 ///
 /// The logical body is H(0), CNOT(0,1), with ideal preparation/readout and
 /// circuit-level single-qubit Clifford/reset faults, including idle locations.
-/// ZZ checks the Bell parity, not complete Bell-state fidelity. The separate
+/// ZZ checks only Bell parity. The separate
 /// random-brickwork zero-fault test still checks both output generators.
 /// @param checkMatching Whether to calibrate all literal single faults and verify MWPM recovery.
 /// @param codeCapacity Whether to use the smaller input-fault model and repeat recovery with a warm cache.
@@ -553,7 +553,7 @@ class SurfaceCalibrationOracle : public RotatedSurfaceCode {
 ////////////////////////////////////////////////////////////
 /// @brief Joint detector/logical distributions agree for all single-qubit Clifford/reset labels.
 ///
-/// Compares probabilities rather than branch IDs, which are local to a representation.
+/// Compares probabilities across representations; branch IDs are representation-local.
 /// Idle memory, H and S cover both detector models and distinct logical readout bases.
 ////////////////////////////////////////////////////////////
 TEST(EncodingCliffordContractSmoke, SurfaceSymbolicCalibrationMatchesConditionedBranches) {
@@ -612,7 +612,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSymbolicCalibrationMatchesConditioned
       }
     }
     // Literal multi-fault configurations can change the measurement rank; they
-    // must be evolved jointly instead of XORing singleton outcome tables.
+    // must be evolved jointly; XORing singleton outcome tables would lose their correlations.
     SampledFaultConfiguration joint;
     for (std::size_t i = 0; i < 3; ++i) {
       const auto site = i == 0 ? 0 : i == 1 ? schedule.size() / 2 : schedule.size() - 1;
