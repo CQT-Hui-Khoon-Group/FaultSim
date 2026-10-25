@@ -198,8 +198,9 @@ std::string LocalizationFile::GetConfigurationFingerprint() const {
   model["initialization"] = noisyLogicalInitialization;
   model["measurement"] = noisyLogicalMeasurement;
   model["gates"] = std::set<std::string>(logicalGateOperations.begin(), logicalGateOperations.end());
-  for (const auto& [gate, rules] : physicalNoiseRules)
+  for (const auto& [gate, rules] : physicalNoiseRules) {
     model["rules"][gate] = rules;
+  }
   // The compiled channel identifier includes ordered children and exact multipliers.
   std::uint64_t hash = 14695981039346656037ULL;
   for (const unsigned char byte : model.dump()) {
@@ -331,8 +332,9 @@ void LocalizationFile::ParseConfigurationFile() {
       if (i > 0 && sequence == std::get<0>(rules[i - 1])) {
         throw std::invalid_argument("LocalizationFile: duplicate sequence for gate '" + gate + "'.");
       }
-      if (i)
+      if (i) {
         composition << '|';
+      }
       composition << strength << '|' << channel;
       anyPositive |= (strength > 0);
     }

@@ -12,8 +12,8 @@
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Configurator/Configurator.hpp>
-#include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Noise/Localization/Localization.hpp>
+#include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
 
 #include <array>
@@ -51,8 +51,10 @@ TEST(LocalizationPerformance, ConstructionAndIdentifiers) {
     Localization::ConstructLocalizationIdentifier("Phenomenological");
   }
   const auto finished = std::chrono::steady_clock::now();
-  RecordProperty("construction_ms", std::to_string(std::chrono::duration<double, std::milli>(constructed - start).count()));
-  RecordProperty("identifiers_ms", std::to_string(std::chrono::duration<double, std::milli>(finished - constructed).count()));
+  RecordProperty(
+      "construction_ms", std::to_string(std::chrono::duration<double, std::milli>(constructed - start).count()));
+  RecordProperty(
+      "identifiers_ms", std::to_string(std::chrono::duration<double, std::milli>(finished - constructed).count()));
 }
 
 ////////////////////////////////////////////////////////////

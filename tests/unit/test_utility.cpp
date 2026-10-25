@@ -43,7 +43,6 @@ class UtilityTest : public ::testing::Test {
     /// @brief Initialize the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      // Create temporary test directory
       testDir = std::filesystem::temp_directory_path() / "FaultSimTest";
       std::filesystem::create_directories(testDir);
     }
@@ -52,7 +51,6 @@ class UtilityTest : public ::testing::Test {
     /// @brief Remove the temporary fixture directory and its contents.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      // Clean up test directory
       std::filesystem::remove_all(testDir);
     }
 
@@ -149,7 +147,6 @@ TEST_F(UtilityTest, TrialDataConstruction) {
 TEST_F(UtilityTest, TrialDataGetNumConfigs) {
   TrialData data;
 
-  // Empty configuration
   EXPECT_DOUBLE_EQ(data.GetNumConfigs(), 1.0);
 
   const auto& labelIndexMap = GetSerializedFaultOperationLabelIndexMap();
@@ -278,23 +275,13 @@ TEST_F(UtilityTest, ShouldInvalidateDataCacheMatchesTargetForms) {
   EXPECT_TRUE(ShouldInvalidateDataCache("Channel", "PauliTwirling(Nonunitary(2|0))"));
   EXPECT_FALSE(ShouldInvalidateDataCache("Channel", "Nonunitary(3|0)"));
 
-    CLEAR_DATA_TARGETS.clear();
-    CLEAR_DATA_TARGETS.insert("Unitary");
-    EXPECT_TRUE(ShouldInvalidateDataCache(
-        "Channel",
-        "Mixture(1|Depolarizing|1|PauliTwirling(Unitary(Z)))"));
-    EXPECT_TRUE(ShouldInvalidateDataCache(
-        "Channel",
-        "PauliTwirling(Mixture(1|Depolarizing|1|Unitary(Z)))"));
-    EXPECT_FALSE(ShouldInvalidateDataCache(
-        "Channel",
-        "Mixture(1|Depolarizing|1|AmplitudeDamping)"));
-    EXPECT_TRUE(ShouldInvalidateDataCache(
-        "Channel",
-        "JointComposition(2|AmplitudeDamping|1|PauliTwirling(Unitary(Z)))"));
-    EXPECT_TRUE(ShouldInvalidateDataCache(
-        "Channel",
-        "PauliTwirling(JointComposition(1|Unitary(X)|1|Unitary(Z)))"));
+  CLEAR_DATA_TARGETS.clear();
+  CLEAR_DATA_TARGETS.insert("Unitary");
+  EXPECT_TRUE(ShouldInvalidateDataCache("Channel", "Mixture(1|Depolarizing|1|PauliTwirling(Unitary(Z)))"));
+  EXPECT_TRUE(ShouldInvalidateDataCache("Channel", "PauliTwirling(Mixture(1|Depolarizing|1|Unitary(Z)))"));
+  EXPECT_FALSE(ShouldInvalidateDataCache("Channel", "Mixture(1|Depolarizing|1|AmplitudeDamping)"));
+  EXPECT_TRUE(ShouldInvalidateDataCache("Channel", "JointComposition(2|AmplitudeDamping|1|PauliTwirling(Unitary(Z)))"));
+  EXPECT_TRUE(ShouldInvalidateDataCache("Channel", "PauliTwirling(JointComposition(1|Unitary(X)|1|Unitary(Z)))"));
 
   CLEAR_DATA_TARGETS.clear();
   CLEAR_DATA_TARGETS.insert("StochasticStabilizer(3|7)");
@@ -367,7 +354,7 @@ TEST_F(UtilityTest, FaultEdgeDataComparison) {
   // edgeData2 has fault weight 0.05, edgeData1 has fault weight 0.1
   // edgeData2 weight ≈ -log(0.05) ≈ 2.99573
   // edgeData1 weight ≈ -log(0.1) ≈ 2.30259
-  EXPECT_GT(edgeData2, edgeData1);  // Higher weight means "greater than"
+  EXPECT_GT(edgeData2, edgeData1);
 }
 
 ////////////////////////////////////////////////////////////
@@ -767,7 +754,7 @@ TEST_F(UtilityTest, TupleHash) {
   auto t2 = std::make_tuple(1, "test", std::vector<std::uint16_t>{1, 2}, std::vector<std::uint16_t>{3, 4});
   auto t3 = std::make_tuple(2, "test", std::vector<std::uint16_t>{1, 2}, std::vector<std::uint16_t>{3, 4});
 
-  ProjectHash<std::tuple<std::uint64_t, std::string, std::vector<std::uint16_t>, std::vector<std::uint16_t>>> hasher;
+  ProjectHash<StabilizerGate> hasher;
   EXPECT_EQ(hasher(t1), hasher(t2));
   EXPECT_NE(hasher(t1), hasher(t3));
 }
@@ -874,11 +861,9 @@ TEST_F(UtilityTest, WriteDataAndReadData) {
 
   std::filesystem::path filename = testDir / "test_data.txt";
 
-  // Test WriteData
   EXPECT_NO_THROW(WriteData(filename, columns));
   EXPECT_TRUE(std::filesystem::exists(filename));
 
-  // Test ReadData
   auto loaded = ReadData(filename);
   EXPECT_EQ(loaded.size(), 3);
   EXPECT_EQ(loaded[0].size(), 3);
@@ -941,7 +926,6 @@ TEST_F(UtilityTest, ReadDataNonexistentFile) {
 /// @brief Verify exact lookup and midpoint interpolation of mean, variance, and confidence bounds.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, InterpolateFromFile) {
-  // Create test data file
   std::filesystem::path filename = testDir / "interpolation_data.txt";
   std::ofstream file(filename);
   file << "0.0 1.0 0.01 0.8 1.2\n";
@@ -949,14 +933,12 @@ TEST_F(UtilityTest, InterpolateFromFile) {
   file << "2.0 4.0 0.04 3.8 4.2\n";
   file.close();
 
-  // Test exact match
   auto result1 = InterpolateFromFile(filename, 1.0);
   EXPECT_DOUBLE_EQ(result1.mean, 2.0);
   EXPECT_DOUBLE_EQ(result1.variance, 0.02);
   EXPECT_DOUBLE_EQ(result1.lowerCI, 1.8);
   EXPECT_DOUBLE_EQ(result1.upperCI, 2.2);
 
-  // Test interpolation
   auto result2 = InterpolateFromFile(filename, 0.5);
   EXPECT_DOUBLE_EQ(result2.mean, 1.5);
   EXPECT_DOUBLE_EQ(result2.variance, 0.015);
@@ -1015,14 +997,11 @@ TEST_F(UtilityTest, FileTimestampFunctions) {
   std::filesystem::path refFile = testDir / "reference.txt";
   std::filesystem::path timestampFile = testDir / "timestamp.bin";
 
-  // Create reference file
   std::ofstream(refFile) << "test content";
 
-  // Test WriteFileTimestamp
   EXPECT_NO_THROW(WriteFileTimestamp(refFile, timestampFile));
   EXPECT_TRUE(std::filesystem::exists(timestampFile));
 
-  // Test FileTimestampMatches
   EXPECT_TRUE(FileTimestampMatches(refFile, timestampFile));
 
   // Modify reference file
@@ -1056,11 +1035,9 @@ TEST_F(UtilityTest, WriteAndReadStratifiedRejectionResults) {
 
   std::filesystem::path filename = testDir / "stratified_results.bin";
 
-  // Test WriteStratifiedRejectionResults
   EXPECT_NO_THROW(WriteStratifiedRejectionResults(filename, results));
   EXPECT_TRUE(std::filesystem::exists(filename));
 
-  // Test ReadStratifiedRejectionResults
   auto loaded = ReadStratifiedRejectionResults(filename);
   EXPECT_EQ(loaded.size(), 2);
   EXPECT_EQ(loaded[QuantizeDouble(0.1)].size(), 2);
@@ -1082,11 +1059,9 @@ TEST_F(UtilityTest, WriteAndReadExperimentStats) {
   ExperimentStats data{1.1, 2.2, 3.3, 4.4, 5.5, 6.6, 7.7, 8.8, 0.2, 0.9};
   std::filesystem::path filename = testDir / "tuple_data.bin";
 
-  // Test WriteExperimentStatsToFile
   EXPECT_NO_THROW(WriteExperimentStatsToFile(filename, data));
   EXPECT_TRUE(std::filesystem::exists(filename));
 
-  // Test ReadExperimentStatsFromFile
   auto loaded = ReadExperimentStatsFromFile(filename);
   EXPECT_DOUBLE_EQ(loaded.totalWeightSum, 1.1);
   EXPECT_DOUBLE_EQ(loaded.totalSqrWeightSum, 2.2);

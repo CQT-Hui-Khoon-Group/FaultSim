@@ -9,14 +9,13 @@
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
 
-#include <gtest/gtest.h>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <gtest/gtest.h>
 #include <map>
 #include <random>
 #include <set>
@@ -35,37 +34,30 @@
 ////////////////////////////////////////////////////////////
 TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoProbe) {
   const std::array<QubitCoordinates, 4> data = {
-      QubitCoordinates{0, 0},
-      QubitCoordinates{1, 0},
-      QubitCoordinates{2, 0},
-      QubitCoordinates{3, 0}};
+      QubitCoordinates{0, 0}, QubitCoordinates{1, 0}, QubitCoordinates{2, 0}, QubitCoordinates{3, 0}};
   const QubitCoordinates xAncilla{4, 0};
   const QubitCoordinates zAncilla{5, 0};
 
-  const PauliOperator xCheck{
-      false,
-      {{data[0], 'X'}, {data[1], 'X'}, {data[2], 'X'}, {data[3], 'X'}}};
-  const PauliOperator zCheck{
-      false,
-      {{data[0], 'Z'}, {data[1], 'Z'}, {data[2], 'Z'}, {data[3], 'Z'}}};
+  const PauliOperator xCheck{false, {{data[0], 'X'}, {data[1], 'X'}, {data[2], 'X'}, {data[3], 'X'}}};
+  const PauliOperator zCheck{false, {{data[0], 'Z'}, {data[1], 'Z'}, {data[2], 'Z'}, {data[3], 'Z'}}};
   const std::map<char, std::array<PauliOperator, 2>> internalLogicalOperators = {
-      {'X', {
-          PauliOperator{false, {{data[0], 'X'}, {data[1], 'X'}}},
-          PauliOperator{false, {{data[0], 'X'}, {data[2], 'X'}}}}},
-      {'Y', {
-          PauliOperator{false, {{data[0], 'X'}, {data[1], 'Y'}, {data[3], 'Z'}}},
-          PauliOperator{false, {{data[0], 'X'}, {data[2], 'Y'}, {data[3], 'Z'}}}}},
-      {'Z', {
-          PauliOperator{false, {{data[1], 'Z'}, {data[3], 'Z'}}},
-          PauliOperator{false, {{data[2], 'Z'}, {data[3], 'Z'}}}}}};
+      {'X',
+       {PauliOperator{false, {{data[0], 'X'}, {data[1], 'X'}}},
+        PauliOperator{false, {{data[0], 'X'}, {data[2], 'X'}}}}},
+      {'Y',
+       {PauliOperator{false, {{data[0], 'X'}, {data[1], 'Y'}, {data[3], 'Z'}}},
+        PauliOperator{false, {{data[0], 'X'}, {data[2], 'Y'}, {data[3], 'Z'}}}}},
+      {'Z',
+       {PauliOperator{false, {{data[1], 'Z'}, {data[3], 'Z'}}},
+        PauliOperator{false, {{data[2], 'Z'}, {data[3], 'Z'}}}}}};
 
-  const std::array<std::pair<std::string, std::pair<char, bool>>, 6> logicalStates = {{
-      {"+X", {'X', true}},
-      {"-X", {'X', false}},
-      {"+Y", {'Y', true}},
-      {"-Y", {'Y', false}},
-      {"+Z", {'Z', true}},
-      {"-Z", {'Z', false}}}};
+  const std::array<std::pair<std::string, std::pair<char, bool>>, 6> logicalStates = {
+      {{"+X", {'X', true}},
+       {"-X", {'X', false}},
+       {"+Y", {'Y', true}},
+       {"-Y", {'Y', false}},
+       {"+Z", {'Z', true}},
+       {"-Z", {'Z', false}}}};
 
   const auto buildPreparation = [&](const char axis, const bool plusEigen) {
     CircuitLayout preparation;
@@ -108,17 +100,14 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
   syndrome.push_back({{"H", {xAncilla}}});
   syndrome.push_back({{"MZ", {xAncilla, zAncilla}}});
 
-  const auto mapFaultLayout = [](
-      const CircuitLayout& relativeLayout,
-      const std::vector<QubitCoordinates>& targets) {
+  const auto mapFaultLayout = [](const CircuitLayout& relativeLayout, const std::vector<QubitCoordinates>& targets) {
     CircuitLayout mappedLayout = relativeLayout;
     for (InstructionCycle& cycle : mappedLayout) {
       for (auto& [operation, qubits] : cycle) {
         (void)(operation);
         for (QubitCoordinates& qubit : qubits) {
           if (qubit.size() != 1 || qubit[0] >= targets.size()) {
-            throw std::runtime_error(
-                "ExhaustiveStateConditionedFourTwoTwoProbe: invalid relative channel coordinate");
+            throw std::runtime_error("ExhaustiveStateConditionedFourTwoTwoProbe: invalid relative channel coordinate");
           }
           qubit = targets[qubit[0]];
         }
@@ -141,20 +130,18 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
     return result;
   };
 
-  const auto combineEffects = [](
-      std::pair<std::set<char>, std::set<char>>& destination,
-      const std::pair<std::set<char>, std::set<char>>& source) {
+  const auto combineEffects = [](std::pair<std::set<char>, std::set<char>>& destination,
+                                 const std::pair<std::set<char>, std::set<char>>& source) {
     destination.first.insert(source.first.begin(), source.first.end());
     destination.second.insert(source.second.begin(), source.second.end());
   };
 
-  const auto evaluatePlacement = [&] (
-      const CircuitLayout& preparation,
-      const CircuitLayout& relativeFaultLayout,
-      const std::vector<QubitCoordinates>& targets,
-      const char logicalAxis,
-      const bool plusEigen,
-      const std::uint32_t seed) {
+  const auto evaluatePlacement = [&](const CircuitLayout& preparation,
+                                     const CircuitLayout& relativeFaultLayout,
+                                     const std::vector<QubitCoordinates>& targets,
+                                     const char logicalAxis,
+                                     const bool plusEigen,
+                                     const std::uint32_t seed) {
     Simulator state("StabilizerState", 6, std::mt19937(seed));
     state().Evolve({preparation});
     state().Evolve({mapFaultLayout(relativeFaultLayout, targets)});
@@ -163,19 +150,16 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
     }
 
     std::pair<std::set<char>, std::set<char>> effects;
-    if (state().PeekPauliExpectation(PauliOperator{false, {{xAncilla, 'Z'}}}) <
-        1.0 - 1e-12) {
+    if (state().PeekPauliExpectation(PauliOperator{false, {{xAncilla, 'Z'}}}) < 1.0 - 1e-12) {
       effects.first.insert('X');
     }
-    if (state().PeekPauliExpectation(PauliOperator{false, {{zAncilla, 'Z'}}}) <
-        1.0 - 1e-12) {
+    if (state().PeekPauliExpectation(PauliOperator{false, {{zAncilla, 'Z'}}}) < 1.0 - 1e-12) {
       effects.first.insert('Z');
     }
 
     const double expectedLogicalSign = plusEigen ? 1.0 : -1.0;
     for (const PauliOperator& logical : internalLogicalOperators.at(logicalAxis)) {
-      if (expectedLogicalSign * state().PeekPauliExpectation(logical) <
-          1.0 - 1e-12) {
+      if (expectedLogicalSign * state().PeekPauliExpectation(logical) < 1.0 - 1e-12) {
         effects.second.insert(logicalAxis);
       }
     }
@@ -192,21 +176,15 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
     }
     EXPECT_DOUBLE_EQ(clean().PeekPauliExpectation(xCheck), 1.0);
     EXPECT_DOUBLE_EQ(clean().PeekPauliExpectation(zCheck), 1.0);
-    EXPECT_DOUBLE_EQ(
-        clean().PeekPauliExpectation(PauliOperator{false, {{xAncilla, 'Z'}}}),
-        1.0);
-    EXPECT_DOUBLE_EQ(
-        clean().PeekPauliExpectation(PauliOperator{false, {{zAncilla, 'Z'}}}),
-        1.0);
+    EXPECT_DOUBLE_EQ(clean().PeekPauliExpectation(PauliOperator{false, {{xAncilla, 'Z'}}}), 1.0);
+    EXPECT_DOUBLE_EQ(clean().PeekPauliExpectation(PauliOperator{false, {{zAncilla, 'Z'}}}), 1.0);
     const double expectedSign = plusEigen ? 1.0 : -1.0;
     for (const PauliOperator& logical : internalLogicalOperators.at(axis)) {
       EXPECT_DOUBLE_EQ(clean().PeekPauliExpectation(logical), expectedSign);
     }
   }
 
-  std::map<
-      std::pair<std::string, std::string>,
-      std::pair<std::set<char>, std::set<char>>> channelStateEffects;
+  std::map<std::pair<std::string, std::string>, std::pair<std::set<char>, std::set<char>>> channelStateEffects;
   const std::array<std::size_t, 2> arities = {1, 2};
   for (const std::size_t arity : arities) {
     const auto& channelLayouts = GetStabilizerChannelCircuitLayouts(arity);
@@ -248,21 +226,13 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
         std::pair<std::set<char>, std::set<char>> firstBatch;
         std::pair<std::set<char>, std::set<char>> secondBatch;
 
-        for (std::size_t placementIndex = 0;
-             placementIndex < dataPlacements.size();
-             ++placementIndex) {
+        for (std::size_t placementIndex = 0; placementIndex < dataPlacements.size(); ++placementIndex) {
           for (std::size_t batchIndex = 0; batchIndex < 2; ++batchIndex) {
-            const std::size_t sampleCount = resetChannel ? samplesPerBatch :
-                (batchIndex == 0 ? 1U : 0U);
+            const std::size_t sampleCount = resetChannel ? samplesPerBatch : (batchIndex == 0 ? 1U : 0U);
             for (std::size_t sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
               std::uint64_t seed = 1469598103934665603ULL;
               const std::array<std::uint64_t, 6> seedParts = {
-                  arity,
-                  labelIndex,
-                  stateIndex,
-                  placementIndex,
-                  batchIndex,
-                  sampleIndex};
+                  arity, labelIndex, stateIndex, placementIndex, batchIndex, sampleIndex};
               for (const std::uint64_t part : seedParts) {
                 seed ^= part + 0x9e3779b97f4a7c15ULL + (seed << 6U) + (seed >> 2U);
               }
@@ -283,14 +253,11 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
         }
 
         if (resetChannel) {
-          EXPECT_EQ(firstBatch, secondBatch)
-              << "Reset-channel classification did not converge for "
-              << arity << "Q:" << label << " initialized in " << stateLabel;
+          EXPECT_EQ(firstBatch, secondBatch) << "Reset-channel classification did not converge for " << arity
+                                             << "Q:" << label << " initialized in " << stateLabel;
         }
         combineEffects(firstBatch, secondBatch);
-        channelStateEffects[
-            {std::to_string(arity) + "Q:" + label, stateLabel}] =
-            std::move(firstBatch);
+        channelStateEffects[{std::to_string(arity) + "Q:" + label, stateLabel}] = std::move(firstBatch);
       }
     }
   }
@@ -318,9 +285,7 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
   }
 
   const std::filesystem::path outputPath =
-      std::filesystem::path(__FILE__).parent_path().parent_path() /
-      "reports" /
-      "stabilizer_channel_effect_map.tsv";
+      std::filesystem::path(__FILE__).parent_path().parent_path() / "reports" / "stabilizer_channel_effect_map.tsv";
   std::ofstream output(outputPath, std::ios::trunc);
   ASSERT_TRUE(output.is_open()) << "Unable to open " << outputPath;
   output << "channel_key\tinitial_logical_state\tstabilizer_check_axes\tlogical_operator_axes\teffect_class\n";
@@ -333,11 +298,8 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
     } else if (effects.second.empty()) {
       effectClass = "check_only";
     }
-    output << key.first << '\t'
-           << key.second << '\t'
-           << joinAxes(effects.first) << '\t'
-           << joinAxes(effects.second) << '\t'
-           << effectClass << '\n';
+    output << key.first << '\t' << key.second << '\t' << joinAxes(effects.first) << '\t' << joinAxes(effects.second)
+           << '\t' << effectClass << '\n';
   }
   output.close();
   ASSERT_TRUE(output.good());

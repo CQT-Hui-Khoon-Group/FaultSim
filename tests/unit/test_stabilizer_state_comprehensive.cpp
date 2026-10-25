@@ -13,7 +13,6 @@
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Noise/Noise.hpp>
-#include <stabilizer_test_helpers.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Utility.hpp>
@@ -26,6 +25,7 @@
 #include <random>
 #include <set>
 #include <sstream>
+#include <stabilizer_test_helpers.hpp>
 #include <vector>
 
 ////////////////////////////////////////////////////////////
@@ -52,15 +52,13 @@ class StabilizerStateComprehensiveTest : public ::testing::Test {
     /// @brief Initialize the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      // Set up any common test data
-      rng.seed(42);  // Fixed seed for reproducible tests
+      rng.seed(42);
     }
 
     ////////////////////////////////////////////////////////////
     /// @brief No-op fixture hook; this fixture needs no shared cleanup.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      // Clean up any test data
     }
 
     ////////////////////////////////////////////////////////////
@@ -71,8 +69,9 @@ class StabilizerStateComprehensiveTest : public ::testing::Test {
     ////////////////////////////////////////////////////////////
     StabilizerState CreateKnownState(std::size_t numQubits) {
       StabilizerState state(0, rng);
-      for (std::uint16_t qubit = 0; qubit < numQubits; ++qubit)
+      for (std::uint16_t qubit = 0; qubit < numQubits; ++qubit) {
         state.AddQubits({{qubit}});
+      }
       return state;
     }
 
@@ -99,8 +98,6 @@ class StabilizerStateComprehensiveTest : public ::testing::Test {
     ////////////////////////////////////////////////////////////
     StabilizerState CreateBellState() {
       StabilizerState state(2, rng);
-      // |00⟩ state
-      // Apply H to first qubit, then CNOT
       state.H({0});
       state.CNOT({0, 1});
       return state;
@@ -168,13 +165,11 @@ class StabilizerStateComprehensiveTest : public ::testing::Test {
 /// are set correctly.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, BasicConstruction) {
-  // Test single qubit
   EXPECT_NO_THROW({
     StabilizerState state(1, rng);
     EXPECT_EQ(state.GetNumQubits(), 1);
   });
 
-  // Test multiple qubits
   for (std::size_t n = 2; n <= 5; ++n) {
     EXPECT_NO_THROW({
       StabilizerState state(n, rng);
@@ -182,7 +177,6 @@ TEST_F(StabilizerStateComprehensiveTest, BasicConstruction) {
     });
   }
 
-  // Test default construction
   EXPECT_NO_THROW({
     StabilizerState state;
     EXPECT_EQ(state.GetNumQubits(), 1);
@@ -197,16 +191,12 @@ TEST_F(StabilizerStateComprehensiveTest, BasicConstruction) {
 TEST_F(StabilizerStateComprehensiveTest, PauliDispatchAndXSquaredOnZeroState) {
   StabilizerState state(1, rng);
 
-  // Test X gate
   EXPECT_NO_THROW(state.X({0}));
 
-  // Test Y gate
   EXPECT_NO_THROW(state.Y({0}));
 
-  // Test Z gate
   EXPECT_NO_THROW(state.Z({0}));
 
-  // Test identity gate
   EXPECT_NO_THROW(state.I({0}));
 
   // Test that applying a gate twice should return to original state (for some gates)
@@ -217,7 +207,6 @@ TEST_F(StabilizerStateComprehensiveTest, PauliDispatchAndXSquaredOnZeroState) {
   state2.X({0});  // X² = I
   EXPECT_TRUE(StatesAreEquivalent(state2, state2b));
 
-  // Test multiple qubits
   StabilizerState state3(3, rng);
   EXPECT_NO_THROW(state3.X({0, 1, 2}));
   EXPECT_NO_THROW(state3.Y({0, 1, 2}));
@@ -232,17 +221,14 @@ TEST_F(StabilizerStateComprehensiveTest, PauliDispatchAndXSquaredOnZeroState) {
 TEST_F(StabilizerStateComprehensiveTest, HadamardPreparesPlusAndSquaresToIdentity) {
   StabilizerState state = CreateKnownState(1);
 
-  // Test H gate
   EXPECT_NO_THROW(state.H({0}));
   EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'X'}}}), 1.0);
 
-  // Test H² = I property
   StabilizerState state2 = CreateKnownState(1);
   state2.H({0});
   state2.H({0});  // H² = I
   EXPECT_DOUBLE_EQ(state2.PeekPauliExpectation({false, {{{0}, 'Z'}}}), 1.0);
 
-  // Test multiple qubits
   StabilizerState state3 = CreateKnownState(3);
   EXPECT_NO_THROW(state3.H({0, 1, 2}));
   for (const std::uint16_t qubit : {0, 1, 2}) {
@@ -259,11 +245,9 @@ TEST_F(StabilizerStateComprehensiveTest, SRotatesPauliEigenstatesAndStReverses) 
   StabilizerState state = CreateKnownState(1);
   state.H({0});
 
-  // Test S gate
   EXPECT_NO_THROW(state.S({0}));
   EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'Y'}}}), 1.0);
 
-  // Test S⁴ = I property
   StabilizerState state2 = CreateKnownState(1);
   state2.H({0});
   state2.S({0});
@@ -279,7 +263,6 @@ TEST_F(StabilizerStateComprehensiveTest, SRotatesPauliEigenstatesAndStReverses) 
   EXPECT_NO_THROW(state.St({0}));
   EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'X'}}}), 1.0);
 
-  // Test multiple qubits
   StabilizerState state3 = CreateKnownState(3);
   EXPECT_NO_THROW(state3.S({0, 1, 2}));
   EXPECT_NO_THROW(state3.St({0, 1, 2}));
@@ -294,12 +277,10 @@ TEST_F(StabilizerStateComprehensiveTest, SRotatesPauliEigenstatesAndStReverses) 
 TEST_F(StabilizerStateComprehensiveTest, VAndWGates) {
   StabilizerState state(1, rng);
 
-  // Test native V and W gates.
   EXPECT_NO_THROW(state.V({0}));
 
   EXPECT_NO_THROW(state.W({0}));
 
-  // Test equivalence: V should match H followed by St.
   StabilizerState state1(1, rng);
   StabilizerState state2(1, rng);
 
@@ -308,7 +289,6 @@ TEST_F(StabilizerStateComprehensiveTest, VAndWGates) {
   state2.St({0});
   EXPECT_TRUE(StatesAreEquivalent(state1, state2)) << "V should be equivalent to H followed by St";
 
-  // Test equivalence: W should be equivalent to V followed by V.
   StabilizerState state3(1, rng);
   StabilizerState state4(1, rng);
 
@@ -317,7 +297,6 @@ TEST_F(StabilizerStateComprehensiveTest, VAndWGates) {
   state4.V({0});
   EXPECT_TRUE(StatesAreEquivalent(state3, state4)) << "W should be equivalent to V followed by V";
 
-  // Test multiple qubits
   StabilizerState state5(3, rng);
   EXPECT_NO_THROW(state5.V({0, 1, 2}));
   EXPECT_NO_THROW(state5.W({0, 1, 2}));
@@ -331,7 +310,6 @@ TEST_F(StabilizerStateComprehensiveTest, VAndWGates) {
 TEST_F(StabilizerStateComprehensiveTest, SquareRootXSquaresToXAndInverseRestoresState) {
   StabilizerState state = CreateKnownState(1);
 
-  // Test SqrtX gate
   EXPECT_NO_THROW(state.SqrtX({0}));
   EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'Y'}}}), -1.0);
 
@@ -344,13 +322,12 @@ TEST_F(StabilizerStateComprehensiveTest, SquareRootXSquaresToXAndInverseRestores
   StabilizerState state2 = CreateKnownState(1);
 
   state1.SqrtX({0});
-  state1.SqrtX({0});  // SqrtX²
+  state1.SqrtX({0});
 
   state2.X({0});
   EXPECT_DOUBLE_EQ(state1.PeekPauliExpectation({false, {{{0}, 'Z'}}}), -1.0);
   EXPECT_DOUBLE_EQ(state2.PeekPauliExpectation({false, {{{0}, 'Z'}}}), -1.0);
 
-  // Test multiple qubits
   StabilizerState state3 = CreateKnownState(3);
   EXPECT_NO_THROW(state3.SqrtX({0, 1, 2}));
   EXPECT_NO_THROW(state3.SqrtXt({0, 1, 2}));
@@ -367,55 +344,39 @@ TEST_F(StabilizerStateComprehensiveTest, CompositeGateDispatchSmoke) {
   // Test VX dispatch (X followed by V).
   EXPECT_NO_THROW(state.VX({0}));
 
-  // Test VY gate
   EXPECT_NO_THROW(state.VY({0}));
 
-  // Test VZ gate
   EXPECT_NO_THROW(state.VZ({0}));
 
-  // Test WX gate
   EXPECT_NO_THROW(state.WX({0}));
 
-  // Test WY gate
   EXPECT_NO_THROW(state.WY({0}));
 
-  // Test WZ gate
   EXPECT_NO_THROW(state.WZ({0}));
 
   // Test HX dispatch (X followed by H).
   EXPECT_NO_THROW(state.HX({0}));
 
-  // Test HY gate
   EXPECT_NO_THROW(state.HY({0}));
 
-  // Test HZ gate
   EXPECT_NO_THROW(state.HZ({0}));
 
-  // Test HV gate
   EXPECT_NO_THROW(state.HV({0}));
 
-  // Test HVX gate
   EXPECT_NO_THROW(state.HVX({0}));
 
-  // Test HVY gate
   EXPECT_NO_THROW(state.HVY({0}));
 
-  // Test HVZ gate
   EXPECT_NO_THROW(state.HVZ({0}));
 
-  // Test HW gate
   EXPECT_NO_THROW(state.HW({0}));
 
-  // Test HWX gate
   EXPECT_NO_THROW(state.HWX({0}));
 
-  // Test HWY gate
   EXPECT_NO_THROW(state.HWY({0}));
 
-  // Test HWZ gate
   EXPECT_NO_THROW(state.HWZ({0}));
 
-  // Test multiple qubits
   StabilizerState state2(3, rng);
   EXPECT_NO_THROW(state2.VX({0, 1, 2}));
   EXPECT_NO_THROW(state2.WY({0, 1, 2}));
@@ -430,16 +391,12 @@ TEST_F(StabilizerStateComprehensiveTest, CompositeGateDispatchSmoke) {
 TEST_F(StabilizerStateComprehensiveTest, CnotCzAndXcyDispatchSmoke) {
   StabilizerState state(2, rng);
 
-  // Test CNOT gate
   EXPECT_NO_THROW(state.CNOT({0, 1}));
 
-  // Test CZ gate
   EXPECT_NO_THROW(state.CZ({0, 1}));
 
-  // Test XCY gate
   EXPECT_NO_THROW(state.XCY({0, 1}));
 
-  // Test multiple CNOT operations
   StabilizerState state2(3, rng);
   EXPECT_NO_THROW(state2.CNOT({0, 1}));
   EXPECT_NO_THROW(state2.CNOT({1, 2}));
@@ -454,31 +411,24 @@ TEST_F(StabilizerStateComprehensiveTest, CnotCzAndXcyDispatchSmoke) {
 TEST_F(StabilizerStateComprehensiveTest, PauliResetsPrepareRequestedEigenstates) {
   StabilizerState state = CreateKnownState(1);
 
-  // Test +Z reset
   EXPECT_NO_THROW(state.RZ({0}));
   EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'Z'}}}), 1.0);
 
-  // Test -Z reset
   EXPECT_NO_THROW(state.R_Z({0}));
   EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'Z'}}}), -1.0);
 
-  // Test +X reset
   EXPECT_NO_THROW(state.RX({0}));
   EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'X'}}}), 1.0);
 
-  // Test -X reset
   EXPECT_NO_THROW(state.R_X({0}));
   EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'X'}}}), -1.0);
 
-  // Test +Y reset
   EXPECT_NO_THROW(state.RY({0}));
   EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'Y'}}}), 1.0);
 
-  // Test -Y reset
   EXPECT_NO_THROW(state.R_Y({0}));
   EXPECT_DOUBLE_EQ(state.PeekPauliExpectation({false, {{{0}, 'Y'}}}), -1.0);
 
-  // Test multiple qubits
   StabilizerState state2 = CreateKnownState(3);
   EXPECT_NO_THROW(state2.RZ({0, 1, 2}));
   EXPECT_NO_THROW(state2.RX({0, 1, 2}));
@@ -497,7 +447,6 @@ TEST_F(StabilizerStateComprehensiveTest, PauliResetsPrepareRequestedEigenstates)
 TEST_F(StabilizerStateComprehensiveTest, MeasurementOperations) {
   StabilizerState state(2, rng);
 
-  // Test Z measurement
   EXPECT_NO_THROW({
     auto results = state.MZ({0, 1});
     EXPECT_EQ(results.size(), 2);
@@ -507,7 +456,6 @@ TEST_F(StabilizerStateComprehensiveTest, MeasurementOperations) {
     }
   });
 
-  // Test X measurement
   EXPECT_NO_THROW({
     auto results = state.MX({0, 1});
     EXPECT_EQ(results.size(), 2);
@@ -517,7 +465,6 @@ TEST_F(StabilizerStateComprehensiveTest, MeasurementOperations) {
     }
   });
 
-  // Test Y measurement
   EXPECT_NO_THROW({
     auto results = state.MY({0, 1});
     EXPECT_EQ(results.size(), 2);
@@ -527,7 +474,6 @@ TEST_F(StabilizerStateComprehensiveTest, MeasurementOperations) {
     }
   });
 
-  // Test single qubit measurement
   StabilizerState state2(1, rng);
   EXPECT_NO_THROW({
     auto results = state2.MZ({0});
@@ -547,13 +493,10 @@ TEST_F(StabilizerStateComprehensiveTest, BellStateConstruction) {
   // Test Bell state |00⟩ + |11⟩ construction
   StabilizerState state(2, rng);
 
-  // Apply H to first qubit
   EXPECT_NO_THROW(state.H({0}));
 
-  // Apply CNOT with first qubit as control
   EXPECT_NO_THROW(state.CNOT({0, 1}));
 
-  // Test that we can measure the state
   EXPECT_NO_THROW({
     auto results = state.MZ({0, 1});
     EXPECT_EQ(results.size(), 2);
@@ -566,7 +509,6 @@ TEST_F(StabilizerStateComprehensiveTest, BellStateConstruction) {
     EXPECT_TRUE(std::abs(results[0]) == 1 || std::abs(results[0]) == 2) << "Bell state measurement should be ±1 or ±2";
   });
 
-  // Test using helper function
   EXPECT_NO_THROW({
     StabilizerState bellState = CreateBellState();
     auto results = bellState.MZ({0, 1});
@@ -618,7 +560,6 @@ TEST_F(StabilizerStateComprehensiveTest, StabilizerGenerators) {
 TEST_F(StabilizerStateComprehensiveTest, MeasurementRegister) {
   StabilizerState state(2, rng);
 
-  // Test initial measurement register (should be empty)
   const auto& initialRegister = state.GetMeasurementRegister();
   EXPECT_TRUE(initialRegister.empty()) << "Initial measurement register should be empty";
 
@@ -644,20 +585,17 @@ TEST_F(StabilizerStateComprehensiveTest, MeasurementRegister) {
 TEST_F(StabilizerStateComprehensiveTest, StringConversion) {
   StabilizerState state(1, rng);
 
-  // Test string conversion
   EXPECT_NO_THROW({
     std::string str = static_cast<std::string>(state);
     EXPECT_FALSE(str.empty()) << "String conversion should produce non-empty string";
   });
 
-  // Test stream insertion
   EXPECT_NO_THROW({
     std::ostringstream oss;
     oss << state;
     EXPECT_FALSE(oss.str().empty()) << "Stream insertion should produce non-empty string";
   });
 
-  // Test with Bell state
   StabilizerState bellState = CreateBellState();
   EXPECT_NO_THROW({
     std::string str = static_cast<std::string>(bellState);
@@ -676,7 +614,6 @@ TEST_F(StabilizerStateComprehensiveTest, CircuitEvolution) {
   // Empty layout exercises the no-op Evolve path.
   CircuitLayout layout;
 
-  // Test evolution without faults
   EXPECT_NO_THROW({ state.Evolve(layout); });
 
   // Test evolution with empty fault configuration (noise ignored on stabilizer backend)
@@ -692,7 +629,6 @@ TEST_F(StabilizerStateComprehensiveTest, CircuitEvolution) {
 /// to single gates, following quantum circuit identities.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, GateEquivalences) {
-  // Test Z = SS equivalence
   StabilizerState state1(1, rng);
   StabilizerState state2(1, rng);
 
@@ -701,7 +637,6 @@ TEST_F(StabilizerStateComprehensiveTest, GateEquivalences) {
   state2.S({0});  // SS = Z
   EXPECT_TRUE(StatesAreEquivalent(state1, state2)) << "Z should be equivalent to SS";
 
-  // Test HXH = Z equivalence
   StabilizerState state3(1, rng);
   StabilizerState state4(1, rng);
 
@@ -712,7 +647,6 @@ TEST_F(StabilizerStateComprehensiveTest, GateEquivalences) {
   state4.Z({0});
   EXPECT_TRUE(StatesAreEquivalent(state3, state4)) << "HXH should be equivalent to Z";
 
-  // Test HZH = X equivalence
   StabilizerState state5(1, rng);
   StabilizerState state6(1, rng);
 
@@ -730,7 +664,6 @@ TEST_F(StabilizerStateComprehensiveTest, GateEquivalences) {
 /// No invalid-index operation is executed by this test.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, EmptyOperationsAndValidIndexAreAccepted) {
-  // Test operations on empty state
   StabilizerState state(0, rng);
 
   // Empty operation lists must complete without exceptions.
@@ -743,11 +676,7 @@ TEST_F(StabilizerStateComprehensiveTest, EmptyOperationsAndValidIndexAreAccepted
   // Exercise a valid index on a one-qubit state.
   StabilizerState state2(1, rng);
 
-  // The invalid-index example below is not executed.
-  EXPECT_NO_THROW({
-    state2.H({0});  // Valid
-    // state2.H({1}); // Invalid - should throw for invalid input
-  });
+  EXPECT_NO_THROW({ state2.H({0}); });
 }
 
 ////////////////////////////////////////////////////////////
@@ -757,7 +686,6 @@ TEST_F(StabilizerStateComprehensiveTest, EmptyOperationsAndValidIndexAreAccepted
 /// when used with StabilizerState.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, StatisticalFunctionsIntegration) {
-  // Test basic statistical functions
   std::vector<double> data = {1.0, 2.0, 3.0, 4.0, 5.0};
   double mean = Mean(data);
   EXPECT_NEAR(mean, 3.0, 1e-10) << "Mean calculation should be correct";
@@ -766,7 +694,6 @@ TEST_F(StabilizerStateComprehensiveTest, StatisticalFunctionsIntegration) {
   double weightedMean = Mean(data, weights);
   EXPECT_GT(weightedMean, mean) << "Weighted mean should be different from unweighted mean";
 
-  // Test with measurement results
   StabilizerState state(3, rng);
   auto results = state.MZ({0, 1, 2});
 
@@ -786,14 +713,11 @@ TEST_F(StabilizerStateComprehensiveTest, ComplexCircuitConstruction) {
   // Test GHZ state construction: |000⟩ + |111⟩
   StabilizerState state(3, rng);
 
-  // Apply H to first qubit
   EXPECT_NO_THROW(state.H({0}));
 
-  // Apply CNOTs to create GHZ state
   EXPECT_NO_THROW(state.CNOT({0, 1}));
   EXPECT_NO_THROW(state.CNOT({0, 2}));
 
-  // Measure all qubits - they should all have the same outcome
   EXPECT_NO_THROW({
     auto results = state.MZ({0, 1, 2});
     EXPECT_EQ(results.size(), 3);
@@ -821,22 +745,18 @@ TEST_F(StabilizerStateComprehensiveTest, ComplexCircuitConstruction) {
 /// @brief Smoke-test ten-qubit gates and measurement result sizes; runtime is not measured.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, TenQubitGateAndMeasurementSmoke) {
-  // Test with 10 qubits
   StabilizerState state(10, rng);
 
-  // Apply operations to all qubits
   EXPECT_NO_THROW(state.H({0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
   EXPECT_NO_THROW(state.X({0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
   EXPECT_NO_THROW(state.Z({0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
 
-  // Apply some two-qubit gates
   EXPECT_NO_THROW(state.CNOT({0, 1}));
   EXPECT_NO_THROW(state.CNOT({2, 3}));
   EXPECT_NO_THROW(state.CNOT({4, 5}));
   EXPECT_NO_THROW(state.CNOT({6, 7}));
   EXPECT_NO_THROW(state.CNOT({8, 9}));
 
-  // Measure all qubits
   EXPECT_NO_THROW({
     auto results = state.MZ({0, 1, 2, 3, 4, 5, 6, 7, 8, 9});
     EXPECT_EQ(results.size(), 10);
@@ -855,14 +775,12 @@ TEST_F(StabilizerStateComprehensiveTest, TenQubitGateAndMeasurementSmoke) {
 /// The inner product should be 1, indicating the states are equivalent.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateComprehensiveTest, AddQubitEquivalence) {
-  const int N = 4;  // Total number of qubits
-  const int N_half = N / 2;  // Half the qubits
+  const int N = 4;
+  const int N_half = N / 2;
 
-  // Test 1: Simple case with no operations
   StabilizerState stateFull(N, rng);
   StabilizerState stateHalf(N_half, rng);
 
-  // Print initial states for debugging
   if (TestStabilizerStateComprehensiveTestDebugOutputEnabled()) {
     std::cout << "Initial stateFull (4 qubits):" << std::endl;
     std::cout << stateFull << std::endl;
@@ -873,10 +791,8 @@ TEST_F(StabilizerStateComprehensiveTest, AddQubitEquivalence) {
     std::cout << stateHalf << std::endl;
   }
 
-  // Add qubits to the half state
   EXPECT_NO_THROW(stateHalf.AddQubits(N_half));
 
-  // Verify both states now have the same number of qubits
   EXPECT_EQ(stateFull.GetNumQubits(), N);
   EXPECT_EQ(stateHalf.GetNumQubits(), N);
 
@@ -893,7 +809,6 @@ TEST_F(StabilizerStateComprehensiveTest, AddQubitEquivalence) {
 
   EXPECT_NEAR(innerProduct, 1.0, 1e-10) << "Inner product should be 1";
 
-  // Test 2: Test with operations on first N/2 qubits
   StabilizerState stateFull2(N, rng);
   StabilizerState stateHalf2(N_half, rng);
 
@@ -907,7 +822,6 @@ TEST_F(StabilizerStateComprehensiveTest, AddQubitEquivalence) {
     std::cout << stateHalf2 << std::endl;
   }
 
-  // Apply operations to first N/2 qubits only
   EXPECT_NO_THROW(stateFull2.H({0, 1}));
   EXPECT_NO_THROW(stateHalf2.H({0, 1}));
 
@@ -930,7 +844,6 @@ TEST_F(StabilizerStateComprehensiveTest, AddQubitEquivalence) {
     std::cout << stateHalf2 << std::endl;
   }
 
-  // Add qubits to the half state
   EXPECT_NO_THROW(stateHalf2.AddQubits(N_half));
 
   if (TestStabilizerStateComprehensiveTestDebugOutputEnabled()) {
@@ -938,7 +851,6 @@ TEST_F(StabilizerStateComprehensiveTest, AddQubitEquivalence) {
     std::cout << stateHalf2 << std::endl;
   }
 
-  // Compute inner product
   double innerProduct2 = GetStabilizerTestOverlap(stateFull2, stateHalf2);
   if (TestStabilizerStateComprehensiveTestDebugOutputEnabled()) {
     std::cout << "Inner product with operations: " << innerProduct2 << std::endl;
@@ -946,12 +858,10 @@ TEST_F(StabilizerStateComprehensiveTest, AddQubitEquivalence) {
 
   EXPECT_NEAR(innerProduct2, 1.0, 1e-10) << "Inner product with operations should be 1";
 
-  // Test with zero addition (should do nothing)
   uint64_t qubitsBefore = stateHalf2.GetNumQubits();
   EXPECT_NO_THROW(stateHalf2.AddQubits(0));
   EXPECT_EQ(stateHalf2.GetNumQubits(), qubitsBefore) << "Adding 0 qubits should not change count";
 
-  // Test that the AddQubit function matches expected behavior by checking the qubit count
   EXPECT_EQ(stateHalf.GetNumQubits(), N) << "After adding qubits, state should have correct number of qubits";
   EXPECT_EQ(stateHalf2.GetNumQubits(), N) << "After adding qubits, state should have correct number of qubits";
 }
@@ -976,14 +886,13 @@ class StabilizerStateDebugTest : public ::testing::Test {
     /// @brief Initialize the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      rng.seed(42);  // Fixed seed for reproducible tests
+      rng.seed(42);
     }
 
     ////////////////////////////////////////////////////////////
     /// @brief No-op fixture hook; this fixture needs no shared cleanup.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      // Clean up any test data
     }
 
     ////////////////////////////////////////////////////////////
@@ -1037,14 +946,9 @@ TEST_F(StabilizerStateDebugTest, VAndWGateDefinitions) {
   StabilizerState state3(1, rng);
   StabilizerState state4(1, rng);
 
-  // Start with |0⟩ state
-  // state1 and state2 start as |0⟩
-
-  // Apply V gate
   state1.V({0});
   PrintStateInfo(state1, "After V");
 
-  // Apply the (HS)^2 sequence.
   state2.S({0});
   PrintStateInfo(state2, "After S");
   state2.H({0});
@@ -1054,7 +958,6 @@ TEST_F(StabilizerStateDebugTest, VAndWGateDefinitions) {
   state2.H({0});
   PrintStateInfo(state2, "After (HS)^2");
 
-  // Check equivalence
   bool equivalent = StatesAreEquivalent(state1, state2);
   EXPECT_TRUE(equivalent) << "V should be equivalent to (HS)^2";
 
@@ -1133,7 +1036,7 @@ TEST_F(StabilizerStateDebugTest, SGateProperties) {
   state1.S({0});
   PrintStateInfo(state1, "After SSSS");
 
-  state2.I({0});  // Identity
+  state2.I({0});
   PrintStateInfo(state2, "Identity");
 
   bool equivalent = StatesAreEquivalent(state1, state2);
@@ -1155,7 +1058,7 @@ TEST_F(StabilizerStateDebugTest, SGateProperties) {
   state3.S({0});
   PrintStateInfo(state3, "After St S");
 
-  state4.I({0});  // Identity
+  state4.I({0});
   PrintStateInfo(state4, "Identity (second test)");
 
   equivalent = StatesAreEquivalent(state3, state4);
@@ -1189,7 +1092,7 @@ TEST_F(StabilizerStateDebugTest, ComplexGateSequences) {
   state1.S({0});
   PrintStateInfo(state1, "After S-S-S-S");
 
-  state2.I({0});  // Identity
+  state2.I({0});
   PrintStateInfo(state2, "Identity");
 
   bool equivalent = StatesAreEquivalent(state1, state2);
@@ -1215,7 +1118,7 @@ TEST_F(StabilizerStateDebugTest, ComplexGateSequences) {
   state3.V({0});
   PrintStateInfo(state3, "After H-V-H-V");
 
-  state4.I({0});  // Identity
+  state4.I({0});
   PrintStateInfo(state4, "Identity (second test)");
 
   equivalent = StatesAreEquivalent(state3, state4);
@@ -1240,9 +1143,9 @@ TEST_F(StabilizerStateDebugTest, BasicGateProperties) {
   StabilizerState state2(1, rng);
 
   state1.H({0});
-  state1.H({0});  // H²
+  state1.H({0});
 
-  state2.I({0});  // Identity
+  state2.I({0});
 
   bool equivalent = StatesAreEquivalent(state1, state2);
   EXPECT_TRUE(equivalent) << "H² should be equivalent to I";
@@ -1259,9 +1162,9 @@ TEST_F(StabilizerStateDebugTest, BasicGateProperties) {
   StabilizerState state4(1, rng);
 
   state3.X({0});
-  state3.X({0});  // X²
+  state3.X({0});
 
-  state4.I({0});  // Identity
+  state4.I({0});
 
   equivalent = StatesAreEquivalent(state3, state4);
   EXPECT_TRUE(equivalent) << "X² should be equivalent to I";
@@ -1278,9 +1181,9 @@ TEST_F(StabilizerStateDebugTest, BasicGateProperties) {
   StabilizerState state6(1, rng);
 
   state5.Y({0});
-  state5.Y({0});  // Y²
+  state5.Y({0});
 
-  state6.I({0});  // Identity
+  state6.I({0});
 
   equivalent = StatesAreEquivalent(state5, state6);
   EXPECT_TRUE(equivalent) << "Y² should be equivalent to I";
@@ -1297,9 +1200,9 @@ TEST_F(StabilizerStateDebugTest, BasicGateProperties) {
   StabilizerState state8(1, rng);
 
   state7.Z({0});
-  state7.Z({0});  // Z²
+  state7.Z({0});
 
-  state8.I({0});  // Identity
+  state8.I({0});
 
   equivalent = StatesAreEquivalent(state7, state8);
   EXPECT_TRUE(equivalent) << "Z² should be equivalent to I";
@@ -1365,14 +1268,13 @@ class StabilizerStateFinalTest : public ::testing::Test {
     /// @brief Initialize the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      rng.seed(42);  // Fixed seed for reproducible tests
+      rng.seed(42);
     }
 
     ////////////////////////////////////////////////////////////
     /// @brief No-op fixture hook; this fixture needs no shared cleanup.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      // Clean up any test data
     }
 
     ////////////////////////////////////////////////////////////
@@ -1492,13 +1394,11 @@ class StabilizerStateFinalTest : public ::testing::Test {
 /// with the requested qubit count and that selected operations complete.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateFinalTest, BasicConstructionAndOperations) {
-  // Test single qubit construction
   EXPECT_NO_THROW({
     StabilizerState state(1, rng);
     EXPECT_EQ(state.GetNumQubits(), 1);
   });
 
-  // Test multiple qubit construction
   for (std::size_t n = 2; n <= 5; ++n) {
     EXPECT_NO_THROW({
       StabilizerState state(n, rng);
@@ -1506,7 +1406,6 @@ TEST_F(StabilizerStateFinalTest, BasicConstructionAndOperations) {
     });
   }
 
-  // Test basic operations don't crash
   StabilizerState state(2, rng);
   EXPECT_NO_THROW(state.H({0}));
   EXPECT_NO_THROW(state.X({0}));
@@ -1531,26 +1430,21 @@ TEST_F(StabilizerStateFinalTest, BasicConstructionAndOperations) {
 TEST_F(StabilizerStateFinalTest, RepresentativeSingleQubitDispatchSmoke) {
   StabilizerState state(1, rng);
 
-  // Test basic Pauli gates
   EXPECT_NO_THROW(state.I({0}));
   EXPECT_NO_THROW(state.X({0}));
   EXPECT_NO_THROW(state.Y({0}));
   EXPECT_NO_THROW(state.Z({0}));
 
-  // Test Clifford gates
   EXPECT_NO_THROW(state.H({0}));
   EXPECT_NO_THROW(state.S({0}));
   EXPECT_NO_THROW(state.St({0}));
 
-  // Test V and W gates
   EXPECT_NO_THROW(state.V({0}));
   EXPECT_NO_THROW(state.W({0}));
 
-  // Test square root gates
   EXPECT_NO_THROW(state.SqrtX({0}));
   EXPECT_NO_THROW(state.SqrtXt({0}));
 
-  // Test composite gates
   EXPECT_NO_THROW(state.VX({0}));
   EXPECT_NO_THROW(state.VY({0}));
   EXPECT_NO_THROW(state.VZ({0}));
@@ -1569,7 +1463,6 @@ TEST_F(StabilizerStateFinalTest, RepresentativeSingleQubitDispatchSmoke) {
   EXPECT_NO_THROW(state.HWY({0}));
   EXPECT_NO_THROW(state.HWZ({0}));
 
-  // Test reset operations
   EXPECT_NO_THROW(state.RZ({0}));
   EXPECT_NO_THROW(state.R_Z({0}));
   EXPECT_NO_THROW(state.RX({0}));
@@ -1587,12 +1480,10 @@ TEST_F(StabilizerStateFinalTest, RepresentativeSingleQubitDispatchSmoke) {
 TEST_F(StabilizerStateFinalTest, CnotCzAndXcyDispatchSmoke) {
   StabilizerState state(2, rng);
 
-  // Test basic two-qubit gates
   EXPECT_NO_THROW(state.CNOT({0, 1}));
   EXPECT_NO_THROW(state.CZ({0, 1}));
   EXPECT_NO_THROW(state.XCY({0, 1}));
 
-  // Test multiple two-qubit operations
   EXPECT_NO_THROW(state.CNOT({0, 1}));
   EXPECT_NO_THROW(state.CNOT({1, 0}));
   EXPECT_NO_THROW(state.CZ({0, 1}));
@@ -1608,7 +1499,6 @@ TEST_F(StabilizerStateFinalTest, CnotCzAndXcyDispatchSmoke) {
 TEST_F(StabilizerStateFinalTest, MeasurementOperations) {
   StabilizerState state(2, rng);
 
-  // Test Z measurement
   EXPECT_NO_THROW({
     auto results = state.MZ({0, 1});
     EXPECT_EQ(results.size(), 2);
@@ -1618,7 +1508,6 @@ TEST_F(StabilizerStateFinalTest, MeasurementOperations) {
     }
   });
 
-  // Test X measurement
   EXPECT_NO_THROW({
     auto results = state.MX({0, 1});
     EXPECT_EQ(results.size(), 2);
@@ -1628,7 +1517,6 @@ TEST_F(StabilizerStateFinalTest, MeasurementOperations) {
     }
   });
 
-  // Test Y measurement
   EXPECT_NO_THROW({
     auto results = state.MY({0, 1});
     EXPECT_EQ(results.size(), 2);
@@ -1638,7 +1526,6 @@ TEST_F(StabilizerStateFinalTest, MeasurementOperations) {
     }
   });
 
-  // Test single qubit measurement
   StabilizerState state2(1, rng);
   EXPECT_NO_THROW({
     auto results = state2.MZ({0});
@@ -1658,14 +1545,11 @@ TEST_F(StabilizerStateFinalTest, GHZStateConstruction) {
   // Test GHZ state |000⟩ + |111⟩ construction
   StabilizerState state(3, rng);
 
-  // Apply H to first qubit
   EXPECT_NO_THROW(state.H({0}));
 
-  // Apply CNOTs to create GHZ state
   EXPECT_NO_THROW(state.CNOT({0, 1}));
   EXPECT_NO_THROW(state.CNOT({0, 2}));
 
-  // Measure all qubits - they should all have the same outcome
   EXPECT_NO_THROW({
     auto results = state.MZ({0, 1, 2});
     EXPECT_EQ(results.size(), 3);
@@ -1686,7 +1570,6 @@ TEST_F(StabilizerStateFinalTest, GHZStateConstruction) {
 /// to single gates using the relaxed comparison helper for this suite.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateFinalTest, GateEquivalencesApproximateSmoke) {
-  // Test Z = SS equivalence
   StabilizerState state1(1, rng);
   StabilizerState state2(1, rng);
 
@@ -1696,7 +1579,6 @@ TEST_F(StabilizerStateFinalTest, GateEquivalencesApproximateSmoke) {
 
   EXPECT_TRUE(StatesAreEquivalent(state1, state2)) << "Z should be equivalent to SS";
 
-  // Test HXH = Z equivalence
   StabilizerState state3(1, rng);
   StabilizerState state4(1, rng);
 
@@ -1708,7 +1590,6 @@ TEST_F(StabilizerStateFinalTest, GateEquivalencesApproximateSmoke) {
 
   EXPECT_TRUE(StatesAreEquivalent(state3, state4)) << "HXH should be equivalent to Z";
 
-  // Test HZH = X equivalence
   StabilizerState state5(1, rng);
   StabilizerState state6(1, rng);
 
@@ -1747,7 +1628,7 @@ TEST_F(StabilizerStateFinalTest, RepresentativeGateSequenceRegression) {
   state3.S({0});
   state3.H({0});  // S-H-S-H
 
-  state4.I({0});  // Identity
+  state4.I({0});
 
   double innerProduct2 = GetStabilizerTestOverlap(state3, state4);
   EXPECT_NEAR(innerProduct2, std::sqrt(0.5), 1e-12);

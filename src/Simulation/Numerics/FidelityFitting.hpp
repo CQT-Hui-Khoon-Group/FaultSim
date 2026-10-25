@@ -3,9 +3,9 @@
 /// @brief Encoding-selected conditional-fidelity models and uncertainty draws.
 ///
 /// Shares estimator-observation fitting without coupling numerical models to
-/// experiment ownership. None/CliNR use a zero-tail stretched exponential;
-/// Steane/surface/repetition retain the constrained logistic procedure. FourTwoTwo
-/// uses a protected robust decay with bounded likelihood/penalty quadrature.
+/// experiment ownership. None, CliNR, repetition, Steane and surface codes use the bounded
+/// stretched model (GetBoundedStretchedFidelityPredictor). FourTwoTwo uses a protected robust
+/// decay with bounded likelihood/penalty quadrature.
 /// Draw indices remain paired across k for subsequent probability projection.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -16,20 +16,15 @@
 #define FIDELITY_FITTING_HPP
 
 #include <Eigen/Dense>
-#include <alglib/interpolation.h>
+#include <alglib/ap.h>
 #include <algorithm>
 #include <array>
-#include <exception>
-#include <execution>
-#include <limits>
-#include <numeric>
-#include <random>
-#include <alglib/ap.h>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <map>
-#include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -42,25 +37,6 @@
 /// endpoints anchor the objective separately and contribute no empirical information.
 ////////////////////////////////////////////////////////////
 inline constexpr double FitVarianceFloor = 1e-10;
-
-////////////////////////////////////////////////////////////
-/// @brief Evaluates the fixed-asymptote logistic fault-count model.
-///
-/// @param shiftedFaultCount Fault count after subtracting the ideal low-fault region.
-/// @param asymptoteTop Ideal small-fault fidelity.
-/// @param asymptoteBottom Canonical large-fault fidelity.
-/// @param shiftB Additional low-fault shoulder length.
-/// @param scaleC Positive transition scale.
-/// @param steepnessG Positive transition steepness.
-/// @return Logical fidelity clamped to `[0, 1]`.
-////////////////////////////////////////////////////////////
-double EvaluateFixedAsymptoteLogistic(
-    double shiftedFaultCount,
-    double asymptoteTop,
-    double asymptoteBottom,
-    double shiftB,
-    double scaleC,
-    double steepnessG);
 
 ////////////////////////////////////////////////////////////
 /// @brief Estimates how expected fault count scales with channel infidelity.
@@ -79,287 +55,6 @@ double GetFaultProbabilityScalingExponent(
     const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>& projectedFaultDistributions);
 
 ////////////////////////////////////////////////////////////
-/// @brief Returns the maximum slope of a unit-scale normalized logistic transition.
-///
-/// The maximum normalized slope at scale C is h(G) / C.
-///
-/// @param steepness Finite logistic exponent G, strictly greater than one.
-/// @return Positive peak-slope factor h(G).
-/// @throws std::runtime_error When steepness is outside the supported domain.
-////////////////////////////////////////////////////////////
-double LogisticPeakSlope(double steepness);
-
-////////////////////////////////////////////////////////////
-/// @struct BoundedLogisticFitContext
-/// @brief Inputs used by the shared bounded logistic optimizer.
-///
-/// Stores one constituent's observed rows, asymptotes, and the coupled width
-/// and endpoint constraints. Each fit and bootstrap refit owns its context;
-/// no direct-simulation reference or another constituent's data enters the objective.
-////////////////////////////////////////////////////////////
-struct BoundedLogisticFitContext {
-    ////////////////////////////////////////////////////////////
-    /// @brief Fault counts corresponding to the observed fidelity rows.
-    ////////////////////////////////////////////////////////////
-    std::vector<std::size_t> faultCounts;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Observed logical fidelities corresponding to `faultCounts`.
-    ////////////////////////////////////////////////////////////
-    std::vector<double> observedFidelities;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Squares of the ALGLIB residual weights used by stage one.
-    ///
-    /// These include inverse-variance weighting for observed rows and the
-    /// existing bounded weight for an assumed endpoint.
-    ////////////////////////////////////////////////////////////
-    std::vector<double> squaredResidualWeights;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Correctable-fault prefix removed before evaluating the logistic shape.
-    ///
-    /// The shift B can extend the ideal region beyond this prefix. Adaptive eligibility
-    /// uses this prefix plus the structural lower bound of B; the fitted value of B has no effect.
-    ////////////////////////////////////////////////////////////
-    std::size_t idealFaultCount = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Inclusive fault-count endpoint used by the asymptote constraint.
-    ////////////////////////////////////////////////////////////
-    std::size_t endpointFaultCount = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Ideal logical fidelity at small fault count.
-    ////////////////////////////////////////////////////////////
-    double asymptoteTop = 1.0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Logical fidelity approached at large fault count, supplied by endpoint selection.
-    ////////////////////////////////////////////////////////////
-    double asymptoteBottom = 0.5;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Multiplier of LogisticPeakSlope(G) in the minimum allowed scale C.
-    ///
-    /// Set to lambda * (m - 1) when shared bounds apply; zero disables this
-    /// constraint. Calibration constants are shared across channels and codes.
-    ////////////////////////////////////////////////////////////
-    double minimumScaleFactor = 0.0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Maximum normalized transition amplitude allowed at the endpoint.
-    ///
-    /// Normalizes the remaining distance to asymptoteBottom by the full transition
-    /// amplitude. This constrains the smooth tail; it does not pin its value exactly.
-    ////////////////////////////////////////////////////////////
-    double endpointExcessLimit = 1e-3;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Whether the endpoint constraint should be evaluated.
-    ////////////////////////////////////////////////////////////
-    bool enforceEndpoint = false;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Inclusive physical lower bounds for B, C, and G.
-    ////////////////////////////////////////////////////////////
-    Eigen::Vector3d lowerBounds = Eigen::Vector3d(0.0, 1e-6, 1.0);
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Physical upper bounds; infinity denotes an inactive bound.
-    ////////////////////////////////////////////////////////////
-    Eigen::Vector3d upperBounds = Eigen::Vector3d::Constant(std::numeric_limits<double>::infinity());
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Gets the feasible interval for one coordinate conditional on the others.
-    ///
-    /// Includes coupled minimum-width and endpoint-tail constraints. A bracketed
-    /// monotone solve handles the steepness restriction; bounds are never relaxed.
-    ///
-    /// @param parameter Coordinate index in B, C, G order.
-    /// @param parameters Current feasible joint shape parameters.
-    /// @return Inclusive lower and upper conditional bounds.
-    /// @throws std::runtime_error For empty intervals or invalid parameters.
-    ////////////////////////////////////////////////////////////
-    std::pair<double, double> GetConditionalParameterBounds(
-        std::size_t parameter, const Eigen::Vector3d& parameters) const;
-
-  private:
-    ////////////////////////////////////////////////////////////
-    /// @brief Evaluates the objective and constraints, optionally with their shape derivatives.
-    ///
-    /// @param parameters Logistic parameters `{B, C, G}`.
-    /// @param values Three objective/constraint values, in callback order.
-    /// @param jacobian Optional three-by-three output matrix, with parameters in columns.
-    /// @throws std::runtime_error For invalid parameters, inconsistent fit inputs,
-    ///         or nonfinite derivatives.
-    ////////////////////////////////////////////////////////////
-    void Evaluate(
-        const alglib::real_1d_array& parameters,
-        alglib::real_1d_array& values,
-        alglib::real_2d_array* jacobian) const;
-
-    // Grants access to constituent fit inputs; the callback is documented below.
-    friend void BoundedLogisticObjective(
-        const alglib::real_1d_array& parameters,
-        alglib::real_1d_array& values,
-        void* context);
-
-    // Grants access to constituent derivatives; the callback is documented below.
-    friend void BoundedLogisticJacobian(
-        const alglib::real_1d_array& parameters,
-        alglib::real_1d_array& values,
-        alglib::real_2d_array& jacobian,
-        void* context);
-};
-
-////////////////////////////////////////////////////////////
-/// @brief Fitted shape, endpoint statistics, and weighted observations for one logistic curve.
-///
-/// Keeps nominal fit success separate from covariance availability. Source rows can
-/// constrain the nominal curve without supplying independent stochastic information;
-/// an assumed endpoint anchors the curve but does not count as measured information.
-////////////////////////////////////////////////////////////
-struct LogisticFitResult {
-    ////////////////////////////////////////////////////////////
-    /// @brief Right fidelity asymptote, set from the resolved or assumed endpoint.
-    ////////////////////////////////////////////////////////////
-    double asymptoteBottom = 1.0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Fitted shift parameter of the logistic curve.
-    ////////////////////////////////////////////////////////////
-    double shiftB = 0.0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Fitted positive scale parameter.
-    ////////////////////////////////////////////////////////////
-    double scaleC = 1.0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Fitted positive steepness parameter.
-    ////////////////////////////////////////////////////////////
-    double steepnessG = 1.0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Whether a right-endpoint fault count is available.
-    ////////////////////////////////////////////////////////////
-    bool hasEndpointAnchor = false;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Fault count identifying the right-endpoint observation.
-    ////////////////////////////////////////////////////////////
-    std::size_t endpointFaultCount = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Resolved estimator fidelity or the fixed 0.5 assumed endpoint.
-    ////////////////////////////////////////////////////////////
-    double endpointMean = 1.0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Estimator variance retained for a resolved right-asymptote observation.
-    ////////////////////////////////////////////////////////////
-    double endpointVariance = 0.0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Whether the endpoint uses the fixed 0.5 assumption; false selects a resolved estimator.
-    ////////////////////////////////////////////////////////////
-    bool endpointAnchorAssumed = false;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Number of source rows above the correctable prefix, excluding the extra left anchor.
-    ///
-    /// Includes zero-weight rows and an assumed endpoint row. This is neither the
-    /// observed-stratum stopping count nor the number of informative sensitivity rows.
-    ////////////////////////////////////////////////////////////
-    std::size_t rowCount = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Whether fitting was performed and ALGLIB returned coefficients.
-    ////////////////////////////////////////////////////////////
-    bool succeeded = false;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Whether a usable shape-parameter covariance was obtained.
-    ///
-    /// Uses scaled information with a precision floor for weak directions. Invalid
-    /// information still fails; a false value does not mean zero statistical uncertainty.
-    ////////////////////////////////////////////////////////////
-    bool covarianceAvailable = false;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Covariance for shape parameters (shiftB, scaleC, steepnessG).
-    ////////////////////////////////////////////////////////////
-    Eigen::Matrix3d covariance = Eigen::Matrix3d::Zero();
-
-    ////////////////////////////////////////////////////////////
-    /// @brief ALGLIB fit diagnostics.
-    ////////////////////////////////////////////////////////////
-    alglib::lsfitreport report;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Fault counts of fitted source rows, in row order.
-    ////////////////////////////////////////////////////////////
-    std::vector<std::size_t> fittedFaultCounts;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Response values in fittedFaultCounts order; out-of-range means become zero-weight rows.
-    ////////////////////////////////////////////////////////////
-    std::vector<double> observedFidelities;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Squared least-squares weights for each fitted source row.
-    ////////////////////////////////////////////////////////////
-    std::vector<double> squaredResidualWeights;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Observed-row information weights, using the same variance floor as the objective.
-    ///
-    /// Zero empirical variances use FitVarianceFloor without changing stored observations.
-    /// Assumed endpoint rows contribute no empirical information.
-    ////////////////////////////////////////////////////////////
-    std::vector<double> informationWeights;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Shared physical bounds and constituent observations used by every fit consumer.
-    ////////////////////////////////////////////////////////////
-    BoundedLogisticFitContext context;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Number of distinct observed strata with non-negligible shape sensitivity.
-    ///
-    /// Counts only positive finite information weights and excludes assumed endpoints.
-    /// This covariance diagnostic never requests additional adaptive samples.
-    ////////////////////////////////////////////////////////////
-    std::size_t informativeStrata = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Weighted gradient outer-product sum, without a diagonal ridge or regularization.
-    ////////////////////////////////////////////////////////////
-    Eigen::Matrix3d information = Eigen::Matrix3d::Zero();
-};
-
-////////////////////////////////////////////////////////////
-/// @brief Gets the fidelity sensitivity to B, C, and G at one stratum.
-///
-/// @param context Constituent asymptotes and ideal prefix.
-/// @param faultCount Observed or candidate stratum.
-/// @param parameters Shape vector in B, C, G order.
-/// @return Analytic gradient, zero in the ideal region or a constant model.
-////////////////////////////////////////////////////////////
-Eigen::Vector3d GetLogisticGradient(
-    const BoundedLogisticFitContext& context, std::size_t faultCount, const Eigen::Vector3d& parameters);
-
-////////////////////////////////////////////////////////////
-/// @brief Gets observed shape information without counting imposed anchors.
-///
-/// @param fit Nominal constituent fit with observed information weights.
-/// @param informativeStrata Output count of distinct sensitive observed strata.
-/// @return Weighted three-parameter information matrix, without regularization.
-////////////////////////////////////////////////////////////
-Eigen::Matrix3d GetFitInformation(const LogisticFitResult& fit, std::size_t& informativeStrata);
-
-////////////////////////////////////////////////////////////
 /// @brief Gets the structural shift imposed by correction order and fault-probability scaling.
 ///
 /// The same lower bound defines the fitted ideal prefix and which observed strata
@@ -372,109 +67,6 @@ Eigen::Matrix3d GetFitInformation(const LogisticFitResult& fit, std::size_t& inf
 /// @throws std::runtime_error If the scaling exponent is negative or nonfinite.
 ////////////////////////////////////////////////////////////
 double GetMinimumFitShift(std::optional<std::size_t> correctableFaultCount, double scalingExponent);
-
-////////////////////////////////////////////////////////////
-/// @brief Samples a joint Gaussian conditioned on all physical fit constraints.
-///
-/// Four truncated-normal chains retain covariance coupling. Box-only bounds use
-/// covariance-aligned directions; coupled width/tail bounds use conditional coordinate
-/// updates with ordered overrelaxation. Warm-up, split-chain agreement, batch-mean
-/// effective sizes, and 0.5%/99.5% tail stability are checked before returning draws.
-/// The retained-chain effective-size target is twice the requested output count;
-/// output vectors are sampled without replacement and remain jointly aligned.
-/// Work is bounded and draws are not guaranteed to be independent.
-///
-/// @param mean Nominal feasible B, C, G vector.
-/// @param covariance Positive-definite unconstrained shape covariance.
-/// @param context Shared box, width, and endpoint constraints.
-/// @param minimumSampleCount Positive number of joint draws to return after diagnostics pass.
-/// @param rng Caller-owned random stream.
-/// @return Joint parameter draws; all retained draws satisfy the original constraints.
-/// @throws std::runtime_error For invalid covariance, infeasibility, or failed diagnostics.
-////////////////////////////////////////////////////////////
-std::vector<std::array<double, 3>> SampleConstrainedFitParameters(
-    const Eigen::Vector3d& mean,
-    const Eigen::Matrix3d& covariance,
-    const BoundedLogisticFitContext& context,
-    std::size_t minimumSampleCount,
-    std::mt19937& rng);
-
-////////////////////////////////////////////////////////////
-/// @brief Samples a bounded Gaussian in the model's actual parameter dimension.
-///
-/// Shares the existing four-chain, covariance-aligned sampler and convergence
-/// diagnostics between two-parameter exponential and three-parameter logistic fits.
-///
-/// @param mean Nominal feasible parameter vector.
-/// @param covariance Positive-definite shape covariance.
-/// @param lowerBounds Inclusive box lower bounds.
-/// @param upperBounds Inclusive box upper bounds.
-/// @param boxOnly Whether all constraints are rectangular.
-/// @param conditionalBounds Feasible coordinate interval at the current joint vector.
-/// @param minimumSampleCount Number of paired draws to retain.
-/// @param rng Caller-owned random stream.
-/// @return Joint draws after the existing chain diagnostics pass.
-/// @throws std::runtime_error For infeasibility or failed sampling diagnostics.
-////////////////////////////////////////////////////////////
-std::vector<Eigen::VectorXd> SampleBoundedFitParameters(
-    const Eigen::VectorXd& mean,
-    const Eigen::MatrixXd& covariance,
-    const Eigen::VectorXd& lowerBounds,
-    const Eigen::VectorXd& upperBounds,
-    bool boxOnly,
-    const std::function<std::pair<double, double>(std::size_t, const Eigen::VectorXd&)>& conditionalBounds,
-    std::size_t minimumSampleCount,
-    std::mt19937& rng);
-
-////////////////////////////////////////////////////////////
-/// @brief Logistic callback with three fitted parameters and two fixed asymptotes.
-///
-/// @param coeffs Model coefficients in the order `{B, C, G}`.
-/// @param abscissa One-dimensional input `x`.
-/// @param ordinate Output value filled by the callback.
-/// @param context Pointer to two doubles in the order `{asymptoteTop, asymptoteBottom}`.
-////////////////////////////////////////////////////////////
-void LogisticFixedAsymptotes(
-    const alglib::real_1d_array& coeffs,
-    const alglib::real_1d_array& abscissa,
-    double& ordinate,
-    void* context);
-
-////////////////////////////////////////////////////////////
-/// @brief Evaluates weighted fault-data error and the shared nonlinear constraints.
-///
-/// Outputs are the data objective, minimumScaleFactor * h(G) / C, and normalized
-/// endpoint excess. Both constraint outputs must be at most one. A zero scale
-/// factor disables the width constraint. No physical-range order regression is used.
-///
-/// @param parameters Logistic shape parameters in the order {B, C, G}.
-/// @param values Three output objective/constraint values, allocated by the caller.
-/// @param context Pointer to the constituent's BoundedLogisticFitContext.
-/// @throws std::runtime_error For invalid parameters or inconsistent fit inputs.
-////////////////////////////////////////////////////////////
-void BoundedLogisticObjective(
-    const alglib::real_1d_array& parameters,
-    alglib::real_1d_array& values,
-    void* context);
-
-////////////////////////////////////////////////////////////
-/// @brief Evaluates the bounded logistic objective and its analytic Jacobian.
-///
-/// Rows are the weighted objective, coupled width constraint, and endpoint
-/// constraint; columns are {B, C, G}. Inactive or clipped transitions have zero
-/// derivatives. At a G=1 transition boundary the inactive-side convention is used.
-///
-/// @param parameters Logistic shape parameters.
-/// @param values Three output objective/constraint values.
-/// @param jacobian Output three-by-three derivative matrix, allocated by the caller.
-/// @param context Pointer to the constituent's BoundedLogisticFitContext.
-/// @throws std::runtime_error For invalid inputs or non-finite derivatives.
-////////////////////////////////////////////////////////////
-void BoundedLogisticJacobian(
-    const alglib::real_1d_array& parameters,
-    alglib::real_1d_array& values,
-    alglib::real_2d_array& jacobian,
-    void* context);
 
 ////////////////////////////////////////////////////////////
 /// @brief Verifies a model confidence band is finite, ordered, and contains its mean.
@@ -494,19 +86,6 @@ void ValidateConfidenceBandContainsMean(
     double upperCI);
 
 ////////////////////////////////////////////////////////////
-/// @brief Inverts scaled shape information with a small precision floor for weak directions.
-///
-/// Eigenvalues below 1e-12 times the larger of one and the largest normalized eigenvalue
-/// are raised to that floor. This numerical assumption gives broad finite uncertainty,
-/// while retaining null directions. Materially negative information is rejected.
-///
-/// @param information Fisher/information matrix.
-/// @param covariance Output covariance estimate when inversion succeeds.
-/// @return True when valid information produces finite regularized covariance.
-////////////////////////////////////////////////////////////
-bool InvertInformationMatrix(const Eigen::Matrix3d& information, Eigen::Matrix3d& covariance);
-
-////////////////////////////////////////////////////////////
 /// @brief Tests whether a physical fidelity endpoint satisfies absolute or relative precision.
 ///
 /// Accepts the endpoint when its confidence-interval half-width is at most the
@@ -521,74 +100,6 @@ bool InvertInformationMatrix(const Eigen::Matrix3d& information, Eigen::Matrix3d
 /// @return Whether the endpoint is physical, finite, and sufficiently precise.
 ////////////////////////////////////////////////////////////
 bool IsResolvedFidelityEndpoint(double mean, double variance, double confidenceLevel, double convergenceThreshold);
-
-////////////////////////////////////////////////////////////
-/// @brief Fits bounded batches of bootstrap attempts, retaining successful results in attempt order.
-///
-/// At most 32 inputs are retained per batch. Batch size never exceeds the number of
-/// still-needed successes, so no inputs are generated beyond the serial stopping point.
-/// Preparation and acceptance are serial; only fit calls execute concurrently. Exceptions
-/// from any callback propagate to the caller. The caller classifies expected fit failures.
-/// Unsequenced policies are excluded because fit callbacks may synchronize, including
-/// ALGLIB's internal pool locks. The standard-library backend controls concurrency.
-///
-/// @param sampleCount Required number of accepted fits.
-/// @param maxAttempts Maximum number of generated attempts, including failed fits.
-/// @param prepare Serial generator of one fit input; may own the random-number stream.
-/// @param fit Concurrent fit operation taking ownership of an input and returning an optional result.
-///        Null results are rejected attempts. Mutable solver state must be private to each call.
-/// @param accept Serial consumer of each successful result, called in generation order.
-/// @return Number of accepted results, possibly smaller than sampleCount when attempts are exhausted.
-////////////////////////////////////////////////////////////
-template <typename Prepare, typename Fit, typename Accept>
-std::size_t CollectBootstrapSamples(
-    std::size_t sampleCount,
-    std::size_t maxAttempts,
-    Prepare prepare,
-    Fit fit,
-    Accept accept) {
-  ////////////////////////////////////////////////////////////
-  /// @brief Prepared input passed to one bootstrap fit.
-  ////////////////////////////////////////////////////////////
-  using Input = std::invoke_result_t<Prepare>;
-
-  ////////////////////////////////////////////////////////////
-  /// @brief Fit result passed to the acceptance callback.
-  ////////////////////////////////////////////////////////////
-  using Result = std::invoke_result_t<Fit, Input>;
-  std::size_t acceptedCount = 0;
-  std::size_t attemptCount = 0;
-  while (acceptedCount < sampleCount && attemptCount < maxAttempts) {
-    const std::size_t batchCount = std::min({std::size_t{32}, sampleCount - acceptedCount, maxAttempts - attemptCount});
-    std::vector<Input> inputs;
-    inputs.reserve(batchCount);
-    for (std::size_t index = 0; index < batchCount; ++index) {
-      inputs.push_back(prepare());
-    }
-    std::vector<Result> results(batchCount);
-    std::vector<std::exception_ptr> errors(batchCount);
-    std::vector<std::size_t> indices(batchCount);
-    std::iota(indices.begin(), indices.end(), std::size_t{0});
-    std::for_each(std::execution::par, indices.begin(), indices.end(), [&](std::size_t index) {
-      try {
-        results[index] = fit(std::move(inputs[index]));
-      } catch (...) {
-        errors[index] = std::current_exception();
-      }
-    });
-    for (std::size_t index = 0; index < batchCount; ++index) {
-      if (errors[index]) {
-        std::rethrow_exception(errors[index]);
-      }
-      if (results[index].has_value()) {
-        accept(std::move(*results[index]));
-        ++acceptedCount;
-      }
-    }
-    attemptCount += batchCount;
-  }
-  return acceptedCount;
-}
 
 ////////////////////////////////////////////////////////////
 /// @brief Inputs for one constituent's estimator fit; never a composite observation set.
@@ -618,7 +129,9 @@ struct FidelityFitRequest {
     double confidenceLevel = 99.0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Endpoint precision tolerance for the logistic model.
+    /// @brief Endpoint precision tolerance.
+    ///
+    /// The protected model treats a zero endpoint resolved within it as a zero tail.
     ////////////////////////////////////////////////////////////
     double convergenceThreshold = 0.1;
 
@@ -663,6 +176,52 @@ struct FidelityFitRequest {
     /// @brief Constituent and decoder identity for diagnostics.
     ////////////////////////////////////////////////////////////
     std::string description;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Full circuit fault-location count N; required by the bounded stretched model.
+    ///
+    /// Sets that model's largest decay scale, 10N fault counts. Other models ignore it.
+    ////////////////////////////////////////////////////////////
+    std::optional<std::size_t> faultLocationCount;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Per-stratum sample summary used by the bounded stretched model.
+    ////////////////////////////////////////////////////////////
+    struct StratumSummary {
+        ////////////////////////////////////////////////////////////
+        /// @brief Accepted trials n_k behind the faultData entry.
+        ////////////////////////////////////////////////////////////
+        double runs = 0.0;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Whether every accepted trial had expectation equal to idealFidelity.
+        ////////////////////////////////////////////////////////////
+        bool exactAtIdeal = false;
+    };
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Stratum summaries by fault count; strata absent here have unknown n.
+    ////////////////////////////////////////////////////////////
+    std::map<std::size_t, StratumSummary> strata;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether every Kraus operator of the noise is diagonal (dephasing-type fault map).
+    ///
+    /// Selects the slope-cap strength of the bounded stretched model.
+    ////////////////////////////////////////////////////////////
+    bool faultMapDiagonal = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Large-fault fidelity L of the bounded stretched model (0.5 memories, 0 circuits).
+    ////////////////////////////////////////////////////////////
+    double tailFidelity = 0.5;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Uncertainty draws the bounded stretched model samples from its likelihood.
+    ///
+    /// Draws are made only when faultCounts is nonempty; zero requests the nominal curve only.
+    ////////////////////////////////////////////////////////////
+    std::size_t bootstrapDraws = 200;
 };
 
 ////////////////////////////////////////////////////////////
@@ -681,7 +240,7 @@ struct FidelityPredictor {
     /// @brief Fidelity at k for a common draw index; callbacks own their state.
     ///
     /// Call only when sampleCount is positive, with draw below sampleCount and k
-    /// in the requested evaluation grid. Logistic samples are stored on that grid.
+    /// in the requested evaluation grid.
     ////////////////////////////////////////////////////////////
     std::function<double(std::size_t, std::size_t)> sample;
 
@@ -693,20 +252,42 @@ struct FidelityPredictor {
     ////////////////////////////////////////////////////////////
     /// @brief Nominal parameter values and confidence half-widths in model order.
     ///
-    /// Logistic order is B, C, G; stretched-exponential order is a, beta with
-    /// a = -beta*log(tau). Protected order is log(lambda), beta. Half-widths
-    /// are not transformed back to scale units.
+    /// Bounded order is log(lambda), log(beta); protected order is log(lambda), beta.
+    /// Half-widths are not transformed back to scale units.
     ////////////////////////////////////////////////////////////
     std::vector<std::tuple<double, double>> parameterCIs;
-};
 
-////////////////////////////////////////////////////////////
-/// @brief Fits the existing logistic shape without changing its endpoint or physical constraints.
-///
-/// @param request Constituent observations, structural metadata and uncertainty grid.
-/// @return Owned nominal and paired-sample predictors.
-////////////////////////////////////////////////////////////
-FidelityPredictor GetLogisticFidelityPredictor(const FidelityFitRequest& request);
+    ////////////////////////////////////////////////////////////
+    /// @brief Nominal curves under alternative structural assumptions (sensitivity only).
+    ///
+    /// The bounded stretched model fills these with its fit at half and twice the slope-cap
+    /// strength when the cap applies; empty otherwise. They are not part of any uncertainty band.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::function<double(std::size_t)>> assumptionCurves;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether the curve and its draws come from the measured strata.
+    ///
+    /// Set when the strata contradicted the bounded stretched model; the band then spans the values the data allow.
+    ////////////////////////////////////////////////////////////
+    bool measuredStrataFallback = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether the reported value is the median of the draws rather than the nominal curve.
+    ///
+    /// Set for coherent bounded fits: their nominal curve sits at the assumed slope cap, and the draws average the
+    /// cap's scale, so the median carries that uncertainty.
+    ////////////////////////////////////////////////////////////
+    bool reportsDrawMedian = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief First fault count within the code-distance guarantee whose sampled stratum had a logical failure.
+    ///
+    /// Set when the guarantee did not hold (a circuit that is not fault tolerant for the noise localization). Strata
+    /// up to the guarantee then keep their measured values and the decay beyond it starts from the measured F(t).
+    ////////////////////////////////////////////////////////////
+    std::optional<std::size_t> guaranteeFailsAt;
+};
 
 ////////////////////////////////////////////////////////////
 /// @brief Numerical state for the protected robust model, independent of noise identifiers.
@@ -773,7 +354,10 @@ double EvaluateProtectedFidelity(double k, double logScale, double beta, const P
 /// @param residuals Preallocated observation-count plus two residuals.
 /// @param context Pointer to ProtectedFidelityFitContext owned by the calling fit.
 ////////////////////////////////////////////////////////////
-void ProtectedFidelityCallback(const alglib::real_1d_array& parameters, alglib::real_1d_array& residuals, void* context);
+void ProtectedFidelityCallback(
+    const alglib::real_1d_array& parameters,
+    alglib::real_1d_array& residuals,
+    void* context);
 
 ////////////////////////////////////////////////////////////
 /// @brief Integrates the bounded two-parameter likelihood and penalties into paired draws.
@@ -788,7 +372,9 @@ void ProtectedFidelityCallback(const alglib::real_1d_array& parameters, alglib::
 /// @return Equally weighted paired parameter draws in log-scale, beta order.
 ////////////////////////////////////////////////////////////
 std::vector<Eigen::Vector2d> GetProtectedFidelityParameterSamples(
-    const ProtectedFidelityFitContext& context, const Eigen::Vector2d& mode, std::size_t resolution);
+    const ProtectedFidelityFitContext& context,
+    const Eigen::Vector2d& mode,
+    std::size_t resolution);
 
 ////////////////////////////////////////////////////////////
 /// @brief Fits protected conditional fidelity with common robust constraints and paired uncertainty.
@@ -805,55 +391,563 @@ std::vector<Eigen::Vector2d> GetProtectedFidelityParameterSamples(
 FidelityPredictor GetProtectedFidelityPredictor(const FidelityFitRequest& request, std::size_t protectedFaultCount);
 
 ////////////////////////////////////////////////////////////
-/// @brief Fits a zero-tail stretched exponential to the configured estimator observations.
-///
-/// Fits a = -beta*log(tau) and beta, so nearly flat observations do not send
-/// the optimizer's scale toward infinity. This is the same zero-tail model.
-///
-/// @param request Constituent observations; endpoint assumptions do not create synthetic rows.
-/// @return Owned predictors with log-rate/shape parameter uncertainty.
+/// @brief Ridge weight on the bounded stretched model's free natural parameters.
 ////////////////////////////////////////////////////////////
-FidelityPredictor GetStretchedExponentialFidelityPredictor(const FidelityFitRequest& request);
+inline constexpr double BOUNDED_RIDGE = 1e-4;
 
 ////////////////////////////////////////////////////////////
-/// @brief Fits the nominal logistic parameters used by prediction and endpoint bootstrap.
-///
-/// @param request One constituent's observations and structural metadata.
-/// @param resolvedEndpoint Optional endpoint decision retained by bootstrap refits.
-/// @return Existing logistic fit, constraints and information matrix.
+/// @brief Runs a stratum needs before agreement of every run with F0 makes it exact.
 ////////////////////////////////////////////////////////////
-LogisticFitResult FitLogisticModel(const FidelityFitRequest& request, std::optional<bool> resolvedEndpoint = std::nullopt);
+inline constexpr double BOUNDED_EXACT_PREFIX_RUNS = 256.0;
 
 ////////////////////////////////////////////////////////////
-/// @brief Evaluates the zero-tail model stably, including k=0.
+/// @brief Chi-square drop that selects a free decay rate over the slope cap (chi-square(1) 95% quantile).
+////////////////////////////////////////////////////////////
+inline constexpr double BOUNDED_RATE_LIKELIHOOD_RATIO = 3.84;
+
+////////////////////////////////////////////////////////////
+/// @brief Slope-cap multiplier kappa for diagonal (dephasing-type) fault maps.
+////////////////////////////////////////////////////////////
+inline constexpr double BOUNDED_DIAGONAL_CAP_KAPPA = 6.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Slope-cap multiplier kappa for other fault maps.
+////////////////////////////////////////////////////////////
+inline constexpr double BOUNDED_CAP_KAPPA = 12.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Factor by which uncertainty draws vary the slope-cap width either side of its nominal value.
+////////////////////////////////////////////////////////////
+inline constexpr double BOUNDED_CAP_SPREAD = 2.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Cells per axis of the coarse grid that locates the bounded model's likelihood.
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t BOUNDED_COARSE_CELLS = 121;
+
+////////////////////////////////////////////////////////////
+/// @brief Cells per axis of the fine grids that the bounded model's draws come from.
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t BOUNDED_FINE_CELLS = 101;
+
+////////////////////////////////////////////////////////////
+/// @brief Log-likelihood depth below the maximum that the draws' search region covers.
+////////////////////////////////////////////////////////////
+inline constexpr double BOUNDED_REGION_LOG_LIKELIHOOD = 20.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Half-width, in standard deviations, of the fine grid around the best fit.
+////////////////////////////////////////////////////////////
+inline constexpr double BOUNDED_LOCAL_DEVIATIONS = 8.0;
+
+////////////////////////////////////////////////////////////
+/// @struct BoundedCoordinates
+/// @brief Optimizer coordinates of the bounded stretched model mapped to its natural parameters.
+////////////////////////////////////////////////////////////
+struct BoundedCoordinates {
+    ////////////////////////////////////////////////////////////
+    /// @brief Natural parameters (log lambda, log beta).
+    ////////////////////////////////////////////////////////////
+    Eigen::Vector2d natural;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Derivatives d natural[i] / d coordinate[j].
+    ////////////////////////////////////////////////////////////
+    Eigen::Matrix2d jacobian;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Second derivatives of each natural parameter with respect to the coordinates.
+    ////////////////////////////////////////////////////////////
+    std::array<Eigen::Matrix2d, 2> curvature;
+};
+
+////////////////////////////////////////////////////////////
+/// @struct BoundedFitProblem
+/// @brief Rows, curve constants, slope cap and coordinate box of one bounded stretched fit.
+////////////////////////////////////////////////////////////
+struct BoundedFitProblem {
+    ////////////////////////////////////////////////////////////
+    /// @brief Rows {decay count k - m, unclipped mean, objective coefficient}.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::array<double, 3>> rows;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Ideal fidelity F0.
+    ////////////////////////////////////////////////////////////
+    double ideal = 1.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Large-fault fidelity L.
+    ////////////////////////////////////////////////////////////
+    double tail = 0.5;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Slope-cap width W = kappa m, or zero without a cap.
+    ////////////////////////////////////////////////////////////
+    double capWidth = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether the rate is fixed at the cap (lambda = W h(beta)); the ridge then acts on beta only.
+    ////////////////////////////////////////////////////////////
+    bool rateFixed = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Inclusive lower coordinate bounds.
+    ////////////////////////////////////////////////////////////
+    Eigen::Vector2d lower;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Inclusive upper coordinate bounds.
+    ////////////////////////////////////////////////////////////
+    Eigen::Vector2d upper;
+};
+
+////////////////////////////////////////////////////////////
+/// @struct BoundedFit
+/// @brief Result of one bounded stretched fit.
+////////////////////////////////////////////////////////////
+struct BoundedFit {
+    ////////////////////////////////////////////////////////////
+    /// @brief Problem that was fitted.
+    ////////////////////////////////////////////////////////////
+    BoundedFitProblem problem;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Best optimizer coordinates.
+    ////////////////////////////////////////////////////////////
+    Eigen::Vector2d coordinates = Eigen::Vector2d::Zero();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Objective at the best coordinates.
+    ////////////////////////////////////////////////////////////
+    double objective = 0.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether the optimizer converged from at least one start.
+    ////////////////////////////////////////////////////////////
+    bool converged = false;
+};
+
+////////////////////////////////////////////////////////////
+/// @struct BoundedCurve
+/// @brief Bounded stretched curve F(k) shared by the nominal fit, its draws and assumption curves.
+////////////////////////////////////////////////////////////
+struct BoundedCurve {
+    ////////////////////////////////////////////////////////////
+    /// @brief Ideal fidelity F0.
+    ////////////////////////////////////////////////////////////
+    double ideal = 1.0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Large-fault fidelity L.
+    ////////////////////////////////////////////////////////////
+    double tail = 0.5;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Decay origin m.
+    ////////////////////////////////////////////////////////////
+    std::size_t origin = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Largest fault count held at F0.
+    ////////////////////////////////////////////////////////////
+    std::size_t held = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Natural parameters (log lambda, log beta).
+    ////////////////////////////////////////////////////////////
+    Eigen::Vector2d natural;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Evaluates F0 for k <= held, else L + (F0 - L) exp(-((k - m)/lambda)^beta), clamped to [0, 1].
+    ///
+    /// @param k Fault count.
+    /// @return Fidelity at @p k.
+    ////////////////////////////////////////////////////////////
+    double operator()(std::size_t k) const;
+};
+
+////////////////////////////////////////////////////////////
+/// @struct BoundedCellGrid
+/// @brief Grid of cells over a coordinate box, with the bounded fit's log-likelihood and log prior at each centre.
+////////////////////////////////////////////////////////////
+struct BoundedCellGrid {
+    ////////////////////////////////////////////////////////////
+    /// @brief Lower corner of the grid.
+    ////////////////////////////////////////////////////////////
+    Eigen::Vector2d lower;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Cell width per axis; zero for an axis of zero extent.
+    ////////////////////////////////////////////////////////////
+    Eigen::Vector2d width;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Cells per axis.
+    ////////////////////////////////////////////////////////////
+    std::array<std::size_t, 2> cells;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Log-likelihood at each cell centre, rate-major.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> logLikelihood;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Log Jeffreys prior log sqrt(det I) over the free coordinates at each cell centre, rate-major.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> logPrior;
+};
+
+////////////////////////////////////////////////////////////
+/// @struct MonotoneStrataDraw
+/// @brief One draw of the measured-strata fallback curve.
+////////////////////////////////////////////////////////////
+struct MonotoneStrataDraw {
+    ////////////////////////////////////////////////////////////
+    /// @brief Non-increasing values at the measured fault counts.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> knots;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Shared position in [0, 1] within each gap between measured counts; the last is beyond the last count.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> between;
+};
+
+////////////////////////////////////////////////////////////
+/// @struct StrengthStrata
+/// @brief Measured strata of one strength, or of all strengths pooled.
+////////////////////////////////////////////////////////////
+struct StrengthStrata {
+    ////////////////////////////////////////////////////////////
+    /// @brief Identity of the sampled data set behind the strata; strengths sharing it reuse one measurement.
+    ////////////////////////////////////////////////////////////
+    std::string source;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Means and variances by fault count.
+    ////////////////////////////////////////////////////////////
+    std::map<std::size_t, std::tuple<double, double>> faultData;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Runs and, when every run gave the same value, that value, by fault count.
+    ////////////////////////////////////////////////////////////
+    std::map<std::size_t, std::pair<double, std::optional<double>>> samples;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Protected fault-count range of the bounded stretched model.
 ///
+/// m = max(t, ceil((t+1)/alpha - 0.05) - 1) for alpha > 0, else t. The 0.05 tolerance keeps an
+/// exponent slightly below one (stochastic channels) at m = t; coherent channels (alpha near 1/2)
+/// get m = 2t + 1, the range needed for order-(t+1) suppression in channel infidelity.
+///
+/// @param correctableFaultCount Correctable count t.
+/// @param scalingExponent Fault-probability scaling exponent alpha.
+/// @return Protected range m.
+////////////////////////////////////////////////////////////
+std::size_t GetBoundedProtectedRange(std::size_t correctableFaultCount, double scalingExponent);
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluates the hazard z = (x/lambda)^beta with its derivatives in (log lambda, log beta).
+///
+/// @param x Positive decay count k - m.
+/// @param natural Natural parameters (log lambda, log beta).
+/// @param hazard Output hazard z.
+/// @param gradient Output gradient of z.
+/// @param hessian Output Hessian of z.
+/// @return False when exp(-z) underflows (z > 745); the outputs are then unchanged.
+////////////////////////////////////////////////////////////
+bool GetStretchedHazard(
+    double x,
+    const Eigen::Vector2d& natural,
+    double& hazard,
+    Eigen::Vector2d& gradient,
+    Eigen::Matrix2d& hessian);
+
+////////////////////////////////////////////////////////////
+/// @brief Maps optimizer coordinates to natural parameters, applying the slope cap when @p capWidth is positive.
+///
+/// The peak slope of exp(-(x/lambda)^beta) is h/lambda with h = beta r^r e^-r and r = (beta - 1)/beta. With a cap
+/// width W the coordinates are u = log(lambda/(W h)) and s = log(beta - 1); without a cap they are the natural
+/// parameters.
+///
+/// @param capWidth Slope-cap width W, or zero.
+/// @param coordinates Optimizer coordinates.
+/// @return Natural parameters with their first and second derivatives.
+////////////////////////////////////////////////////////////
+BoundedCoordinates GetBoundedCoordinates(double capWidth, const Eigen::Vector2d& coordinates);
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluates the bounded fit objective with its exact gradient and Hessian.
+///
+/// Weighted squared residuals plus BOUNDED_RIDGE sum((n - c)/log 10)^2 over the free natural parameters n, with
+/// c = (log 3, 0). Rows whose hazard underflows evaluate to the tail.
+///
+/// @param problem Fit rows, constants and coordinate box.
+/// @param parameters Optimizer coordinates.
+/// @param gradient Output gradient in optimizer coordinates.
+/// @param hessian Output Hessian in optimizer coordinates.
+/// @return Objective value.
+////////////////////////////////////////////////////////////
+double EvaluateBoundedObjective(
+    const BoundedFitProblem& problem,
+    const Eigen::Vector2d& parameters,
+    Eigen::Vector2d& gradient,
+    Eigen::Matrix2d& hessian);
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluates the bounded fit's Fisher information in optimizer coordinates.
+///
+/// Sums each row's objective coefficient times the outer product of the curve's gradient.
+///
+/// @param problem Fit rows, constants and coordinate box.
+/// @param parameters Optimizer coordinates.
+/// @return Information matrix.
+////////////////////////////////////////////////////////////
+Eigen::Matrix2d EvaluateBoundedInformation(const BoundedFitProblem& problem, const Eigen::Vector2d& parameters);
+
+////////////////////////////////////////////////////////////
+/// @brief Largest gradient magnitude among coordinates not held at an active bound.
+///
+/// A coordinate whose bounds coincide is always held.
+///
+/// @param parameters Optimizer coordinates.
+/// @param gradient Objective gradient at @p parameters.
+/// @param lower Inclusive lower bounds.
+/// @param upper Inclusive upper bounds.
+/// @return Projected gradient norm.
+////////////////////////////////////////////////////////////
+double GetBoundedProjectedGradient(
+    const Eigen::Vector2d& parameters,
+    const Eigen::Vector2d& gradient,
+    const Eigen::Vector2d& lower,
+    const Eigen::Vector2d& upper);
+
+////////////////////////////////////////////////////////////
+/// @brief Minimizes the bounded objective by projected damped Newton from one start, then a short polish.
+///
+/// Converges when the projected gradient is at most 1e-6 max(1, f) and the last accepted step lowered f by at most
+/// 1e-12 max(1, f), or when no step lowers f.
+///
+/// @param problem Fit rows, constants and coordinate box.
+/// @param start Starting coordinates; clipped to the box.
+/// @return Final coordinates, objective and whether the minimization converged.
+////////////////////////////////////////////////////////////
+std::tuple<Eigen::Vector2d, double, bool> MinimizeBoundedObjective(
+    const BoundedFitProblem& problem,
+    const Eigen::Vector2d& start);
+
+////////////////////////////////////////////////////////////
+/// @brief Fits a bounded problem from the starts lambda in {1, 4, 16} and beta in {1, 3}.
+///
+/// Starts are mapped to the problem's coordinates and clipped to its box. A converged optimum is preferred, then the
+/// lowest objective.
+///
+/// @param problem Fit rows, constants and coordinate box.
+/// @return Best fit.
+////////////////////////////////////////////////////////////
+BoundedFit FitBoundedProblem(const BoundedFitProblem& problem);
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluates the log-likelihood and log Jeffreys prior at the cell centres of a grid over a box.
+///
+/// An axis of zero extent gets one cell, and the prior then uses the other axis alone.
+///
+/// @param problem Fit rows, constants and coordinate box.
+/// @param lower Lower corner of the grid.
+/// @param upper Upper corner of the grid.
+/// @param cells Cells per axis.
+/// @param likelihoodScale Factor n with chi-square = n * objective.
+/// @return Grid geometry with per-cell log-likelihood and log prior.
+////////////////////////////////////////////////////////////
+BoundedCellGrid EvaluateBoundedCellGrid(
+    const BoundedFitProblem& problem,
+    const Eigen::Vector2d& lower,
+    const Eigen::Vector2d& upper,
+    std::size_t cells,
+    double likelihoodScale);
+
+////////////////////////////////////////////////////////////
+/// @brief Draws the bounded fit's coordinates from its likelihood times the Jeffreys prior.
+///
+/// A coarse grid over the box finds every region within BOUNDED_REGION_LOG_LIKELIHOOD of the maximum log-likelihood.
+/// Fine grids cover those regions and the best fit +/- BOUNDED_LOCAL_DEVIATIONS standard deviations; cells are drawn
+/// in proportion to likelihood times prior, with uniform jitter inside the cell. With a slope cap, the draws average
+/// the cap width over a factor BOUNDED_CAP_SPREAD either side, so a decay faster than the nominal cap enters in
+/// proportion to the share of widths that allow it.
+///
+/// @param fit Nominal fit; its problem defines the likelihood and box.
+/// @param capWidth Slope-cap width, or zero.
+/// @param likelihoodScale Factor n with chi-square = n * objective.
+/// @param drawCount Number of draws.
+/// @param seed Random seed.
+/// @return Drawn optimizer coordinates.
+////////////////////////////////////////////////////////////
+std::vector<Eigen::Vector2d> SampleBoundedCoordinates(
+    const BoundedFit& fit,
+    double capWidth,
+    double likelihoodScale,
+    std::size_t drawCount,
+    std::mt19937::result_type seed);
+
+////////////////////////////////////////////////////////////
+/// @brief Seeds a fit's uncertainty draws from its inputs.
+///
+/// Identical inputs give identical draws, so composite memories built from states that share fault samples count
+/// them as one measurement.
+///
+/// @param request Fit inputs.
+/// @return Random seed.
+////////////////////////////////////////////////////////////
+std::mt19937::result_type GetFitDrawSeed(const FidelityFitRequest& request);
+
+////////////////////////////////////////////////////////////
+/// @brief Standard error of a measured stratum: its variance floored at 1/n^2 for n runs.
+///
+/// @param request Fit inputs holding the stratum's runs.
 /// @param k Fault count.
-/// @param ideal Ideal fidelity.
-/// @param logRate Finite log rate a = -beta*log(tau), with tau the positive scale.
-/// @param beta Strictly positive shape exponent.
-/// @return Conditional fidelity.
+/// @param variance Stratum variance.
+/// @return Standard error.
 ////////////////////////////////////////////////////////////
-double EvaluateStretchedExponential(double k, double ideal, double logRate, double beta);
+double GetStratumStandardError(const FidelityFitRequest& request, std::size_t k, double variance);
 
 ////////////////////////////////////////////////////////////
-/// @brief Gets analytic sensitivity to log rate and shape.
+/// @brief P(k) mass each measured stratum above the protected range stands for.
 ///
-/// @param k Fault count.
-/// @param ideal Ideal fidelity.
-/// @param logRate Finite log rate a = -beta*log(tau).
-/// @param beta Strictly positive shape exponent.
-/// @return Two-parameter gradient; zero at k=0.
+/// Every fault count above @p held goes to the nearest measured stratum, ties to the lower one.
+///
+/// @param faultData Measured strata.
+/// @param held Largest protected fault count.
+/// @param mass P(k) by fault count.
+/// @return Mass by measured fault count.
 ////////////////////////////////////////////////////////////
-Eigen::Vector2d GetStretchedExponentialGradient(double k, double ideal, double logRate, double beta);
+std::map<std::size_t, double> GetRepresentedMass(
+    const std::map<std::size_t, std::tuple<double, double>>& faultData,
+    std::size_t held,
+    const std::map<std::size_t, double>& mass);
 
 ////////////////////////////////////////////////////////////
-/// @brief Adapts the stretched exponential to the bounded least-squares solver.
+/// @brief Whether measured strata that carry P(k) mass contradict a fitted curve.
 ///
-/// @param coeffs Parameters in log-rate/shape order.
-/// @param abscissa One fault-count coordinate.
-/// @param ordinate Output fidelity.
-/// @param context Pointer to the ideal fidelity.
+/// A stratum above @p held disagrees when it misses the curve by more than z standard errors, with z the two-sided
+/// quantile at the request's confidence and the tail probability divided over the tested strata. The curve is
+/// contradicted when the disagreements, weighted by represented mass, move the logical fidelity by more than the
+/// confidence quantile times its standard error. Without represented mass any disagreement contradicts the curve.
+///
+/// @param faultData Measured strata.
+/// @param curve Fitted F(k).
+/// @param held Largest protected fault count.
+/// @param request Fit inputs holding runs and confidence.
+/// @param represented Mass each measured stratum stands for.
+/// @return True when the strata contradict the curve.
 ////////////////////////////////////////////////////////////
-void StretchedExponentialCallback(const alglib::real_1d_array& coeffs, const alglib::real_1d_array& abscissa, double& ordinate, void* context);
+bool IsBoundedCurveContradicted(
+    const std::map<std::size_t, std::tuple<double, double>>& faultData,
+    const std::function<double(std::size_t)>& curve,
+    std::size_t held,
+    const FidelityFitRequest& request,
+    const std::map<std::size_t, double>& represented);
+
+////////////////////////////////////////////////////////////
+/// @brief Fits the closest non-increasing sequence in weighted least squares (pool adjacent violators).
+///
+/// @param values Observed values.
+/// @param weights Positive weights.
+/// @return Fitted values in the input order.
+////////////////////////////////////////////////////////////
+std::vector<double> FitNonIncreasing(const std::vector<double>& values, const std::vector<double>& weights);
+
+////////////////////////////////////////////////////////////
+/// @brief Builds a monotone cubic (Fritsch-Carlson) interpolant through non-increasing knots.
+///
+/// The interpolant is constant before the first knot and beyond the last.
+///
+/// @param x Increasing knot positions.
+/// @param y Non-increasing knot values.
+/// @return Interpolant at integer positions.
+////////////////////////////////////////////////////////////
+std::function<double(std::size_t)> GetMonotoneInterpolant(std::vector<double> x, std::vector<double> y);
+
+////////////////////////////////////////////////////////////
+/// @brief Builds a monotone predictor from measured strata that contradict the bounded model.
+///
+/// Fault counts k <= @p held are @p ideal with zero variance. Beyond them the strata, clipped to [0, ideal], get the
+/// closest non-increasing values weighted by represented mass over variance, joined by a monotone cubic. Each draw
+/// resamples the strata within their standard errors and refits them; counts between two strata take one shared
+/// value between theirs, and counts beyond the last take one between the last and the model tail L, or the last when
+/// L is not below it.
+///
+/// @param faultData Measured strata.
+/// @param ideal Ideal fidelity F0.
+/// @param held Largest protected fault count.
+/// @param request Fit inputs holding runs, draw count and evaluation grid.
+/// @param represented Mass each measured stratum stands for.
+/// @return Predictor with measuredStrataFallback set.
+////////////////////////////////////////////////////////////
+FidelityPredictor GetMonotoneStrataPredictor(
+    const std::map<std::size_t, std::tuple<double, double>>& faultData,
+    double ideal,
+    std::size_t held,
+    const FidelityFitRequest& request,
+    const std::map<std::size_t, double>& represented);
+
+////////////////////////////////////////////////////////////
+/// @brief Fits the bounded stretched model, taking the request's correction guarantee as given.
+///
+/// The protected range is the larger of GetBoundedProtectedRange and the observed exact prefix (strata whose
+/// BOUNDED_EXACT_PREFIX_RUNS or more runs all equal F0); without a stratum beyond it, the stated guarantee alone sets
+/// it. Coherent fits (m > t >= 1) have beta in [t + 1, t + 2] and the rate capped at kappa m h(beta) unless a free
+/// rate lowers chi-square by BOUNDED_RATE_LIKELIHOOD_RATIO; other fits have beta >= 0.1. Rows above m are weighted by
+/// P(k) over their floored variance. Contradicting strata replace the model only for fits that are not coherent: a
+/// coherent fit's signed strata beyond m cancel and stay unresolved, and the cap is the structure validated against
+/// direct simulation. Coherent fits report the median of their draws. With L > 0, an assumed endpoint row is dropped.
+/// When every measured stratum,
+/// including the fully faulted one (k = N), is exactly F0, the curve is F0 at every k: a non-increasing F(k) admits
+/// no other curve.
+///
+/// @param request Observations, P(k) weights, stratum summaries, N, t, alpha, diagonal flag, tail and draw count.
+/// @return Owned nominal predictor, paired draws and assumption curves.
+/// @throws std::invalid_argument If N or the ideal or tail fidelity is invalid.
+/// @throws std::runtime_error If the nominal optimization does not converge, or assumeEndpoint has no explicit
+///         endpoint count.
+////////////////////////////////////////////////////////////
+FidelityPredictor FitBoundedStretchedModel(const FidelityFitRequest& request);
+
+////////////////////////////////////////////////////////////
+/// @brief First sampled stratum within the code-distance guarantee (1 <= k <= t) with a trial off the ideal value.
+///
+/// @param request Fit inputs holding t and the stratum summaries.
+/// @return That fault count, or no value when every sampled stratum within the guarantee is exact.
+////////////////////////////////////////////////////////////
+std::optional<std::size_t> FindFailingGuaranteedStratum(const FidelityFitRequest& request);
+
+////////////////////////////////////////////////////////////
+/// @brief Fits the bounded stretched fault-count model with paired parameter draws.
+///
+/// F(k) = F0 for k <= m, else L + (F0 - L) exp(-((k - m)/lambda)^beta) (FitBoundedStretchedModel). Measured strata
+/// that contradict the curve replace it (GetMonotoneStrataPredictor). When a stratum within the code-distance
+/// guarantee fails (FindFailingGuaranteedStratum), the strata up to t keep their measured values, drawn within their
+/// errors, and the decay beyond t starts from the measured F(t).
+///
+/// @param request Observations, P(k) weights, stratum summaries, N, t, alpha, diagonal flag, tail and draw count.
+/// @return Owned nominal predictor, paired draws and assumption curves.
+/// @throws std::invalid_argument If N or the ideal or tail fidelity is invalid.
+/// @throws std::runtime_error If the nominal optimization does not converge, or assumeEndpoint has no explicit
+///         endpoint count.
+////////////////////////////////////////////////////////////
+FidelityPredictor GetBoundedStretchedFidelityPredictor(const FidelityFitRequest& request);
+
+////////////////////////////////////////////////////////////
+/// @brief Pools strata across strengths, counting each sampled data set once.
+///
+/// Strengths with the same source reuse one data set, so per k their lowest-variance estimate stands for it.
+/// Different data sets are pooled per k by inverse variance (floored at 1/n^2), with runs added. A pooled stratum is
+/// constant only when every data set's is, with the same value.
+///
+/// @param strengths Strata of each strength.
+/// @return Pooled strata; the source is empty.
+////////////////////////////////////////////////////////////
+StrengthStrata PoolStrataAcrossStrengths(const std::vector<StrengthStrata>& strengths);
 
 #endif

@@ -136,20 +136,20 @@ void RenderCircuitSpacetime(
 /// the reference syndrome-round duration. Windows are real holes in the mesh.
 ////////////////////////////////////////////////////////////
 struct CircuitSpacetimeTriangle {
-  ////////////////////////////////////////////////////////////
-  /// @brief Three normalized spatial/spatial/time vertices in winding order.
-  ////////////////////////////////////////////////////////////
-  std::array<std::array<double, 3>, 3> vertices;
+    ////////////////////////////////////////////////////////////
+    /// @brief Three normalized spatial/spatial/time vertices in winding order.
+    ////////////////////////////////////////////////////////////
+    std::array<std::array<double, 3>, 3> vertices;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Straight red, green, blue and opacity components in [0,1].
-  ////////////////////////////////////////////////////////////
-  std::array<double, 4> color;
+    ////////////////////////////////////////////////////////////
+    /// @brief Straight red, green, blue and opacity components in [0,1].
+    ////////////////////////////////////////////////////////////
+    std::array<double, 4> color;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Optional smooth vertex normals; all-zero entries select flat shading.
-  ////////////////////////////////////////////////////////////
-  std::array<std::array<double, 3>, 3> normals{};
+    ////////////////////////////////////////////////////////////
+    /// @brief Optional smooth vertex normals; all-zero entries select flat shading.
+    ////////////////////////////////////////////////////////////
+    std::array<std::array<double, 3>, 3> normals{};
 };
 
 ////////////////////////////////////////////////////////////
@@ -180,7 +180,8 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
 /// @return Ordered and potentially split triangles, retaining their colors.
 ////////////////////////////////////////////////////////////
 std::vector<CircuitSpacetimeTriangle> GetCircuitSpacetimeDrawOrder(
-    const std::vector<CircuitSpacetimeTriangle>& mesh, const std::array<double, 3>& viewDirection);
+    const std::vector<CircuitSpacetimeTriangle>& mesh,
+    const std::array<double, 3>& viewDirection);
 
 ////////////////////////////////////////////////////////////
 /// @brief Publishes self-contained USDA with standard preview materials and ideal opacity.
@@ -192,8 +193,10 @@ std::vector<CircuitSpacetimeTriangle> GetCircuitSpacetimeDrawOrder(
 /// @param mesh Shared camera-independent triangles.
 /// @param path Destination USDA file.
 ////////////////////////////////////////////////////////////
-void WriteCircuitSpacetimeUsd(const CircuitDiagramDescription& description,
-    const std::vector<CircuitSpacetimeTriangle>& mesh, const std::filesystem::path& path);
+void WriteCircuitSpacetimeUsd(
+    const CircuitDiagramDescription& description,
+    const std::vector<CircuitSpacetimeTriangle>& mesh,
+    const std::filesystem::path& path);
 
 ////////////////////////////////////////////////////////////
 /// @brief One column of LaTeX cell strings in a Quantikz matrix; one entry per wire row.
@@ -678,7 +681,8 @@ bool ColumnHasConceptualNoise(const Column& col);
 bool ColumnIsQuietWireOnly(const Column& col);
 
 ////////////////////////////////////////////////////////////
-/// @brief Appends official Quantikz `\slice` on the given column's top wire (must be followed by another matrix column).
+/// @brief Appends official Quantikz `\slice` on the given column's top wire (must be followed by another matrix
+/// column).
 ///
 /// @param sliceColumn Nonempty column to mutate, typically the final ideal/noise/fault column of a timestep.
 /// @param sliceLabelAfterTimestep Unused; the appended slice has no label.

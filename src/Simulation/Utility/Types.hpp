@@ -20,10 +20,10 @@
 #include <functional>
 #include <initializer_list>
 #include <map>
-
 #include <string>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -31,6 +31,19 @@
 /// @brief Covariance of component estimators, keyed by physical parameter and context pair.
 ////////////////////////////////////////////////////////////
 using ComponentCovariances = std::map<double, std::map<std::pair<std::string, std::string>, double>>;
+
+////////////////////////////////////////////////////////////
+/// @brief Resampled draws of component estimates, keyed by physical parameter and component.
+///
+/// Draws of one component share an index order; different components are combined draw by draw.
+////////////////////////////////////////////////////////////
+using ComponentDraws = std::map<double, std::map<std::string, std::vector<double>>>;
+
+////////////////////////////////////////////////////////////
+/// @brief Sweep-factor attribute name with group key -> concrete identifier -> attribute value.
+////////////////////////////////////////////////////////////
+using SweepFactorInfo =
+    std::pair<std::string, std::unordered_map<std::string, std::unordered_map<std::string, double>>>;
 
 ////////////////////////////////////////////////////////////
 /// @enum NoisePlacement
@@ -159,6 +172,29 @@ struct ProjectHash<PauliOperator> {
 };
 
 ////////////////////////////////////////////////////////////
+/// @brief Set of qubit coordinates.
+////////////////////////////////////////////////////////////
+using QubitSet = std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>;
+
+////////////////////////////////////////////////////////////
+/// @brief Pauli correction letters keyed by qubit coordinate.
+////////////////////////////////////////////////////////////
+using QubitPauliCorrections = std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>;
+
+////////////////////////////////////////////////////////////
+/// @brief Measurement outcome values keyed by qubit coordinate.
+////////////////////////////////////////////////////////////
+using QubitOutcomes = std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>;
+
+////////////////////////////////////////////////////////////
+/// @brief Logical initializations mapped to their (observable, component circuit id) rows.
+////////////////////////////////////////////////////////////
+using CircuitConfigurationMap = std::unordered_map<
+    PauliEigenstate,
+    std::vector<std::pair<PauliOperator, std::string>>,
+    ProjectHash<PauliEigenstate>>;
+
+////////////////////////////////////////////////////////////
 /// @brief Schedule for executing a stabilizer measurement.
 ///
 /// Each entry contains a cycle index, operation character, control coordinates,
@@ -175,6 +211,11 @@ using StabilizerSchedule =
 ////////////////////////////////////////////////////////////
 using Stabilizer =
     std::tuple<std::vector<QubitCoordinates>, std::vector<QubitCoordinates>, std::vector<StabilizerSchedule>>;
+
+////////////////////////////////////////////////////////////
+/// @brief Stabilizer gate key: cycle index, operation label and two coordinate vectors.
+////////////////////////////////////////////////////////////
+using StabilizerGate = std::tuple<std::uint64_t, std::string, std::vector<std::uint16_t>, std::vector<std::uint16_t>>;
 
 ////////////////////////////////////////////////////////////
 /// @struct CircuitLocation
@@ -441,7 +482,7 @@ struct FaultOutcome {
     ////////////////////////////////////////////////////////////
     /// @brief Logical observable flips keyed by qubit coordinate.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> observables;
+    QubitPauliCorrections observables;
 
     ////////////////////////////////////////////////////////////
     /// @brief Stable index of a distinct conditioned detector/logical outcome class.
@@ -735,15 +776,14 @@ struct FaultEdgeData {
 /// stabilizer schedule entries.
 ////////////////////////////////////////////////////////////
 template <>
-struct ProjectHash<std::tuple<std::uint64_t, std::string, std::vector<std::uint16_t>, std::vector<std::uint16_t>>> {
+struct ProjectHash<StabilizerGate> {
     ////////////////////////////////////////////////////////////
     /// @brief Hashes a stabilizer gate tuple.
     ///
     /// @param t Stabilizer gate tuple to hash.
     /// @return Combined hash value.
     ////////////////////////////////////////////////////////////
-    std::size_t operator()(
-        const std::tuple<std::uint64_t, std::string, std::vector<std::uint16_t>, std::vector<std::uint16_t>>& t) const;
+    std::size_t operator()(const StabilizerGate& t) const;
 };
 
 ////////////////////////////////////////////////////////////

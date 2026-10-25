@@ -132,8 +132,9 @@ TEST(CircuitPdfTest, SupportsVirtualConnectionsAndDisjointLiveWires) {
 ////////////////////////////////////////////////////////////
 TEST(CircuitPdfTest, LongMergedPathsUseLinearScanningAndRejectUnknownSyntax) {
   std::string wires;
-  for (int i = 0; i < 3000; ++i)
+  for (int i = 0; i < 3000; ++i) {
     wires += "\\draw[fsWire] (0," + std::to_string(i) + ") -- (2," + std::to_string(i) + ");\n";
+  }
   const auto page = TestCircuitPdfPage("\\node[draw=fsForeground] at (1,0) {H};\n", wires);
   std::ostringstream out;
   EXPECT_EQ(WriteCircuitPdfBatch(out, "HEADER\n", {page}), 1U);
@@ -189,7 +190,8 @@ TEST(CircuitPdfTest, ReusesDecoratedFaultEnclosuresWithoutDroppingPrimitiveGates
 ////////////////////////////////////////////////////////////
 TEST(CircuitPdfTest, PublishesReadyDocumentBeforeUnrelatedAtlasFailure) {
   RenderScratch scratch;
-  std::ostringstream header, source;
+  std::ostringstream header;
+  std::ostringstream source;
   header << "\\documentclass[multi=circuitpage,border=0pt]{standalone}\n\\usepackage{tikz}\n"
          << "\\pgfdeclarelayer{wires}\\pgfsetlayers{wires,main}\n\\newenvironment{circuitpage}{}{}\n";
   WriteLatexTheme(header, false);
@@ -286,8 +288,9 @@ TEST(CircuitPdfTest, NativeBatchPreservesMixedPagesAndAssembles) {
     out.close();
     // Native libraries are optional at build time; the standalone TeX path is
     // exercised separately by the circuit-rendering tests on every build.
-    if (!RenderNativeCircuitBatch(directory, {{directory / "assembled.pdf", {1, 0}}}))
+    if (!RenderNativeCircuitBatch(directory, {{directory / "assembled.pdf", {1, 0}}})) {
       continue;
+    }
     EXPECT_FALSE(std::filesystem::exists(directory / "atlas.pdf"));
     EXPECT_FALSE(std::filesystem::exists(directory / "atlas.tex"));
     EXPECT_GT(std::filesystem::file_size(directory / "resolved.metrics"), 0U);
@@ -303,7 +306,7 @@ TEST(CircuitPdfTest, NativeBatchPreservesMixedPagesAndAssembles) {
 TEST(CircuitPdfTest, NativeSymbolsShareArtworkAcrossConcurrentReorderedBatches) {
   const auto root = std::filesystem::absolute(GetTestResultsPath() / "NativeSharedSymbolsMemory");
   std::vector<std::future<double>> jobs;
-  for (std::size_t i = 0; i < 8; ++i)
+  for (std::size_t i = 0; i < 8; ++i) {
     jobs.push_back(std::async(std::launch::async, [&, i] {
       const auto directory = root / std::to_string(i);
       std::filesystem::create_directories(directory);
@@ -329,21 +332,27 @@ TEST(CircuitPdfTest, NativeSymbolsShareArtworkAcrossConcurrentReorderedBatches) 
       const auto second = TestCircuitPdfPage("\\begin{scope}\\node at (1,0) {Second fallback};\\end{scope}\n");
       WriteCircuitPdfBatch(
           source, header.str(), {page, ((i % 2 == 0) ? first : second), ((i % 2 == 0) ? second : first)});
-      if (!RenderNativeCircuitBatch(directory, {{directory / "circuit.pdf", {0, 1, 2, 0}}}, source.str()))
+      if (!RenderNativeCircuitBatch(directory, {{directory / "circuit.pdf", {0, 1, 2, 0}}}, source.str())) {
         throw std::runtime_error("Native test unexpectedly fell back.");
-      if (std::filesystem::exists(directory / "pages.tex"))
+      }
+      if (std::filesystem::exists(directory / "pages.tex")) {
         throw std::runtime_error("In-memory rendering unexpectedly requires a page source file.");
+      }
       std::ifstream dimensions(directory / "resolved.metrics");
       std::string name;
       double value;
-      while (dimensions >> name >> value)
-        if (name == "sw0")
+      while (dimensions >> name >> value) {
+        if (name == "sw0") {
           return value;
+        }
+      }
       throw std::runtime_error("Missing remapped symbol width.");
     }));
+  }
   std::vector<double> widths;
-  for (auto& job : jobs)
+  for (auto& job : jobs) {
     widths.push_back(job.get());
+  }
   for (std::size_t i = 0; i < widths.size(); i += 2) {
     EXPECT_LT(widths[i], widths[i + 1]);
     EXPECT_DOUBLE_EQ(widths[0], widths[i]);
@@ -429,11 +438,13 @@ TEST(CircuitPdfTest, NativeGeometryRetainsOffsetsStylesAndTheme) {
         const auto dictionary = pdf.substr(object, pos - object);
         pos += 7;
         const auto end = pdf.find("endstream", pos);
-        if (end == std::string::npos)
+        if (end == std::string::npos) {
           break;
+        }
         if ((dictionary.find("/Type /ObjStm") == std::string::npos) &&
-            (dictionary.find("/Type /XRef") == std::string::npos))
+            (dictionary.find("/Type /XRef") == std::string::npos)) {
           result.push_back(pdf.substr(pos, end - pos));
+        }
         pos = end + 9;
       }
       return result;

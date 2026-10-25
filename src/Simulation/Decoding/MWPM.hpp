@@ -157,9 +157,8 @@ class MWPM : public DecoderBase {
     /// @param diagnostic Destination for the matching graph and chosen recovery diagnostics.
     /// @return Logical correction representatives preserving the requested readout parities.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> DecodeWithDiagnostics(
-        const std::vector<Detector>& defects,
-        DecoderDiagnostic& diagnostic) override;
+    QubitPauliCorrections DecodeWithDiagnostics(const std::vector<Detector>& defects, DecoderDiagnostic& diagnostic)
+        override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs MWPM from encoding context and decoder-derived caches.
@@ -208,8 +207,10 @@ class MWPM : public DecoderBase {
     /// @param noise Active noise model used to resolve initial edge weights.
     /// @param observables Requested Pauli parities; empty retains the full correction frame.
     ////////////////////////////////////////////////////////////
-    MWPM(const std::vector<FaultEvent>& faultEvents, const Noise& noise,
-         const std::vector<PauliOperator>& observables = {});
+    MWPM(
+        const std::vector<FaultEvent>& faultEvents,
+        const Noise& noise,
+        const std::vector<PauliOperator>& observables = {});
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs uniform MWPM from complete, explicitly tagged literal outcomes.
@@ -241,7 +242,7 @@ class MWPM : public DecoderBase {
     /// @return Logical correction representatives by qubit coordinate; full-frame labels
     ///         for fidelity contexts, otherwise equivalent for every requested Pauli readout.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> Decode(const std::vector<Detector>& defects) override;
+    QubitPauliCorrections Decode(const std::vector<Detector>& defects) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a clone of this decoder.
@@ -431,7 +432,8 @@ class MWPM : public DecoderBase {
     ///
     /// Uses the configured sampling labels without Pauli substitution. Each column
     /// retains its original operation and conditional measurement-branch probability.
-    /// For signed decompositions these probabilities describe the proposal distribution; they do not define a CPTP fault model.
+    /// For signed decompositions these probabilities describe the proposal distribution; they do not define a CPTP
+    /// fault model.
     ///
     /// @param noise Active noise model whose localization schedule is initialized.
     /// @return Lookup used by @c ResolveColumnProbability.
@@ -503,8 +505,7 @@ class MWPM : public DecoderBase {
     /// @param observableParity Logical-observable parity rows returned by PyMatching.
     /// @return Logical qubit coordinates mapped to flipped Pauli observables.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ObservableRowsToLogicalFlips(
-        const std::vector<std::uint8_t>& observableParity) const;
+    QubitPauliCorrections ObservableRowsToLogicalFlips(const std::vector<std::uint8_t>& observableParity) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Looks up the registered row for a detector.
@@ -772,4 +773,4 @@ class MWPM : public DecoderBase {
 ////////////////////////////////////////////////////////////
 std::uint64_t TopologyChecksum(const std::filesystem::path& path);
 
-#endif  // MWPM_HPP
+#endif

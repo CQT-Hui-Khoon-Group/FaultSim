@@ -46,8 +46,9 @@
 static std::vector<std::pair<std::string, std::filesystem::path>> TestCircuitTraceFrames(
     const std::filesystem::path& path) {
   std::ifstream file(path);
-  if (!file)
+  if (!file) {
     throw std::runtime_error("Missing frame manifest.");
+  }
   std::vector<std::pair<std::string, std::filesystem::path>> frames;
   std::string line;
   std::getline(file, line);
@@ -114,8 +115,9 @@ TEST(CircuitTraceTest, FramePublicationIsAtomic) {
   EXPECT_THROW(RenderScratch::PublishBytes("bytes", source / "target.png"), std::filesystem::filesystem_error);
   EXPECT_EQ(read(source), "first");
   EXPECT_EQ(read(target), "third");
-  for (const auto& entry : std::filesystem::recursive_directory_iterator(scratch.directory))
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(scratch.directory)) {
     EXPECT_FALSE(entry.path().filename().string().starts_with("faultsim-render-"));
+  }
   RenderScratch::Publish(source, target);
   EXPECT_EQ(read(target), "first");
   EXPECT_FALSE(std::filesystem::exists(source));
@@ -126,7 +128,8 @@ TEST(CircuitTraceTest, FramePublicationIsAtomic) {
 ////////////////////////////////////////////////////////////
 TEST(CircuitTraceTest, ScratchUsesLogsAndCleansUp) {
   ApplyTestPathRedirects();
-  std::filesystem::path completed, failed;
+  std::filesystem::path completed;
+  std::filesystem::path failed;
   {
     RenderScratch scratch;
     completed = scratch.directory;
@@ -164,18 +167,21 @@ TEST(CircuitTraceTest, PixelMappingsReleaseAfterLastConsumer) {
   std::promise<void> start;
   const auto ready = start.get_future().share();
   std::vector<std::future<std::shared_ptr<const PlotHeaderCache::Storage::Pixels>>> workers;
-  for (int i = 0; i < 8; ++i)
+  for (int i = 0; i < 8; ++i) {
     workers.push_back(std::async(std::launch::async, [&] {
       ready.wait();
       std::size_t bytes = 0;
       return PlotFramesLoadLayer(*cache.storage, path, bytes);
     }));
+  }
   start.set_value();
   std::vector<std::shared_ptr<const PlotHeaderCache::Storage::Pixels>> pixels;
-  for (auto& worker : workers)
+  for (auto& worker : workers) {
     pixels.push_back(worker.get());
-  for (const auto& value : pixels)
+  }
+  for (const auto& value : pixels) {
     EXPECT_EQ(value.get(), pixels.front().get());
+  }
   EXPECT_EQ(cache.storage->generation, 1U);
   EXPECT_TRUE(cache.storage->headers.empty());
   EXPECT_EQ(cache.storage->liveBytes->load(), 32U * 32U * 4U);
@@ -254,12 +260,14 @@ static bool WireCovers(const std::string& tex, std::size_t row, double first, do
   std::istringstream lines(tex);
   std::string line;
   while (std::getline(lines, line)) {
-    if (!line.starts_with("\\draw[fsWire]"))
+    if (!line.starts_with("\\draw[fsWire]")) {
       continue;
+    }
     for (auto it = std::sregex_iterator(line.begin(), line.end(), interval); it != std::sregex_iterator(); ++it) {
       if (std::stoull((*it)[2]) == row && std::stoull((*it)[4]) == row && std::stod((*it)[1]) <= first + 1e-8 &&
-          std::stod((*it)[3]) >= last - 1e-8)
+          std::stod((*it)[3]) >= last - 1e-8) {
         return true;
+      }
     }
   }
   return false;
@@ -273,8 +281,9 @@ static bool WireCovers(const std::string& tex, std::size_t row, double first, do
 ////////////////////////////////////////////////////////////
 static std::string TestCircuitTraceShellPath(const std::filesystem::path& path) {
   std::string result = "'";
-  for (const char c : path.string())
+  for (const char c : path.string()) {
     result += ((c == '\'') ? "'\\''" : std::string(1, c));
+  }
   return result + "'";
 }
 
@@ -294,10 +303,13 @@ static void ExpectAnimationPixelsEqual(const std::filesystem::path& first, const
             TestCircuitTraceShellPath(checksum)),
         0);
     std::ifstream file(checksum);
-    std::string line, data;
-    while (std::getline(file, line))
-      if (!line.starts_with('#'))
+    std::string line;
+    std::string data;
+    while (std::getline(file, line)) {
+      if (!line.starts_with('#')) {
         data += line + '\n';
+      }
+    }
     ASSERT_FALSE(data.empty());
     hashes.push_back(data);
   }
@@ -320,7 +332,8 @@ TEST(CircuitTraceTest, RecordingPreservesSeededExecutionAndResetState) {
   for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
     for (std::uint64_t seed = 1; seed <= 12; ++seed) {
       SCOPED_TRACE(backend + "/" + std::to_string(seed));
-      Simulator ordinary(backend, 2), recorded(backend, 2);
+      Simulator ordinary(backend, 2);
+      Simulator recorded(backend, 2);
       ordinary().RegisterQubits({{0}, {1}});
       recorded().RegisterQubits({{0}, {1}});
       ordinary.ReseedMeasurementRNG(seed);
@@ -419,7 +432,8 @@ TEST(CircuitTraceTest, FixedFaultExecutionPreservesIdealAndExplicitInitializatio
         EXPECT_NEAR(memory.expectations.at(NATIVE_DECODER_IDENTIFIER), 1.0, 1e-12) << seed;
       }
       const auto ordinary = encoding().Run(noise, decoding, "StabilizerState");
-      EXPECT_NEAR(ordinary.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(identifier).at(0).trialExpectation, 1.0, 1e-12);
+      EXPECT_NEAR(
+          ordinary.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(identifier).at(0).trialExpectation, 1.0, 1e-12);
       if (!explicitPreparation && (scheme == "CliNR(1|1)" || scheme == "RotatedSurfaceCode(3)")) {
         const auto directory = GetTestResultsPath() / "CircuitTraceProtocols" / encoding().GetEncodingIdentifier(true);
         ASSERT_NO_THROW(RenderConceptualCircuit(description, directory / "Conceptual", TEST_PLOT_DARK_MODE));
@@ -497,7 +511,8 @@ TEST(CircuitTraceTest, MatchingDiagnosticsPreserveOrdinaryDecoderDecision) {
   ApplyTestPathRedirects();
   Noise noise("Depolarizing", {0.01, 0.01, 1});
   const Detector first{{{0}, {0}}}, second{{{1}, {1}}};
-  FaultEvent boundary, connecting;
+  FaultEvent boundary;
+  FaultEvent connecting;
   boundary.faultOperationType = "X";
   boundary.circuitLocation = {0, "I", {{0}}};
   boundary.outcomes.push_back({0.1, {first}, {{{0}, {'Z'}}}});
@@ -633,12 +648,14 @@ TEST(CircuitTraceTest, NativeSteaneRecordsSeparatedSyndromesAndExactRecovery) {
     EXPECT_GT(branch.probability, 0);
     EXPECT_LE(branch.probability, 1 + 1e-10);
     sums[{branch.block, branch.family}] += branch.probability;
-    for (const auto& [q, letter] : branch.correction.second)
+    for (const auto& [q, letter] : branch.correction.second) {
       EXPECT_EQ(letter, (branch.family == DetectorFamily::XCheck) ? 'Z' : 'X');
+    }
   }
   ASSERT_EQ(sums.size(), 2U);
-  for (const auto& [key, sum] : sums)
+  for (const auto& [key, sum] : sums) {
     EXPECT_NEAR(sum, 1, 1e-10);
+  }
   const auto description = encoding().DescribeCircuit(id, noise, "StabilizerState");
   const auto directory = GetTestResultsPath() / "NativeSteaneDecoding";
   const auto identity = CircuitTrajectoryKey(trace);
@@ -681,8 +698,9 @@ TEST(CircuitTraceTest, SteaneOmitsOnlyInactiveArtificialReferenceNodes) {
         detector[{7, 0}] = {4};
         diagnostic.detectors = {detector};
         diagnostic.edges.push_back({0, std::nullopt, 20, selected, {}, synthetic});
-        if (fired)
+        if (fired) {
           diagnostic.flips = {0};
+        }
         diagnostic.predictedFlips[{0}] = {'X'};
         encoding.CompleteCircuitTrace(trace);
         EXPECT_EQ(diagnostic.detectors.empty(), synthetic && !fired && !selected);
@@ -726,8 +744,9 @@ TEST(CircuitTraceTest, SteaneMatchingReplayResolvesAllMemoryBases) {
     const auto& diagnostic = trace.decoders.at("MWPM");
     ASSERT_FALSE(diagnostic.detectors.empty());
     ASSERT_EQ(diagnostic.executionCycles.size(), diagnostic.detectors.size());
-    for (const auto& cycle : diagnostic.executionCycles)
+    for (const auto& cycle : diagnostic.executionCycles) {
       EXPECT_TRUE(cycle.has_value());
+    }
     EXPECT_TRUE(diagnostic.flips.empty());
   }
 }
@@ -739,15 +758,27 @@ TEST(TrialReplayTest, SteanePreparationSurvivesIndependentReload) {
   ApplyTestPathRedirects();
   RenderScratch scratch;
   Circuit original(
-      "Memory(AVG)", "Depolarizing[GateLevel]", {0.001, 0.001, 1}, "ChannelInfidelity(AVG)",
-      "SteaneCode(1|3)", {}, "StabilizerState", true);
+      "Memory(AVG)",
+      "Depolarizing[GateLevel]",
+      {0.001, 0.001, 1},
+      "ChannelInfidelity(AVG)",
+      "SteaneCode(1|3)",
+      {},
+      "StabilizerState",
+      true);
   original().encoding().SaveReplaySetup(scratch.directory);
   const auto expected = nlohmann::json::parse(
       dynamic_cast<const ErrorCorrectionCodeBase&>(original().encoding()).GetDecoderCacheIdentity());
   for (int repetition = 0; repetition < 3; ++repetition) {
     Circuit restored(
-        "Memory(+X)", "Depolarizing[GateLevel]", {0.001, 0.001, 1}, "ChannelInfidelity(AVG)",
-        "SteaneCode(1|3)", {}, "StabilizerState", true);
+        "Memory(+X)",
+        "Depolarizing[GateLevel]",
+        {0.001, 0.001, 1},
+        "ChannelInfidelity(AVG)",
+        "SteaneCode(1|3)",
+        {},
+        "StabilizerState",
+        true);
     restored().encoding().LoadReplaySetup(scratch.directory, restored().noise, "StabilizerState");
     const auto actual = nlohmann::json::parse(
         dynamic_cast<const ErrorCorrectionCodeBase&>(restored().encoding()).GetDecoderCacheIdentity());
@@ -867,7 +898,7 @@ TEST(CircuitTraceTest, DetectorLayersPreserveEventBitsAndGroupNativeRounds) {
   description.positions = {{{0}, {0, 3}}, {{1}, {-2, 0}}, {{2}, {2, 0}}, {{3}, {0, 1}}};
   const std::vector<std::vector<QubitCoordinates>> supports = {{{0}, {3}}, {{1}, {3}}, {{2}, {3}}};
   DecoderDiagnostic diagnostic;
-  for (unsigned round = 0; round < 2; ++round)
+  for (unsigned round = 0; round < 2; ++round) {
     for (unsigned check = 0; check < 3; ++check) {
       Detector detector;
       detector.family = DetectorFamily::XCheck;
@@ -876,6 +907,7 @@ TEST(CircuitTraceTest, DetectorLayersPreserveEventBitsAndGroupNativeRounds) {
       diagnostic.spatialSupports.push_back(supports[check]);
       diagnostic.executionCycles.push_back(10 + 10 * round + check);
     }
+  }
   // Check zero stays negative in round two, so its second event is zero.
   // Check one changes in round two, so its second event is one.
   diagnostic.flips = {0, 4};
@@ -889,8 +921,11 @@ TEST(CircuitTraceTest, DetectorLayersPreserveEventBitsAndGroupNativeRounds) {
   std::size_t count = 0;
   while (std::getline(rows, row)) {
     std::istringstream input(row);
-    std::size_t detector, layer;
-    double cycle, x, y;
+    std::size_t detector;
+    std::size_t layer;
+    double cycle;
+    double x;
+    double y;
     bool fired;
     input >> detector >> layer >> cycle >> x >> y >> fired;
     ASSERT_TRUE(input);
@@ -1067,8 +1102,9 @@ TEST(CircuitTraceTest, ContinuationPageReservesClassicalControlApproach) {
   EXPECT_LT(text.rfind("\\end{tikzpicture}"), text.find("\\begin{circuitpage}"));
   EXPECT_EQ(text.find("\\newpage"), std::string::npos);
   std::vector<CircuitRenderRecord> records;
-  for (std::size_t i = 0; i < 4; ++i)
+  for (std::size_t i = 0; i < 4; ++i) {
     records.emplace_back(trace, directory / "Batch" / std::to_string(i), "Fixture");
+  }
   ASSERT_NO_THROW(RenderCircuitTraces(description, records, directory / "Batch/PageCache", "png", TEST_PLOT_DARK_MODE));
   EXPECT_GT(std::filesystem::file_size(directory / "Batch/0/circuit.pdf"), 100U);
   EXPECT_TRUE(
@@ -1118,8 +1154,9 @@ TEST(CircuitTraceTest, WideCircuitUsesOneVectorFormPerPage) {
   const auto directory = std::filesystem::absolute(GetTestResultsPath() / "CircuitTraceWideForms");
   CircuitDiagramDescription description;
   description.circuitConfig = "WideCircuit";
-  for (std::size_t q = 0; q < 105; ++q)
+  for (std::size_t q = 0; q < 105; ++q) {
     description.wires.push_back({static_cast<std::uint16_t>(q)});
+  }
   description.conceptualOperations.push_back({0, "RZ", description.wires, true, 0});
   for (std::size_t cycle = 1; cycle <= 6; ++cycle) {
     std::vector<QubitCoordinates> pairs;
@@ -1134,7 +1171,8 @@ TEST(CircuitTraceTest, WideCircuitUsesOneVectorFormPerPage) {
   std::ifstream input(directory / "circuit.tex");
   const std::string text(std::istreambuf_iterator<char>(input), {});
   const auto count = [&](const std::string& needle) {
-    std::size_t total = 0, pos = 0;
+    std::size_t total = 0;
+    std::size_t pos = 0;
     while ((pos = text.find(needle, pos)) != std::string::npos) {
       ++total;
       pos += needle.size();
@@ -1185,7 +1223,8 @@ TEST(CircuitTraceTest, BatchedVectorPagesPreserveTraceSpecificOutcomes) {
     std::ifstream summary(directory / "PageCache/summary.tsv");
     std::string heading;
     std::getline(summary, heading);
-    std::size_t total = 0, unique = 0;
+    std::size_t total = 0;
+    std::size_t unique = 0;
     summary >> total >> unique;
     EXPECT_GT(unique, 16U);
     EXPECT_LT(unique, total);
@@ -1324,10 +1363,13 @@ TEST(CircuitTraceTest, SharedTopologyFramesPreservePixelsAndSequence) {
                 TestCircuitTraceShellPath(checksum)),
             0);
         std::istringstream lines(read(checksum));
-        std::string line, data;
-        while (std::getline(lines, line))
-          if (!line.starts_with('#'))
+        std::string line;
+        std::string data;
+        while (std::getline(lines, line)) {
+          if (!line.starts_with('#')) {
             data += line + '\n';
+          }
+        }
         hashes.push_back(data);
       }
       EXPECT_EQ(hashes.front(), hashes.back()) << extension;
@@ -1348,8 +1390,9 @@ TEST(CircuitTraceTest, AnimationPreservesShortAndLongSequences) {
     const auto directory = scratch.directory / std::to_string(count);
     CircuitExecutionTrace trace;
     trace.accepted = true;
-    for (unsigned cycle = 0; cycle < count; ++cycle)
+    for (unsigned cycle = 0; cycle < count; ++cycle) {
       trace.execution.operations.push_back({cycle, (cycle % 2 ? "H" : "X"), {{0}}, true, 0});
+    }
     trace.execution.endCycle = count;
     ASSERT_NO_THROW(RenderCircuitTrace(description, trace, directory / "standalone", 1, 1, "Fixture", "png", false));
     ASSERT_NO_THROW(RenderCircuitTraces(
@@ -1362,11 +1405,13 @@ TEST(CircuitTraceTest, AnimationPreservesShortAndLongSequences) {
             input + " -filter_threads 1 -c:v libx264 -crf 16 -pix_fmt yuv420p -movflags +faststart " +
             TestCircuitTraceShellPath(directory / "reference.mp4")),
         0);
-    for (const std::string producer : {"standalone", "shared"})
+    for (const std::string producer : {"standalone", "shared"}) {
       ExpectAnimationPixelsEqual(directory / "reference.mp4", directory / producer / "topology.mp4");
+    }
     ExpectAnimationPixelsEqual(directory / "standalone/topology.mp4", directory / "shared/topology.mp4");
-    for (const auto& file : std::filesystem::recursive_directory_iterator(directory))
+    for (const auto& file : std::filesystem::recursive_directory_iterator(directory)) {
       EXPECT_NE(file.path().extension(), ".gif");
+    }
   }
 }
 
@@ -1459,8 +1504,9 @@ TEST(CircuitTraceTest, IncrementalContextSharesFramesAndWaitsForAnimations) {
     for (const auto* name : {"first", "second"}) {
       const auto output = scratch.directory / name;
       if (std::filesystem::exists(output / "circuit.pdf") && std::filesystem::exists(output / "topology.mp4") &&
-          std::filesystem::file_size(output / "topology.mp4") > 0)
+          std::filesystem::file_size(output / "topology.mp4") > 0) {
         ++ready;
+      }
     }
     EXPECT_GE(ready, completed.load() + 1);
     ++completed;
@@ -1494,7 +1540,8 @@ TEST(CircuitTraceTest, InvocationSharesFramesAcrossContexts) {
   trace.execution.operations = {{0, "H", {{0}}, false, 0}, {1, "X", {{1}}, true, 0}};
   trace.execution.endCycle = 3;
   auto& diagnostic = trace.decoders["MWPM"];
-  Detector first, second;
+  Detector first;
+  Detector second;
   first[{0}] = {1};
   second[{1}] = {2};
   diagnostic.detectors = {first, second};
@@ -1531,8 +1578,9 @@ TEST(CircuitTraceTest, InvocationSharesFramesAcrossContexts) {
   EXPECT_EQ(firstFrames, TestCircuitTraceDecoderFrames(scratch.directory / "second"));
   EXPECT_EQ(firstFrames, TestCircuitTraceDecoderFrames(scratch.directory / "third"));
   EXPECT_FALSE(std::filesystem::exists(scratch.directory / "first/decoding_MWPM_frames"));
-  for (const auto& path : firstFrames)
+  for (const auto& path : firstFrames) {
     EXPECT_GT(std::filesystem::file_size(path), 0U);
+  }
 
   diagnostic.flips = {1};
   diagnostic.edges.front().selected = false;
@@ -1577,20 +1625,24 @@ TEST(CircuitTraceTest, InvocationSeparatesGeometryThemeAndFaults) {
   };
   const auto images = [](const auto& path) {
     std::vector<std::string> result;
-    for (const auto& [metadata, image] : TestCircuitTraceFrames(path))
+    for (const auto& [metadata, image] : TestCircuitTraceFrames(path)) {
       result.push_back(image.string());
+    }
     return result;
   };
   for (unsigned variant = 0; variant < 5; ++variant) {
     auto changed = description;
     auto record = trace;
-    if (variant == 1)
+    if (variant == 1) {
       changed.positions.at({1}) = {8, 3};
-    if (variant == 2)
+    }
+    if (variant == 2) {
       record.execution.operations.back().faultSlot = 1;
+    }
     // An unused coordinate changes the axis range without changing drawn qubits.
-    if (variant == 4)
+    if (variant == 4) {
       changed.positions.emplace(QubitCoordinates{9}, std::make_pair(12., 4.));
+    }
     const bool dark = (variant == 3);
     const auto name = std::to_string(variant);
     CircuitRenderContext context(changed, scratch.directory / name / "PageCache", "png", dark, {}, cache);
@@ -1601,8 +1653,9 @@ TEST(CircuitTraceTest, InvocationSeparatesGeometryThemeAndFaults) {
     const auto expected = images(baseline / "topology_frames.tsv");
     ASSERT_FALSE(actual.empty());
     ASSERT_EQ(actual.size(), expected.size());
-    for (std::size_t i = 0; i < actual.size(); ++i)
+    for (std::size_t i = 0; i < actual.size(); ++i) {
       EXPECT_EQ(read(actual[i]), read(expected[i]));
+    }
     if (variant) {
       EXPECT_NE(actual, images(scratch.directory / "0/topology_frames.tsv"));
     }
@@ -1647,7 +1700,8 @@ TEST(CircuitTraceTest, SharedDecoderBodiesPreserveEveryFrame) {
   trace.execution.operations = {{0, "H", {{0}}, true, 0}, {5, "X", {{1}}, false, 1}};
   trace.execution.endCycle = 7;
   auto& diagnostic = trace.decoders["MWPM"];
-  Detector first, second;
+  Detector first;
+  Detector second;
   first[{0}] = {2};
   second[{1}] = {5};
   diagnostic.detectors = {first, second};
@@ -1675,26 +1729,33 @@ TEST(CircuitTraceTest, SharedDecoderBodiesPreserveEveryFrame) {
         "png",
         dark));
     std::size_t bodies = 0;
-    for (const auto& entry : std::filesystem::directory_iterator(directory / "DecoderFrames"))
-      if (entry.path().filename().string().starts_with("body-"))
+    for (const auto& entry : std::filesystem::directory_iterator(directory / "DecoderFrames")) {
+      if (entry.path().filename().string().starts_with("body-")) {
         ++bodies;
+      }
+    }
     EXPECT_GT(bodies, 0U);
     EXPECT_LT(bodies, 3U * 8U);
     std::size_t composedFrames = 0;
-    for (const auto& entry : std::filesystem::directory_iterator(directory / "DecoderFrames"))
-      if (entry.path().filename().string().starts_with("composed-"))
+    for (const auto& entry : std::filesystem::directory_iterator(directory / "DecoderFrames")) {
+      if (entry.path().filename().string().starts_with("composed-")) {
         ++composedFrames;
+      }
+    }
     EXPECT_EQ(composedFrames, 0U);  // Only reusable layers are retained.
     const auto firstFrames = TestCircuitTraceDecoderFrames(directory / "first");
     ASSERT_EQ(firstFrames.size(), 8U);
     EXPECT_EQ(firstFrames, TestCircuitTraceDecoderFrames(directory / "second"));
     EXPECT_FALSE(std::filesystem::exists(directory / "first/decoding_MWPM_frames"));
-    std::filesystem::path body, header;
+    std::filesystem::path body;
+    std::filesystem::path header;
     for (const auto& entry : std::filesystem::directory_iterator(directory / "DecoderFrames")) {
-      if (entry.path().filename().string().starts_with("body-"))
+      if (entry.path().filename().string().starts_with("body-")) {
         body = entry.path();
-      if (entry.path().filename().string().starts_with("header-"))
+      }
+      if (entry.path().filename().string().starts_with("header-")) {
         header = entry.path();
+      }
     }
     std::string streamed;
     PlotHeaderCache headerCache;
@@ -1719,11 +1780,7 @@ TEST(CircuitTraceTest, SharedDecoderBodiesPreserveEveryFrame) {
     EXPECT_EQ(retained, rgba);
     EXPECT_THROW(
         ComposePlotFrames(
-            {{body, header}},
-            {rawOutput / "blocked.png"},
-            {},
-            &headerCache,
-            [](int, int, const PlotFrameProducer&) {}),
+            {{body, header}}, {rawOutput / "blocked.png"}, {}, &headerCache, [](int, int, const PlotFrameProducer&) {}),
         std::runtime_error);
     EXPECT_THROW(
         ComposePlotFrames(
@@ -1762,10 +1819,13 @@ TEST(CircuitTraceTest, SharedDecoderBodiesPreserveEveryFrame) {
                 " -pix_fmt rgba -f framemd5 " + TestCircuitTraceShellPath(checksum)),
             0);
         std::istringstream lines(read(checksum));
-        std::string line, data;
-        while (std::getline(lines, line))
-          if (!line.starts_with('#'))
+        std::string line;
+        std::string data;
+        while (std::getline(lines, line)) {
+          if (!line.starts_with('#')) {
             data += line + '\n';
+          }
+        }
         EXPECT_EQ(std::count(data.begin(), data.end(), '\n'), 8);
         hashes.push_back(data);
       }
@@ -1903,7 +1963,8 @@ TEST(CircuitTraceTest, ClassicalControlsEnterSeparateGateTopsWithoutDuplicateDep
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Fault insets enclose single gates, tensor factors, and execution-ordered Clifford primitives on the original targets.
+/// @brief Fault insets enclose single gates, tensor factors, and execution-ordered Clifford primitives on the original
+/// targets.
 ////////////////////////////////////////////////////////////
 TEST(CircuitTraceTest, FaultInsetsPreserveTensorTargetsAndCliffordExecutionOrder) {
   ApplyTestPathRedirects();
@@ -2095,7 +2156,10 @@ TEST(CircuitTraceTest, CliNROverlapSharesConceptualDiagramAcrossStrata) {
   }
   ASSERT_NO_THROW(Visualization(cfg));
   std::set<std::filesystem::path> conceptualPDFs;
-  std::size_t conceptualCount = 0, acceptedCount = 0, rejectedCount = 0, links = 0;
+  std::size_t conceptualCount = 0;
+  std::size_t acceptedCount = 0;
+  std::size_t rejectedCount = 0;
+  std::size_t links = 0;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(RESULTS_PATH)) {
     if (entry.path().filename() == "conceptual.txt") {
       std::ifstream input(entry.path());
@@ -2106,14 +2170,18 @@ TEST(CircuitTraceTest, CliNROverlapSharesConceptualDiagramAcrossStrata) {
       conceptualPDFs.insert(std::filesystem::canonical(pdf));
       ++links;
     }
-    if (entry.path().filename() != "circuit.pdf")
+    if (entry.path().filename() != "circuit.pdf") {
       continue;
-    if (entry.path().parent_path().filename() == "Conceptual")
+    }
+    if (entry.path().parent_path().filename() == "Conceptual") {
       ++conceptualCount;
-    if (entry.path().string().find("AcceptedSource") != std::string::npos)
+    }
+    if (entry.path().string().find("AcceptedSource") != std::string::npos) {
       ++acceptedCount;
-    if (entry.path().string().find("RejectedSource") != std::string::npos)
+    }
+    if (entry.path().string().find("RejectedSource") != std::string::npos) {
       ++rejectedCount;
+    }
   }
   EXPECT_EQ(conceptualCount, 2U);
   EXPECT_EQ(conceptualPDFs.size(), 2U);
@@ -2225,19 +2293,24 @@ TEST(CircuitTraceTest, TopologyUsesCodeGeometry) {
       const std::vector<std::set<std::uint16_t>> checks = {{0, 3, 5, 6}, {1, 3, 4, 6}, {2, 3, 4, 5}};
       for (std::size_t i = 0; i < 3; ++i) {
         std::set<std::uint16_t> support;
-        for (const auto& q : description.topologyRegions[i].boundary)
+        for (const auto& q : description.topologyRegions[i].boundary) {
           support.insert(q[0]);
+        }
         EXPECT_EQ(support, checks[i]);
         EXPECT_EQ(description.topologyRegions[i].ancillas.size(), 4U);
       }
     } else {
       double maximum = 0;
-      for (const auto& [q, xy] : description.positions)
-        if (q[3] == 0)
+      for (const auto& [q, xy] : description.positions) {
+        if (q[3] == 0) {
           maximum = std::max(maximum, xy.first);
+        }
+      }
       EXPECT_EQ(description.positions.at(QubitCoordinates{0, 1, 0, 1}), (std::pair<double, double>{-.5, .5}));
       EXPECT_EQ(description.topologyRegions.size(), static_cast<std::size_t>((maximum + 1) * (maximum + 1) - 1));
-      std::size_t xChecks = 0, zChecks = 0, boundaryChecks = 0;
+      std::size_t xChecks = 0;
+      std::size_t zChecks = 0;
+      std::size_t boundaryChecks = 0;
       for (const auto& region : description.topologyRegions) {
         ASSERT_EQ(region.ancillas.size(), 1U);
         EXPECT_TRUE(region.pauliType == 'X' || region.pauliType == 'Z');
@@ -2253,8 +2326,9 @@ TEST(CircuitTraceTest, TopologyUsesCodeGeometry) {
       EXPECT_EQ(xChecks, zChecks);
       EXPECT_EQ(boundaryChecks, static_cast<std::size_t>(2 * maximum));
       for (const auto& [q, xy] : description.positions) {
-        if (q[3] == 0)
+        if (q[3] == 0) {
           continue;
+        }
         if (q[0] == 0) {
           EXPECT_EQ(xy.first, -.5);
         }
@@ -2357,8 +2431,9 @@ TEST(CircuitTraceTest, TopologyAncillasFollowActiveFace) {
     const auto hub = script.substr(hubStart, script.find("plot '-'", hubStart) - hubStart);
     EXPECT_NE(hub.find("rect from 0.65,0.84 to 1.35,1.16"), std::string::npos);
     EXPECT_NE(hub.find("# dashed ideal/virtual outline"), std::string::npos);
-    for (const auto* corner : {"0.58,0.58", "1.42,0.58", "1.42,1.42", "0.58,1.42"})
+    for (const auto* corner : {"0.58,0.58", "1.42,0.58", "1.42,1.42", "0.58,1.42"}) {
       EXPECT_NE(hub.find(std::string(" to ") + corner + '\n'), std::string::npos);
+    }
     EXPECT_NE(hub.find("# topology connector: ideal"), std::string::npos);
     EXPECT_NE(script.find("# dashed ideal/virtual target"), std::string::npos);
     EXPECT_NE(script.find("# topology connector: physical"), std::string::npos);
@@ -2673,7 +2748,8 @@ TEST(TrialReplayTest, MixedMeasurementInsertionOrderIsStable) {
   }
   for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
     for (std::uint64_t seed = 0; seed < 20; ++seed) {
-      Simulator first(backend, 3), second(backend, 3);
+      Simulator first(backend, 3);
+      Simulator second(backend, 3);
       first().RegisterQubits({{0}, {1}, {2}});
       second().RegisterQubits({{0}, {1}, {2}});
       first.ReseedMeasurementRNG(seed);
@@ -2712,8 +2788,9 @@ TEST(TrialReplayTest, DirectExportsImportAndResumeWithoutFaultStrata) {
     ASSERT_TRUE(ReadCompressedTrialDataBatch(input, records));
     ASSERT_EQ(records.size(), 4U);
     std::set<std::uint64_t> seeds;
-    for (const auto& trial : records)
+    for (const auto& trial : records) {
       seeds.insert(trial.randomSeed);
+    }
     EXPECT_EQ(seeds.size(), records.size());
     EXPECT_EQ(experiment.GetFaultCountsWithDataOnDisk(0.01, "Native"), std::set<std::size_t>{0});
     const auto stats = ReadExperimentStatsFromFile(path / TrialStorageFile(backend, 0, "cumulative_stats.bin"));
@@ -2789,8 +2866,9 @@ TEST(TrialReplayTest, StateVectorKrausChannelReplay) {
   for (int shot = 0; shot < 32; ++shot) {
     const auto run = encoding().Run(noise, decoder, "StateVector");
     const auto& trial = run.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("KrausReplay").at(0);
-    if ((shot % 2) == 0)
+    if ((shot % 2) == 0) {
       noise.GetChannel(0)().ClearKrausCaches();
+    }
     const auto trace = encoding().ReplayTrial("KrausReplay", trial, noise, decoder, "StateVector");
     ASSERT_TRUE(trace.accepted);
     EXPECT_DOUBLE_EQ(trial.trialWeight, 1.0);
@@ -2801,7 +2879,6 @@ TEST(TrialReplayTest, StateVectorKrausChannelReplay) {
     }));
   }
 }
-
 
 ////////////////////////////////////////////////////////////
 /// @brief Direct-backend sweeps replay saved records and reject mismatched contributions.
@@ -2850,8 +2927,9 @@ TEST(TrialReplayTest, DirectVisualizationSweepUsesSavedSeeds) {
   ASSERT_NO_THROW(Visualization(cfg));
   std::size_t replays = 0;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(root / "Results")) {
-    if (entry.path().filename() != "circuit.pdf" || entry.path().string().find("AcceptedSource") == std::string::npos)
+    if (entry.path().filename() != "circuit.pdf" || entry.path().string().find("AcceptedSource") == std::string::npos) {
       continue;
+    }
     EXPECT_NE(entry.path().string().find("/Direct/"), std::string::npos);
     EXPECT_EQ(entry.path().string().find("trajectory_"), std::string::npos);
     std::ifstream tex(entry.path().parent_path() / "circuit.tex");
@@ -2872,14 +2950,16 @@ TEST(TrialReplayTest, DirectVisualizationSweepUsesSavedSeeds) {
   // A corrupted saved contribution must not silently produce a plausible-looking replay.
   std::map<std::filesystem::path, std::vector<TrialData>> originalRecords;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(data)) {
-    if (entry.path().filename() != "trials_data.bin.zst")
+    if (entry.path().filename() != "trials_data.bin.zst") {
       continue;
+    }
     std::ifstream input(entry.path(), std::ios::binary);
     std::vector<TrialData> records;
     ASSERT_TRUE(ReadCompressedTrialDataBatch(input, records));
     originalRecords.emplace(entry.path(), records);
-    for (auto& trial : records)
+    for (auto& trial : records) {
       trial.trialExpectation = 42.0;
+    }
     std::ofstream output(entry.path(), std::ios::binary | std::ios::trunc);
     WriteCompressedTrialDataBatch(output, records);
   }
@@ -3047,7 +3127,8 @@ TEST(TrialReplayTest, NoisyRecordingPreservesAllEvolutionOverloads) {
           SCOPED_TRACE(
               backend + "/" + std::to_string(static_cast<int>(placement)) + "/" + std::to_string(overload) + "/" +
               std::to_string(seed));
-          Simulator ordinary(backend, 2), recorded(backend, 2);
+          Simulator ordinary(backend, 2);
+          Simulator recorded(backend, 2);
           ordinary().RegisterQubits({{0}, {1}});
           recorded().RegisterQubits({{0}, {1}});
           ordinary.ReseedMeasurementRNG(seed);
@@ -3055,12 +3136,15 @@ TEST(TrialReplayTest, NoisyRecordingPreservesAllEvolutionOverloads) {
           SimulatorBase::ExecutionRecord record;
           recorded().SetExecutionRecord(&record);
           const auto evolve = [&](Simulator& state) {
-            if (overload == 0)
+            if (overload == 0) {
               state().Evolve(layout, {}, noise);
-            if (overload == 1)
+            }
+            if (overload == 1) {
               state().Evolve(std::vector<CircuitLayout>{layout}, {}, noise);
-            if (overload == 2)
+            }
+            if (overload == 2) {
               state().Evolve(*state().PrepareCircuit(layout), {}, noise);
+            }
           };
           evolve(ordinary);
           evolve(recorded);

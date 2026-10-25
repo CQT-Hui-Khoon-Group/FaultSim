@@ -195,16 +195,22 @@ std::vector<std::vector<double>> GetCollatedData(
 ///
 /// For fault-stratified simulation data, this function computes raw IS/NIS/RIS estimators and complete
 /// fault-count distributions for every channel-infidelity point. Rejection-supporting encodings
-/// use acceptance-conditioned distributions. When conditioning on fault count produces the same
-/// distribution at every physical point, one endpoint-aware predictor is reused. Otherwise, each
-/// physical point is fitted from its own strata and projected over only its own fault distribution.
+/// use acceptance-conditioned distributions P(k|A). Encodings with a signed acceptance projection
+/// (Encoding::UsesSignedAcceptanceProjection()) weight P(k) by the signed accepted mass
+/// (BuildSignedAcceptancePredictor()), so non-stabilizer channels can give negative entries, which are
+/// retained; FourTwoTwo keeps P(k)P(A|k). IS/RIS strata are conditional fidelities only for unit weights.
+/// Each physical point is projected over only its own fault distribution. Bounded-model encodings
+/// without rejection fit one curve to the strata pooled across points (PoolStrataAcrossStrengths()),
+/// weighted by the P(k) mass summed over every point, and use it at every point; an assumed endpoint
+/// leaves the pool when the model's tail is positive. Other encodings fit each point to its own
+/// strata. Each reference strength's fault-scaling exponent comes from
+/// Experiment::GetCollationFaultProbabilityScalingExponent().
 /// Each fit selects its endpoint from the largest imported fault count with accepted trials.
 /// NIS may instead recover a measured full-fault endpoint from reference statistics when the
-/// reference and target share the same conditional fault distribution. Resolved endpoints retain
-/// their estimator mean and variance; unresolved observed endpoints use a fixed 0.5 anchor.
-/// Accepted NIS endpoint trials with exactly cancelling signed weights use the same assumption;
-/// exact-data exports omit the undefined normalized observation and preserve its undefined status.
-/// Only distribution-derived scaling metadata is shared across target-specific fits.
+/// reference and target share the same conditional fault distribution; the recovered endpoint keeps
+/// the reference stratum's mean, variance, run count and constant value. Accepted NIS endpoint trials
+/// with exactly cancelling signed weights are an assumed endpoint (the model's tail); exact-data
+/// exports omit the undefined normalized observation and preserve its undefined status.
 /// Rejection accounting must have finite, nonnegative counts with attempts at least equal
 /// to accepted trials. Zero accepted trials with positive attempts remain valid observations;
 /// zero attempts and zero accepted trials provide no acceptance observation.
@@ -235,7 +241,8 @@ std::vector<std::vector<double>> GetCollatedData(
 /// @param convergenceThreshold Absolute and relative CI half-width threshold for measured fidelity endpoints.
 /// @throws std::runtime_error If no accepted trials are available for endpoint selection or a
 ///         selected endpoint is missing without a verified zero-weight assumption.
-///         Inconsistent accepted/attempted configuration counts also cause an error.
+///         Inconsistent accepted/attempted configuration counts also cause an error, as does
+///         a nonpositive signed accepted mass where the proposal accepted mass is positive.
 ///         Import and fitting errors propagate.
 ////////////////////////////////////////////////////////////
 void CollateData(
@@ -397,6 +404,37 @@ std::tuple<std::map<std::size_t, std::tuple<double, double>>, std::vector<std::v
 /// @throws std::runtime_error If accepted trials have unavailable or invalid unweighted totals.
 ////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeDirectEstimator(const ExperimentStats& stats, double confidenceLevel);
+
+////////////////////////////////////////////////////////////
+/// @brief Checks whether a stratum's accepted signed weight sum is distinguishable from zero.
+///
+/// Stored weights have magnitude at most one, so sqrt(N - S^2/N) bounds the standard deviation
+/// of the sum S over N accepted trials. Unit-weight strata with accepted trials are always resolved.
+///
+/// @param stats Accepted-trial moments of one fault-count stratum.
+/// @param confidenceLevel Two-sided confidence percentage for the normal quantile.
+/// @return True when |S| exceeds the normal half-width of that bound; false without accepted trials.
+////////////////////////////////////////////////////////////
+bool IsSignedWeightSumResolved(const ExperimentStats& stats, double confidenceLevel);
+
+////////////////////////////////////////////////////////////
+/// @brief Extends an acceptance predictor P(A|k) to the signed accepted mass E[w*1_A | K=k].
+///
+/// Multiplies P(A|k) by the mean accepted true weight of strata whose signed weight sum is resolved.
+/// Other fault counts reuse the nearest resolved stratum below them, or one below the first.
+/// With w = 1 the result equals P(A|k).
+///
+/// @param acceptancePredictor Fitted proposal acceptance P(A|k).
+/// @param faultData Accepted-trial moments keyed by fault count.
+/// @param weightDenormalization Factor restoring true weights from stored weights at a fault count.
+/// @param confidenceLevel Two-sided confidence percentage for weight-sum resolution.
+/// @return Callable mapping a fault count to its signed accepted mass, which may be negative.
+////////////////////////////////////////////////////////////
+std::function<double(std::size_t)> BuildSignedAcceptancePredictor(
+    const std::function<double(std::size_t)>& acceptancePredictor,
+    const std::map<std::size_t, ExperimentStats>& faultData,
+    const std::function<double(std::size_t)>& weightDenormalization,
+    double confidenceLevel);
 
 ////////////////////////////////////////////////////////////
 /// @brief ALGLIB callback: computes

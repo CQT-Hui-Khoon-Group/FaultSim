@@ -148,6 +148,9 @@ ReturnType MyComponent::MethodName(
 
 ### Braces and Spacing
 
+Brace every `if`, `else`, `for`, `while` and `do` body, including a single statement: the
+opening brace ends the statement's line and the closing brace stands on its own line.
+
 ```cpp
 // Function definitions
 void FunctionName(
@@ -183,8 +186,8 @@ auto TransformValue = [](const auto& param) {
 ### Comments
 
 - Use `///` for documentation (Doxygen)
-- Use `//` for inline comments
-- Explain the reasons for non-obvious choices.
+- Use `//` only for what the code does not show: the reason for a non-obvious choice, an
+  invariant, or a numerical assumption. Do not narrate what a statement or loop already says.
 - Use direct, specific language. Avoid stock contrast formulas, rhetorical disclaimers,
   promotional adjectives, and sentences that merely announce an explanation. State the
   behavior first and describe any limitation explicitly; preserve safety requirements
@@ -511,7 +514,8 @@ Use the repository's `.clang-format` configuration as the authority. Its include
 
 Use `clang-format` for code formatting and include ordering.
 For documentation-only changes, avoid reformatting unrelated code. The formatter
-preserves explicit parentheses and does not insert braces.
+preserves explicit parentheses and does not insert braces, so add them as described under
+Braces and Spacing.
 
 ## 🧪 Testing Requirements
 
@@ -541,9 +545,6 @@ parent's aggregate, and allow regeneration after a failed attempt. Keep completi
 tracking local to one invocation; changed analysis settings must invalidate its entries.
 Metadata-based input freshness is not a content checksum: tests and documentation
 must not claim detection of same-size edits that preserve timestamps.
-Parallel bootstrap tests must compare identical prepared inputs under serial and
-parallel execution, including rejected attempts and exhaustion. Random generation
-and result collection remain in attempt order; each solver owns its mutable state.
 Circuit-rendering tests should compare cached vector-page assembly with direct
 rendering, including page order and dimensions, controls, measurement outcomes,
 wire lifetimes, and both themes. Shared page caches are invocation-local; retain

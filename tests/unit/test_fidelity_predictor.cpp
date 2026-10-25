@@ -12,7 +12,11 @@
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Experiment/ExperimentHelpers.hpp>
 #include <Simulation/Numerics/FidelityFitting.hpp>
+
+#include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 ////////////////////////////////////////////////////////////
 /// @brief Useful near-zero and near-one estimates override variance heuristics.
@@ -26,87 +30,35 @@ TEST(FidelityPredictorTest, BoundaryPrecisionUsesMaximumScale) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Model and gradient remain finite at k=0 and agree with numerical derivatives.
+/// @brief Every encoding except FourTwoTwo dispatches to the bounded stretched model with its tail.
 ////////////////////////////////////////////////////////////
-TEST(FidelityPredictorTest, ExponentialValuesAndGradient) {
-  EXPECT_DOUBLE_EQ(EvaluateStretchedExponential(0, 1, 3, 1.4), 1);
-  EXPECT_EQ(GetStretchedExponentialGradient(0, 1, 3, 1.4), Eigen::Vector2d::Zero());
-  EXPECT_NEAR(EvaluateStretchedExponential(2, 1, -std::log(3.0), 1), std::exp(-2.0 / 3.0), 1e-14);
-  const double a = -1.4 * std::log(3.0);
-  const auto gradient = GetStretchedExponentialGradient(2, 1, a, 1.4);
-  constexpr double h = 1e-5;
-  EXPECT_NEAR(gradient[0], (EvaluateStretchedExponential(2, 1, a+h, 1.4) -
-                           EvaluateStretchedExponential(2, 1, a-h, 1.4)) / (2*h), 1e-8);
-  EXPECT_NEAR(gradient[1], (EvaluateStretchedExponential(2, 1, a, 1.4+h) -
-                           EvaluateStretchedExponential(2, 1, a, 1.4-h)) / (2*h), 1e-8);
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Both non-correcting encodings fit the configured observations without a synthetic endpoint.
-////////////////////////////////////////////////////////////
-TEST(FidelityPredictorTest, NoneAndCliNRRecoverStretchedExponential) {
+TEST(FidelityPredictorTest, EncodingsDispatchToBoundedStretchedModel) {
   FidelityFitRequest request;
-  request.assumeEndpoint = true;
-  request.explicitEndpointFaultCount = {20, true};
-  for (std::size_t k = 1; k <= 20; ++k) {
-    request.faultData[k] = {EvaluateStretchedExponential(k, 1, -1.4 * std::log(3.0), 1.4), 0.0001};
-    request.faultCounts.push_back(k);
-  }
-  for (const std::string encoding : {"None", "CliNR(2|1)"}) {
+  request.faultLocationCount = 120;
+  request.correctableFaultCount = 1;
+  request.faultScalingExponent = 1.0;
+  request.faultData = {{2, {0.92, 1e-5}}, {3, {0.80, 1e-5}}, {4, {0.70, 1e-4}}};
+  request.faultCountFitWeights = {{2, 0.3}, {3, 0.2}, {4, 0.1}};
+  for (const auto& [encoding, tail] : std::vector<std::pair<std::string, double>>{
+           {"SteaneCode(1|3)", 0.5},
+           {"RotatedSurfaceCode(3)", 0.5},
+           {"RepetitionCode(Z|3)", 0.5},
+           {"None", 0.0},
+           {"CliNR(2|1)", 0.0}}) {
+    SCOPED_TRACE(encoding);
+    EXPECT_TRUE(Encoding::UsesBoundedStretchedModel(encoding));
+    FidelityFitRequest direct = request;
+    direct.tailFidelity = tail;
+    const auto reference = GetBoundedStretchedFidelityPredictor(direct);
     const auto predictor = Encoding::GetFidelityPredictor(encoding, request);
-    ASSERT_EQ(predictor.parameterCIs.size(), 2U);
-    EXPECT_NEAR(std::get<0>(predictor.parameterCIs[0]), -1.4 * std::log(3.0), 0.01);
-    EXPECT_NEAR(std::get<0>(predictor.parameterCIs[1]), 1.4, 0.01);
-    EXPECT_DOUBLE_EQ(predictor.mean(0), 1);
-    EXPECT_LT(predictor.mean(20), 1e-4);
-    ASSERT_EQ(predictor.sampleCount, ESTIMATOR_UNCERTAINTY_SAMPLE_COUNT);
-    for (std::size_t draw = 0; draw < predictor.sampleCount; ++draw) {
-      EXPECT_GE(predictor.sample(1, draw), predictor.sample(2, draw));
-      EXPECT_GE(predictor.sample(2, draw), 0);
-      EXPECT_LE(predictor.sample(1, draw), 1);
-      EXPECT_DOUBLE_EQ(predictor.sample(0, draw), 1);
+    for (std::size_t k = 0; k <= 40; ++k) {
+      EXPECT_DOUBLE_EQ(predictor.mean(k), reference.mean(k));
     }
   }
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Correction-code dispatch retains the shared logistic endpoint and ideal prefix.
-////////////////////////////////////////////////////////////
-TEST(FidelityPredictorTest, CorrectionCodesRetainLogisticPolicy) {
-  FidelityFitRequest request;
-  request.correctableFaultCount = 1;
-  request.explicitEndpointFaultCount = {100, true};
-  request.faultCounts = {0, 1, 2, 4, 100, 100000};
-  request.faultData = {{2, {0.92, 1e-5}}, {4, {0.75, 1e-5}},
-                       {8, {0.60, 1e-5}}, {100, {0.55, 0.0}}};
-  const auto reference = GetLogisticFidelityPredictor(request);
-  for (const std::string encoding : {
-           "SteaneCode(1|3)", "RotatedSurfaceCode(3)", "RepetitionCode(Z|3)"}) {
-    const auto predictor = Encoding::GetFidelityPredictor(encoding, request);
-    EXPECT_EQ(predictor.parameterCIs.size(), 3U);
-    EXPECT_DOUBLE_EQ(predictor.mean(1), 1.0);
-    EXPECT_NEAR(predictor.mean(100000), 0.55, 1e-5);
-    for (const auto k : request.faultCounts)
-      EXPECT_DOUBLE_EQ(predictor.mean(k), reference.mean(k));
-  }
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Nearly flat observations fit in log-rate coordinates without an enormous scale search.
-////////////////////////////////////////////////////////////
-TEST(FidelityPredictorTest, FlatDataAndNominalOnlyRequestsRemainUsable) {
-  FidelityFitRequest request;
-  request.faultData = {{1, {0.75, 1e-6}}, {2, {0.75, 1e-6}}};
-  const auto nominal = Encoding::GetFidelityPredictor("None", request);
-  EXPECT_EQ(nominal.sampleCount, 0U);
-  EXPECT_NEAR(nominal.mean(1), 0.75, 1e-5);
-  EXPECT_NEAR(nominal.mean(2), 0.75, 1e-5);
-  request.faultCounts = {0, 1, 2, 20};
-  const auto uncertain = Encoding::GetFidelityPredictor("None", request);
-  EXPECT_EQ(uncertain.sampleCount, ESTIMATOR_UNCERTAINTY_SAMPLE_COUNT);
-  EXPECT_NEAR(uncertain.mean(1), nominal.mean(1), 1e-12);
-  for (std::size_t draw = 0; draw < uncertain.sampleCount; ++draw)
-    EXPECT_GE(uncertain.sample(1, draw), uncertain.sample(20, draw));
+  EXPECT_FALSE(Encoding::UsesBoundedStretchedModel("FourTwoTwoCode(2)"));
+  EXPECT_TRUE(Encoding::UsesSignedAcceptanceProjection("CliNR(4|1)"));
+  EXPECT_FALSE(Encoding::UsesSignedAcceptanceProjection("FourTwoTwoCode(2)"));
+  EXPECT_FALSE(Encoding::UsesSignedAcceptanceProjection("SteaneCode(1|3)"));
 }
 
 ////////////////////////////////////////////////////////////
@@ -122,16 +74,18 @@ TEST(FidelityPredictorTest, ProtectedCurveScalingAndLimits) {
       const double value = EvaluateProtectedFidelity(k, std::log(4.0), 1.5, context);
       EXPECT_LE(value, previous);
       EXPECT_GE(value, 0.5);
-      if (k <= 1) { EXPECT_DOUBLE_EQ(value, 1.0); }
+      if (k <= 1) {
+        EXPECT_DOUBLE_EQ(value, 1.0);
+      }
       previous = value;
     }
   }
   context.scalingExponent = 0.5;
   context.meanFaultProbability = 1e-3;
-  const double first = 1-EvaluateProtectedFidelity(2, 0, 1, context);
+  const double first = 1 - EvaluateProtectedFidelity(2, 0, 1, context);
   context.meanFaultProbability *= 0.1;
-  const double second = 1-EvaluateProtectedFidelity(2, 0, 1, context);
-  EXPECT_NEAR(second/first, 0.01, 1e-6);
+  const double second = 1 - EvaluateProtectedFidelity(2, 0, 1, context);
+  EXPECT_NEAR(second / first, 0.01, 1e-6);
   EXPECT_DOUBLE_EQ(EvaluateProtectedFidelity(10000, -5, 4, context), 0.5);
   context.meanFaultProbability = 0;
   context.scalingExponent = 0;
@@ -153,8 +107,8 @@ TEST(FidelityPredictorTest, ProtectedResidualsPreserveEstimatorObservations) {
   alglib::real_1d_array parameters = "[0,1.5]", residuals;
   residuals.setlength(4);
   ProtectedFidelityCallback(parameters, residuals, &context);
-  EXPECT_NEAR(residuals[0]*residuals[0], 5*std::log1p(0.25/4), 1e-12);
-  EXPECT_NEAR(residuals[1]*residuals[1], 0.5*std::log1p(1e10/4), 1e-10);
+  EXPECT_NEAR(residuals[0] * residuals[0], 5 * std::log1p(0.25 / 4), 1e-12);
+  EXPECT_NEAR(residuals[1] * residuals[1], 0.5 * std::log1p(1e10 / 4), 1e-10);
   EXPECT_EQ(std::get<1>(context.observations.front()), 1.01);
   EXPECT_DOUBLE_EQ(residuals[2], 0);
   EXPECT_DOUBLE_EQ(residuals[3], 0);
@@ -172,8 +126,9 @@ TEST(FidelityPredictorTest, FourTwoTwoProtectedRecoveryAndPairedDraws) {
   request.faultCounts = {0, 1, 2, 4, 8, 20, 1000};
   ProtectedFidelityFitContext context;
   context.meanFaultProbability = 0.1;
-  for (std::size_t k = 1; k <= 20; ++k)
+  for (std::size_t k = 1; k <= 20; ++k) {
     request.faultData[k] = {EvaluateProtectedFidelity(k, std::log(4.0), 1.5, context), 1e-4};
+  }
   request.faultData[1] = {1.01, 0.001};
   const auto original = request.faultData;
   const auto predictor = Encoding::GetFidelityPredictor("FourTwoTwoCode", request);
@@ -182,7 +137,8 @@ TEST(FidelityPredictorTest, FourTwoTwoProtectedRecoveryAndPairedDraws) {
   EXPECT_NEAR(std::get<0>(predictor.parameterCIs[1]), 1.5, 0.005);
   ASSERT_EQ(predictor.sampleCount, ESTIMATOR_UNCERTAINTY_SAMPLE_COUNT);
   EXPECT_EQ(request.faultData, original);
-  double minimum = 1.0, maximum = 0.0;
+  double minimum = 1.0;
+  double maximum = 0.0;
   for (std::size_t draw = 0; draw < predictor.sampleCount; ++draw) {
     EXPECT_DOUBLE_EQ(predictor.sample(1, draw), 1);
     EXPECT_GE(predictor.sample(2, draw), predictor.sample(4, draw));
@@ -191,7 +147,7 @@ TEST(FidelityPredictorTest, FourTwoTwoProtectedRecoveryAndPairedDraws) {
     minimum = std::min(minimum, predictor.sample(4, draw));
     maximum = std::max(maximum, predictor.sample(4, draw));
   }
-  EXPECT_GT(maximum-minimum, 0.001);
+  EXPECT_GT(maximum - minimum, 0.001);
 }
 
 ////////////////////////////////////////////////////////////
@@ -230,16 +186,528 @@ TEST(FidelityPredictorTest, ProtectedQuadratureRefinement) {
   context.meanFaultProbability = 0.1;
   context.logScaleCenter = std::log(4.0);
   const Eigen::Vector2d mode(std::log(4.0), 1.5);
-  for (std::size_t k : {2, 3, 4, 8, 12})
+  for (std::size_t k : {2, 3, 4, 8, 12}) {
     context.observations.emplace_back(k, EvaluateProtectedFidelity(k, mode[0], mode[1], context), 0.02, 1.0);
+  }
   const auto coarse = GetProtectedFidelityParameterSamples(context, mode, 64);
   const auto fine = GetProtectedFidelityParameterSamples(context, mode, 128);
   for (std::size_t k : {2, 4, 8, 20}) {
-    double a = 0, b = 0;
+    double a = 0;
+    double b = 0;
     for (std::size_t i = 0; i < coarse.size(); ++i) {
       a += EvaluateProtectedFidelity(k, coarse[i][0], coarse[i][1], context);
       b += EvaluateProtectedFidelity(k, fine[i][0], fine[i][1], context);
     }
-    EXPECT_NEAR(a/coarse.size(), b/fine.size(), 0.002);
+    EXPECT_NEAR(a / coarse.size(), b / fine.size(), 0.002);
   }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Protected range: m = t for stochastic scaling, 2t+1 for coherent scaling.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, ProtectedRangeRule) {
+  EXPECT_EQ(GetBoundedProtectedRange(1, 1.0), 1U);
+  EXPECT_EQ(GetBoundedProtectedRange(1, 0.999), 1U);
+  EXPECT_EQ(GetBoundedProtectedRange(1, 0.52), 3U);
+  EXPECT_EQ(GetBoundedProtectedRange(2, 0.5), 5U);
+  EXPECT_EQ(GetBoundedProtectedRange(0, 0.5), 1U);
+  EXPECT_EQ(GetBoundedProtectedRange(1, 0.0), 1U);
+  EXPECT_EQ(GetBoundedProtectedRange(1, 1.7), 1U);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Builds a request with a resolved low stratum, noisy higher strata and coherent scaling.
+///
+/// @param exactRuns Runs behind the exact k = 1 stratum.
+/// @param diagonal Whether the fault map is diagonal.
+/// @return Fit request.
+////////////////////////////////////////////////////////////
+static FidelityFitRequest CoherentRequest(double exactRuns, bool diagonal) {
+  FidelityFitRequest request;
+  request.faultLocationCount = 200;
+  request.faultScalingExponent = 0.52;
+  request.faultMapDiagonal = diagonal;
+  request.description = "bounded-test";
+  request.faultData = {
+      {1, {1.0, 0.0}}, {2, {0.99, 1e-4}}, {3, {0.97, 4e-4}}, {4, {0.55, 0.04}}, {5, {0.50, 0.25}}, {6, {0.45, 1.0}}};
+  request.strata = {
+      {1, {exactRuns, true}},
+      {2, {5000.0, false}},
+      {3, {5000.0, false}},
+      {4, {5000.0, false}},
+      {5, {5000.0, false}},
+      {6, {5000.0, false}}};
+  request.faultCountFitWeights = {{1, 0.02}, {2, 0.05}, {3, 0.1}, {4, 0.15}, {5, 0.15}, {6, 0.15}};
+  return request;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief An exact low stratum raises t_eff; the unitary constraints need t_eff >= 1.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, ExactPrefixEnablesCoherentConstraints) {
+  const auto withPrefix = GetBoundedStretchedFidelityPredictor(CoherentRequest(512.0, false));
+  EXPECT_EQ(withPrefix.assumptionCurves.size(), 2U) << "t_eff = 1 and m = 3 > t_eff: slope cap applies";
+  EXPECT_DOUBLE_EQ(withPrefix.mean(0), 1.0);
+  EXPECT_DOUBLE_EQ(withPrefix.mean(1), 1.0);
+  EXPECT_DOUBLE_EQ(withPrefix.mean(2), 1.0) << "protected range m = 3: held at F0 with zero variance";
+  EXPECT_DOUBLE_EQ(withPrefix.mean(3), 1.0) << "protected range m = 3: held at F0 with zero variance";
+  const auto withoutPrefix = GetBoundedStretchedFidelityPredictor(CoherentRequest(255.0, false));
+  EXPECT_TRUE(withoutPrefix.assumptionCurves.empty()) << "255 runs: no exact prefix, t_eff = 0, no constraints";
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Unresolved strata keep the cap rate (kappa 6 for diagonal maps and 12 otherwise).
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, SlopeCapFollowsDiagonalFlag) {
+  for (const bool diagonal : {true, false}) {
+    SCOPED_TRACE(diagonal);
+    auto request = CoherentRequest(512.0, diagonal);
+    request.faultData.erase(2);
+    request.faultData.erase(3);
+    const auto predictor = GetBoundedStretchedFidelityPredictor(request);
+    const double kappa = (diagonal ? 6.0 : 12.0);
+    const double cap = 0.5 / (kappa * 3.0);
+    double steepest = 0.0;
+    for (std::size_t k = 3; k < 120; ++k) {
+      const double step = predictor.mean(k) - predictor.mean(k + 1);
+      EXPECT_LE(step, cap * (1.0 + 1e-9)) << "k=" << k;
+      steepest = std::max(steepest, step);
+    }
+    EXPECT_GT(steepest, 0.98 * cap) << "the peak slope equals the cap";
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Strata resolved at the ideal beyond m select the free rate instead of a forced decay.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, ResolvedFlatStrataSelectFreeRate) {
+  auto request = CoherentRequest(512.0, true);
+  for (std::size_t k = 2; k <= 8; ++k) {
+    request.faultData[k] = {1.0, 0.0};
+    request.strata[k] = {5000.0, false};
+  }
+  request.faultData.erase(2);
+  const auto predictor = GetBoundedStretchedFidelityPredictor(request);
+  EXPECT_GT(predictor.mean(30), 0.99) << "the cap rate would give F(30) near the 0.5 tail";
+  EXPECT_NEAR(predictor.mean(8), 1.0, 1e-4);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Resolved strata that rise with k contradict the model; the monotone fit pools them.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, RisingResolvedStrataArePooled) {
+  FidelityFitRequest request;
+  request.faultLocationCount = 33;
+  request.faultScalingExponent = 1.0;
+  request.faultData = {{1, {0.37, 1e-5}}, {2, {0.53, 2e-5}}, {3, {0.48, 0.01}}};
+  request.strata = {{1, {38000.0, false}}, {2, {12000.0, false}}, {3, {400.0, false}}};
+  request.faultCountFitWeights = {{1, 0.12}, {2, 0.01}, {3, 0.001}};
+  const auto predictor = GetBoundedStretchedFidelityPredictor(request);
+  ASSERT_TRUE(predictor.measuredStrataFallback);
+  EXPECT_NEAR(predictor.mean(1), predictor.mean(2), 1e-12);
+  EXPECT_GT(predictor.mean(1), 0.37);
+  EXPECT_LT(predictor.mean(2), 0.53);
+  for (std::size_t k = 1; k <= 40; ++k) {
+    EXPECT_LE(predictor.mean(k), predictor.mean(k - 1)) << "k=" << k;
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Strata in the observed exact prefix are held at F0; the curve never exceeds F0.
+///
+/// The prefix must be contiguous from k = 1. When every sampled stratum lies in it, the stated t sets the
+/// decay origin and the exact strata remain held.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, ExactPrefixStrataAreHeldAtIdeal) {
+  FidelityFitRequest request;
+  request.faultLocationCount = 223;
+  request.correctableFaultCount = 1;
+  request.faultScalingExponent = 1.0;
+  request.faultData = {{1, {1.0, 0.0}}, {2, {1.0, 0.0}}, {3, {1.0, 0.0}}, {4, {1.0, 0.0}}};
+  request.strata = {{1, {3000.0, true}}, {2, {3000.0, true}}, {3, {3000.0, true}}, {4, {3000.0, true}}};
+  request.faultCountFitWeights = {{1, 0.3}, {2, 0.2}, {3, 0.1}, {4, 0.05}};
+  const auto predictor = GetBoundedStretchedFidelityPredictor(request);
+  for (std::size_t k = 0; k <= 4; ++k) {
+    EXPECT_DOUBLE_EQ(predictor.mean(k), 1.0) << "k=" << k;
+  }
+  for (std::size_t k = 5; k <= 60; ++k) {
+    EXPECT_LE(predictor.mean(k), 1.0) << "k=" << k;
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Bootstrap draws stay in [0, 1], are reproducible and give a nonzero band beyond m.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, DrawsAreBoundedDeterministicAndNonzero) {
+  auto request = CoherentRequest(512.0, false);
+  for (std::size_t k = 0; k <= 30; ++k) {
+    request.faultCounts.push_back(k);
+  }
+  request.bootstrapDraws = 64;
+  const auto first = GetBoundedStretchedFidelityPredictor(request);
+  const auto second = GetBoundedStretchedFidelityPredictor(request);
+  ASSERT_EQ(first.sampleCount, 64U);
+  double lowest = 1.0;
+  double highest = 0.0;
+  for (std::size_t draw = 0; draw < first.sampleCount; ++draw) {
+    for (std::size_t k = 0; k <= 30; ++k) {
+      EXPECT_GE(first.sample(k, draw), 0.0);
+      EXPECT_LE(first.sample(k, draw), 1.0);
+      EXPECT_DOUBLE_EQ(first.sample(k, draw), second.sample(k, draw));
+    }
+    lowest = std::min(lowest, first.sample(10, draw));
+    highest = std::max(highest, first.sample(10, draw));
+  }
+  EXPECT_GT(highest - lowest, 0.0) << "an unprotected stratum must carry nonzero uncertainty";
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Reference fits of sampled circuits are reproduced (golden fixtures in tests/unit/data).
+///
+/// Cases cover stochastic, amplitude-damping, stochastic-stabilizer and GateLevel(1) non-unitary noise, unitary
+/// noise at the cap rate and at a resolved free rate, an exact prefix with a diagonal fault map, and zero-tail
+/// None/CliNR. Tolerance: 2e-4 plus 1% of the expected infidelity 1 - F(k).
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, GoldenFixturesMatchReferenceFits) {
+  const auto path = std::filesystem::path(__FILE__).parent_path() / "data" / "bounded_stretched_golden.json";
+  std::ifstream stream(path);
+  ASSERT_TRUE(stream.is_open()) << path;
+  const auto fixture = nlohmann::json::parse(stream);
+  ASSERT_FALSE(fixture.at("cases").empty());
+  for (const auto& entry : fixture.at("cases")) {
+    SCOPED_TRACE(entry.at("label").get<std::string>());
+    FidelityFitRequest request;
+    request.faultLocationCount = entry.at("N").get<std::size_t>();
+    request.idealFidelity = entry.at("ideal").get<double>();
+    if (!entry.at("correctable").is_null()) {
+      request.correctableFaultCount = entry.at("correctable").get<std::size_t>();
+    }
+    request.faultScalingExponent = entry.at("alpha").get<double>();
+    request.faultMapDiagonal = entry.at("fault_map_diagonal").get<bool>();
+    request.description = entry.at("unit").get<std::string>();
+    for (const auto& row : entry.at("fault_data")) {
+      request.faultData[row.at(0).get<std::size_t>()] = {row.at(1).get<double>(), row.at(2).get<double>()};
+    }
+    for (const auto& row : entry.at("strata")) {
+      request.strata[row.at(0).get<std::size_t>()] = {row.at(1).get<double>(), row.at(2).get<bool>()};
+    }
+    for (const auto& row : entry.at("weights")) {
+      request.faultCountFitWeights.emplace_back(row.at(0).get<std::size_t>(), row.at(1).get<double>());
+    }
+    const auto predictor = Encoding::GetFidelityPredictor(entry.at("encoding").get<std::string>(), request);
+    for (const auto& row : entry.at("expected")) {
+      const auto k = row.at(0).get<std::size_t>();
+      const double expected = row.at(1).get<double>();
+      const auto measured = request.faultData.find(k);
+      if (measured != request.faultData.end() && std::sqrt(std::get<1>(measured->second)) <= 0.02) {
+        const double standardError = std::sqrt(std::get<1>(measured->second));
+        EXPECT_NEAR(predictor.mean(k), std::clamp(std::get<0>(measured->second), 0.0, 1.0), 4.0 * standardError + 1e-3)
+            << "k=" << k << " (measured)";
+        continue;
+      }
+      EXPECT_NEAR(predictor.mean(k), expected, 2e-4 + 0.01 * (1.0 - expected)) << "k=" << k;
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Strata below the tail (a coherent logical flip) replace the bounded model by a monotone fit to them.
+///
+/// The protected range is F0 with zero variance; beyond it the strata are fitted non-increasing and joined by a
+/// monotone cubic. Every draw is monotone, and between sampled counts it stays between their drawn values.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, ContradictingStrataGetAMonotoneFit) {
+  FidelityFitRequest request;
+  request.faultLocationCount = 15;
+  request.faultScalingExponent = 0.5;
+  request.confidenceLevel = 95.0;
+  request.faultData = {{1, {0.997, 9e-6}}, {2, {0.37, 0.0016}}, {4, {-0.2, 0.0121}}, {8, {0.2, 1.44}}};
+  request.faultCountFitWeights = {{1, 0.3}, {2, 0.2}, {4, 0.1}, {8, 0.01}};
+  for (std::size_t k = 0; k <= 15; ++k) {
+    request.faultCounts.push_back(k);
+  }
+  const auto predictor = GetBoundedStretchedFidelityPredictor(request);
+  ASSERT_TRUE(predictor.measuredStrataFallback);
+  EXPECT_DOUBLE_EQ(predictor.mean(1), 1.0) << "t = 0 with alpha = 1/2 protects k <= 1";
+  EXPECT_DOUBLE_EQ(predictor.mean(2), 0.37);
+  const double pooled = 0.2 * (0.01 / 1.44) / (0.1 / 0.0121 + 0.01 / 1.44);
+  EXPECT_NEAR(predictor.mean(4), pooled, 1e-12) << "F(4) = 0 and F(8) = 0.2 rise, so they are pooled";
+  EXPECT_NEAR(predictor.mean(15), pooled, 1e-12);
+  ASSERT_EQ(predictor.sampleCount, request.bootstrapDraws);
+  for (std::size_t draw = 0; draw < predictor.sampleCount; ++draw) {
+    EXPECT_DOUBLE_EQ(predictor.sample(0, draw), 1.0);
+    EXPECT_DOUBLE_EQ(predictor.sample(1, draw), 1.0) << "protected strata carry no variance";
+    for (std::size_t k = 1; k <= 15; ++k) {
+      EXPECT_LE(predictor.sample(k, draw), predictor.sample(k - 1, draw)) << k;
+    }
+    EXPECT_LE(predictor.sample(3, draw), predictor.sample(2, draw));
+    EXPECT_GE(predictor.sample(3, draw), predictor.sample(4, draw));
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A stochastic memory curve sitting at the 1/2 tail within its noise keeps the bounded model.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, CurveAtTheTailWithinNoiseIsNotFlagged) {
+  FidelityFitRequest request;
+  request.faultLocationCount = 65;
+  request.faultScalingExponent = 1.0;
+  request.confidenceLevel = 95.0;
+  request.faultData = {
+      {1, {0.513, 2.5e-4}},
+      {2, {0.510, 2.5e-4}},
+      {3, {0.515, 2.5e-4}},
+      {4, {0.485, 2.5e-4}},
+      {6, {0.485, 2.5e-4}},
+      {7, {0.499, 2.5e-4}},
+      {8, {0.505, 2.5e-4}}};
+  request.faultCountFitWeights = {{1, 0.3}, {2, 0.2}, {3, 0.1}, {4, 0.05}, {6, 0.01}, {7, 0.01}, {8, 0.01}};
+  EXPECT_FALSE(GetBoundedStretchedFidelityPredictor(request).measuredStrataFallback);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A resolved rise between sampled strata contradicts the non-increasing model.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, ResolvedRiseIsFlagged) {
+  FidelityFitRequest request;
+  request.faultLocationCount = 40;
+  request.faultScalingExponent = 1.0;
+  request.confidenceLevel = 95.0;
+  request.faultData = {{1, {0.9, 1e-6}}, {2, {0.7, 1e-6}}, {4, {0.95, 1e-6}}};
+  request.faultCountFitWeights = {{1, 0.3}, {2, 0.2}, {4, 0.1}};
+  const auto predictor = GetBoundedStretchedFidelityPredictor(request);
+  EXPECT_TRUE(predictor.measuredStrataFallback);
+  const double pooled = (0.7 * 0.2 + 0.95 * 0.1) / 0.3;
+  EXPECT_NEAR(predictor.mean(2), pooled, 1e-9) << "the rise from 0.7 to 0.95 is pooled, weighted by P(k)";
+  EXPECT_NEAR(predictor.mean(4), pooled, 1e-9);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A k = N endpoint far outside the strength's P(k) support does not force the measured-strata fallback.
+///
+/// Stochastic Steane memories measure F(N) well above 1/2 (every location faulted is not a scrambled state), while
+/// the strata that carry the P(k) mass follow the bounded curve to 1/2. The endpoint cannot change the prediction.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, EndpointOutsideTheSupportKeepsTheBoundedModel) {
+  FidelityFitRequest request;
+  request.faultLocationCount = 223;
+  request.correctableFaultCount = 1;
+  request.faultScalingExponent = 1.0;
+  request.confidenceLevel = 95.0;
+  const auto truth = [](double k) { return 0.5 + 0.5 * std::exp(-std::pow((k - 1.0) / 6.0, 1.3)); };
+  for (std::size_t k : {2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32}) {
+    request.faultData[k] = {truth(k), 1e-4};
+    request.strata[k] = {1000.0, false};
+  }
+  request.faultData[223] = {0.79, 7.9e-5};
+  request.strata[223] = {1000.0, false};
+  double poisson = std::exp(-4.0);
+  for (std::size_t k = 0; k <= 60; ++k) {
+    if (k > 0) {
+      poisson *= 4.0 / static_cast<double>(k);
+    }
+    request.faultCountFitWeights.emplace_back(k, poisson);
+  }
+  const auto predictor = GetBoundedStretchedFidelityPredictor(request);
+  EXPECT_FALSE(predictor.measuredStrataFallback);
+  EXPECT_NEAR(predictor.mean(223), 0.5, 1e-3) << "the curve keeps the 1/2 tail";
+  for (std::size_t k : {2, 4, 8}) {
+    EXPECT_NEAR(predictor.mean(k), truth(k), 0.02) << "k=" << k;
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief In the measured-strata fallback a stratum outside the P(k) support does not pull the strata that carry it.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, FarStratumDoesNotPullTheMonotoneFit) {
+  FidelityFitRequest request;
+  request.faultLocationCount = 223;
+  request.faultScalingExponent = 1.0;
+  request.confidenceLevel = 95.0;
+  request.faultData = {{2, {0.37, 1e-4}}, {4, {0.30, 1e-4}}, {8, {0.25, 1e-4}}, {223, {0.79, 1e-4}}};
+  request.faultCountFitWeights = {{2, 0.2}, {4, 0.1}, {8, 0.05}, {9, 0.01}};
+  const auto predictor = GetBoundedStretchedFidelityPredictor(request);
+  ASSERT_TRUE(predictor.measuredStrataFallback) << "F(2) = 0.37 lies below the 1/2 tail";
+  EXPECT_NEAR(predictor.mean(8), 0.25, 1e-9) << "the k = 223 rise carries no P(k) mass";
+  EXPECT_NEAR(predictor.mean(223), 0.25, 1e-9);
+  EXPECT_NEAR(predictor.mean(4), 0.30, 1e-9);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Draws of a well-fitted curve surround the best fit, stay monotone, and leave protected strata exact.
+///
+/// The strata come from a known curve with small errors, so the likelihood peak is sharp; the sampler must resolve
+/// it around the best fit rather than draw from a neighbouring cell.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, DrawsSurroundTheBestFit) {
+  FidelityFitRequest request;
+  request.faultLocationCount = 120;
+  request.correctableFaultCount = 1;
+  request.faultScalingExponent = 1.0;
+  request.confidenceLevel = 95.0;
+  const auto truth = [](double k) { return 0.5 + 0.5 * std::exp(-std::pow((k - 1.0) / 6.0, 1.3)); };
+  for (std::size_t k : {2, 3, 4, 6, 8, 12, 16, 24, 32}) {
+    request.faultData[k] = {truth(k), 1e-6};
+    request.strata[k] = {250000.0, false};
+    request.faultCountFitWeights.emplace_back(k, 1.0 / k);
+  }
+  for (std::size_t k = 0; k <= 60; ++k) {
+    request.faultCounts.push_back(k);
+  }
+  const auto predictor = GetBoundedStretchedFidelityPredictor(request);
+  ASSERT_FALSE(predictor.measuredStrataFallback);
+  ASSERT_GT(predictor.sampleCount, 0U);
+  for (std::size_t k : {5, 10, 20}) {
+    std::size_t above = 0;
+    for (std::size_t draw = 0; draw < predictor.sampleCount; ++draw) {
+      above += (predictor.sample(k, draw) > predictor.mean(k));
+    }
+    const double share = static_cast<double>(above) / predictor.sampleCount;
+    EXPECT_GT(share, 0.1) << "k=" << k;
+    EXPECT_LT(share, 0.9) << "k=" << k;
+  }
+  for (std::size_t draw = 0; draw < predictor.sampleCount; ++draw) {
+    EXPECT_DOUBLE_EQ(predictor.sample(1, draw), 1.0) << "the guaranteed correctable stratum is exact";
+    for (std::size_t k = 1; k <= 60; ++k) {
+      EXPECT_LE(predictor.sample(k, draw), predictor.sample(k - 1, draw));
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Identical fit inputs give identical draws whatever the description, so composite memories built from
+/// states that share fault samples do not average one measurement as if it were several.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, IdenticalInputsGiveIdenticalDraws) {
+  FidelityFitRequest request;
+  request.faultLocationCount = 120;
+  request.correctableFaultCount = 1;
+  request.faultScalingExponent = 1.0;
+  request.confidenceLevel = 95.0;
+  const auto truth = [](double k) { return 0.5 + 0.5 * std::exp(-std::pow((k - 1.0) / 6.0, 1.3)); };
+  for (std::size_t k : {2, 4, 8, 16}) {
+    request.faultData[k] = {truth(k), 1e-3};
+    request.strata[k] = {1000.0, false};
+    request.faultCountFitWeights.emplace_back(k, 1.0 / k);
+  }
+  for (std::size_t k = 0; k <= 30; ++k) {
+    request.faultCounts.push_back(k);
+  }
+  FidelityFitRequest other = request;
+  request.description = "Memory(+X) / Native";
+  other.description = "Memory(-X) / Native";
+  const auto first = GetBoundedStretchedFidelityPredictor(request),
+             second = GetBoundedStretchedFidelityPredictor(other);
+  ASSERT_GT(first.sampleCount, 0U);
+  ASSERT_EQ(first.sampleCount, second.sampleCount);
+  for (std::size_t draw = 0; draw < first.sampleCount; ++draw) {
+    for (std::size_t k : {3, 6, 12, 30}) {
+      EXPECT_DOUBLE_EQ(first.sample(k, draw), second.sample(k, draw)) << draw << ' ' << k;
+    }
+  }
+  other.faultData[4] = {truth(4) - 0.01, 1e-3};
+  const auto changed = GetBoundedStretchedFidelityPredictor(other);
+  bool differs = false;
+  for (std::size_t draw = 0; draw < changed.sampleCount; ++draw) {
+    differs |= (changed.sample(6, draw) != first.sample(6, draw));
+  }
+  EXPECT_TRUE(differs) << "different data give different draws";
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A sampled stratum within the code-distance guarantee with logical failures revokes the guarantee there.
+///
+/// Steane memories under circuit-level noise fail on about 1% of single faults; the fit must use F(1) as data rather
+/// than hold it at F0. An exact stratum keeps the guarantee.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, FailingGuaranteedStratumIsFittedAsData) {
+  FidelityFitRequest request;
+  request.faultLocationCount = 1500;
+  request.correctableFaultCount = 1;
+  request.faultScalingExponent = 1.0;
+  request.confidenceLevel = 95.0;
+  request.faultData = {{1, {0.987, 1.3e-5}}, {2, {0.663, 2.2e-4}}, {4, {0.564, 2.5e-4}}, {8, {0.509, 2.5e-4}}};
+  for (const auto& [k, stats] : request.faultData) {
+    request.strata[k] = {1000.0, false};
+  }
+  request.faultCountFitWeights = {{1, 0.129}, {2, 0.0097}, {3, 4.8e-4}, {4, 1.8e-5}, {8, 1e-9}};
+  for (std::size_t k = 0; k <= 20; ++k) {
+    request.faultCounts.push_back(k);
+  }
+  const auto failing = GetBoundedStretchedFidelityPredictor(request);
+  ASSERT_TRUE(failing.guaranteeFailsAt.has_value());
+  EXPECT_EQ(*failing.guaranteeFailsAt, 1U);
+  EXPECT_DOUBLE_EQ(failing.mean(1), 0.987) << "F(1) comes from its stratum, not from the guarantee";
+  EXPECT_NEAR(failing.mean(2), 0.663, 0.03) << "the decay beyond t starts from the measured F(1)";
+  EXPECT_NEAR(failing.mean(4), 0.564, 0.03);
+  ASSERT_GT(failing.sampleCount, 0U);
+  double low = 1.0;
+  double high = 0.0;
+  for (std::size_t draw = 0; draw < failing.sampleCount; ++draw) {
+    EXPECT_DOUBLE_EQ(failing.sample(0, draw), 1.0);
+    low = std::min(low, failing.sample(1, draw));
+    high = std::max(high, failing.sample(1, draw));
+    for (std::size_t k = 1; k <= 20; ++k) {
+      EXPECT_LE(failing.sample(k, draw), failing.sample(k - 1, draw)) << k;
+    }
+  }
+  EXPECT_LT(low, 0.987);
+  EXPECT_GT(high, 0.987) << "F(1) is drawn within its standard error";
+
+  request.faultData[1] = {1.0, 0.0};
+  request.strata[1] = {1000.0, true};
+  const auto exact = GetBoundedStretchedFidelityPredictor(request);
+  EXPECT_FALSE(exact.guaranteeFailsAt.has_value());
+  EXPECT_DOUBLE_EQ(exact.mean(1), 1.0);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Pooling across strengths counts each sampled data set once.
+///
+/// Strengths reusing one data set keep its lowest-variance estimate; independent data sets pool by inverse variance;
+/// a pooled stratum is constant only when every data set's is, with the same value.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, PoolingCountsEachDataSetOnce) {
+  const std::vector<StrengthStrata> strengths = {
+      {"a",
+       {{1, {1.0, 0.0}}, {2, {0.80, 0.0004}}, {4, {0.60, 0.0009}}},
+       {{1, {1000.0, 1.0}}, {2, {1000.0, std::nullopt}}, {4, {500.0, std::nullopt}}}},
+      {"a",
+       {{1, {1.0, 0.0}}, {2, {0.82, 0.0001}}, {4, {0.58, 0.0016}}},
+       {{1, {1000.0, 1.0}}, {2, {1000.0, std::nullopt}}, {4, {500.0, std::nullopt}}}},
+      {"b", {{1, {1.0, 0.0}}, {2, {0.78, 0.0001}}}, {{1, {2000.0, 1.0}}, {2, {2000.0, std::nullopt}}}},
+      {"c", {{1, {0.99, 1e-5}}}, {{1, {1000.0, std::nullopt}}}}};
+  const auto pooled = PoolStrataAcrossStrengths(strengths);
+  const auto& data = pooled.faultData;
+  const auto& samples = pooled.samples;
+  EXPECT_NEAR(std::get<0>(data.at(2)), 0.80, 1e-12);
+  EXPECT_NEAR(std::get<1>(data.at(2)), 0.5e-4, 1e-15);
+  EXPECT_DOUBLE_EQ(samples.at(2).first, 3000.0);
+  EXPECT_DOUBLE_EQ(std::get<0>(data.at(4)), 0.60);
+  EXPECT_DOUBLE_EQ(std::get<1>(data.at(4)), 0.0009);
+  EXPECT_FALSE(samples.at(1).second.has_value());
+  const auto exact = PoolStrataAcrossStrengths({strengths[0], strengths[2]});
+  const auto& exactData = exact.faultData;
+  const auto& exactSamples = exact.samples;
+  ASSERT_TRUE(exactSamples.at(1).second.has_value());
+  EXPECT_DOUBLE_EQ(*exactSamples.at(1).second, 1.0);
+  EXPECT_DOUBLE_EQ(std::get<1>(exactData.at(1)), 0.0);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Strata contradict a curve only where the miss is resolved and carries P(k) mass.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, CurveContradictionNeedsResolvedMass) {
+  FidelityFitRequest request;
+  request.confidenceLevel = 95.0;
+  request.faultData = {{2, {0.80, 1e-4}}, {4, {0.60, 1e-4}}, {200, {0.90, 1e-4}}};
+  for (const auto& [k, stats] : request.faultData) {
+    request.strata[k] = {1000.0, false};
+  }
+  const auto represented = GetRepresentedMass(request.faultData, 0, {{2, 0.3}, {3, 0.1}, {4, 0.05}});
+  const auto close = [](std::size_t k) { return k == 2 ? 0.801 : k == 4 ? 0.598 : 0.5; };
+  EXPECT_FALSE(IsBoundedCurveContradicted(request.faultData, close, 0, request, represented))
+      << "k = 200 misses but carries no mass";
+  const auto off = [](std::size_t k) { return k == 2 ? 0.70 : k == 4 ? 0.598 : 0.5; };
+  EXPECT_TRUE(IsBoundedCurveContradicted(request.faultData, off, 0, request, represented));
 }

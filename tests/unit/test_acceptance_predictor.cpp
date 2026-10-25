@@ -2,7 +2,7 @@
 /// @file test_acceptance_predictor.cpp
 /// @brief Encoding-owned acceptance fitting and saved probability-plot regression tests.
 ///
-/// Covers common single-/multi-stage curves, sparse and boundary observations,
+/// Covers common single-/multi-stage curves, steep decays, sparse and boundary observations,
 /// conditioning, diagnostic serialization, and plotting without a second fit.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -15,71 +15,91 @@
 #include <Simulation/Visualization/VisualizationHelpers.hpp>
 
 #include <cmath>
-#include <limits>
 #include <gtest/gtest.h>
+#include <limits>
 #include <test_paths.hpp>
 
 ////////////////////////////////////////////////////////////
-/// @brief FourTwoTwo PCHIP matches Hermite reference values and preserves nonmonotone knots.
+/// @brief FourTwoTwo fits the stretched acceptance model, including multi-decade decays past the last count.
 ////////////////////////////////////////////////////////////
-TEST(AcceptancePredictorTest, FourTwoTwoPchipPreservesMeasuredShape) {
-  const auto predictor = Encoding::GetAcceptancePredictor(
-      "FourTwoTwoCode", "Memory(+Z)", {{20, 70}, {2, 60}, {10, 20}, {6, 20}},
-      {{6, 100}, {20, 100}, {2, 100}, {10, 100}});
-  const std::vector<std::pair<std::size_t, double>> knots = {{0, 1}, {2, .6}, {6, .2}, {10, .2}, {20, .7}};
-  for (const auto& [k, probability] : knots)
-    EXPECT_DOUBLE_EQ(predictor(k), probability);
-  // Independent Hermite evaluations using PCHIP slopes {-7/30, -9/65, 0, 0, 3/35}.
-  EXPECT_NEAR(predictor(1), 1211.0 / 1560.0, 1e-14);
-  EXPECT_NEAR(predictor(4), 43.0 / 130.0, 1e-14);
-  EXPECT_NEAR(predictor(15), 12.0 / 35.0, 1e-14);
-  for (std::size_t i = 1; i < knots.size(); ++i) {
-    for (std::size_t k = knots[i - 1].first; k <= knots[i].first; ++k) {
-      EXPECT_GE(predictor(k), std::min(knots[i - 1].second, knots[i].second));
-      EXPECT_LE(predictor(k), std::max(knots[i - 1].second, knots[i].second));
-    }
+TEST(AcceptancePredictorTest, FourTwoTwoFitsStretchedAcceptance) {
+  const auto expected = [](double k) { return 2e-5 + (1 - 2e-5) * std::exp(-std::pow(k / 0.37, 0.7)); };
+  std::vector<std::pair<std::size_t, double>> accepted;
+  std::vector<std::pair<std::size_t, double>> attempts;
+  for (std::size_t k : {1, 2, 3, 4, 6, 8, 12}) {
+    attempts.emplace_back(k, 1e8);
+    accepted.emplace_back(k, std::round(1e8 * expected(k)));
   }
-  EXPECT_GT(predictor(15), predictor(10));
-  EXPECT_DOUBLE_EQ(predictor(21), .7);
-  EXPECT_DOUBLE_EQ(predictor(std::numeric_limits<std::size_t>::max()), .7);
+  const auto predictor = Encoding::GetAcceptancePredictor("FourTwoTwoCode", "Memory(+Z)", accepted, attempts);
+  EXPECT_DOUBLE_EQ(predictor(0), 1.0);
+  for (std::size_t k = 1; k <= 40; ++k) {
+    EXPECT_NEAR(predictor(k) / expected(k), 1.0, 0.03) << "k=" << k;
+    EXPECT_LE(predictor(k), predictor(k - 1));
+  }
+  EXPECT_LT(predictor(20), predictor(12)) << "the fit continues past the last sampled count";
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Sparse, all-rejected, all-accepted and zero-attempt observations have explicit meanings.
 ////////////////////////////////////////////////////////////
-TEST(AcceptancePredictorTest, FourTwoTwoPchipSparseAndBoundaryCounts) {
+TEST(AcceptancePredictorTest, FourTwoTwoSparseAndBoundaryCounts) {
   for (const double fraction : {0.0, .4, 1.0}) {
     const auto predictor = Encoding::GetAcceptancePredictor(
-        "FourTwoTwoCode", "Memory(+X)", {{0, 5}, {2, 0}, {4, 100 * fraction}},
-        {{0, 5}, {2, 0}, {4, 100}});
+        "FourTwoTwoCode", "Memory(+X)", {{0, 5}, {2, 0}, {4, 100 * fraction}}, {{0, 5}, {2, 0}, {4, 100}});
     EXPECT_DOUBLE_EQ(predictor(0), 1.0);
-    EXPECT_NEAR(predictor(2), (1.0 + fraction) / 2.0, 1e-14);
-    EXPECT_DOUBLE_EQ(predictor(4), fraction);
-    EXPECT_DOUBLE_EQ(predictor(100), fraction);
+    EXPECT_NEAR(predictor(4), fraction, 1e-6);
+    if (fraction == 0.0 || fraction == 1.0) {
+      EXPECT_DOUBLE_EQ(predictor(2), fraction);
+      EXPECT_DOUBLE_EQ(predictor(100), fraction);
+    }
   }
-  const auto predictor = Encoding::GetAcceptancePredictor(
-      "FourTwoTwoCode", "Memory(+X)", {{2, 0}, {5, 0}, {9, 50}}, {{2, 100}, {5, 100}, {9, 100}});
-  EXPECT_DOUBLE_EQ(predictor(3), 0.0);
-  EXPECT_GT(predictor(8), 0.0);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Invalid FourTwoTwo accounting fails acceptance-rate validation.
 ////////////////////////////////////////////////////////////
-TEST(AcceptancePredictorTest, FourTwoTwoPchipRejectsInvalidObservations) {
+TEST(AcceptancePredictorTest, FourTwoTwoRejectsInvalidObservations) {
   using Counts = std::vector<std::pair<std::size_t, double>>;
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double infinity = std::numeric_limits<double>::infinity();
   for (const auto& [accepted, attempted] : std::vector<std::pair<Counts, Counts>>{
-           {{}, {}}, {{{0, 1}}, {{0, 1}}}, {{{1, 0}}, {{1, 0}}},
-           {{{1, 101}}, {{1, 100}}}, {{{1, -1}}, {{1, 100}}},
-           {{{1, 1}}, {{1, -1}}}, {{{1, 1}}, {{2, 100}}},
-           {{{1, 1}, {1, 2}}, {{1, 100}}}, {{{1, 1}}, {{1, 100}, {1, 100}}},
+           {{}, {}},
+           {{{0, 1}}, {{0, 1}}},
+           {{{1, 0}}, {{1, 0}}},
+           {{{1, 101}}, {{1, 100}}},
+           {{{1, -1}}, {{1, 100}}},
+           {{{1, 1}}, {{1, -1}}},
+           {{{1, 1}}, {{2, 100}}},
+           {{{1, 1}, {1, 2}}, {{1, 100}}},
+           {{{1, 1}}, {{1, 100}, {1, 100}}},
            {{{0, 0}, {1, 1}}, {{0, 1}, {1, 100}}},
-           {{{1, nan}}, {{1, 100}}}, {{{1, 1}}, {{1, nan}}},
-           {{{1, infinity}}, {{1, infinity}}}, {{{1, 1}}, {{1, infinity}}}}) {
-    EXPECT_THROW(Encoding::GetAcceptancePredictor("FourTwoTwoCode", "Memory(+Z)", accepted, attempted),
-                 std::invalid_argument);
+           {{{1, nan}}, {{1, 100}}},
+           {{{1, 1}}, {{1, nan}}},
+           {{{1, infinity}}, {{1, infinity}}},
+           {{{1, 1}}, {{1, infinity}}}}) {
+    EXPECT_THROW(
+        Encoding::GetAcceptancePredictor("FourTwoTwoCode", "Memory(+Z)", accepted, attempted), std::invalid_argument);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A decay over several decades is not trapped by a floor started above the tail.
+///
+/// Rates measured for a FourTwoTwo random circuit under GateLevel(1) depolarizing noise.
+////////////////////////////////////////////////////////////
+TEST(AcceptancePredictorTest, SteepDecayIsNotTrappedByTheFloor) {
+  const std::vector<double> rates = {0.0659, 0.0129, 0.00283, 0.000763, 0.000225, 6.9e-05};
+  std::vector<std::pair<std::size_t, double>> accepted;
+  std::vector<std::pair<std::size_t, double>> attempts;
+  for (std::size_t k = 1; k <= rates.size(); ++k) {
+    attempts.emplace_back(k, 1e7);
+    accepted.emplace_back(k, std::round(1e7 * rates[k - 1]));
+  }
+  for (const auto& encoding : {"CliNR(2|1)", "FourTwoTwoCode"}) {
+    const auto predictor = Encoding::GetAcceptancePredictor(encoding, "Random(Unitary|1|1)", accepted, attempts);
+    for (std::size_t k = 1; k <= rates.size(); ++k) {
+      EXPECT_NEAR(std::log(predictor(k) / rates[k - 1]), 0.0, 0.2) << encoding << " k=" << k;
+    }
   }
 }
 
@@ -87,9 +107,10 @@ TEST(AcceptancePredictorTest, FourTwoTwoPchipRejectsInvalidObservations) {
 /// @brief The same model recovers exponential and curved transitions without fixing the floor.
 ////////////////////////////////////////////////////////////
 TEST(AcceptancePredictorTest, RecoversSingleAndMultiStageShapes) {
-  for (const auto& encoding : {"CliNR(1|1)", "CliNR(2|5)", "CliNR(4|1)"})
+  for (const auto& encoding : {"CliNR(1|1)", "CliNR(2|5)", "CliNR(4|1)"}) {
     for (double shape : {0.7, 1.0, 1.8}) {
-      std::vector<std::pair<std::size_t, double>> accepted, attempts;
+      std::vector<std::pair<std::size_t, double>> accepted;
+      std::vector<std::pair<std::size_t, double>> attempts;
       const auto expected = [shape](double k) { return .035 + .965 * std::exp(-std::pow(k / 4.0, shape)); };
       for (std::size_t k : {1, 2, 4, 8, 12, 20, 40}) {
         attempts.emplace_back(k, 1000000);
@@ -102,17 +123,19 @@ TEST(AcceptancePredictorTest, RecoversSingleAndMultiStageShapes) {
         EXPECT_LE(predictor(k), predictor(k - 1));
       }
     }
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Sparse data yield deterministic physical point predictions without a staircase.
 ////////////////////////////////////////////////////////////
 TEST(AcceptancePredictorTest, SparseCountsRemainBoundedAndSmooth) {
-  for (const auto& accepted : std::vector<std::vector<std::pair<std::size_t, double>>>{
-           {{1, 30}}, {{1, 70}, {2, 40}, {20, 5}}}) {
+  for (const auto& accepted :
+       std::vector<std::vector<std::pair<std::size_t, double>>>{{{1, 30}}, {{1, 70}, {2, 40}, {20, 5}}}) {
     std::vector<std::pair<std::size_t, double>> attempts;
-    for (const auto& [k, s] : accepted)
+    for (const auto& [k, s] : accepted) {
       attempts.emplace_back(k, 100);
+    }
     const auto first = Encoding::GetAcceptancePredictor("CliNR(2|1)", "Random(Unitary|10|1)", accepted, attempts);
     const auto second = Encoding::GetAcceptancePredictor("CliNR(2|1)", "Random(Unitary|10|1)", accepted, attempts);
     for (std::size_t k = 0; k < 1000; ++k) {
@@ -132,15 +155,20 @@ TEST(AcceptancePredictorTest, SparseCountsRemainBoundedAndSmooth) {
 ////////////////////////////////////////////////////////////
 TEST(AcceptancePredictorTest, BoundaryCountsAndNonRejectingEncodings) {
   for (double accepted : {0., 100.}) {
-    const auto predictor = Encoding::GetAcceptancePredictor(
-        "CliNR(1|1)", "Random(Unitary|10|1)", {{1, accepted}}, {{1, 100}});
+    const auto predictor =
+        Encoding::GetAcceptancePredictor("CliNR(1|1)", "Random(Unitary|10|1)", {{1, accepted}}, {{1, 100}});
     EXPECT_DOUBLE_EQ(predictor(0), 1);
     EXPECT_DOUBLE_EQ(predictor(100), accepted / 100);
   }
-  for (const auto& encoding : {"None", "SteaneCode(1|3)", "RotatedSurfaceCode(3)"})
+  for (const auto& encoding : {"None", "SteaneCode(1|3)", "RotatedSurfaceCode(3)"}) {
     EXPECT_EQ(Encoding::GetAcceptancePredictor(encoding, "Memory(AVG)", {}, {})(999), 1);
-  EXPECT_THROW(Encoding::GetAcceptancePredictor("CliNR(2|1)", "Random(Unitary|10|1)", {{1, 101}}, {{1, 100}}), std::invalid_argument);
-  EXPECT_THROW(Encoding::GetAcceptancePredictor("CliNR(2|1)", "Random(Unitary|10|1)", {{1, 1}}, {{2, 100}}), std::invalid_argument);
+  }
+  EXPECT_THROW(
+      Encoding::GetAcceptancePredictor("CliNR(2|1)", "Random(Unitary|10|1)", {{1, 101}}, {{1, 100}}),
+      std::invalid_argument);
+  EXPECT_THROW(
+      Encoding::GetAcceptancePredictor("CliNR(2|1)", "Random(Unitary|10|1)", {{1, 1}}, {{2, 100}}),
+      std::invalid_argument);
   EXPECT_THROW(Encoding::GetAcceptancePredictor("CliNR(2|1)", "Random(Unitary|10|1)", {}, {}), std::invalid_argument);
 }
 
@@ -151,9 +179,11 @@ TEST(AcceptancePredictorTest, ConditionalDistributionMatchesBayesRule) {
   const auto predictor = Encoding::GetAcceptancePredictor(
       "CliNR(2|1)", "Random(Unitary|10|1)", {{1, 60}, {2, 35}, {20, 5}}, {{1, 100}, {2, 100}, {20, 100}});
   const std::vector<std::pair<std::size_t, double>> prior = {{0, .1}, {1, .2}, {3, .3}, {30, .4}};
-  double normalizer = 0, sum = 0;
-  for (const auto& [k, p] : prior)
+  double normalizer = 0;
+  double sum = 0;
+  for (const auto& [k, p] : prior) {
     normalizer += p * predictor(k);
+  }
   const auto conditioned = BuildConditionalFaultDistribution(prior, predictor);
   ASSERT_EQ(conditioned.size(), prior.size());
   for (std::size_t i = 0; i < prior.size(); ++i) {
@@ -169,7 +199,9 @@ TEST(AcceptancePredictorTest, ConditionalDistributionMatchesBayesRule) {
 ////////////////////////////////////////////////////////////
 TEST(AcceptanceProductsTest, RoundTripAndAggregation) {
   FaultCountData data;
-  data.exact.resize(6);data.fit.resize(5);data.probability = {{0, 1}, {.7, .3}};
+  data.exact.resize(6);
+  data.fit.resize(5);
+  data.probability = {{0, 1}, {.7, .3}};
   data.acceptance = {{0, 1, 2}, {.2, .5, .3}, {1, .6, .3}};
   data.acceptanceObservations = {{1, 2}, {60, 30}, {100, 100}};
   data.conditional = true;
@@ -214,7 +246,8 @@ TEST(AcceptanceProductsTest, PlotUsesSavedDiagnostics) {
   FaultCountData data;
   data.acceptance = {{0, 1, 2}, {.2, .5, .3}, {1, .6, .3}};
   data.acceptanceObservations = {{1, 2}, {60, 30}, {100, 100}};
-  auto command = PrepareAcceptanceProbabilityPlot(cfg, data, path, "probability", "Test constituent\nNoise description");
+  auto command =
+      PrepareAcceptanceProbabilityPlot(cfg, data, path, "probability", "Test constituent\nNoise description");
   EXPECT_NE(command.find("Test constituent\\nNoise description"), std::string::npos);
   EXPECT_NE(command.find("set multiplot layout 2,1"), std::string::npos);
   EXPECT_NE(command.find("using 1:2 with boxes"), std::string::npos);

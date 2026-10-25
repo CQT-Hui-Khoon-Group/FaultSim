@@ -24,15 +24,15 @@
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Utility/Utility.hpp>
-#include <Simulation/Visualization/Visualization.hpp>
-#include <Simulation/Visualization/CircuitVisualization.hpp>
 #include <Simulation/Visualization/CircuitTrace.hpp>
+#include <Simulation/Visualization/CircuitVisualization.hpp>
+#include <Simulation/Visualization/Visualization.hpp>
 
 #include <algorithm>
 #include <bit>
 #include <cstdint>
-#include <cstring>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -56,15 +56,22 @@
 /// by hand does not represent the CircuitLevel or CodeCapacity memory configuration.
 ////////////////////////////////////////////////////////////
 TEST(SpacetimeVisualization, MemoryLocalizationDeterminesEndpointModes) {
-  for (const std::size_t distance : {3, 5, 7})
-    for (const bool circuitLevel : {false, true})
+  for (const std::size_t distance : {3, 5, 7}) {
+    for (const bool circuitLevel : {false, true}) {
       for (const std::string state : {"+X", "-X", "+Y", "-Y", "+Z", "-Z"}) {
         const std::string config = "Memory(" + state + ")";
         const std::string scheme = circuitLevel ? "Depolarizing[CircuitLevel(0)]" : "Depolarizing[CodeCapacity]";
         SCOPED_TRACE(config + " " + scheme + " d=" + std::to_string(distance));
         // Geometry-only probe: decoder calibration does not affect the description.
-        Memory memory(config, scheme, {.001, .001, 1}, "ChannelInfidelity(WRST)",
-            "RotatedSurfaceCode(" + std::to_string(distance) + ")", {}, "StabilizerState", true);
+        Memory memory(
+            config,
+            scheme,
+            {.001, .001, 1},
+            "ChannelInfidelity(WRST)",
+            "RotatedSurfaceCode(" + std::to_string(distance) + ")",
+            {},
+            "StabilizerState",
+            true);
         memory.noise.localization().ConstructNoiseMap(memory.encoding, memory.noise);
         EXPECT_FALSE(memory.encoding().HasNoisyInitalization());
         EXPECT_FALSE(memory.encoding().HasNoisyObservables());
@@ -76,19 +83,25 @@ TEST(SpacetimeVisualization, MemoryLocalizationDeterminesEndpointModes) {
         ASSERT_FALSE(description.preparation.empty());
         EXPECT_EQ(description.readout.size(), 8U);
         std::size_t depth = 0;
-        for (const auto& batch : description.batches)
+        for (const auto& batch : description.batches) {
           depth += MaxDepth(batch);
+        }
         EXPECT_EQ(depth, 8 * (circuitLevel ? distance : 1));
-        EXPECT_EQ(memory.noise.localization().GetFaultLocationCount(), circuitLevel
-            ? 8 * distance * (2 * distance * distance - 1) : distance * distance);
-        const double begin = description.preparation.size(), end = begin + depth;
-        std::size_t caps = 0, bodyFaces = 0;
+        EXPECT_EQ(
+            memory.noise.localization().GetFaultLocationCount(),
+            circuitLevel ? 8 * distance * (2 * distance * distance - 1) : distance * distance);
+        const double begin = description.preparation.size();
+        const double end = begin + depth;
+        std::size_t caps = 0;
+        std::size_t bodyFaces = 0;
         for (const auto& face : description.spacetimeDefects) {
           if (face.temporal) {
             ++caps;
             EXPECT_TRUE(face.ideal);
           }
-          if (face.type != 'X' && face.type != 'Z') continue;
+          if (face.type != 'X' && face.type != 'Z') {
+            continue;
+          }
           for (const auto& point : face.vertices) {
             if (!face.ideal) {
               EXPECT_GE(point[2], begin);
@@ -102,13 +115,13 @@ TEST(SpacetimeVisualization, MemoryLocalizationDeterminesEndpointModes) {
         EXPECT_EQ(caps, state[1] == 'Y' ? 4U : 2U);
         EXPECT_EQ(bodyFaces, 4U);
         const auto mesh = BuildCircuitSpacetimeMesh(description);
-        EXPECT_TRUE(std::any_of(mesh.begin(), mesh.end(), [](const auto& triangle) {
-          return triangle.color[3] == 0.28;
-        }));
-        EXPECT_TRUE(std::any_of(mesh.begin(), mesh.end(), [](const auto& triangle) {
-          return triangle.color[3] == 1.0;
-        }));
+        EXPECT_TRUE(
+            std::any_of(mesh.begin(), mesh.end(), [](const auto& triangle) { return triangle.color[3] == 0.28; }));
+        EXPECT_TRUE(
+            std::any_of(mesh.begin(), mesh.end(), [](const auto& triangle) { return triangle.color[3] == 1.0; }));
       }
+    }
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -154,7 +167,7 @@ TEST(SpacetimeVisualization, BoundaryStylesRenderInBothThemes) {
   for (bool dark : {false, true}) {
     const auto prefix = directory / (dark ? "renderer-fixture-dark" : "renderer-fixture-light");
     CircuitDiagramDescription description;
-    description.spacetimeDefects=defects;
+    description.spacetimeDefects = defects;
     description.spacetimeCodeDistance = 3;
     description.spacetimeReferenceRoundCycles = 8;
     description.encodingIdentifier = "Renderer fixture - not a compiled logical circuit";
@@ -171,15 +184,19 @@ TEST(SpacetimeVisualization, BoundaryStylesRenderInBothThemes) {
     cairo_surface_flush(png);
     const auto* pixels = cairo_image_surface_get_data(png);
     const auto stride = cairo_image_surface_get_stride(png);
-    std::size_t opaqueRed = 0, opaqueBlue = 0;
-    for (int y = 100; y < 850; ++y)
+    std::size_t opaqueRed = 0;
+    std::size_t opaqueBlue = 0;
+    for (int y = 100; y < 850; ++y) {
       for (int x = 200; x < 1000; ++x) {
         std::uint32_t pixel;
         std::memcpy(&pixel, pixels + y * stride + 4 * x, sizeof(pixel));
-        const int red = (pixel >> 16) & 255, green = (pixel >> 8) & 255, blue = pixel & 255;
+        const int red = (pixel >> 16) & 255;
+        const int green = (pixel >> 8) & 255;
+        const int blue = pixel & 255;
         opaqueRed += std::abs(red - 242) <= 1 && std::abs(green - 15) <= 1 && std::abs(blue - 9) <= 1;
         opaqueBlue += std::abs(red - 41) <= 1 && std::abs(green - 77) <= 1 && std::abs(blue - 255) <= 1;
       }
+    }
     EXPECT_GT(opaqueRed, 1000U);
     EXPECT_GT(opaqueBlue, 1000U);
     cairo_surface_destroy(png);
@@ -197,18 +214,18 @@ TEST(SpacetimeVisualization, SurfaceCompilerExportsDeferredGeometry) {
   for (const std::string operation : {"H", "S", "Bell", "I"}) {
     SCOPED_TRACE(operation);
     const bool bell = operation == "Bell";
-    const CircuitLayout circuit = bell
-        ? CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}}
-        : CircuitLayout{{{operation, {{0}}}}};
+    const CircuitLayout circuit =
+        bell ? CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}} : CircuitLayout{{{operation, {{0}}}}};
     PauliEigenstate initial{{{0}, {'Z', true}}};
-    if (bell)
+    if (bell) {
       initial[{1}] = {'Z', true};
+    }
     const PauliOperator observable{false, {{{0}, 'Z'}}};
     Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
     noise.localization().UpdateNoiseParameter(0.0, 0);
     Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-    encoding().Initialize({{operation, circuit}}, {{initial, {{observable, operation}}}},
-                          noise, false, false, "StabilizerState");
+    encoding().Initialize(
+        {{operation, circuit}}, {{initial, {{observable, operation}}}}, noise, false, false, "StabilizerState");
     noise.localization().Initialize(encoding, noise);
     noise.localization().ConstructNoiseMap(encoding, noise);
     const auto description = encoding().DescribeCircuit(operation, noise, "StabilizerState");
@@ -218,13 +235,18 @@ TEST(SpacetimeVisualization, SurfaceCompilerExportsDeferredGeometry) {
     ASSERT_FALSE(description.spacetimeDefects.empty());
     ASSERT_FALSE(description.spacetimeNotes.empty());
     if (operation != "I") {
-      EXPECT_TRUE(std::any_of(description.spacetimeNotes.begin(), description.spacetimeNotes.end(),
-          [](const auto& note) { return note.starts_with("Occupied qubit-cycles:"); }));
-      EXPECT_TRUE(std::any_of(description.spacetimeNotes.begin(), description.spacetimeNotes.end(),
-          [](const auto& note) { return note.starts_with("L0 X:"); }));
+      EXPECT_TRUE(
+          std::any_of(description.spacetimeNotes.begin(), description.spacetimeNotes.end(), [](const auto& note) {
+            return note.starts_with("Occupied qubit-cycles:");
+          }));
+      EXPECT_TRUE(
+          std::any_of(description.spacetimeNotes.begin(), description.spacetimeNotes.end(), [](const auto& note) {
+            return note.starts_with("L0 X:");
+          }));
     }
-    for (const auto& wire : description.wires)
+    for (const auto& wire : description.wires) {
       EXPECT_TRUE(description.positions.contains(wire));
+    }
     RenderScratch scratch;
     const auto directory = scratch.directory / operation;
     EXPECT_FALSE(std::filesystem::exists(directory));
@@ -266,8 +288,9 @@ static void TestVisualizationPipelineWriteFaultFixture(
     const std::vector<std::vector<double>>& fit,
     std::vector<std::vector<double>> probability = {},
     bool conditional = false) {
-  if (exact.size() == 5)
+  if (exact.size() == 5) {
     exact.emplace_back(exact.front().size(), 50);
+  }
   if (probability.empty()) {
     Experiment experiment(
         circuit,
@@ -696,7 +719,7 @@ TEST_F(VisualizationPipelineTest, PhysicalMetricConversionAcceptsEquivalentActiv
   Encoding encoding("None");
   const CircuitLayout layout = {{{"H", {{0}}}, {"CNOT", {{1}, {2}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"MetricConversionCircuit", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
+  const CircuitConfigurationMap initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}, {{2}, 'Z'}}}, "MetricConversionCircuit"}}}};
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(encoding, noise);
@@ -771,7 +794,7 @@ TEST_F(VisualizationPipelineTest, PhysicalMetricConversionRejectsDifferentActive
   Encoding encoding("None");
   const CircuitLayout layout = {{{"H", {{0}}}, {"X", {{1}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"MetricConversionCircuit", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
+  const CircuitConfigurationMap initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "MetricConversionCircuit"}}}};
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(encoding, noise);
@@ -825,7 +848,7 @@ TEST_F(VisualizationPipelineTest, PhysicalMetricConversionIgnoresUnusedConfigure
   Encoding encoding("None");
   const CircuitLayout layout = {{{"H", {{0}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"MetricConversionCircuit", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
+  const CircuitConfigurationMap initObs = {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MetricConversionCircuit"}}}};
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(encoding, noise);
@@ -1832,8 +1855,10 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMarkersUseCollatedPointsWitho
   testing::internal::CaptureStderr();
   ASSERT_NO_THROW(Visualization(cfg));
   EXPECT_EQ(testing::internal::GetCapturedStderr().find("WARNING:"), std::string::npos);
-  EXPECT_FALSE(std::filesystem::exists(RESULTS_PATH / "Visualizations" / "ChannelInfidelity" /
-                                      FilesystemPathSanitizer(DEFAULT_PHYSICAL_METRIC) / unsupportedExperiment));
+  EXPECT_FALSE(
+      std::filesystem::exists(
+          RESULTS_PATH / "Visualizations" / "ChannelInfidelity" / FilesystemPathSanitizer(DEFAULT_PHYSICAL_METRIC) /
+          unsupportedExperiment));
   const auto output = RESULTS_PATH / "Visualizations" / "ChannelInfidelity" /
       FilesystemPathSanitizer(DEFAULT_PHYSICAL_METRIC) / experiment;
   for (const std::string estimator : {"NIS", "IS", "RIS"}) {
@@ -1842,8 +1867,9 @@ TEST_F(VisualizationPipelineTest, ChannelInfidelityMarkersUseCollatedPointsWitho
     EXPECT_EQ(marker[0], observed[0]);
     EXPECT_EQ(marker[1], observed[1]);
   }
-  for (const auto& [path, contents] : before)
+  for (const auto& [path, contents] : before) {
     EXPECT_EQ(TestVisualizationPipelineReadTextFile(path), contents);
+  }
   std::filesystem::remove_all(root);
 }
 
@@ -2618,7 +2644,7 @@ TEST_F(VisualizationPipelineTest, FaultCountSweep_OverlayPlotPipeline) {
        {0.94, 0.90, 0.83, 0.78},
        {0.98, 0.94, 0.87, 0.82}});
 
-  for (const auto& estimator : cfg.estimators)
+  for (const auto& estimator : cfg.estimators) {
     TestVisualizationPipelineWriteFaultFixture(
         cfg,
         "Random(Uniform|3|2|17|1)",
@@ -2627,6 +2653,7 @@ TEST_F(VisualizationPipelineTest, FaultCountSweep_OverlayPlotPipeline) {
         estimator,
         ReadData(collatedDir / (estimator + "_Data_Real.txt")),
         ReadData(collatedDir / (estimator + "_Data_Fit.txt")));
+  }
 
   const std::filesystem::path resultsRoot = RESULTS_PATH;
   EXPECT_NO_THROW(TestVisualizationPipelineRunVisualizationQuiet([&] { Visualization(cfg); }));
@@ -2694,35 +2721,52 @@ TEST_F(VisualizationPipelineTest, FaultCountSweepCliNRPreservesLeavesWithoutInva
   }
   std::vector<std::string> args = {"FaultSim", configPath.string()};
   std::vector<char*> argv;
-  for (auto& arg : args) argv.push_back(arg.data());
+  for (auto& arg : args) {
+    argv.push_back(arg.data());
+  }
   Configurator cfg(argv.size(), argv.data());
   ApplyTestPathRedirects();
   const auto components = Circuit::GetComponentCircuitConfigurations(cfg.circuitConfigs.front());
   ASSERT_GT(components.size(), 1U);
   std::vector<std::filesystem::path> expected;
   for (const auto& component : components) {
-    const auto encodings = Encoding::GetComponentEncodingSchemes(
-        cfg.encodings.front(), component, {1e-3, 1e-3, 1});
+    const auto encodings = Encoding::GetComponentEncodingSchemes(cfg.encodings.front(), component, {1e-3, 1e-3, 1});
     for (const auto& encoding : encodings) {
       const std::vector<std::vector<double>> series = {{1, 2}, {.8, .6}, {.0001, .0001}, {.78, .58}, {.82, .62}};
       TestVisualizationPipelineWriteFaultFixture(
           cfg, component, encoding, 1e-3, "NIS", series, series, {{0, 1, 2}, {.7, .2, .1}});
       const auto path = Experiment::GetExperimentPath(
-          component, encoding, "Depolarizing", cfg.physicalMetric, "StabilizerState", "NATIVE",
-          cfg.noisePlacement, cfg.decompositionApproximationTolerance);
-      expected.push_back(RESULTS_PATH / "Visualizations" / "FaultCount" / path / ToScientificString(1e-3) /
-                         (SanitizeFilenameToken(component) + "_FaultCountExpectation.png"));
+          component,
+          encoding,
+          "Depolarizing",
+          cfg.physicalMetric,
+          "StabilizerState",
+          "NATIVE",
+          cfg.noisePlacement,
+          cfg.decompositionApproximationTolerance);
+      expected.push_back(
+          RESULTS_PATH / "Visualizations" / "FaultCount" / path / ToScientificString(1e-3) /
+          (SanitizeFilenameToken(component) + "_FaultCountExpectation.png"));
     }
   }
   const auto parentPath = Experiment::GetExperimentPath(
-      cfg.circuitConfigs.front(), cfg.encodings.front(), "Depolarizing", cfg.physicalMetric,
-      "StabilizerState", "NATIVE", cfg.noisePlacement, cfg.decompositionApproximationTolerance);
+      cfg.circuitConfigs.front(),
+      cfg.encodings.front(),
+      "Depolarizing",
+      cfg.physicalMetric,
+      "StabilizerState",
+      "NATIVE",
+      cfg.noisePlacement,
+      cfg.decompositionApproximationTolerance);
   const auto parentInput = RESULTS_PATH / "CollatedData" / parentPath / ToScientificString(1e-3) / "NIS_FaultCount.bin";
   std::filesystem::remove(parentInput);
   const auto stale = RESULTS_PATH / "Visualizations" / "FaultCount" / parentPath / ToScientificString(1e-3) /
-                     "Combined_FaultCountExpectation.png";
+      "Combined_FaultCountExpectation.png";
   std::filesystem::create_directories(stale.parent_path());
-  { std::ofstream out(stale); out << "obsolete aggregate"; }
+  {
+    std::ofstream out(stale);
+    out << "obsolete aggregate";
+  }
   cfg.decoders.push_back("MWPM");
   ASSERT_NO_THROW(Visualization(cfg));
   EXPECT_FALSE(std::filesystem::exists(stale));
@@ -2755,8 +2799,9 @@ TEST_F(VisualizationPipelineTest, FaultCountCompositeReusesContextsAcrossStrengt
   }
   std::vector<std::string> args = {"FaultSim", configPath.string()};
   std::vector<char*> argv;
-  for (auto& arg : args)
+  for (auto& arg : args) {
     argv.push_back(arg.data());
+  }
   Configurator cfg(argv.size(), argv.data());
   ApplyTestPathRedirects();
   const auto components = Circuit::GetComponentCircuitConfigurations("Memory(AVG)");

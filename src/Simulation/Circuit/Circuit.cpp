@@ -26,11 +26,18 @@ Circuit::Circuit(
   auto circuitIdentifier = ConstructCircuitIdentifier(circuitConfig);
   auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitIdentifier);
 
-  // Create the corresponding CircuitBase object based on circuitType
   if (circuitType == "BellPair") {
     circuitBase = std::make_unique<BellPair>(
-        circuitIdentifier, noiseScheme, noiseRange, physicalMetric, encodingScheme,
-        decoderNames, simulatorIdentifier, quickSimulation, noisePlacement, decompositionApproximationTolerance);
+        circuitIdentifier,
+        noiseScheme,
+        noiseRange,
+        physicalMetric,
+        encodingScheme,
+        decoderNames,
+        simulatorIdentifier,
+        quickSimulation,
+        noisePlacement,
+        decompositionApproximationTolerance);
   } else if (circuitType == "Memory") {
     circuitBase = std::make_unique<Memory>(
         circuitIdentifier,
@@ -156,15 +163,18 @@ std::vector<std::vector<double>> Circuit::AggregateData(
     const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
     std::tuple<int, int, int> uncertaintyColumns,
     double confidenceLevel,
-    const ComponentCovariances* componentCovariances) {
+    const ComponentCovariances* componentCovariances,
+    const ComponentDraws* componentDraws) {
   auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
 
   if (circuitType == "Memory") {
-    return Memory::AggregateData(circuitArgs, componentResults, uncertaintyColumns, confidenceLevel, componentCovariances);
+    return Memory::AggregateData(
+        circuitArgs, componentResults, uncertaintyColumns, confidenceLevel, componentCovariances, componentDraws);
   } else if (circuitType == "BellPair") {
     const auto component = BellPair::GetComponentCircuitConfigurations(circuitArgs).front();
-    if (componentResults.size() != 1 || !componentResults.contains(component))
+    if (componentResults.size() != 1 || !componentResults.contains(component)) {
       throw std::invalid_argument("BellPair aggregation requires its single matching component: " + component);
+    }
     return componentResults.at(component);
   } else if (circuitType == "Random") {
     return Random::AggregateData(circuitArgs, componentResults, uncertaintyColumns, confidenceLevel);
@@ -186,7 +196,7 @@ std::vector<std::vector<double>> Circuit::AggregateData(
   }
 }
 
-std::pair<std::string, std::unordered_map<std::string, std::unordered_map<std::string, double>>> Circuit::GetRelevantCircuitInfo(
+SweepFactorInfo Circuit::GetRelevantCircuitInfo(
     const std::vector<std::string>& circuitConfigs,
     const std::string& circuitAttribute) {
   std::string formattedCircuitAttribute;

@@ -102,7 +102,7 @@ class CircuitBase {
     ////////////////////////////////////////////////////////////
     void Setup(
         const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initalStateObservableConfigs,
+        const CircuitConfigurationMap& initalStateObservableConfigs,
         bool noisyLogicalInitialization,
         bool noisyLogicalObservables,
         const std::string& simulatorIdentifier,
@@ -124,7 +124,8 @@ class CircuitBase {
     ////////////////////////////////////////////////////////////
     /// @brief Gets the identifier of the circuit layout.
     ///
-    /// @param filesystemSafe Whether to return the filesystem identity, including file-content identity when applicable.
+    /// @param filesystemSafe Whether to return the filesystem identity, including file-content identity when
+    ///        applicable.
     /// @return The name/identifier of the circuit layout.
     ////////////////////////////////////////////////////////////
     std::string GetCircuitIdentifier(bool filesystemSafe = false) const;

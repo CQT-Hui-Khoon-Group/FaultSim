@@ -382,8 +382,9 @@ void PauliFrame::CNOT(const std::vector<std::uint64_t>& qubitIDs) {
 }
 
 void PauliFrame::CZ(const std::vector<std::uint64_t>& qubitIDs) {
-  if (ApplySequentiallyIfOverlapping(qubitIDs, 2, [this](const auto& occurrence) { CZ(occurrence); }))
+  if (ApplySequentiallyIfOverlapping(qubitIDs, 2, [this](const auto& occurrence) { CZ(occurrence); })) {
     return;
+  }
   if (qubitIDs.size() % 2 != 0) {
     throw std::invalid_argument("PauliFrame::CZ: controlTargets must be pairs");
   }
@@ -398,8 +399,9 @@ void PauliFrame::CZ(const std::vector<std::uint64_t>& qubitIDs) {
 }
 
 void PauliFrame::CY(const std::vector<std::uint64_t>& qubitIDs) {
-  if (ApplySequentiallyIfOverlapping(qubitIDs, 2, [this](const auto& occurrence) { CY(occurrence); }))
+  if (ApplySequentiallyIfOverlapping(qubitIDs, 2, [this](const auto& occurrence) { CY(occurrence); })) {
     return;
+  }
   if (qubitIDs.size() % 2 != 0) {
     throw std::invalid_argument("PauliFrame::CY: controlTargets must be pairs");
   }
@@ -414,8 +416,9 @@ void PauliFrame::CY(const std::vector<std::uint64_t>& qubitIDs) {
 }
 
 void PauliFrame::XCY(const std::vector<std::uint64_t>& qubitIDs) {
-  if (ApplySequentiallyIfOverlapping(qubitIDs, 2, [this](const auto& occurrence) { XCY(occurrence); }))
+  if (ApplySequentiallyIfOverlapping(qubitIDs, 2, [this](const auto& occurrence) { XCY(occurrence); })) {
     return;
+  }
   if (qubitIDs.size() % 2 != 0) {
     throw std::invalid_argument("PauliFrame::XCY: controlTargets must be pairs");
   }
@@ -468,12 +471,13 @@ std::ostream& operator<<(std::ostream& os, const PauliFrame& frame) {
     char p = 'I';
     bool x = frame.GetXBit(q);
     bool z = frame.GetZBit(q);
-    if (x && z)
+    if (x && z) {
       p = 'Y';
-    else if (x)
+    } else if (x) {
       p = 'X';
-    else if (z)
+    } else if (z) {
       p = 'Z';
+    }
     os << "q" << q << ": " << p << "\n";
   }
   return os;

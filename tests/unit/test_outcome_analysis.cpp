@@ -52,8 +52,9 @@ static std::pair<double, double> TestOutcomeAnalysisEnumerate(
     const std::function<std::pair<bool, bool>(StabilizerState&)>& program) {
   std::function<std::pair<double, double>(std::vector<std::int8_t>)> visit;
   visit = [&](std::vector<std::int8_t> prefix) -> std::pair<double, double> {
-    if (prefix.size() > 14)
+    if (prefix.size() > 14) {
       throw std::runtime_error("Exhaustive test exceeded its branch bound.");
+    }
     StabilizerState state(qubits);
     state.ReseedMeasurementRNG(31415);
     state.BeginConditionedMeasurements(prefix);
@@ -85,8 +86,9 @@ static double TestOutcomeAnalysisPositiveReadout(
     const std::vector<QubitCoordinates>& qubits) {
   const auto& analysis = *state.GetOutcomeAnalysis();
   auto joint = analysis.acceptance;
-  for (const auto& q : qubits)
+  for (const auto& q : qubits) {
     joint.Require(state.SymbolicOutcome(q), false);
+  }
   return joint.ProbabilityGiven(analysis.acceptance);
 }
 
@@ -106,8 +108,9 @@ TEST(OutcomeAnalysisTest, ConstraintsMatchExhaustiveAssignments) {
       int solutions = 0;
       for (std::uint64_t assignment = 0; assignment < 256; ++assignment) {
         bool matches = true;
-        for (const auto& [e, value] : equations)
+        for (const auto& [e, value] : equations) {
           matches &= (TestOutcomeAnalysisEvaluate(e, assignment) == value);
+        }
         solutions += matches;
       }
       EXPECT_EQ(system.IsConsistent(), solutions > 0);
@@ -115,8 +118,9 @@ TEST(OutcomeAnalysisTest, ConstraintsMatchExhaustiveAssignments) {
     }
   }
   BinaryConstraints large;
-  for (std::size_t i = 0; i < 1200; ++i)
+  for (std::size_t i = 0; i < 1200; ++i) {
     large.Require(AffineBit::Variable(i), false);
+  }
   auto joint = large;
   joint.Require(AffineBit::Variable(1200), true);
   EXPECT_DOUBLE_EQ(joint.ProbabilityGiven(large), 0.5);
@@ -152,8 +156,9 @@ TEST(OutcomeAnalysisTest, CorrelationsCopiesAndAcceptance) {
       state.EnableOutcomeAnalysis();
       state.H({0});
       state.CNOT({0, 1});
-      if (anticorrelated)
+      if (anticorrelated) {
         state.X({1});
+      }
       state.MZ({0, 1});
       EXPECT_EQ(state.GetOutcomeAnalysis()->variables, 1U);
       EXPECT_DOUBLE_EQ(TestOutcomeAnalysisPositiveReadout(state, {{0}, {1}}), anticorrelated ? 0.0 : 0.5);
@@ -207,12 +212,13 @@ TEST(OutcomeAnalysisTest, ResetKickbackMatchesDensityMatrix) {
       state.ReseedMeasurementRNG(seed);
       state.EnableOutcomeAnalysis();
       state.Evolve(program);
-      for (char a : std::string("IXYZ"))
+      for (char a : std::string("IXYZ")) {
         for (char b : std::string("IXYZ")) {
           const PauliOperator p{false, {{{0}, a}, {{1}, b}}};
           EXPECT_NEAR(state.ConditionalPauliExpectation(p), density().PeekPauliExpectation(p), 1e-10)
               << reset << a << b;
         }
+      }
     }
   }
 }
@@ -233,11 +239,12 @@ TEST(OutcomeAnalysisTest, CliffordAliasesAndPreparedPaths) {
       state.RegisterQubits({{0}, {1}});
       state.EnableOutcomeAnalysis();
       state.Evolve(preparation);
-      if (prepared)
+      if (prepared) {
         state.Evolve(*state.PrepareCircuit(body));
-      else
+      } else {
         state.Evolve(body);
-      for (char a : std::string("IXYZ"))
+      }
+      for (char a : std::string("IXYZ")) {
         for (char b : std::string("IXYZ")) {
           const PauliOperator p{false, {{{0}, a}, {{1}, b}}};
           double expected = 0;
@@ -252,12 +259,15 @@ TEST(OutcomeAnalysisTest, CliffordAliasesAndPreparedPaths) {
           }
           EXPECT_NEAR(state.ConditionalPauliExpectation(p), expected, 1e-10) << gate << a << b << prepared;
         }
+      }
     }
   };
-  for (const auto& gate : single)
+  for (const auto& gate : single) {
     check(gate, {{0}, {1}});
-  for (const auto& gate : paired)
+  }
+  for (const auto& gate : paired) {
     check(gate, {{0}, {1}});
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -274,12 +284,14 @@ TEST(OutcomeAnalysisTest, FeedbackAndLaterChecksMatchEnumeration) {
       difference.constant ^= (m < 0);
       state.TrackPauliCorrection({false, {{{2}, 'X'}}}, difference);
     }
-    if (m < 0)
+    if (m < 0) {
       state.X({2});
+    }
     state.CNOT({1, 2});
     const auto check = state.MZ({2}).front();
-    if (state.GetOutcomeAnalysis())
+    if (state.GetOutcomeAnalysis()) {
       state.GetOutcomeAnalysis()->acceptance.Require(state.SymbolicOutcome({2}), false);
+    }
     state.RX({0});
     state.CNOT({0, 1});
     const auto final = state.MZ({1}).front();
@@ -323,11 +335,13 @@ TEST(OutcomeAnalysisTest, CliNRMatchesExhaustiveFaultHistories) {
   for (const auto& [rounds, width] : {std::pair{1, 1}, std::pair{2, 1}, std::pair{1, 2}}) {
     SCOPED_TRACE(std::to_string(rounds) + "/" + std::to_string(width));
     std::vector<QubitCoordinates> logical;
-    for (int q = 0; q < width; ++q)
+    for (int q = 0; q < width; ++q) {
       logical.push_back({static_cast<std::uint16_t>(q)});
+    }
     CircuitLayout layout = {{{"RZ", logical}}, {{"H", logical}}, {{"S", logical}}, {{"H", logical}}, {{"MZ", logical}}};
-    if (width == 2)
+    if (width == 2) {
       layout.insert(layout.begin() + 3, {{"CX", logical}});
+    }
     Noise noise("Depolarizing[GateLevel(1)]", {0.02, 0.02, 1});
     Encoding encoding("CliNR(" + std::to_string(rounds) + "|93711)", "StabilizerState");
     const std::string name = "SymbolicCliNR_n" + std::to_string(width);
@@ -340,8 +354,9 @@ TEST(OutcomeAnalysisTest, CliNRMatchesExhaustiveFaultHistories) {
     const auto& batches = encoding().GetEncodedCircuit();
     Decoding decoder({"Native"});
     std::vector<SampledFaultConfiguration> configurations(1);
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 3; ++i) {
       configurations.push_back(noise.localization().SampleCircuit().first);
+    }
     const auto sampledConfigurationCount = configurations.size();
     const auto& labels = GetSerializedFaultOperationLabelTable();
     const auto reset = std::find(labels.begin(), labels.end(), "RZ");
@@ -350,13 +365,15 @@ TEST(OutcomeAnalysisTest, CliNRMatchesExhaustiveFaultHistories) {
     const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
     for (std::size_t i = 0; i < schedule.size(); ++i) {
       const auto& location = schedule[i].first;
-      if (location.qubits.size() != 1)
+      if (location.qubits.size() != 1) {
         continue;
+      }
       SampledFaultConfiguration fault;
       fault[location.cycleIndex].second = {{i}, {static_cast<std::uint16_t>(reset - labels.begin())}};
       configurations.push_back(std::move(fault));
-      if (configurations.size() == 6)
+      if (configurations.size() == 6) {
         break;
+      }
     }
     const auto& twoQubitTemplates = GetStabilizerChannelCircuitLayouts(2);
     const auto twoLabel = std::find_if(labels.begin(), labels.end(), [&](const auto& label) {
@@ -366,8 +383,9 @@ TEST(OutcomeAnalysisTest, CliNRMatchesExhaustiveFaultHistories) {
     bool addedPair = false;
     for (std::size_t i = 0; i < schedule.size(); ++i) {
       const auto& location = schedule[i].first;
-      if (location.qubits.size() != 2)
+      if (location.qubits.size() != 2) {
         continue;
+      }
       SampledFaultConfiguration pairFault;
       pairFault[location.cycleIndex].first = {{i}, {static_cast<std::uint16_t>(twoLabel - labels.begin())}};
       configurations.push_back(pairFault);
@@ -382,14 +400,16 @@ TEST(OutcomeAnalysisTest, CliNRMatchesExhaustiveFaultHistories) {
       const auto& faults = configurations[configurationIndex];
       auto oracle = [&](StabilizerState& state) {
         std::set<QubitCoordinates> coordinates;
-        for (const auto& batch : batches)
+        for (const auto& batch : batches) {
           for (const auto& circuit : batch) {
-            for (const auto& cycle : circuit)
+            for (const auto& cycle : circuit) {
               for (const auto& [operation, targets] : cycle) {
                 (void)operation;
                 coordinates.insert(targets.begin(), targets.end());
               }
+            }
           }
+        }
         state.RegisterQubits(std::vector<QubitCoordinates>(coordinates.begin(), coordinates.end()));
         SimulatorBase::ExecutionRecord record;
         state.SetExecutionRecord(&record);
@@ -404,10 +424,12 @@ TEST(OutcomeAnalysisTest, CliNRMatchesExhaustiveFaultHistories) {
           const auto& checks = clinr.GetPostEntangledRandomStabilizers(round);
           std::size_t check = 0;
           for (std::size_t m = start; m < record.measurements.size(); ++m) {
-            if (record.measurements[m].reset)
+            if (record.measurements[m].reset) {
               continue;
-            if (check >= checks.size())
+            }
+            if (check >= checks.size()) {
               throw std::logic_error("Unexpected oracle check measurement.");
+            }
             if ((record.measurements[m].eigenvalue < 0) != checks[check++].first) {
               state.SetExecutionRecord(nullptr);
               return std::pair{false, false};
@@ -419,15 +441,17 @@ TEST(OutcomeAnalysisTest, CliNRMatchesExhaustiveFaultHistories) {
             for (std::uint16_t block = 0; block < 2; ++block) {
               auto measured = q;
               measured.push_back(block);
-              if (outcomes.at(measured) > 0)
+              if (outcomes.at(measured) > 0) {
                 continue;
+              }
               auto output = q;
               output.push_back(2);
               const PauliOperator input{false, {{output, (block == 0) ? 'Z' : 'X'}}};
               const auto propagated = StabilizerState::ConjugatePauliOperators({input}, body.at(0)).front();
               CircuitLayout correction(1);
-              for (const auto& [target, basis] : propagated.second)
+              for (const auto& [target, basis] : propagated.second) {
                 correction[0][std::string(1, basis)].push_back(target);
+              }
               state.Evolve(correction);
             }
           }
@@ -458,8 +482,9 @@ TEST(OutcomeAnalysisTest, CliNRMatchesExhaustiveFaultHistories) {
         const auto exact = clinr.TraceFaultConfiguration(name, faults, noise, decoder, "StabilizerState", seed);
         const auto again = clinr.TraceFaultConfiguration(name, faults, noise, decoder, "StabilizerState", seed);
         EXPECT_EQ(CircuitTrajectoryKey(exact), CircuitTrajectoryKey(again));
-        if (!exact.accepted)
+        if (!exact.accepted) {
           continue;
+        }
         ++accepted;
         ASSERT_GT(pA, 0);
         EXPECT_TRUE(exact.configurationAveraged);
@@ -481,10 +506,11 @@ TEST(OutcomeAnalysisTest, CliNRMatchesExhaustiveFaultHistories) {
           EXPECT_THROW(clinr.ReplayTrial(name, saved, noise, decoder, "StabilizerState"), std::invalid_argument);
         }
       }
-      if (pA == 0)
+      if (pA == 0) {
         EXPECT_EQ(accepted, 0);
-      else
+      } else {
         EXPECT_GT(accepted, 0);
+      }
     }
   }
 }
@@ -495,14 +521,16 @@ TEST(OutcomeAnalysisTest, CliNRMatchesExhaustiveFaultHistories) {
 TEST(OutcomeAnalysisTest, ReportsCostAndVariance) {
   for (bool analysis : {false, true}) {
     const auto start = std::chrono::steady_clock::now();
-    double sum = 0, squares = 0;
+    double sum = 0;
+    double squares = 0;
     constexpr int shots = 2000;
     for (int i = 0; i < shots; ++i) {
       StabilizerState state(2);
       state.RegisterQubits({{0}, {1}});
       state.ReseedMeasurementRNG(i);
-      if (analysis)
+      if (analysis) {
         state.EnableOutcomeAnalysis();
+      }
       state.H({0});
       state.CNOT({0, 1});
       state.RZ({0});
@@ -516,10 +544,11 @@ TEST(OutcomeAnalysisTest, ReportsCostAndVariance) {
     std::cout << "Outcome analysis=" << analysis << " seconds=" << seconds << " mean=" << sum / shots
               << " variance=" << variance << '\n';
     EXPECT_NEAR(sum / shots, 0.5, 0.04);
-    if (analysis)
+    if (analysis) {
       EXPECT_NEAR(variance, 0, 1e-12);
-    else
+    } else {
       EXPECT_GT(variance, 0.24);
+    }
   }
 }
 
@@ -529,7 +558,7 @@ TEST(OutcomeAnalysisTest, ReportsCostAndVariance) {
 TEST(OutcomeAnalysisTest, CliNRReadoutPoliciesReplay) {
   ApplyTestPathRedirects();
   for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
-    for (bool noisy : {false, true})
+    for (bool noisy : {false, true}) {
       for (bool analysis : {false, true}) {
         SCOPED_TRACE(backend + "/" + std::to_string(noisy) + "/" + std::to_string(analysis));
         CircuitLayout layout = {{{"H", {{0}}}}, {{"S", {{0}}}}};
@@ -572,6 +601,7 @@ TEST(OutcomeAnalysisTest, CliNRReadoutPoliciesReplay) {
           }
         }
       }
+    }
   }
 }
 
@@ -610,7 +640,7 @@ TEST(OutcomeAnalysisTest, RepeatedStabilizerTargets) {
     analyzed.EnableOutcomeAnalysis();
     analyzed.Evolve(preparation);
     analyzed.Evolve(*analyzed.PrepareCircuit(body));
-    for (char a : std::string("IXYZ"))
+    for (char a : std::string("IXYZ")) {
       for (char b : std::string("IXYZ")) {
         const PauliOperator p{false, {{{0}, a}, {{1}, b}}};
         double expected = 0;
@@ -625,5 +655,6 @@ TEST(OutcomeAnalysisTest, RepeatedStabilizerTargets) {
         }
         EXPECT_DOUBLE_EQ(analyzed.ConditionalPauliExpectation(p), expected) << gate << a << b;
       }
+    }
   }
 }

@@ -11,11 +11,11 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <iostream>
 #include <Simulation/Numerics/Statistics.hpp>
 
 #include <cmath>
 #include <gtest/gtest.h>
+#include <iostream>
 #include <vector>
 
 ////////////////////////////////////////////////////////////
@@ -23,7 +23,8 @@
 ////////////////////////////////////////////////////////////
 TEST(TruncatedNormalTest, MomentsAndExtremeIntervals) {
   std::mt19937 rng(8243);
-  double sum = 0.0, square = 0.0;
+  double sum = 0.0;
+  double square = 0.0;
   constexpr std::size_t count = 40000;
   for (std::size_t i = 0; i < count; ++i) {
     const double x = SampleTruncatedNormal(0.0, 1.0, -1.0, 1.0, rng);
@@ -97,6 +98,15 @@ TEST_F(StatisticsTest, MeanWithSingleValue) {
   std::vector<double> singleValue = {42.0};
   double mean = Mean(singleValue);
   EXPECT_DOUBLE_EQ(mean, 42.0);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Median takes the middle value, or the mean of the two middle values, and rejects an empty sample
+////////////////////////////////////////////////////////////
+TEST_F(StatisticsTest, MedianOddEvenAndEmpty) {
+  EXPECT_DOUBLE_EQ(Median({5.0, 1.0, 3.0}), 3.0);
+  EXPECT_DOUBLE_EQ(Median({4.0, 1.0, 3.0, 2.0}), 2.5);
+  EXPECT_THROW(Median({}), std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
@@ -312,10 +322,14 @@ TEST_F(StatisticsTest, NISMatchesRawResidualVarianceAndWeightScaling) {
     expectedVariance += residual * residual;
   }
   for (const double scale : {1.0, 7.0}) {
-    double weightSum = 0, weightExpectSum = 0, sqrWeightExpectSum = 0;
-    double sqrWeightSqrExpectSum = 0, sqrWeightSum = 0;
+    double weightSum = 0;
+    double weightExpectSum = 0;
+    double sqrWeightExpectSum = 0;
+    double sqrWeightSqrExpectSum = 0;
+    double sqrWeightSum = 0;
     for (std::size_t i = 0; i < values.size(); ++i) {
-      const double w = scale * weights[i], x = values[i];
+      const double w = scale * weights[i];
+      const double x = values[i];
       weightSum += w;
       weightExpectSum += w * x;
       sqrWeightExpectSum += w * w * x;
@@ -337,11 +351,12 @@ TEST_F(StatisticsTest, NISMatchesRawResidualVarianceAndWeightScaling) {
 /// @brief Checks binomial point masses at probabilities zero and one.
 ////////////////////////////////////////////////////////////
 TEST(RevisedFixes, BinomialEndpointsRemainFinite) {
-  for (double p : {0.0, 0.25, 1.0})
+  for (double p : {0.0, 0.25, 1.0}) {
     EXPECT_EQ(BinomialPMF(0, p), std::vector<double>{1.0});
+  }
   for (double p : {0.0, 1.0}) {
     auto values = BinomialPMF(3, p);
-    for (std::size_t k=0; k<values.size(); ++k) {
+    for (std::size_t k = 0; k < values.size(); ++k) {
       std::cout << "binomial p=" << p << " k=" << k << " probability=" << values[k] << '\n';
       EXPECT_DOUBLE_EQ(values[k], k == (p == 0 ? 0U : 3U) ? 1.0 : 0.0);
     }
@@ -355,6 +370,8 @@ TEST(RevisedFixes, BinomialNearEndpointsNormalizes) {
   for (double p : {1e-12, 0.3, 1.0 - 1e-12}) {
     const auto pmf = BinomialPMF(30, p);
     EXPECT_NEAR(std::accumulate(pmf.begin(), pmf.end(), 0.0), 1.0, 1e-12);
-    for (double value : pmf) EXPECT_TRUE(std::isfinite(value));
+    for (double value : pmf) {
+      EXPECT_TRUE(std::isfinite(value));
+    }
   }
 }

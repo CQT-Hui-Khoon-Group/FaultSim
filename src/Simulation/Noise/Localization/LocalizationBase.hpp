@@ -86,6 +86,11 @@ class Configurator;
 // The public plotting contract is documented in Visualization.hpp.
 
 ////////////////////////////////////////////////////////////
+/// @brief Localized schedule indices of one noisy cycle: pre-ideal indices, then post-ideal indices.
+////////////////////////////////////////////////////////////
+using LocalizedScheduleIndices = std::pair<std::vector<std::size_t>, std::vector<std::size_t>>;
+
+////////////////////////////////////////////////////////////
 /// @cond INTERNAL_FORWARD_DECLARATIONS
 ////////////////////////////////////////////////////////////
 void VisualizeRejectionRanges(const Configurator& cfg, const std::string& physicalMetric);
@@ -203,7 +208,8 @@ class LocalizationBase {
     /// @param operationLevel The level of the operation (Logical or Encoded).
     /// @return True if the operation is localized as noisy.
     ////////////////////////////////////////////////////////////
-    virtual bool IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel = "Encoded") const = 0;
+    virtual bool IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel = "Encoded")
+        const = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a noise map based on the encoding and noise object.
@@ -269,7 +275,8 @@ class LocalizationBase {
     /// @return `(faultCount, probability)` pairs sorted by decreasing probability,
     ///         with increasing fault count breaking ties.
     ////////////////////////////////////////////////////////////
-    std::vector<std::pair<std::size_t, double>> CalculateFaultDistribution(const Noise& noise, double noiseParameter) const;
+    std::vector<std::pair<std::size_t, double>> CalculateFaultDistribution(const Noise& noise, double noiseParameter)
+        const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the fault distribution for a circuit.
@@ -359,8 +366,10 @@ class LocalizationBase {
     ///
     /// Reads existing partitions without changing them; earlier partitions retain overlap precedence.
     /// Selection uses the same quantized boundaries as simulation. Within a partition, ranges
-    /// include both endpoints; ordering by lower bound and reference breaks overlaps.
-    /// Target assignment remains unique, independently of the saved overlapping intervals.
+    /// include both endpoints; ordering by lower bound and reference breaks overlaps. Every saved
+    /// reference claims its interval in that order, including references without stored data, so a
+    /// shared boundary stays with its owner. Target assignment remains unique, independently of the
+    /// saved overlapping intervals.
     ///
     /// @param circuitIdentifier Circuit key used by the saved coverage partitions.
     /// @param noise Noise model identifying the coverage.
@@ -474,7 +483,8 @@ class LocalizationBase {
     ///
     /// Walks all encoded fault locations, applies the same effective noise-parameter and channel-index
     /// resolution as `GetEventLogProbability`, resolves that configured metric value for channel sampling,
-    /// and compares normalized non-identity sampling distributions and fault-odds ratios across sites. Used for rejection-sampling and
+    /// and compares normalized non-identity sampling distributions and fault-odds ratios across sites. Used for
+    /// rejection-sampling and
     /// collation shortcuts in heterogeneous settings.
     ///
     /// @param noise Noise model providing channel sampling distributions.
@@ -501,7 +511,8 @@ class LocalizationBase {
     /// @param noise The noise model providing channel instances.
     /// @param noiseParameters Global noise scales to warm (reference and reject targets).
     ////////////////////////////////////////////////////////////
-    void WarmSamplingDistributionsForNoiseParameters(const Noise& noise, const std::vector<double>& noiseParameters) const;
+    void WarmSamplingDistributionsForNoiseParameters(const Noise& noise, const std::vector<double>& noiseParameters)
+        const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Denormalization factor for stored trial importance weights.
@@ -527,7 +538,10 @@ class LocalizationBase {
     /// @throws std::runtime_error If target configurations lack reference support.
     ////////////////////////////////////////////////////////////
     double GetImportLogEnvelope(
-        const Noise& noise, double referenceParameter, double targetParameter, std::size_t faultCount) const;
+        const Noise& noise,
+        double referenceParameter,
+        double targetParameter,
+        std::size_t faultCount) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Serializes the effective localized probability/weight context used by import.
@@ -564,7 +578,10 @@ class LocalizationBase {
     /// @return Whether every localized operation has matching normalized weights.
     ////////////////////////////////////////////////////////////
     bool CheckLocalizedNormalizedWeightEquality(
-        const Noise& noise, double referenceParameter, double targetParameter, double relativeTolerance) const;
+        const Noise& noise,
+        double referenceParameter,
+        double targetParameter,
+        double relativeTolerance) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the target maximum importance weight raised to the stratum fault count.
@@ -576,10 +593,8 @@ class LocalizationBase {
     /// @param faultCount Number of faults in the sampled stratum.
     /// @return Multiplicative factor restoring normalized stored trial weights.
     ////////////////////////////////////////////////////////////
-    double GetTrialWeightDenormalizationFactor(
-        const Noise& noise, double targetParameter, std::size_t faultCount) const;
-
-
+    double GetTrialWeightDenormalizationFactor(const Noise& noise, double targetParameter, std::size_t faultCount)
+        const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the required channel identifiers for this localization.
@@ -645,8 +660,7 @@ class LocalizationBase {
     /// @param noisyCycleIndex Noisy cycle index to query.
     /// @return Pair of vectors: pre-ideal indices, then post-ideal indices.
     ////////////////////////////////////////////////////////////
-    const std::pair<std::vector<std::size_t>, std::vector<std::size_t>>& GetEncodedLocalizedScheduleIndices(
-        std::uint64_t noisyCycleIndex) const;
+    const LocalizedScheduleIndices& GetEncodedLocalizedScheduleIndices(std::uint64_t noisyCycleIndex) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the resolved placement of one encoded localized site.
@@ -671,6 +685,28 @@ class LocalizationBase {
     /// @return A unique pointer to the cloned LocalizationBase object.
     ////////////////////////////////////////////////////////////
     virtual std::unique_ptr<LocalizationBase> Clone() const = 0;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether every localized channel can be built at a physical-metric value.
+    ///
+    /// Applies each location's multiplier and channel arity. A channel whose infidelity cannot be
+    /// resolved or whose transfer matrix cannot be built at that strength makes the value unreachable.
+    ///
+    /// @param noise Channels and physical metric.
+    /// @param parameter Physical-metric value.
+    /// @return True when every location's channel exists at that strength.
+    ////////////////////////////////////////////////////////////
+    bool IsStrengthReachable(const Noise& noise, double parameter) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Largest reachable physical-metric value between a reachable and an unreachable bound.
+    ///
+    /// @param noise Channels and physical metric.
+    /// @param reachable A reachable value.
+    /// @param unreachable A larger, unreachable value.
+    /// @return The reachable end of the bracket after 40 bisection steps.
+    ////////////////////////////////////////////////////////////
+    double GetMaximumReachableStrength(const Noise& noise, double reachable, double unreachable) const;
 
   protected:
     ////////////////////////////////////////////////////////////
@@ -927,7 +963,8 @@ class LocalizationBase {
     /// @brief Quantized reference to (lower bound, upper bound, worst probed acceptance,
     ///        significant fault count at lower bound, significant fault count at upper bound).
     ////////////////////////////////////////////////////////////
-    mutable std::unordered_map<std::int64_t, std::tuple<double, double, double, std::size_t, std::size_t>> coveredRanges = {};
+    mutable std::unordered_map<std::int64_t, std::tuple<double, double, double, std::size_t, std::size_t>>
+        coveredRanges = {};
 
     ////////////////////////////////////////////////////////////
     /// @brief Quantized configured target to reference assignments for the active selection.
@@ -954,7 +991,7 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Localized schedule indices grouped by noisy cycle and pre/post slot.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::uint64_t, std::pair<std::vector<std::size_t>, std::vector<std::size_t>>> encodedLocalizedScheduleIndices = {};
+    std::unordered_map<std::uint64_t, LocalizedScheduleIndices> encodedLocalizedScheduleIndices = {};
 
     ////////////////////////////////////////////////////////////
     /// @brief Canonical per-location fault probabilities used for exact fixed-count sampling.
@@ -1066,14 +1103,16 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     std::unordered_map<
         uint8_t,
-        std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> operationWeights = {};
+        std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>>
+        operationWeights = {};
 
     ////////////////////////////////////////////////////////////
     /// @brief Quasi-distributions by channel, qubit count, and effective noise-parameter lane.
     ////////////////////////////////////////////////////////////
     std::unordered_map<
         uint8_t,
-        std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>> quasiChannelDistributions = {};
+        std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>>
+        quasiChannelDistributions = {};
 
     ////////////////////////////////////////////////////////////
     /// @brief In-memory event log-probability tables keyed by quantized noise parameter.
@@ -1123,5 +1162,14 @@ class LocalizationBase {
 /// @throws std::invalid_argument If count exceeds the group size.
 ////////////////////////////////////////////////////////////
 std::vector<std::size_t> SampleUniformLocations(const std::vector<std::size_t>& locations, const std::size_t count);
+
+////////////////////////////////////////////////////////////
+/// @brief Sums the largest fixed-count log-ratio contributions, respecting group multiplicities.
+///
+/// @param contributions Log-ratio bounds and their available location counts.
+/// @param count Number of fault locations whose contributions are required.
+/// @return Negative infinity when fewer than count fault locations have target support.
+////////////////////////////////////////////////////////////
+double SumLargestFixedCountContributions(std::vector<std::pair<double, std::size_t>> contributions, std::size_t count);
 
 #endif  // LOCALIZATION_BASE_HPP

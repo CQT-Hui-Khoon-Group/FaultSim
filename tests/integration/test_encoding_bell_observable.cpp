@@ -15,14 +15,14 @@
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
+#include <cmath>
 #include <filesystem>
 #include <gtest/gtest.h>
+#include <random>
 #include <string>
+#include <test_paths.hpp>
 #include <tuple>
 #include <vector>
-#include <test_paths.hpp>
-#include <random>
-#include <cmath>
 
 ////////////////////////////////////////////////////////////
 /// @brief All Bell targets/readouts return one at zero noise on each selectable simulator.
@@ -30,13 +30,20 @@
 /// Uses None encoding, including target-signed negative-parity projectors.
 ////////////////////////////////////////////////////////////
 TEST(BellPairIntegration, IdealTargetsAcrossDirectBackends) {
-  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"})
-    for (const std::string target : {"Phi+", "Phi-", "Psi+", "Psi-"})
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
+    for (const std::string target : {"Phi+", "Phi-", "Psi+", "Psi-"}) {
       for (const std::string suffix : {"", "|XX", "|YY", "|ZZ"}) {
         const auto id = "BellPair(" + target + suffix + ")";
         SCOPED_TRACE(id + " " + backend);
-        Circuit circuit(id, "Depolarizing[CircuitLevel(0)]", {0, 0, 1}, "ChannelInfidelity(WRST)",
-                        "None", {NATIVE_DECODER_IDENTIFIER}, backend, false);
+        Circuit circuit(
+            id,
+            "Depolarizing[CircuitLevel(0)]",
+            {0, 0, 1},
+            "ChannelInfidelity(WRST)",
+            "None",
+            {NATIVE_DECODER_IDENTIFIER},
+            backend,
+            false);
         circuit().noise.localization().UpdateNoiseParameter(0, 0);
         circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
         for (int shot = 0; shot < 4; ++shot) {
@@ -44,6 +51,8 @@ TEST(BellPairIntegration, IdealTargetsAcrossDirectBackends) {
           EXPECT_NEAR(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0).trialExpectation, 1, 1e-12);
         }
       }
+    }
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -53,14 +62,21 @@ TEST(BellPairIntegration, IdealTargetsAcrossDirectBackends) {
 /// Empty-fault Phi+/Psi- MWPM traces test context handling; correction performance is untested.
 ////////////////////////////////////////////////////////////
 TEST(BellPairIntegration, EncodedSignedTargetsAndSurfaceMwpm) {
-  for (const std::string encoding : {"CliNR(2|1)", "SteaneCode(1|3)", "FourTwoTwoCode(1)", "RotatedSurfaceCode(3)"})
-    for (const std::string target : {"Phi+", "Phi-", "Psi+", "Psi-"})
+  for (const std::string encoding : {"CliNR(2|1)", "SteaneCode(1|3)", "FourTwoTwoCode(1)", "RotatedSurfaceCode(3)"}) {
+    for (const std::string target : {"Phi+", "Phi-", "Psi+", "Psi-"}) {
       for (const std::string suffix : {"", "|YY"}) {
         const auto id = "BellPair(" + target + suffix + ")";
         SCOPED_TRACE(encoding + " " + id);
         const std::string decoder = encoding.starts_with("RotatedSurfaceCode") ? "MWPM" : NATIVE_DECODER_IDENTIFIER;
-        Circuit circuit(id, "Depolarizing[CodeCapacity]", {0, 0, 1}, "ChannelInfidelity(WRST)",
-                        encoding, {decoder}, "StabilizerState", false);
+        Circuit circuit(
+            id,
+            "Depolarizing[CodeCapacity]",
+            {0, 0, 1},
+            "ChannelInfidelity(WRST)",
+            encoding,
+            {decoder},
+            "StabilizerState",
+            false);
         circuit().noise.localization().UpdateNoiseParameter(0, 0);
         circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
         for (int shot = 0; shot < 4; ++shot) {
@@ -68,10 +84,19 @@ TEST(BellPairIntegration, EncodedSignedTargetsAndSurfaceMwpm) {
           EXPECT_NEAR(result.acceptedTrials.at(decoder).at(id).at(0).trialExpectation, 1, 1e-12);
         }
       }
+    }
+  }
   for (const std::string target : {"Phi+", "Psi-"}) {
     const auto id = "BellPair(" + target + ")";
-    Circuit circuit(id, "Depolarizing[CodeCapacity]", {1e-3, 1e-3, 1}, "ChannelInfidelity(WRST)",
-                    "RotatedSurfaceCode(3)", {"MWPM"}, "StabilizerState", false);
+    Circuit circuit(
+        id,
+        "Depolarizing[CodeCapacity]",
+        {1e-3, 1e-3, 1},
+        "ChannelInfidelity(WRST)",
+        "RotatedSurfaceCode(3)",
+        {"MWPM"},
+        "StabilizerState",
+        false);
     circuit().noise.localization().UpdateNoiseParameter(1e-3, 0);
     circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
     const auto trace = circuit().encoding().TraceFaultConfiguration(
@@ -89,14 +114,22 @@ TEST(BellPairIntegration, EncodedSignedTargetsAndSurfaceMwpm) {
 /// alone does not establish Bell fidelity.
 ////////////////////////////////////////////////////////////
 TEST(BellPairIntegration, FinalPauliErrorsDistinguishFidelityFromParity) {
-  for (const std::string target : {"Phi+", "Phi-", "Psi+", "Psi-"})
+  for (const std::string target : {"Phi+", "Phi-", "Psi+", "Psi-"}) {
     for (const std::string fault : {"X", "Y", "Z"}) {
-      double fidelity = 0, successes = 0;
+      double fidelity = 0;
+      double successes = 0;
       for (const std::string suffix : {"", "|XX", "|YY", "|ZZ"}) {
         const auto id = "BellPair(" + target + suffix + ")";
         SCOPED_TRACE(id + " fault=" + fault);
-        Circuit circuit(id, "Depolarizing[CircuitLevel(0)]", {0.01, 0.01, 1}, "ChannelInfidelity(WRST)",
-                        "None", {NATIVE_DECODER_IDENTIFIER}, "StabilizerState", false);
+        Circuit circuit(
+            id,
+            "Depolarizing[CircuitLevel(0)]",
+            {0.01, 0.01, 1},
+            "ChannelInfidelity(WRST)",
+            "None",
+            {NATIVE_DECODER_IDENTIFIER},
+            "StabilizerState",
+            false);
         const auto& schedule = circuit().noise.localization().GetEncodedLocalizedSchedule();
         circuit().noise.localization().UpdateNoiseParameter(0.01, 1);
         circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
@@ -122,6 +155,7 @@ TEST(BellPairIntegration, FinalPauliErrorsDistinguishFidelityFromParity) {
       }
       EXPECT_DOUBLE_EQ(fidelity, (successes - 1) / 2);
     }
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -137,27 +171,35 @@ TEST(BellPairIntegration, ExplicitPreparationAndAnalysisAcrossBackends) {
     "physicalNoise": [{"gateType":"I", "channel":"Depolarizing", "channelInfidelity":1.0}]
   })");
   for (const auto& [encoding, backend] : std::vector<std::pair<std::string, std::string>>{
-           {"None", "StabilizerState"}, {"None", "StateVector"}, {"None", "DensityMatrix"},
-           {"CliNR(2|1)", "StabilizerState"}, {"SteaneCode(1|3)", "StabilizerState"},
-           {"FourTwoTwoCode(1)", "StabilizerState"}, {"RotatedSurfaceCode(3)", "StabilizerState"},
-           {"None", "FrameFactoredStateVector"}, {"CliNR(2|1)", "FrameFactoredStateVector"},
-           {"SteaneCode(1|3)", "FrameFactoredStateVector"}, {"FourTwoTwoCode(1)", "FrameFactoredStateVector"},
-           {"RotatedSurfaceCode(3)", "FrameFactoredStateVector"}})
-    for (const std::string target : {"Phi+", "Phi-", "Psi+", "Psi-"})
+           {"None", "StabilizerState"},
+           {"None", "StateVector"},
+           {"None", "DensityMatrix"},
+           {"CliNR(2|1)", "StabilizerState"},
+           {"SteaneCode(1|3)", "StabilizerState"},
+           {"FourTwoTwoCode(1)", "StabilizerState"},
+           {"RotatedSurfaceCode(3)", "StabilizerState"},
+           {"None", "FrameFactoredStateVector"},
+           {"CliNR(2|1)", "FrameFactoredStateVector"},
+           {"SteaneCode(1|3)", "FrameFactoredStateVector"},
+           {"FourTwoTwoCode(1)", "FrameFactoredStateVector"},
+           {"RotatedSurfaceCode(3)", "FrameFactoredStateVector"}}) {
+    for (const std::string target : {"Phi+", "Phi-", "Psi+", "Psi-"}) {
       for (const std::string suffix : {"", "|YY"}) {
         const auto id = "BellPair(" + target + suffix + ")";
         SCOPED_TRACE(id + " " + encoding + " " + backend);
         // Surface preparation/readout is checked through the internal uncorrected
         // baseline; this zero-fault test does not require decoder calibration.
         const std::vector<std::string> decoders = encoding.starts_with("RotatedSurfaceCode")
-            ? std::vector<std::string>{} : std::vector<std::string>{NATIVE_DECODER_IDENTIFIER};
-        Circuit circuit(id, noiseId, {0, 0, 1}, "ChannelInfidelity(WRST)",
-                        encoding, decoders, backend, false);
+            ? std::vector<std::string>{}
+            : std::vector<std::string>{NATIVE_DECODER_IDENTIFIER};
+        Circuit circuit(id, noiseId, {0, 0, 1}, "ChannelInfidelity(WRST)", encoding, decoders, backend, false);
         circuit().noise.localization().UpdateNoiseParameter(0, 0);
         circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
         const auto result = circuit().Run(backend);
         EXPECT_NEAR(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0).trialExpectation, 1, 1e-12);
       }
+    }
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -170,40 +212,60 @@ TEST(BellPairIntegration, ExplicitPreparationAndAnalysisAcrossBackends) {
 ////////////////////////////////////////////////////////////
 TEST(BellPairIntegration, DepolarizingFidelityMatchesDensityReference) {
   constexpr std::size_t shots = 4096;
-  for (const double strength : {0.02, 0.1}) for (const std::string target : {"Phi+", "Psi-"}) {
-    double reference = -0.5;
-    for (const std::string axis : {"XX", "YY", "ZZ"}) {
-      const auto id = "BellPair(" + target + "|" + axis + ")";
-      Circuit circuit(id, "Depolarizing[CircuitLevel(0)]", {strength, strength, 1}, "ChannelInfidelity(WRST)",
-                      "None", {NATIVE_DECODER_IDENTIFIER}, "DensityMatrix", false);
-      circuit().noise.localization().UpdateNoiseParameter(strength, 0);
-      circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
-      reference += 0.5 * circuit().Run("DensityMatrix").acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0).trialExpectation;
-    }
-    ASSERT_GT(reference, 0.25);
-    ASSERT_LT(reference, 1.0);
-    for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
-      SCOPED_TRACE(target + " " + backend + " p=" + std::to_string(strength));
-      const auto id = "BellPair(" + target + ")";
-      Circuit circuit(id, "Depolarizing[CircuitLevel(0)]", {strength, strength, 1}, "ChannelInfidelity(WRST)",
-                      "None", {NATIVE_DECODER_IDENTIFIER}, backend, false);
-      circuit().noise.localization().UpdateNoiseParameter(strength, 0);
-      const auto distribution = circuit().noise.localization().CalculateFaultDistribution(circuit().noise, strength);
-      circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
-      std::vector<double> probabilities;
-      for (const auto& [k, probability] : distribution) probabilities.push_back(probability);
-      std::discrete_distribution<std::size_t> sample(probabilities.begin(), probabilities.end());
-      std::mt19937_64 rng(731);
-      double sum = 0;
-      for (std::size_t shot = 0; shot < shots; ++shot) {
-        const auto k = backend == "StabilizerState" ? distribution.at(sample(rng)).first : 0;
-        circuit().noise.localization().UpdateNoiseParameter(strength, k);
-        const auto result = circuit().Run(backend);
-        const auto& trial = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0);
-        EXPECT_DOUBLE_EQ(trial.trialWeight, 1.0);
-        sum += trial.trialExpectation;
+  for (const double strength : {0.02, 0.1}) {
+    for (const std::string target : {"Phi+", "Psi-"}) {
+      double reference = -0.5;
+      for (const std::string axis : {"XX", "YY", "ZZ"}) {
+        const auto id = "BellPair(" + target + "|" + axis + ")";
+        Circuit circuit(
+            id,
+            "Depolarizing[CircuitLevel(0)]",
+            {strength, strength, 1},
+            "ChannelInfidelity(WRST)",
+            "None",
+            {NATIVE_DECODER_IDENTIFIER},
+            "DensityMatrix",
+            false);
+        circuit().noise.localization().UpdateNoiseParameter(strength, 0);
+        circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
+        reference += 0.5 *
+            circuit().Run("DensityMatrix").acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0).trialExpectation;
       }
-      EXPECT_NEAR(sum / shots, reference, 6 * std::sqrt(reference * (1 - reference) / shots) + 1.0 / shots);
+      ASSERT_GT(reference, 0.25);
+      ASSERT_LT(reference, 1.0);
+      for (const std::string backend :
+           {"StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
+        SCOPED_TRACE(target + " " + backend + " p=" + std::to_string(strength));
+        const auto id = "BellPair(" + target + ")";
+        Circuit circuit(
+            id,
+            "Depolarizing[CircuitLevel(0)]",
+            {strength, strength, 1},
+            "ChannelInfidelity(WRST)",
+            "None",
+            {NATIVE_DECODER_IDENTIFIER},
+            backend,
+            false);
+        circuit().noise.localization().UpdateNoiseParameter(strength, 0);
+        const auto distribution = circuit().noise.localization().CalculateFaultDistribution(circuit().noise, strength);
+        circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
+        std::vector<double> probabilities;
+        for (const auto& [k, probability] : distribution) {
+          probabilities.push_back(probability);
+        }
+        std::discrete_distribution<std::size_t> sample(probabilities.begin(), probabilities.end());
+        std::mt19937_64 rng(731);
+        double sum = 0;
+        for (std::size_t shot = 0; shot < shots; ++shot) {
+          const auto k = backend == "StabilizerState" ? distribution.at(sample(rng)).first : 0;
+          circuit().noise.localization().UpdateNoiseParameter(strength, k);
+          const auto result = circuit().Run(backend);
+          const auto& trial = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0);
+          EXPECT_DOUBLE_EQ(trial.trialWeight, 1.0);
+          sum += trial.trialExpectation;
+        }
+        EXPECT_NEAR(sum / shots, reference, 6 * std::sqrt(reference * (1 - reference) / shots) + 1.0 / shots);
+      }
     }
   }
 }
@@ -263,7 +325,7 @@ static std::vector<QubitCoordinates> TestEncodingBellObservableMakeTwoLogicalQub
 ////////////////////////////////////////////////////////////
 static void TestEncodingBellObservableBuildBellPlusZZInitializeInputs(
     std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initObs,
+    CircuitConfigurationMap& initObs,
     std::unordered_map<std::string, std::vector<QubitCoordinates>>& logicalQubits,
     std::unordered_map<std::string, int>& circuitInfo,
     const CircuitLayout& body) {
@@ -339,7 +401,7 @@ TEST(NoneEncodingBellObservable, PhiPlus_PlusZZ_NoiselessExpectationOne) {
   Encoding enc("None");
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
+  CircuitConfigurationMap initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
   TestEncodingBellObservableBuildBellPlusZZInitializeInputs(
@@ -364,7 +426,7 @@ TEST(NoneEncodingBellObservable, PhiPlus_MinusZZ_NoiselessExpectationZero) {
   Encoding enc("None");
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
+  CircuitConfigurationMap initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
 
@@ -401,7 +463,7 @@ TEST_P(CliNREncodingBellObservableTest, PhiPlus_PlusZZ_NoiselessExpectationOne) 
   Encoding enc(encodingScheme);
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
+  CircuitConfigurationMap initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
   TestEncodingBellObservableBuildBellPlusZZInitializeInputs(

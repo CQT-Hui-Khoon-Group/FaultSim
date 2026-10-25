@@ -138,8 +138,8 @@ std::string BuildLogScaleTics(double axisMin, double axisMax, const std::string&
     const int labelStride = std::max(1, (maxDecade - firstLabeledDecade + 7) / 8);
     for (int decade = minDecade; decade <= maxDecade; ++decade) {
       const double decadeScale = std::pow(10.0, decade);
-      const bool labelDecade = decade >= firstLabeledDecade &&
-                               ((decade - firstLabeledDecade) % labelStride == 0 || decade == maxDecade);
+      const bool labelDecade =
+          decade >= firstLabeledDecade && ((decade - firstLabeledDecade) % labelStride == 0 || decade == maxDecade);
       AddLogTic(tics, decadeScale, labelDecade ? FormatTicLabel(decadeScale, labelFormat) : "", 0, axisMin, axisMax);
       for (int mantissa = 2; mantissa <= 9; ++mantissa) {
         AddLogTic(tics, mantissa * decadeScale, "", 1, axisMin, axisMax);
@@ -197,20 +197,26 @@ std::vector<std::vector<double>> FilterPlotRange(
     const std::vector<std::vector<double>>& series,
     double xMin,
     double xMax) {
-  if (series.empty())
+  if (series.empty()) {
     return {};
-  if (xMin > xMax)
+  }
+  if (xMin > xMax) {
     throw std::invalid_argument("Invalid plot range.");
+  }
   const auto& x = series.front();
-  for (const auto& column : series)
-    if (column.size() != x.size())
+  for (const auto& column : series) {
+    if (column.size() != x.size()) {
       throw std::invalid_argument("Plot columns must have equal lengths.");
+    }
+  }
   std::vector<bool> keep(x.size());
   for (std::size_t i = 0; i < x.size(); ++i) {
     keep[i] = (keep[i] || (x[i] >= xMin && x[i] <= xMax));
-    for (const auto& column : series)
-      if (!std::isfinite(column[i]))
+    for (const auto& column : series) {
+      if (!std::isfinite(column[i])) {
         keep[i] = true;
+      }
+    }
     if (i && std::isfinite(x[i - 1]) && std::isfinite(x[i]) && std::min(x[i - 1], x[i]) <= xMax &&
         std::max(x[i - 1], x[i]) >= xMin) {
       keep[i - 1] = true;
@@ -218,10 +224,13 @@ std::vector<std::vector<double>> FilterPlotRange(
     }
   }
   std::vector<std::vector<double>> result(series.size());
-  for (std::size_t i = 0; i < x.size(); ++i)
-    if (keep[i])
-      for (std::size_t c = 0; c < series.size(); ++c)
+  for (std::size_t i = 0; i < x.size(); ++i) {
+    if (keep[i]) {
+      for (std::size_t c = 0; c < series.size(); ++c) {
         result[c].push_back(series[c][i]);
+      }
+    }
+  }
   return result;
 }
 
@@ -278,18 +287,20 @@ std::string FormatGnuplotHeading(const std::string& text, const std::string& plo
       line.erase(0, split + skip);
     }
     wrapped += line;
-    if (end == std::string::npos)
+    if (end == std::string::npos) {
       break;
+    }
     wrapped += '\n';
     start = end + 1;
   } while (start <= normalized.size());
   std::string quoted = "\"";
   for (const char c : wrapped) {
-    if (c == '\n')
+    if (c == '\n') {
       quoted += "\\n";
-    else {
-      if (c == '\\' || c == '"')
+    } else {
+      if (c == '\\' || c == '"') {
         quoted += '\\';
+      }
       quoted += (c == '\r') ? ' ' : c;
     }
   }
@@ -409,8 +420,9 @@ std::pair<double, double> ComputeSignificantFaultCountRange(
   }
 
   // Plot coverage follows the full distribution, including ideal and unsampled strata.
-  if (massByFaultCount.empty())
+  if (massByFaultCount.empty()) {
     return minimumLikelyBounds;
+  }
   double totalMass = 0.0;
   for (const auto& [faultCount, probability] : massByFaultCount) {
     (void)faultCount;
@@ -524,7 +536,6 @@ std::string BuildRejectionRangesGnuplotCommand(
     bool darkMode) {
   std::stringstream gnuplotCommand;
 
-  // Terminal and output
   std::string terminal = PLOT_EXTENSIONS.at(plotExtension);
   const int plotHeight = std::max(720, 500 + 170 * static_cast<int>(schemeLabels.size()));
   gnuplotCommand << "set terminal " << terminal << " enhanced font 'Arial,22' size 3000," << plotHeight
@@ -532,14 +543,11 @@ std::string BuildRejectionRangesGnuplotCommand(
   WriteGnuplotTheme(gnuplotCommand, darkMode);
   gnuplotCommand << "set output '" << filename << "'\n";
 
-  // Title
   gnuplotCommand << "set title " << FormatGnuplotHeading(title, "3000,720", "Arial,22") << "\n";
 
-  // Axes
   gnuplotCommand << "set xlabel '" << xAxisLabel << "'\n";
   gnuplotCommand << "set ylabel ''\n";
 
-  // Y-axis ticks
   gnuplotCommand << "set ytics (";
   for (const auto& [yPos, label] : schemeLabels) {
     gnuplotCommand << " \"" << label << "\" " << yPos << ", ";
@@ -547,7 +555,6 @@ std::string BuildRejectionRangesGnuplotCommand(
   gnuplotCommand << ")\n";
   gnuplotCommand << "set ytics font 'Arial,17'\n";
 
-  // Format
   gnuplotCommand << "set format x '%1.1e'\n";
   gnuplotCommand << "set logscale x\n";
   const std::string xTics = BuildLogScaleTics(minNoiseParameter, maxNoiseParameter, "%1.1e");
@@ -555,7 +562,6 @@ std::string BuildRejectionRangesGnuplotCommand(
     gnuplotCommand << "set xtics " << xTics << "\n";
   }
 
-  // X-axis range
   const double logarithmicSpan = std::abs(std::log(maxNoiseParameter / minNoiseParameter));
   const double rangePadding = std::exp(std::max(0.02 * logarithmicSpan, 0.02));
   gnuplotCommand << "set xrange [" << minNoiseParameter / rangePadding << ":" << maxNoiseParameter * rangePadding
@@ -569,7 +575,6 @@ std::string BuildRejectionRangesGnuplotCommand(
   }
   gnuplotCommand << "set yrange [" << minimumYPosition - 0.6 << ":" << maximumYPosition + 1.3 << "]\n";
 
-  // Style
   gnuplotCommand << "set style fill transparent solid 0.8 border lc rgb '" << (darkMode ? "#dfdfdf" : "#263238")
                  << "'\n";
   gnuplotCommand << "unset key\n";
@@ -584,27 +589,24 @@ std::string BuildRejectionRangesGnuplotCommand(
 }
 
 std::string GetTimestamp() {
-  // Get current time as a time_point object
   auto now = std::chrono::system_clock::now();
 
-  // Convert to time_t for easy access to calendar time
   auto inTimeT = std::chrono::system_clock::to_time_t(now);
 
-  // Get microseconds from the time_point
   auto microsec = std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()) % 1000000;
 
-  // Create a string stream to format the output
   std::stringstream ss;
   ss << std::put_time(std::localtime(&inTimeT), "%m-%d-%Y-%H-%M-%S");
 
-  // Append microseconds to the formatted string
   ss << "-" << std::setw(6) << std::setfill('0') << microsec.count();
 
   return ss.str();
 }
 
 std::tuple<int, int, int> HEXtoRGB(const std::string& hexColor) {
-  int r = 0, g = 0, b = 0;
+  int r = 0;
+  int g = 0;
+  int b = 0;
   if (hexColor[0] == '#') {
     std::stringstream ss;
     ss << std::hex << hexColor.substr(1);
@@ -632,7 +634,9 @@ std::tuple<double, double, double> RGBtoHSV(const std::tuple<int, int, int>& rgb
   double max = std::max({r, g, b});
   double min = std::min({r, g, b});
   double delta = max - min;
-  double h = 0.0, s = 0.0, v = max;
+  double h = 0.0;
+  double s = 0.0;
+  double v = max;
 
   if (delta > 0.0) {
     s = delta / max;
@@ -661,7 +665,9 @@ std::tuple<int, int, int> HSVtoRGB(const std::tuple<double, double, double>& hsv
   double x = c * (1 - std::fabs(std::fmod(h / 60.0, 2) - 1));
   double m = v - c;
 
-  double rPrime = 0, gPrime = 0, bPrime = 0;
+  double rPrime = 0;
+  double gPrime = 0;
+  double bPrime = 0;
 
   if (h < 60) {
     rPrime = c;
@@ -702,11 +708,13 @@ std::pair<std::string, std::size_t> MetricEncodingGroup(const std::string& encod
 }
 
 std::string MetricBaseColor(std::size_t index) {
-  if (index < COLORS.size())
+  if (index < COLORS.size()) {
     return COLORS[index];
+  }
   std::vector<double> hues;
-  for (const auto& color : COLORS)
+  for (const auto& color : COLORS) {
     hues.push_back(std::get<0>(RGBtoHSV(HEXtoRGB(color))));
+  }
   double hue = 0;
   for (std::size_t next = COLORS.size(); next <= index; ++next) {
     std::sort(hues.begin(), hues.end());
@@ -765,18 +773,21 @@ MetricSeriesStyle MetricSeriesStyles::Get(
   if (decoderFamily != "MWPM" && normalizedDecoder != "NATIVE") {
     throw std::invalid_argument("MetricSeriesStyles: unsupported decoder " + decoder);
   }
-  const auto pattern = patterns.find(
-      {family, (separator == std::string::npos) ? "" : noise.substr(separator)});
+  const auto pattern = patterns.find({family, (separator == std::string::npos) ? "" : noise.substr(separator)});
   const std::map<std::string, int> estimators{{"", 0}, {"NIS", 0}, {"IS", 1}, {"RIS", 2}};
   const int patternIndex = static_cast<int>(std::distance(patterns.begin(), pattern)) +
       static_cast<int>(patterns.size()) * estimators.at(estimator);
-  const std::map<std::string, int> decoderPatterns{{"NATIVE", 0}, {"MWPM", 1}, {"MWPM(UniformGeneral)", 2}, {"MWPM(UniformPauli)", 3}};
-  const int dash = 1 + patternIndex * (compareDecoders ? 4 : 1) + (compareDecoders ? decoderPatterns.at(normalizedDecoder) : 0);
+  const std::map<std::string, int> decoderPatterns{
+      {"NATIVE", 0}, {"MWPM", 1}, {"MWPM(UniformGeneral)", 2}, {"MWPM(UniformPauli)", 3}};
+  const int dash =
+      1 + patternIndex * (compareDecoders ? 4 : 1) + (compareDecoders ? decoderPatterns.at(normalizedDecoder) : 0);
   const std::array<int, 6> markers{7, 5, 9, 13, 11, 3};
   const auto encodingIndex = static_cast<std::size_t>(std::distance(encodings.begin(), encodings.find(family)));
   int marker = markers[encodingIndex % markers.size()];
-  if ((simulator == "StateVector" || simulator == "DensityMatrix" || simulator == "FrameFactoredStateVector") && marker != 3)
+  if ((simulator == "StateVector" || simulator == "DensityMatrix" || simulator == "FrameFactoredStateVector") &&
+      marker != 3) {
     --marker;
+  }
   return {color, dash, marker};
 }
 
@@ -785,11 +796,15 @@ MetricSeriesStyles BuildMetricSeriesStyles(const Configurator& cfg) {
   for (const auto& parent : cfg.circuitConfigs) {
     auto circuits = Circuit::GetComponentCircuitConfigurations(parent);
     circuits.push_back(parent);
-    for (const auto& circuit : circuits)
-      for (const auto& noise : cfg.noises)
-        for (const auto& encoding : cfg.encodings)
-          for (const auto& simulator : cfg.simulators)
+    for (const auto& circuit : circuits) {
+      for (const auto& noise : cfg.noises) {
+        for (const auto& encoding : cfg.encodings) {
+          for (const auto& simulator : cfg.simulators) {
             styles.Register(circuit, noise, encoding, simulator);
+          }
+        }
+      }
+    }
   }
   return styles;
 }
@@ -822,7 +837,8 @@ std::vector<std::string> GetColorShades(const std::string& hexColor, std::size_t
 }
 
 std::vector<std::pair<std::size_t, std::string>> BuildFaultCountTrialCountLabels(
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
+        exactByEstimator,
     const std::string& estimator,
     const std::vector<std::string>& sourceCircuits,
     double xMin,
@@ -881,8 +897,10 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
     const std::string& varianceImageStem,
     const std::vector<std::vector<double>>& probabilitySeries,
     const std::filesystem::path& probabilityDataFile,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
+        exactByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
+        fitByEstimator,
     const std::vector<std::string>& trialCountSourceCircuits,
     const std::string& trialCountLookupEstimator,
     double referenceNoiseParameter,
@@ -959,19 +977,23 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
                                cfg.decompositionApproximationTolerance) /
         ToScientificString(referenceNoiseParameter);
     const auto start = std::chrono::steady_clock::now();
-    for (const auto& estimator : cfg.estimators)
+    for (const auto& estimator : cfg.estimators) {
       rangedFits[estimator][targetCircuit] =
           ReadFaultCountFit(directory / (estimator + "_FaultCount.bin"), cfg.confidenceLevel, xRange);
-    if (!Quiet())
+    }
+    if (!Quiet()) {
       std::osyncstream(std::cout) << "FaultCount fit range read: "
                                   << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
                                   << " s\n";
+    }
   }
 
   if (!fitByEstimator.empty()) {
-    for (const auto& [estimator, targets] : fitByEstimator)
-      if (targets.contains(targetCircuit))
+    for (const auto& [estimator, targets] : fitByEstimator) {
+      if (targets.contains(targetCircuit)) {
         rangedFits[estimator][targetCircuit] = SliceFaultCountFit(targets.at(targetCircuit), xRange);
+      }
+    }
   }
 
   auto MinPositiveProbabilityInRange = [](const std::vector<std::vector<double>>& series, double xMin, double xMax) {
@@ -1090,8 +1112,9 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
           exactByEstimator.at(estimator).at(targetCircuit), xRange.first, xRange.second);
       UpdateMaxVariance(plotExactCollated);
       const auto estimatorExactFile = targetChannelDir / (safeTargetCircuit + "_" + estimator + "_Exact.txt");
-      if (plotExactCollated.size() >= 3 && !plotExactCollated[0].empty())
+      if (plotExactCollated.size() >= 3 && !plotExactCollated[0].empty()) {
         WriteData(estimatorExactFile, plotExactCollated);
+      }
       if (plotExactCollated.size() >= 5 && !plotExactCollated[0].empty()) {
         const auto plotExactExpectationSeries = ExtractColumns(plotExactCollated, {0, 1, 3, 4});
         ValidateFaultCountExpectationPlotSeries(plotExactExpectationSeries, estimatorExactFile.string());
@@ -1117,8 +1140,9 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
           FilterNonNegativeXSeries(rangedFits.at(estimator).at(targetCircuit)), xRange.first, xRange.second);
       UpdateMaxVariance(plotFitCollated);
       const auto estimatorFitFile = targetChannelDir / (safeTargetCircuit + "_" + estimator + "_Fit.txt");
-      if (plotFitCollated.size() >= 3 && !plotFitCollated[0].empty())
+      if (plotFitCollated.size() >= 3 && !plotFitCollated[0].empty()) {
         WriteData(estimatorFitFile, plotFitCollated);
+      }
       if (plotFitCollated.size() >= 5 && !plotFitCollated[0].empty()) {
         const auto plotFitExpectationSeries = ExtractColumns(plotFitCollated, {0, 1, 3, 4});
         ValidateFaultCountExpectationPlotSeries(plotFitExpectationSeries, estimatorFitFile.string());
@@ -1163,8 +1187,9 @@ std::string PrepareAcceptanceProbabilityPlot(
     const std::filesystem::path& directory,
     const std::string& stem,
     const std::string& caption) {
-  if (data.acceptance.at(0).empty())
+  if (data.acceptance.at(0).empty()) {
     return {};
+  }
   std::filesystem::create_directories(directory);
   const auto probabilityFile = directory / (stem + "_Data.txt");
   const auto observedFile = directory / (stem + "_Observed.txt");
@@ -1179,8 +1204,9 @@ std::string PrepareAcceptanceProbabilityPlot(
         escaped += "\\n";
         continue;
       }
-      if (c == '\'' || c == '\\')
+      if (c == '\'' || c == '\\') {
         escaped += '\\';
+      }
       escaped += c;
     }
     return "'" + escaped + "'";
@@ -1188,26 +1214,29 @@ std::string PrepareAcceptanceProbabilityPlot(
   std::ostringstream command;
   const std::string foreground = " textcolor rgb '" + ThemePlotColor("black", cfg.darkMode) + "'";
   command << "reset\nset terminal " << PLOT_EXTENSIONS.at(cfg.plotExtension)
-          << " enhanced font 'Arial,20' size 1800,1100 background rgb '"
-          << ThemePlotColor("white", cfg.darkMode) << "'\n";
+          << " enhanced font 'Arial,20' size 1800,1100 background rgb '" << ThemePlotColor("white", cfg.darkMode)
+          << "'\n";
   WriteGnuplotTheme(command, cfg.darkMode);
   command << "set output " << quote((directory / (stem + "." + cfg.plotExtension)).string()) << "\n"
-          << "set multiplot layout 2,1 title " << FormatGnuplotHeading(caption, "1800,1100", "Arial,20") << foreground << "\n"
+          << "set multiplot layout 2,1 title " << FormatGnuplotHeading(caption, "1800,1100", "Arial,20") << foreground
+          << "\n"
           << "set key" << foreground << "\n"
-          << "set xrange [-0.5:" << std::max(10.5, range.second) << "]\nset xlabel 'Fault Count k'" << foreground << "\n"
+          << "set xrange [-0.5:" << std::max(10.5, range.second) << "]\nset xlabel 'Fault Count k'" << foreground
+          << "\n"
           << "set grid ytics\nset boxwidth 0.8 absolute\nset style fill solid 0.4\n"
           << "set yrange [0:*]\nset ylabel 'P(k)'" << foreground << "\nplot " << quote(probabilityFile.string())
           << " using 1:2 with boxes lc rgb '#3399cc' title '"
           << (data.averagedAcceptance ? "Mean constituent P(k)" : "Unconditional P(k)") << "'\n"
           << "set yrange [0:1.05]\nset ylabel 'P(A|k)'" << foreground << "\nset tics" << foreground << "\nset title '"
           << (data.averagedAcceptance ? "Independent component means; not a conditioning identity"
-                                      : "Fitted acceptance; acceptance-model uncertainty excluded") << "'" << foreground << "\n"
+                                      : "Fitted acceptance; acceptance-model uncertainty excluded")
+          << "'" << foreground << "\n"
           << "plot " << quote(probabilityFile.string())
           << " using 1:3 with boxes lc rgb '#ee9933' title 'Predicted P(A|k)'";
-  if (!data.acceptanceObservations[0].empty())
-    command << ", " << quote(observedFile.string())
-            << " using 1:($2/$3) with points pt 7 ps 1.4 lc rgb '"
+  if (!data.acceptanceObservations[0].empty()) {
+    command << ", " << quote(observedFile.string()) << " using 1:($2/$3) with points pt 7 ps 1.4 lc rgb '"
             << ThemePlotColor("black", cfg.darkMode) << "' title 'Observed accepted / attempted'";
+  }
   command << "\nunset multiplot\nunset output\n";
   std::ofstream script(directory / (stem + ".gnuplot"));
   script << command.str();
@@ -1424,8 +1453,7 @@ void AddLogTic(
     int level,
     double axisMin,
     double axisMax) {
-  if (!std::isfinite(value) || value <= 0.0 || value < axisMin * (1.0 - 1e-10) ||
-      value > axisMax * (1.0 + 1e-10)) {
+  if (!std::isfinite(value) || value <= 0.0 || value < axisMin * (1.0 - 1e-10) || value > axisMax * (1.0 + 1e-10)) {
     return;
   }
   for (auto& tic : tics) {
@@ -1444,19 +1472,22 @@ void AddLogTic(
 PlotHeaderCache::PlotHeaderCache() : storage(std::make_unique<Storage>()) {
 }
 PlotHeaderCache::~PlotHeaderCache() {
-  if (!Quiet() && storage->generation)
+  if (!Quiet() && storage->generation) {
     std::osyncstream(std::cout) << "Pixel cache: loads=" << storage->generation
                                 << " live_bytes=" << storage->liveBytes->load() << " peak_bytes=" << storage->peakBytes
                                 << " | " << storage->scratch->directory.string() << '\n';
+  }
 }
 
 PlotFramesImage PlotFramesReadImage(const std::filesystem::path& path) {
   PlotFramesImage image(cairo_image_surface_create_from_png(path.c_str()), cairo_surface_destroy);
-  if (cairo_surface_status(image.get()) != CAIRO_STATUS_SUCCESS)
+  if (cairo_surface_status(image.get()) != CAIRO_STATUS_SUCCESS) {
     throw std::runtime_error("Cannot read plot frame: " + path.string());
+  }
   const auto format = cairo_image_surface_get_format(image.get());
-  if (format != CAIRO_FORMAT_RGB24 && format != CAIRO_FORMAT_ARGB32)
+  if (format != CAIRO_FORMAT_RGB24 && format != CAIRO_FORMAT_ARGB32) {
     throw std::runtime_error("Unsupported plot frame pixels: " + path.string());
+  }
   cairo_surface_flush(image.get());
   return image;
 }
@@ -1472,17 +1503,21 @@ std::shared_ptr<const PlotHeaderCache::Storage::Pixels> PlotFramesLoadLayer(
   bool owned;
   {
     std::lock_guard lock(cache.mutex);
-    if (const auto found = cache.loaded.find(path); found != cache.loaded.end())
-      if (auto value = found->second.lock())
+    if (const auto found = cache.loaded.find(path); found != cache.loaded.end()) {
+      if (auto value = found->second.lock()) {
         return value;
+      }
+    }
     const auto [entry, inserted] = cache.headers.try_emplace(path, producer.get_future().share());
     future = entry->second;
     owned = inserted;
-    if (owned)
+    if (owned) {
       raw = cache.scratch->directory / (std::to_string(++cache.generation) + ".pixels");
+    }
   }
-  if (!owned)
+  if (!owned) {
     return future.get();
+  }
   try {
     auto image = PlotFramesReadImage(path);
     auto value = std::make_shared<Pixels>();
@@ -1500,35 +1535,42 @@ std::shared_ptr<const PlotHeaderCache::Storage::Pixels> PlotFramesLoadLayer(
       std::memcpy(bytes.data() + y * stride, row, stride);
       for (int x = 0; x < value->width; ++x) {
         const auto pixel = row[x];
-        if (pixel != background)
+        if (pixel != background) {
           value->blankRows = std::min(value->blankRows, y);
-        if ((pixel >> 24) != 255)
+        }
+        if ((pixel >> 24) != 255) {
           value->lastNonopaqueRow = y;
+        }
       }
     }
     RenderScratch::PublishBytes(bytes, raw);
     stagedBytes += bytes.size();
 #ifdef _WIN32
-    const HANDLE file = CreateFileW(raw.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                                    FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
+    const HANDLE file =
+        CreateFileW(raw.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
       throw std::runtime_error("Cannot open shared plot pixels.");
+    }
     const HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
     CloseHandle(file);
-    if (!mapping)
+    if (!mapping) {
       throw std::runtime_error("Cannot create shared plot pixel mapping.");
+    }
     void* address = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, size);
     CloseHandle(mapping);
-    if (!address)
+    if (!address) {
       throw std::runtime_error("Cannot map shared plot pixels.");
+    }
 #else
     const int fd = open(raw.c_str(), O_RDONLY);
-    if (fd < 0)
+    if (fd < 0) {
       throw std::runtime_error("Cannot open shared plot pixels.");
+    }
     void* address = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
-    if (address == MAP_FAILED)
+    if (address == MAP_FAILED) {
       throw std::runtime_error("Cannot map shared plot pixels.");
+    }
 #endif
     cache.liveBytes->fetch_add(size);
     value->bytes = {
@@ -1541,8 +1583,9 @@ std::shared_ptr<const PlotHeaderCache::Storage::Pixels> PlotFramesLoadLayer(
 #endif
           std::error_code error;
           std::filesystem::remove(raw, error);
-          if (error)
+          if (error) {
             std::osyncstream(std::cerr) << "Cannot remove plot pixels: " << raw << ": " << error.message() << '\n';
+          }
           live->fetch_sub(size);
         }};
     {
@@ -1578,14 +1621,17 @@ std::string PlotFramesWriteImage(
     }
     return CAIRO_STATUS_SUCCESS;
   };
-  if (faultsim_write_png(image, append, &bytes) != CAIRO_STATUS_SUCCESS)
+  if (faultsim_write_png(image, append, &bytes) != CAIRO_STATUS_SUCCESS) {
     throw std::runtime_error("Cannot encode plot frame: " + path.string());
+  }
   const auto encoded = std::chrono::steady_clock::now();
   RenderScratch::PublishBytes(bytes, path);
-  if (encoding)
+  if (encoding) {
     *encoding += std::chrono::duration<double>(encoded - start).count();
-  if (publication)
+  }
+  if (publication) {
     *publication += std::chrono::duration<double>(std::chrono::steady_clock::now() - encoded).count();
+  }
   return bytes;
 }
 
@@ -1610,8 +1656,9 @@ void PlotFramesConvertRow(
         target[x * channels + c] = (clamp ? std::min(255u, straight) : straight);
       }
     }
-    if (channels == 4)
+    if (channels == 4) {
       target[x * channels + 3] = a;
+    }
   }
 }
 
@@ -1630,8 +1677,9 @@ std::string PlotFramesWriteLayers(
   png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
   png_infop info = (png ? png_create_info_struct(png) : nullptr);
   if (!png || !info) {
-    if (png)
+    if (png) {
       png_destroy_write_struct(&png, nullptr);
+    }
     throw std::runtime_error("Cannot allocate plot PNG writer.");
   }
   if (setjmp(png_jmpbuf(png))) {
@@ -1648,8 +1696,9 @@ std::string PlotFramesWriteLayers(
         } catch (...) {
           failed = true;
         }
-        if (failed)
+        if (failed) {
           png_error(writer, "PNG output failed");
+        }
       },
       nullptr);
   png_set_compression_level(png, 1);
@@ -1695,24 +1744,28 @@ void CropPlotHeader(const std::filesystem::path& path, std::optional<unsigned> r
     for (int y = 0; y < cairo_image_surface_get_height(original.get()); ++y) {
       const auto row =
           reinterpret_cast<const std::uint32_t*>(pixels + y * cairo_image_surface_get_stride(original.get()));
-      for (int x = 0; x < width; ++x)
+      for (int x = 0; x < width; ++x) {
         if (row[x] != background) {
           height = y + 1;
           break;
         }
+      }
     }
   }
-  if (!height || height >= static_cast<unsigned>(cairo_image_surface_get_height(original.get())))
+  if (!height || height >= static_cast<unsigned>(cairo_image_surface_get_height(original.get()))) {
     throw std::runtime_error("Invalid plot header height.");
+  }
   PlotFramesImage cropped(
       cairo_image_surface_create(cairo_image_surface_get_format(original.get()), width, height), cairo_surface_destroy);
-  if (cairo_surface_status(cropped.get()) != CAIRO_STATUS_SUCCESS)
+  if (cairo_surface_status(cropped.get()) != CAIRO_STATUS_SUCCESS) {
     throw std::runtime_error("Cannot allocate plot header.");
-  for (unsigned y = 0; y < height; ++y)
+  }
+  for (unsigned y = 0; y < height; ++y) {
     std::memcpy(
         cairo_image_surface_get_data(cropped.get()) + y * cairo_image_surface_get_stride(cropped.get()),
         cairo_image_surface_get_data(original.get()) + y * cairo_image_surface_get_stride(original.get()),
         width * 4);
+  }
   cairo_surface_mark_dirty(cropped.get());
   PlotFramesWriteImage(cropped.get(), path);
 }
@@ -1723,12 +1776,17 @@ void ComposePlotFrames(
     const std::function<void(const std::string&)>& write,
     PlotHeaderCache* cache,
     const std::function<void(int, int, const PlotFrameProducer&)>& consumePixels) {
-  if (!outputs.empty() && layers.size() != outputs.size())
+  if (!outputs.empty() && layers.size() != outputs.size()) {
     throw std::invalid_argument("Plot layers must match frame outputs.");
+  }
   const auto localCache = (cache ? nullptr : std::make_unique<PlotHeaderCache>());
   auto& storage = *(cache ? cache : localCache.get())->storage;
   const auto start = std::chrono::steady_clock::now();
-  double loading = 0, encoding = 0, publication = 0, pipe = 0, rawSeconds = 0;
+  double loading = 0;
+  double encoding = 0;
+  double publication = 0;
+  double pipe = 0;
+  double rawSeconds = 0;
   std::size_t stagedBytes = 0;
   std::map<std::filesystem::path, std::size_t> remaining;
   for (const auto& [body, header] : layers) {
@@ -1738,19 +1796,24 @@ void ComposePlotFrames(
   std::map<std::filesystem::path, std::shared_ptr<const PlotHeaderCache::Storage::Pixels>> active;
   const auto load = [&](const auto& path) {
     auto& value = active[path];
-    if (!value)
+    if (!value) {
       value = PlotFramesLoadLayer(storage, path, stagedBytes);
+    }
     return value;
   };
   for (std::size_t i = 0; i < layers.size(); ++i) {
     const auto loadStart = std::chrono::steady_clock::now();
     const auto& [bodyPath, headerPath] = layers[i];
-    const auto body = load(bodyPath), header = load(headerPath);
-    const int width = body->width, height = header->height;
-    if (width != header->width || height >= body->height)
+    const auto body = load(bodyPath);
+    const auto header = load(headerPath);
+    const int width = body->width;
+    const int height = header->height;
+    if (width != header->width || height >= body->height) {
       throw std::runtime_error("Plot header dimensions do not match graph body.");
-    if (height > body->blankRows)
+    }
+    if (height > body->blankRows) {
       throw std::runtime_error("Plot header overlaps graph artwork.");
+    }
     const auto stride = static_cast<std::size_t>(width) * 4;
     loading += std::chrono::duration<double>(std::chrono::steady_clock::now() - loadStart).count();
     const auto bytes =
@@ -1780,21 +1843,25 @@ void ComposePlotFrames(
       rawSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - rawStart).count();
     }
     const auto pipeStart = std::chrono::steady_clock::now();
-    if (write)
+    if (write) {
       write(bytes);
+    }
     pipe += std::chrono::duration<double>(std::chrono::steady_clock::now() - pipeStart).count();
-    if (--remaining[bodyPath] == 0)
+    if (--remaining[bodyPath] == 0) {
       active.erase(bodyPath);
-    if (--remaining[headerPath] == 0)
+    }
+    if (--remaining[headerPath] == 0) {
       active.erase(headerPath);
+    }
   }
-  if (!Quiet() && !layers.empty())
+  if (!Quiet() && !layers.empty()) {
     std::osyncstream(std::cout)
         << "Frame composition: frames=" << layers.size()
         << " elapsed=" << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
         << " load=" << loading << " encode=" << encoding << " publish=" << publication << " consumer=" << pipe
         << " raw=" << rawSeconds << " layer_bytes=" << stagedBytes << " | "
         << (outputs.empty() ? layers.front().first.parent_path() : outputs.front().parent_path()).string() << '\n';
+  }
 }
 
 MetricSeriesStyles::MetricSeriesStyles(bool compareDecoders) : compareDecoders(compareDecoders) {
@@ -1823,8 +1890,9 @@ RenderScratch::RenderScratch(const std::filesystem::path& root) {
       directory = candidate;
       return;
     }
-    if (error && error != std::errc::file_exists)
+    if (error && error != std::errc::file_exists) {
       throw std::filesystem::filesystem_error("Cannot create renderer scratch", candidate, error);
+    }
   }
   throw std::runtime_error("Cannot allocate an exclusive renderer scratch directory under " + root.string());
 }
@@ -1832,8 +1900,9 @@ RenderScratch::RenderScratch(const std::filesystem::path& root) {
 RenderScratch::~RenderScratch() {
   std::error_code error;
   std::filesystem::remove_all(directory, error);
-  if (error)
+  if (error) {
     std::osyncstream(std::cerr) << "Cannot remove renderer scratch: " << directory << ": " << error.message() << '\n';
+  }
 }
 
 void RenderScratch::PublishBytes(const std::string& bytes, const std::filesystem::path& target) {
@@ -1843,8 +1912,9 @@ void RenderScratch::PublishBytes(const std::string& bytes, const std::filesystem
     std::ofstream out(partial, std::ios::binary);
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     out.close();
-    if (!out)
+    if (!out) {
       throw std::runtime_error("Cannot publish renderer bytes: " + target.string());
+    }
     Publish(partial, target);
   } catch (...) {
     std::error_code error;
@@ -1854,23 +1924,30 @@ void RenderScratch::PublishBytes(const std::string& bytes, const std::filesystem
 }
 
 void RenderScratch::Publish(const std::filesystem::path& source, const std::filesystem::path& target) {
-  if (source == target)
+  if (source == target) {
     return;
+  }
   std::error_code error;
 #ifdef _WIN32
-  if (MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING))
+  if (MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
     return;
+  }
   const DWORD moveError = GetLastError();
-  if (moveError != ERROR_NOT_SAME_DEVICE)
+  if (moveError != ERROR_NOT_SAME_DEVICE) {
     throw std::filesystem::filesystem_error(
-        "Cannot publish renderer artifact", source, target,
+        "Cannot publish renderer artifact",
+        source,
+        target,
         std::error_code(static_cast<int>(moveError), std::system_category()));
+  }
 #else
   std::filesystem::rename(source, target, error);
-  if (!error)
+  if (!error) {
     return;
-  if (error != std::errc::cross_device_link)
+  }
+  if (error != std::errc::cross_device_link) {
     throw std::filesystem::filesystem_error("Cannot publish renderer artifact", source, target, error);
+  }
 #endif
   RenderScratch staging(std::filesystem::absolute(target).parent_path());
   const auto partial = staging.directory / "artifact.part";

@@ -10,8 +10,8 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Encoding/EncodingBase.hpp>
 #include <Simulation/Circuit/Memory.hpp>
+#include <Simulation/Encoding/EncodingBase.hpp>
 #include <Simulation/Encoding/ErrorCorrectionCodeBase.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
@@ -27,8 +27,15 @@
 /// @brief Aggregate requests retain owned constituent tables across cold and warm retrievals.
 ////////////////////////////////////////////////////////////
 TEST(FaultOutcomeContexts, RetainsEveryMemoryPreparation) {
-  Memory memory("Memory(AVG)", "Depolarizing[CodeCapacity]", {0.001, 0.001, 1},
-      "ChannelInfidelity(WRST)", "RepetitionCode(Z|3)", {"Native"}, "StabilizerState", false);
+  Memory memory(
+      "Memory(AVG)",
+      "Depolarizing[CodeCapacity]",
+      {0.001, 0.001, 1},
+      "ChannelInfidelity(WRST)",
+      "RepetitionCode(Z|3)",
+      {"Native"},
+      "StabilizerState",
+      false);
   auto& code = dynamic_cast<ErrorCorrectionCodeBase&>(memory.encoding());
   const auto tables = code.GetFaultOutcomeContextTables(memory.noise, "Memory(AVG)");
   ASSERT_EQ(tables.size(), 6U);
@@ -51,9 +58,17 @@ TEST(FaultOutcomeContexts, RetainsEveryMemoryPreparation) {
   }
   EXPECT_EQ(identifiers.size(), 6U);
   EXPECT_THROW(code.GetFaultOutcomes(memory.noise, "Memory(AVG)"), std::invalid_argument);
-  Memory warm("Memory(AVG)", "Depolarizing[CodeCapacity]", {0.001, 0.001, 1},
-      "ChannelInfidelity(WRST)", "RepetitionCode(Z|3)", {"Native", "MWPM"}, "StabilizerState", false);
-  const auto loaded = dynamic_cast<ErrorCorrectionCodeBase&>(warm.encoding()).GetFaultOutcomeContextTables(warm.noise, "Memory(AVG)");
+  Memory warm(
+      "Memory(AVG)",
+      "Depolarizing[CodeCapacity]",
+      {0.001, 0.001, 1},
+      "ChannelInfidelity(WRST)",
+      "RepetitionCode(Z|3)",
+      {"Native", "MWPM"},
+      "StabilizerState",
+      false);
+  const auto loaded =
+      dynamic_cast<ErrorCorrectionCodeBase&>(warm.encoding()).GetFaultOutcomeContextTables(warm.noise, "Memory(AVG)");
   ASSERT_EQ(loaded.size(), tables.size());
   for (std::size_t i = 0; i < tables.size(); ++i) {
     EXPECT_EQ(std::get<2>(loaded[i]), std::get<2>(tables[i]));
@@ -72,8 +87,13 @@ TEST(FaultOutcomeContexts, EquivalentContextsDoNotDuplicateProbability) {
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
   const PauliOperator observable{false, {}};
   const CircuitLayout layout = {{{"I", {{0}}}}};
-  encoding().Initialize({{"A", layout}, {"B", layout}},
-      {{initialization, {{observable, "A"}, {observable, "B"}}}}, noise, false, false, "StabilizerState");
+  encoding().Initialize(
+      {{"A", layout}, {"B", layout}},
+      {{initialization, {{observable, "A"}, {observable, "B"}}}},
+      noise,
+      false,
+      false,
+      "StabilizerState");
   noise.localization().Initialize(encoding, noise);
   auto& code = dynamic_cast<ErrorCorrectionCodeBase&>(encoding());
   const auto tables = code.GetFaultOutcomeContextTables(noise, "");
@@ -84,8 +104,9 @@ TEST(FaultOutcomeContexts, EquivalentContextsDoNotDuplicateProbability) {
   ASSERT_EQ(combined.size(), single.size());
   for (std::size_t i = 0; i < single.size(); ++i) {
     ASSERT_EQ(combined[i].outcomes.size(), single[i].outcomes.size());
-    for (std::size_t j = 0; j < single[i].outcomes.size(); ++j)
+    for (std::size_t j = 0; j < single[i].outcomes.size(); ++j) {
       EXPECT_DOUBLE_EQ(combined[i].outcomes[j].probability, single[i].outcomes[j].probability);
+    }
   }
 }
 
@@ -146,7 +167,7 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
     /// @param initialization Logical preparation. Unused in this fixture.
     /// @return Empty decoder/register map; all inputs are unused.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> DecodeLogicalRegisters(
+    std::unordered_map<std::string, QubitOutcomes> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
         const PauliOperator& observable,
@@ -198,9 +219,8 @@ class FaultOutcomesIoTestAccessor : public ErrorCorrectionCodeBase {
     /// @param referenceInitialization Reference logical preparation; unused by the I/O stub.
     /// @return Empty logical-flip map; inputs are unused.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ExtractObservableFlips(
-        const Simulator& state,
-        const PauliEigenstate& referenceInitialization) const override {
+    QubitPauliCorrections ExtractObservableFlips(const Simulator& state, const PauliEigenstate& referenceInitialization)
+        const override {
       (void)(state);
       (void)(referenceInitialization);
       return {};

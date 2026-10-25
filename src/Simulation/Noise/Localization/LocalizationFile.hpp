@@ -73,7 +73,8 @@ class LocalizationFile : public LocalizationBase {
     /// @param operationLevel The operation level ("Logical" or "Encoded").
     /// @return True if the location is noisy under this file configuration.
     ////////////////////////////////////////////////////////////
-    bool IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel = "Encoded") const override;
+    bool IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel = "Encoded")
+        const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns channel identifiers after compiling ordered rules into compositions.

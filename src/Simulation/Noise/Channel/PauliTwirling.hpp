@@ -74,8 +74,8 @@ class PauliTwirling : public ChannelBase {
     /// @param physicalMetric Physical metric used to interpret the requested value.
     /// @return Inner-channel WRST infidelity used to construct the twirled channel.
     ////////////////////////////////////////////////////////////
-    double ResolveChannelInfidelity(
-        double noiseParameter, std::size_t numQubits, const std::string& physicalMetric) const override;
+    double ResolveChannelInfidelity(double noiseParameter, std::size_t numQubits, const std::string& physicalMetric)
+        const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the Pauli quasi-distribution of the twirled inner channel.
@@ -121,7 +121,8 @@ class PauliTwirling : public ChannelBase {
     /// @param numQubits Number of qubits in the channel.
     /// @return Pauli probabilities with negligible terms omitted and identity retained.
     /// @throws std::invalid_argument If a Kraus matrix has the wrong dimensions.
-    /// @throws std::runtime_error If the input is empty or the computed probabilities have an invalid total or non-finite value.
+    /// @throws std::runtime_error If the input is empty or the computed probabilities have an invalid total or
+    ///        non-finite value.
     ////////////////////////////////////////////////////////////
     static std::unordered_map<std::string, double> CalculateTwirledPauliDistribution(
         const std::vector<Eigen::MatrixXcd>& krausOperators,

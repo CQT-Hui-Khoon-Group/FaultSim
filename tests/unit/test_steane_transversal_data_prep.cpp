@@ -115,8 +115,8 @@ static CircuitLayout TestSteaneTransversalDataPrepExtractSyndromeSubcircuit(
 ///
 /// @return Physical register coordinate set.
 ////////////////////////////////////////////////////////////
-static std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> TestSteaneTransversalDataPrepBuildSteaneBlockQubitSet() {
-  std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> qubits;
+static QubitSet TestSteaneTransversalDataPrepBuildSteaneBlockQubitSet() {
+  QubitSet qubits;
   for (std::uint16_t dataIndex = 0; dataIndex < 7; ++dataIndex) {
     qubits.insert({dataIndex, static_cast<std::uint16_t>(STEANE_BLOCK_ID)});
   }
@@ -235,7 +235,7 @@ static PauliEigenstate TestSteaneTransversalDataPrepBuildLogicalPrepState(const 
 ////////////////////////////////////////////////////////////
 /// @brief Extracted syndrome circuit and register width for preparation comparisons.
 ////////////////////////////////////////////////////////////
-struct TestSteaneTransversalDataPrepSteaneTransversalExperimentContext {
+struct TestSteaneTransversalDataPrepExperimentContext {
     ////////////////////////////////////////////////////////////
     /// @brief Syndrome-extraction suffix obtained from the initialized encoding.
     ////////////////////////////////////////////////////////////
@@ -254,13 +254,13 @@ struct TestSteaneTransversalDataPrepSteaneTransversalExperimentContext {
 /// @param noise Noise object used by the fixture.
 /// @return Context for comparing transversal and encoded preparations.
 ////////////////////////////////////////////////////////////
-static TestSteaneTransversalDataPrepSteaneTransversalExperimentContext TestSteaneTransversalDataPrepBuildExperimentContext(
+static TestSteaneTransversalDataPrepExperimentContext TestSteaneTransversalDataPrepBuildExperimentContext(
     Encoding& encoding,
     Noise& noise) {
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {"TransversalPrepProbe", TestSteaneTransversalDataPrepBuildSingleQubitIdentityBody()}};
   const PauliEigenstate dummyInit = TestSteaneTransversalDataPrepBuildLogicalPrepState("+Z");
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
+  const CircuitConfigurationMap initObs = {
       {dummyInit, {{TestSteaneTransversalDataPrepBuildPauliObservableFromLabel("+Z"), "TransversalPrepProbe"}}}};
 
   encoding().Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
@@ -272,7 +272,7 @@ static TestSteaneTransversalDataPrepSteaneTransversalExperimentContext TestStean
     throw std::runtime_error("BuildExperimentContext: encoded circuit is empty");
   }
 
-  TestSteaneTransversalDataPrepSteaneTransversalExperimentContext context;
+  TestSteaneTransversalDataPrepExperimentContext context;
   context.syndromeCircuit = TestSteaneTransversalDataPrepExtractSyndromeSubcircuit(encodedCircuit[0].front());
   context.encodedQubitCount = encoding().GetEncodedQubitCount();
   return context;
@@ -301,7 +301,7 @@ static Simulator TestSteaneTransversalDataPrepMakeSteaneTestSimulator(
 /// @return Fidelity of the requested readout eigenspace for one shot.
 ////////////////////////////////////////////////////////////
 static double TestSteaneTransversalDataPrepRunTransversalDataPrepShot(
-    const TestSteaneTransversalDataPrepSteaneTransversalExperimentContext& context,
+    const TestSteaneTransversalDataPrepExperimentContext& context,
     const std::string& prepLabel,
     const std::string& measurementLabel,
     const std::string& simulatorIdentifier = "StabilizerState") {
@@ -425,7 +425,7 @@ static std::array<std::int8_t, 6> TestSteaneTransversalDataPrepReadRawStandalone
 /// @return Six latest CSS syndrome parity signs.
 ////////////////////////////////////////////////////////////
 static std::array<std::int8_t, 6> TestSteaneTransversalDataPrepRunTransversalPrepSyndromeSigns(
-    const TestSteaneTransversalDataPrepSteaneTransversalExperimentContext& context,
+    const TestSteaneTransversalDataPrepExperimentContext& context,
     const std::string& prepLabel,
     const std::string& simulatorIdentifier = "StabilizerState",
     const unsigned int rngSeed = STEANE_TEST_RNG_SEED) {
@@ -551,7 +551,7 @@ class SteaneTransversalDataPrepTest : public ::testing::Test {
 TEST_F(SteaneTransversalDataPrepTest, SameBasis_EncodedInitializationIsUnityAndTransversalMeanIsRecorded) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise = TestSteaneTransversalDataPrepMakeNoiselessDepolarizing();
-  const TestSteaneTransversalDataPrepSteaneTransversalExperimentContext context =
+  const TestSteaneTransversalDataPrepExperimentContext context =
       TestSteaneTransversalDataPrepBuildExperimentContext(encoding, noise);
 
   const std::vector<std::string> pauliLabels = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
@@ -580,7 +580,7 @@ TEST_F(SteaneTransversalDataPrepTest, SameBasis_EncodedInitializationIsUnityAndT
 TEST_F(SteaneTransversalDataPrepTest, SameBasis_SeededTransversalDiffersFromEncodedForAtLeastOneLabel) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise = TestSteaneTransversalDataPrepMakeNoiselessDepolarizing();
-  const TestSteaneTransversalDataPrepSteaneTransversalExperimentContext context =
+  const TestSteaneTransversalDataPrepExperimentContext context =
       TestSteaneTransversalDataPrepBuildExperimentContext(encoding, noise);
 
   const std::vector<std::string> pauliLabels = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
@@ -612,7 +612,7 @@ TEST_F(SteaneTransversalDataPrepTest, SyndromeParities_AfterTransversalPrep_Repo
   TestSteaneTransversalDataPrepScopedStreamSilencer silence;
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise = TestSteaneTransversalDataPrepMakeNoiselessDepolarizing();
-  const TestSteaneTransversalDataPrepSteaneTransversalExperimentContext context =
+  const TestSteaneTransversalDataPrepExperimentContext context =
       TestSteaneTransversalDataPrepBuildExperimentContext(encoding, noise);
 
   const std::vector<std::string> pauliLabels = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
@@ -639,7 +639,7 @@ TEST_F(SteaneTransversalDataPrepTest, SyndromeParities_AfterTransversalPrep_Repo
 TEST_F(SteaneTransversalDataPrepTest, SyndromeParities_YTransversalPrep_NotAllPlusOne) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise = TestSteaneTransversalDataPrepMakeNoiselessDepolarizing();
-  const TestSteaneTransversalDataPrepSteaneTransversalExperimentContext context =
+  const TestSteaneTransversalDataPrepExperimentContext context =
       TestSteaneTransversalDataPrepBuildExperimentContext(encoding, noise);
 
   const std::array<std::int8_t, 6> plusYSyndromes =
@@ -696,7 +696,7 @@ TEST_F(SteaneTransversalDataPrepTest, SyndromeParities_YTransversalPrep_NotAllPl
 TEST_F(SteaneTransversalDataPrepTest, CrossBasis_FixedSeedTransversalReadoutMeanIsNotHalf) {
   Encoding encoding("SteaneCode(1|1)", "StabilizerState");
   Noise noise = TestSteaneTransversalDataPrepMakeNoiselessDepolarizing();
-  const TestSteaneTransversalDataPrepSteaneTransversalExperimentContext context =
+  const TestSteaneTransversalDataPrepExperimentContext context =
       TestSteaneTransversalDataPrepBuildExperimentContext(encoding, noise);
 
   constexpr std::size_t numShots = 300;

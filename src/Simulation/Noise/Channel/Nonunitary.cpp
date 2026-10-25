@@ -475,7 +475,8 @@ void Nonunitary::LoadKrausOperatorSeedFromFile(const std::filesystem::path& file
     Eigen::MatrixXcd matrix(2, 2);
     for (Eigen::Index row = 0; row < 2; ++row) {
       for (Eigen::Index col = 0; col < 2; ++col) {
-        double real, imag;
+        double real;
+        double imag;
         file.read(reinterpret_cast<char*>(&real), sizeof(double));
         file.read(reinterpret_cast<char*>(&imag), sizeof(double));
         matrix(row, col) = std::complex<double>(real, imag);
@@ -493,7 +494,8 @@ void Nonunitary::LoadCorrelatedKrausOperatorSeedFromFile(const std::filesystem::
     Eigen::MatrixXcd matrix(4, 4);
     for (Eigen::Index row = 0; row < 4; ++row) {
       for (Eigen::Index col = 0; col < 4; ++col) {
-        double real, imag;
+        double real;
+        double imag;
         file.read(reinterpret_cast<char*>(&real), sizeof(double));
         file.read(reinterpret_cast<char*>(&imag), sizeof(double));
         matrix(row, col) = std::complex<double>(real, imag);

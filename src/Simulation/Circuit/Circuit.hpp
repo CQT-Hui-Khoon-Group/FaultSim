@@ -93,7 +93,8 @@ class Circuit {
     /// their arguments; unknown type names pass through without construction validation.
     ///
     /// @param circuitConfig Name of the circuit configuration.
-    /// @param filesystemSafe Whether to sanitize for paths; CircuitFile also includes the current parsed-content fingerprint.
+    /// @param filesystemSafe Whether to sanitize for paths; CircuitFile also includes the current parsed-content
+    ///        fingerprint.
     /// @return Unique circuit layout identifier string.
     ////////////////////////////////////////////////////////////
     static std::string ConstructCircuitIdentifier(const std::string& circuitConfig, bool filesystemSafe = false);
@@ -178,6 +179,7 @@ class Circuit {
     ///        use -1 for absent columns. Column 0 is x and column 1 is mean when uncertainty is present.
     /// @param confidenceLevel Confidence level used for CI/variance conversion.
     /// @param componentCovariances Optional joint memory-component covariance at each x-value.
+    /// @param componentDraws Optional resampled memory-component estimates at each x-value.
     /// @return A matrix (vector of vectors) representing the aggregated data.
     /// @throws std::invalid_argument If the circuit type is unknown for aggregation, or BellPair
     ///         is supplied anything other than its single matching component.
@@ -187,7 +189,8 @@ class Circuit {
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
         std::tuple<int, int, int> uncertaintyColumns = std::tuple<int, int, int>{-1, -1, -1},
         double confidenceLevel = 95.0,
-        const ComponentCovariances* componentCovariances = nullptr);
+        const ComponentCovariances* componentCovariances = nullptr,
+        const ComponentDraws* componentDraws = nullptr);
 
     ////////////////////////////////////////////////////////////
     /// @brief Extracts and formats sweep-factor information for circuit layouts.
@@ -202,7 +205,7 @@ class Circuit {
     /// @return Pair of (formatted attribute name, group key -> concrete circuit id -> attribute value).
     /// @throws std::invalid_argument If a component type has no sweep-attribute dispatch.
     ////////////////////////////////////////////////////////////
-    static std::pair<std::string, std::unordered_map<std::string, std::unordered_map<std::string, double>>> GetRelevantCircuitInfo(
+    static SweepFactorInfo GetRelevantCircuitInfo(
         const std::vector<std::string>& circuitConfigs,
         const std::string& circuitAttribute);
 

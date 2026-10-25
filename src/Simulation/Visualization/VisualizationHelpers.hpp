@@ -606,8 +606,10 @@ std::vector<std::string> PrepareFaultCountPlotsForTarget(
     const std::string& varianceImageStem,
     const std::vector<std::vector<double>>& probabilitySeries,
     const std::filesystem::path& probabilityDataFile,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
+        exactByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
+        fitByEstimator,
     const std::vector<std::string>& trialCountSourceCircuits,
     const std::string& trialCountLookupEstimator,
     double referenceNoiseParameter,
@@ -650,7 +652,8 @@ std::string PrepareAcceptanceProbabilityPlot(
 ///         sample counts; counts are not summed.
 ////////////////////////////////////////////////////////////
 std::vector<std::pair<std::size_t, std::string>> BuildFaultCountTrialCountLabels(
-    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
+    const std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
+        exactByEstimator,
     const std::string& estimator,
     const std::vector<std::string>& sourceCircuits,
     double xMin,

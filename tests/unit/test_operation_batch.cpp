@@ -26,9 +26,11 @@ static void TestOperationBatchExpectSameState(const SimulatorBase& a, const Simu
   for (unsigned word = 0; word < 64; ++word) {
     PauliOperator p{false, {}};
     unsigned bits = word;
-    for (std::uint16_t q = 0; q < 3; ++q, bits /= 4)
-      if (bits % 4)
+    for (std::uint16_t q = 0; q < 3; ++q, bits /= 4) {
+      if (bits % 4) {
         p.second.emplace(QubitCoordinates{q}, "IXYZ"[bits % 4]);
+      }
+    }
     EXPECT_NEAR(a.PeekPauliExpectation(p), b.PeekPauliExpectation(p), 1e-10) << word;
   }
 }
@@ -67,9 +69,10 @@ static void TestOperationBatchApplySequential(
     const std::string& gate,
     const std::vector<QubitCoordinates>& targets,
     std::size_t width) {
-  for (std::size_t i = 0; i < targets.size(); i += width)
+  for (std::size_t i = 0; i < targets.size(); i += width) {
     state.ApplyInstructionCycle(
         {{gate, std::vector<QubitCoordinates>(targets.begin() + i, targets.begin() + i + width)}});
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -106,7 +109,7 @@ TEST(OperationBatchTest, CliffordBatchesMatchSequentialAcrossBackends) {
         ((width == 1) ? std::vector<std::vector<QubitCoordinates>>{{{0}, {0}}, {{2}, {0}, {2}, {1}}, {{0}, {1}, {2}}}
                       : std::vector<std::vector<QubitCoordinates>>{
                             {{0}, {1}, {0}, {1}}, {{0}, {1}, {1}, {2}, {2}, {0}}, {{0}, {1}}});
-    for (const auto& targets : patterns)
+    for (const auto& targets : patterns) {
       for (unsigned variant = 0; variant < 2; ++variant) {
         auto oracle = TestOperationBatchInitialState("StabilizerState", variant);
         TestOperationBatchApplySequential(oracle(), gate, targets, width);
@@ -124,6 +127,7 @@ TEST(OperationBatchTest, CliffordBatchesMatchSequentialAcrossBackends) {
           TestOperationBatchExpectSameState(batch(), oracle());
         }
       }
+    }
   }
 }
 
@@ -131,20 +135,23 @@ TEST(OperationBatchTest, CliffordBatchesMatchSequentialAcrossBackends) {
 /// @brief Reset and measurement batches preserve state, occurrence records, and RNG continuation.
 ////////////////////////////////////////////////////////////
 TEST(OperationBatchTest, StochasticBatchesMatchSequentialInEveryMode) {
-  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"})
-    for (const std::string gate : {"MX", "MY", "MZ", "RX", "RY", "RZ", "R_X", "R_Y", "R_Z"})
-      for (unsigned mode = 0; mode < 3; ++mode)
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
+    for (const std::string gate : {"MX", "MY", "MZ", "RX", "RY", "RZ", "R_X", "R_Y", "R_Z"}) {
+      for (unsigned mode = 0; mode < 3; ++mode) {
         for (const bool analysis : {false, true}) {
-          if (analysis && backend != "StabilizerState")
+          if (analysis && backend != "StabilizerState") {
             continue;
+          }
           SCOPED_TRACE(
               backend + " " + gate + " mode=" + std::to_string(mode) + " analysis=" + std::to_string(analysis));
           auto batch = TestOperationBatchInitialState(backend);
           batch.ReseedMeasurementRNG(9183);
-          if (analysis)
+          if (analysis) {
             static_cast<StabilizerState&>(batch()).EnableOutcomeAnalysis();
+          }
           auto sequential = batch;
-          SimulatorBase::ExecutionRecord batchRecord, sequentialRecord;
+          SimulatorBase::ExecutionRecord batchRecord;
+          SimulatorBase::ExecutionRecord sequentialRecord;
           if (mode == 1) {
             batch().BeginConditionedMeasurements({-1, 1, -1, 1, -1, 1});
             sequential().BeginConditionedMeasurements({-1, 1, -1, 1, -1, 1});
@@ -159,7 +166,8 @@ TEST(OperationBatchTest, StochasticBatchesMatchSequentialInEveryMode) {
           TestOperationBatchApplySequential(sequential(), gate, targets, 1);
           TestOperationBatchExpectSameState(batch(), sequential());
           if (mode == 1) {
-            const auto a = batch().EndConditionedMeasurements(), b = sequential().EndConditionedMeasurements();
+            const auto a = batch().EndConditionedMeasurements();
+            const auto b = sequential().EndConditionedMeasurements();
             ASSERT_EQ(a.size(), b.size());
             for (std::size_t i = 0; i < a.size(); ++i) {
               EXPECT_EQ(a[i].measurementEigenvalue, b[i].measurementEigenvalue);
@@ -194,39 +202,47 @@ TEST(OperationBatchTest, StochasticBatchesMatchSequentialInEveryMode) {
             const auto& a = static_cast<StabilizerState&>(batch());
             const auto& b = static_cast<StabilizerState&>(sequential());
             EXPECT_EQ(a.GetOutcomeAnalysis()->variables, b.GetOutcomeAnalysis()->variables);
-            for (const char basis : {'X', 'Y', 'Z'})
+            for (const char basis : {'X', 'Y', 'Z'}) {
               EXPECT_DOUBLE_EQ(
                   a.ConditionalPauliExpectation({false, {{{1}, basis}}}),
                   b.ConditionalPauliExpectation({false, {{{1}, basis}}}));
+            }
           }
           batch().H({0, 1, 2});
           sequential().H({0, 1, 2});
           EXPECT_EQ(batch().MZ({0, 1, 2}), sequential().MZ({0, 1, 2}));
         }
+      }
+    }
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Pauli propagation across overlapping pairs agrees with ordered single-pair conjugations.
 ////////////////////////////////////////////////////////////
 TEST(OperationBatchTest, PauliFramePairsMatchSequential) {
-  for (const std::string gate : {"CX", "CY", "CZ", "XCY", "SWAP"})
+  for (const std::string gate : {"CX", "CY", "CZ", "XCY", "SWAP"}) {
     for (unsigned word = 0; word < 64; ++word) {
       SCOPED_TRACE(gate + " " + std::to_string(word));
       PauliFrame batch(3);
       for (std::uint16_t q = 0; q < 3; ++q) {
         batch.GetQubitID({q});
-        if (word & (1u << (2 * q)))
+        if (word & (1u << (2 * q))) {
           batch.ToggleX({{q}});
-        if (word & (2u << (2 * q)))
+        }
+        if (word & (2u << (2 * q))) {
           batch.ToggleZ({{q}});
+        }
       }
       auto sequential = batch;
       const std::vector<QubitCoordinates> targets = {{0}, {1}, {1}, {2}, {2}, {0}};
       batch.ApplyOperation(gate, targets);
-      for (std::size_t i = 0; i < targets.size(); i += 2)
+      for (std::size_t i = 0; i < targets.size(); i += 2) {
         sequential.ApplyOperation(gate, {targets[i], targets[i + 1]});
+      }
       EXPECT_EQ(static_cast<std::string>(batch), static_cast<std::string>(sequential));
     }
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -234,21 +250,23 @@ TEST(OperationBatchTest, PauliFramePairsMatchSequential) {
 ////////////////////////////////////////////////////////////
 TEST(OperationBatchTest, InvalidPairsAreRejectedBeforeMutation) {
   using Gate = void (SimulatorBase::*)(const std::vector<std::uint64_t>&);
-  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"})
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
     for (const Gate gate :
          {&SimulatorBase::CNOT, &SimulatorBase::CZ, &SimulatorBase::CY, &SimulatorBase::XCY, &SimulatorBase::SWAP}) {
-      auto state = TestOperationBatchInitialState(backend), before = state;
+      auto state = TestOperationBatchInitialState(backend);
+      auto before = state;
       EXPECT_THROW((state().*gate)({0, 1, 2}), std::invalid_argument);
       EXPECT_THROW((state().*gate)({0, 1, 2, 2}), std::invalid_argument);
       TestOperationBatchExpectSameState(state(), before());
     }
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Repeated signed resets prepare the requested state, including Z reset from |1>.
 ////////////////////////////////////////////////////////////
 TEST(OperationBatchTest, ResetTwicePreparesRequestedEigenstate) {
-  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"})
+  for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
     for (const std::string gate : {"RX", "RY", "RZ", "R_X", "R_Y", "R_Z"}) {
       Simulator state(backend, 1);
       state().RegisterQubits({{0}});
@@ -258,6 +276,7 @@ TEST(OperationBatchTest, ResetTwicePreparesRequestedEigenstate) {
       const double expected = ((gate.find('_') == std::string::npos) ? 1.0 : -1.0);
       EXPECT_NEAR(state().PeekPauliExpectation({false, {{{0}, basis}}}), expected, 1e-12) << backend << gate;
     }
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -266,7 +285,8 @@ TEST(OperationBatchTest, ResetTwicePreparesRequestedEigenstate) {
 TEST(OperationBatchTest, TemplateOccurrencesRetainOrder) {
   const CircuitLayout body = {{{"SqrtX", {{0}, {0}, {1}}}}, {{"XCY", {{0}, {1}, {1}, {0}}}}};
   for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
-    auto batch = TestOperationBatchInitialState(backend), sequential = batch;
+    auto batch = TestOperationBatchInitialState(backend);
+    auto sequential = batch;
     std::unordered_map<std::uint64_t, std::int8_t> measurements;
     batch().ApplyTemplatedOperation(body, 2, {0, 1, 1, 2}, measurements);
     for (const auto& pair : {std::vector<QubitCoordinates>{{0}, {1}}, {{1}, {2}}}) {

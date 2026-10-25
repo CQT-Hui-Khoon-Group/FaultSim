@@ -20,6 +20,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <scip/cons_linear.h>
 #include <scip/cons_nonlinear.h>
 #include <scip/scip.h>
@@ -110,7 +111,7 @@ Memory::Memory(
   bool anyNoisyInitializations = false;
   bool anyNoisyObservables = false;
 
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initalStateObservableConfigs;
+  CircuitConfigurationMap initalStateObservableConfigs;
   for (const auto& componentCircuitConfig : componentCircuitConfigs) {
     auto [_, componentMemoryArgs] = ParseParameterizedIdentifier(componentCircuitConfig);
 
@@ -275,7 +276,8 @@ std::vector<std::vector<double>> Memory::AggregateData(
     const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
     std::tuple<int, int, int> uncertaintyColumns,
     double confidenceLevel,
-    const ComponentCovariances* componentCovariances) {
+    const ComponentCovariances* componentCovariances,
+    const ComponentDraws* componentDraws) {
   if (componentResults.empty()) {
     throw std::invalid_argument("Memory::AggregateData: empty input map");
   }
@@ -325,20 +327,67 @@ std::vector<std::vector<double>> Memory::AggregateData(
     if (componentCovariances && componentCovariances->contains(parameter)) {
       const auto& covariance = componentCovariances->at(parameter);
       double variance = 0.0;
-      for (const auto& [left, a] : weights)
-        for (const auto& [right, b] : weights)
+      for (const auto& [left, a] : weights) {
+        for (const auto& [right, b] : weights) {
           variance += a * b * covariance.at({left, right});
+        }
+      }
       return std::max(0.0, variance);
     }
     // Cauchy-Schwarz bounds unknown cross-component covariance, including historical data.
     double deviationBound = 0.0;
     for (const auto& [context, weight] : weights) {
       const auto& values = alignedComponentResults.at(context);
-      const double variance = hasVariance ? values[varianceColumn][point]
+      const double variance = hasVariance
+          ? values[varianceColumn][point]
           : std::pow(0.5 * (values[upperCIColumn][point] - values[lowerCIColumn][point]) / zScore, 2);
       deviationBound += std::abs(weight) * std::sqrt(std::max(0.0, variance));
     }
     return deviationBound * deviationBound;
+  };
+  const double tailFraction = std::clamp((100.0 - confidenceLevel) / 200.0, 0.0, 0.5);
+  const auto AggregateDraws = [&](std::size_t point,
+                                  const std::map<std::string, double>& weights,
+                                  double mean) -> std::optional<std::array<double, 3>> {
+    if (!componentDraws) {
+      return std::nullopt;
+    }
+    const auto parameter = componentDraws->find(alignedComponentResults.begin()->second[0][point]);
+    if (parameter == componentDraws->end()) {
+      return std::nullopt;
+    }
+    std::vector<double> combined;
+    for (const auto& [context, weight] : weights) {
+      if (weight == 0.0) {
+        continue;
+      }
+      const auto draws = parameter->second.find(context);
+      if (draws == parameter->second.end() || draws->second.size() < 2 ||
+          (!combined.empty() && draws->second.size() != combined.size())) {
+        return std::nullopt;
+      }
+      if (combined.empty()) {
+        combined.assign(draws->second.size(), 0.0);
+      }
+      for (std::size_t draw = 0; draw < combined.size(); ++draw) {
+        combined[draw] += weight * draws->second[draw];
+      }
+    }
+    if (combined.size() < 2) {
+      return std::nullopt;
+    }
+    const double drawMean = std::accumulate(combined.begin(), combined.end(), 0.0) / combined.size();
+    double squares = 0.0;
+    for (const double value : combined) {
+      squares += (value - drawMean) * (value - drawMean);
+    }
+    std::sort(combined.begin(), combined.end());
+    const auto lower = combined[static_cast<std::size_t>(std::floor(tailFraction * (combined.size() - 1)))];
+    const auto upper = combined[static_cast<std::size_t>(std::ceil((1.0 - tailFraction) * (combined.size() - 1)))];
+    return std::array<double, 3>{
+        squares / (combined.size() - 1),
+        std::clamp(std::min(lower, mean), 0.0, 1.0),
+        std::clamp(std::max(upper, mean), 0.0, 1.0)};
   };
 
   if (normalizedArgs == MEMORY_WRST) {
@@ -352,10 +401,12 @@ std::vector<std::vector<double>> Memory::AggregateData(
     const Eigen::VectorXd selectedStateCoefficients = worstStateCoefficients;
     const std::vector<std::string> states = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
     std::map<std::string, double> weights;
-    for (std::size_t a = 0; a < states.size(); ++a)
-      for (std::size_t b = 0; b < states.size(); ++b)
+    for (std::size_t a = 0; a < states.size(); ++a) {
+      for (std::size_t b = 0; b < states.size(); ++b) {
         weights["Memory(" + NormalizeArgumentFormat(states[a] + "|" + states[b]) + ")"] =
             selectedStateCoefficients[a] * selectedStateCoefficients[b];
+      }
+    }
 
     std::vector<std::vector<double>> aggregatedData(numDataVectors, std::vector<double>(numDataPoints, 0.0));
     aggregatedData[0] = alignedComponentResults.begin()->second[0];
@@ -363,8 +414,20 @@ std::vector<std::vector<double>> Memory::AggregateData(
     for (std::size_t physicalMetricIndex = 0; physicalMetricIndex < numDataPoints; ++physicalMetricIndex) {
       const Eigen::MatrixXd pointInfidelityMatrix =
           Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(alignedComponentResults, physicalMetricIndex, 1);
-      aggregatedData[1][physicalMetricIndex] = selectedStateCoefficients.dot(pointInfidelityMatrix * selectedStateCoefficients);
-      const double aggregateVariance = (hasVariance || hasLowerCI) ? AggregateVariance(physicalMetricIndex, weights) : 0.0;
+      aggregatedData[1][physicalMetricIndex] =
+          selectedStateCoefficients.dot(pointInfidelityMatrix * selectedStateCoefficients);
+      if (const auto drawn = AggregateDraws(physicalMetricIndex, weights, aggregatedData[1][physicalMetricIndex])) {
+        if (hasVariance) {
+          aggregatedData[varianceColumn][physicalMetricIndex] = (*drawn)[0];
+        }
+        if (hasLowerCI) {
+          aggregatedData[lowerCIColumn][physicalMetricIndex] = (*drawn)[1];
+          aggregatedData[upperCIColumn][physicalMetricIndex] = (*drawn)[2];
+        }
+        continue;
+      }
+      const double aggregateVariance =
+          (hasVariance || hasLowerCI) ? AggregateVariance(physicalMetricIndex, weights) : 0.0;
       if (hasVariance) {
         aggregatedData[varianceColumn][physicalMetricIndex] = aggregateVariance;
       }
@@ -408,6 +471,17 @@ std::vector<std::vector<double>> Memory::AggregateData(
 
   if (hasVariance || hasLowerCI) {
     for (std::size_t k = 0; k < numDataPoints; k++) {
+      if (const auto drawn =
+              AggregateDraws(k, {componentWeight.begin(), componentWeight.end()}, aggregatedData[1][k])) {
+        if (hasVariance) {
+          aggregatedData[varianceColumn][k] = (*drawn)[0];
+        }
+        if (hasLowerCI) {
+          aggregatedData[lowerCIColumn][k] = (*drawn)[1];
+          aggregatedData[upperCIColumn][k] = (*drawn)[2];
+        }
+        continue;
+      }
       const double aggregateVariance = AggregateVariance(k, {componentWeight.begin(), componentWeight.end()});
       if (hasVariance) {
         aggregatedData[varianceColumn][k] = aggregateVariance;

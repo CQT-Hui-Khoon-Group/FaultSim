@@ -17,7 +17,6 @@
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Circuit/Circuit.hpp>
-#include <stabilizer_test_helpers.hpp>
 #include <Simulation/Circuit/Random.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Noise/Noise.hpp>
@@ -30,6 +29,7 @@
 #include <cstdlib>
 #include <gtest/gtest.h>
 #include <limits>
+#include <stabilizer_test_helpers.hpp>
 #include <string>
 #include <test_paths.hpp>
 #include <unordered_set>
@@ -88,10 +88,10 @@ TEST(RandomCircuit, ParseAttributes_Valid) {
   // Uniform|N|D|cid|nn
   {
     auto attrs = Random::ParseAttributes("Uniform|5|3|17|1");
-    // Check presence of expected keys
     std::set<std::string> keys;
-    for (auto& kv : attrs)
+    for (auto& kv : attrs) {
       keys.insert(kv.first);
+    }
     EXPECT_TRUE(keys.count("Type"));
     EXPECT_TRUE(keys.count("QubitCount"));
     EXPECT_TRUE(keys.count("Depth"));
@@ -102,8 +102,9 @@ TEST(RandomCircuit, ParseAttributes_Valid) {
   {
     auto attrs = Random::ParseAttributes("Brickwork|4|8|21");
     std::set<std::string> keys;
-    for (auto& kv : attrs)
+    for (auto& kv : attrs) {
       keys.insert(kv.first);
+    }
     EXPECT_TRUE(keys.count("Type"));
     EXPECT_TRUE(keys.count("QubitCount"));
     EXPECT_TRUE(keys.count("Depth"));
@@ -115,9 +116,7 @@ TEST(RandomCircuit, ParseAttributes_Valid) {
 /// @brief ParseAttributes error handling for malformed configs
 ////////////////////////////////////////////////////////////
 TEST(RandomCircuit, ParseAttributes_Invalid) {
-  // Unknown type
   EXPECT_THROW({ (void)Random::ParseAttributes("Unknown|5|3|7"); }, std::invalid_argument);
-  // Missing fields
   EXPECT_THROW({ (void)Random::ParseAttributes("Uniform|5"); }, std::invalid_argument);
 }
 
@@ -227,7 +226,8 @@ TEST(RandomCircuit, AggregateDataEqualMeansPreservesAsymmetricUncertainty) {
 /// @brief Uniform layers cover each qubit once, with valid gates and ring-neighbor CNOTs.
 ////////////////////////////////////////////////////////////
 TEST(RandomCircuit, GenerateRandomUniformCliffordCircuit_Structure) {
-  int N = 5, D = 6;
+  int N = 5;
+  int D = 6;
   bool nn = true;
   auto layout = Random::GenerateRandomUniformCliffordCircuit(N, D, nn);
   const std::size_t expectedDepth = D;
@@ -259,11 +259,11 @@ TEST(RandomCircuit, GenerateRandomUniformCliffordCircuit_Structure) {
 /// @brief Brickwork generation preserves depth and alternates the two ring-CNOT matchings.
 ////////////////////////////////////////////////////////////
 TEST(RandomCircuit, GenerateBrickworkCliffordCircuit_HasRequestedDepthAndValidTargets) {
-  int N = 4, D = 6;
+  int N = 4;
+  int D = 6;
   auto layout = Random::GenerateBrickworkCliffordCircuit(N, D);
   const std::size_t expectedDepth = D;
   ASSERT_EQ(layout.size(), expectedDepth);
-  // Basic sanity: each cycle has at least one operation, qubit indices in range
   for (const auto& cycle : layout) {
     ASSERT_FALSE(cycle.empty());
     for (const auto& [op, qubits] : cycle) {
@@ -283,7 +283,6 @@ TEST(RandomCircuit, GenerateBrickworkCliffordCircuit_HasRequestedDepthAndValidTa
 /// @brief GetRandomCircuit from parsed attributes (Uniform/Brickwork)
 ////////////////////////////////////////////////////////////
 TEST(RandomCircuit, GetRandomCircuit_FromAttributes) {
-  // Uniform
   {
     auto attrs = Random::ParseAttributes("Uniform|3|4|17|1");
     auto [layout, nq, depth] = Random::GetRandomCircuit(attrs);
@@ -291,7 +290,6 @@ TEST(RandomCircuit, GetRandomCircuit_FromAttributes) {
     EXPECT_EQ(depth, 4);
     EXPECT_FALSE(layout.empty());
   }
-  // Brickwork
   {
     auto attrs = Random::ParseAttributes("Brickwork|3|5|21");
     auto [layout, nq, depth] = Random::GetRandomCircuit(attrs);
@@ -381,7 +379,6 @@ TEST(RandomCircuit, GetRandomCircuit_ClearDataRandomRegeneratesSelectedFile) {
 ////////////////////////////////////////////////////////////
 TEST(RandomCircuit, ConstructAndClone) {
   std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
-  // Use a small Uniform configuration.
   EXPECT_NO_THROW({
     Random rnd(
         "Random(Uniform|3|2|17|1)",
@@ -394,7 +391,6 @@ TEST(RandomCircuit, ConstructAndClone) {
         false);
   });
 
-  // Construct a concrete instance to test Clone
   Random rnd(
       "Random(Uniform|3|2|18|0)",
       "Depolarizing",
@@ -571,7 +567,8 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
     for (std::size_t nq : c.qubits) {
       if (c.type == "Unitary") {
         auto layout = Random::GenerateRandomCliffordUnitaryCircuit(nq, 1, 73);
-        StabilizerState psi0(nq), psi(nq);
+        StabilizerState psi0(nq);
+        StabilizerState psi(nq);
         psi = psi0;
         psi.Evolve(layout);
         auto inv = ConstructInverseCircuit(layout);
@@ -583,7 +580,8 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
         for (std::size_t d : c.depths) {
           for (bool nn : {false, true}) {
             auto layout = Random::GenerateRandomUniformCliffordCircuit(nq, d, nn);
-            StabilizerState psi0(nq), psi(nq);
+            StabilizerState psi0(nq);
+            StabilizerState psi(nq);
             psi = psi0;
             psi.Evolve(layout);
             auto inv = ConstructInverseCircuit(layout);
@@ -595,7 +593,8 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
       } else if (c.type == "Brickwork") {
         for (std::size_t d : c.depths) {
           auto layout = Random::GenerateBrickworkCliffordCircuit(nq, d);
-          StabilizerState psi0(nq), psi(nq);
+          StabilizerState psi0(nq);
+          StabilizerState psi(nq);
           psi = psi0;
           psi.Evolve(layout);
           auto inv = ConstructInverseCircuit(layout);

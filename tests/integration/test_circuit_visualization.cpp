@@ -17,8 +17,8 @@
 #include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
-#include <Simulation/Visualization/CircuitVisualization.hpp>
 #include <Simulation/Visualization/CircuitTrace.hpp>
+#include <Simulation/Visualization/CircuitVisualization.hpp>
 
 #include <TestCircuitVizArtifactDir.hpp>
 #include <cstdint>
@@ -45,10 +45,17 @@ TEST(BellPairVisualization, ConceptualAndSurfaceSpacetimeExports) {
   const auto directory = std::filesystem::absolute(GetTestResultsPath() / "BellPair");
   std::filesystem::create_directories(directory);
   for (const std::string encoding : {"None", "RotatedSurfaceCode(3)"}) {
-    Circuit circuit("BellPair(Phi+)", "Depolarizing[CodeCapacity]", {0, 0, 1}, "ChannelInfidelity(WRST)",
-                    encoding, {encoding == "None" ? NATIVE_DECODER_IDENTIFIER : "MWPM"}, "StabilizerState", false);
-    const auto description = circuit().encoding().DescribeCircuit(
-        circuit().GetCircuitIdentifier(), circuit().noise, "StabilizerState");
+    Circuit circuit(
+        "BellPair(Phi+)",
+        "Depolarizing[CodeCapacity]",
+        {0, 0, 1},
+        "ChannelInfidelity(WRST)",
+        encoding,
+        {encoding == "None" ? NATIVE_DECODER_IDENTIFIER : "MWPM"},
+        "StabilizerState",
+        false);
+    const auto description =
+        circuit().encoding().DescribeCircuit(circuit().GetCircuitIdentifier(), circuit().noise, "StabilizerState");
     if (encoding == "None") {
       RenderConceptualCircuit(description, directory / "None", false);
       EXPECT_TRUE(std::filesystem::exists(directory / "None" / "circuit.pdf"));
@@ -463,8 +470,8 @@ TEST(CircuitVisualization, ConceptualNoiseLabelsReflectOnlyMeaningfulChannelAndS
   const auto BuildSites = [](const std::string& noiseFile) {
     const CircuitLayout layout = {{{"H", {{0}}}, {"I", {{1}}}}};
     const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"ConceptualLabels", layout}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs = {
-            {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "ConceptualLabels"}}}};
+    const CircuitConfigurationMap initializationObservableConfigs = {
+        {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}, {{1}, 'Z'}}}, "ConceptualLabels"}}}};
     Noise noise(noiseFile, {1e-3, 1e-3, 1});
     Encoding encoding("None");
     encoding().Initialize(circuitLayouts, initializationObservableConfigs, noise, false, false);

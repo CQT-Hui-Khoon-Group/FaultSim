@@ -10,8 +10,6 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include "FourTwoTwoCodeTestProbe.hpp"
-
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Noise/Noise.hpp>
@@ -19,9 +17,10 @@
 #include <Simulation/Visualization/CircuitTrace.hpp>
 
 #include <gtest/gtest.h>
-
-#include <tuple>
 #include <limits>
+#include <tuple>
+
+#include "FourTwoTwoCodeTestProbe.hpp"
 
 ////////////////////////////////////////////////////////////
 /// @brief Accepted and rejected FourTwoTwo attempts retain reproducible seeds after integration.
@@ -38,8 +37,7 @@ TEST(FourTwoTwoCodeReplay, AcceptedAndRejectedAttemptsReproduce) {
       const PauliEigenstate initialization{{{0}, {'Z', true}}};
       const std::string id = "IntegrationReplay";
       encoding().Initialize(
-          {{id, {{{"I", {{0}}}}}}},
-          {{initialization, {{{false, {}}, id}}}}, noise, false, false, backend);
+          {{id, {{{"I", {{0}}}}}}}, {{initialization, {{{false, {}}, id}}}}, noise, false, false, backend);
       noise.localization().Initialize(encoding, noise);
       noise.localization().UpdateNoiseParameter(0.01, 1);
       noise.localization().ConstructNoiseMap(encoding, noise);
@@ -71,9 +69,7 @@ TEST(NewErrorCorrectionCodeFactory, CanonicalIdentifiersAndRejectionSupport) {
   EXPECT_EQ(fourTwoTwo().GetEncodingIdentifier(true), "FourTwoTwoCode_2_");
   EXPECT_TRUE(Encoding::CheckRejectionSupport("FourTwoTwoCode"));
   EXPECT_FALSE(fourTwoTwo().DecoderPreservesCodeDistance(NATIVE_DECODER_IDENTIFIER));
-  EXPECT_THROW(
-      fourTwoTwo().CheckDecoderSupport({"MWPM"}),
-      std::invalid_argument);
+  EXPECT_THROW(fourTwoTwo().CheckDecoderSupport({"MWPM"}), std::invalid_argument);
 
   Encoding zDefault("RepetitionCode(z|3)");
   EXPECT_EQ(zDefault().GetEncodingIdentifier(), "RepetitionCode(Z|3)");
@@ -87,9 +83,7 @@ TEST(NewErrorCorrectionCodeFactory, CanonicalIdentifiersAndRejectionSupport) {
   EXPECT_EQ(xExplicitRounds().GetEncodingIdentifier(), "RepetitionCode(X|5|2)");
 
   Encoding whitespaceNormalized("RepetitionCode( z | 3 | 3 )");
-  EXPECT_EQ(
-      whitespaceNormalized().GetEncodingIdentifier(),
-      "RepetitionCode(Z|3)");
+  EXPECT_EQ(whitespaceNormalized().GetEncodingIdentifier(), "RepetitionCode(Z|3)");
 }
 
 ////////////////////////////////////////////////////////////
@@ -102,16 +96,18 @@ TEST(NewErrorCorrectionCodeFactory, NormalizesAndValidatesFourTwoTwoRounds) {
     EXPECT_EQ(encoding().GetEncodingIdentifier(), "FourTwoTwoCode(2)");
     EXPECT_EQ(Encoding::ConstructEncodingIdentifier(scheme), "FourTwoTwoCode(2)");
     EXPECT_EQ(Encoding::ConstructEncodingIdentifier(scheme, true), "FourTwoTwoCode_2_");
-    EXPECT_EQ(Encoding::GetComponentEncodingSchemes(scheme, "Memory(+Z)", {0.0, 0.0, 1}),
-              (std::vector<std::string>{"FourTwoTwoCode(2)"}));
+    EXPECT_EQ(
+        Encoding::GetComponentEncodingSchemes(scheme, "Memory(+Z)", {0.0, 0.0, 1}),
+        (std::vector<std::string>{"FourTwoTwoCode(2)"}));
   }
   for (const std::size_t rounds : {1, 2, 3}) {
     const std::string scheme = "FourTwoTwoCode(" + std::to_string(rounds) + ")";
     EXPECT_EQ(Encoding(scheme)().GetEncodingIdentifier(), scheme);
   }
   EXPECT_EQ(FourTwoTwoCode::NormalizeArgumentFormat(" \t "), "2");
-  EXPECT_EQ(FourTwoTwoCode::NormalizeArgumentFormat(std::to_string(std::numeric_limits<std::size_t>::max())),
-            std::to_string(std::numeric_limits<std::size_t>::max()));
+  EXPECT_EQ(
+      FourTwoTwoCode::NormalizeArgumentFormat(std::to_string(std::numeric_limits<std::size_t>::max())),
+      std::to_string(std::numeric_limits<std::size_t>::max()));
   for (const std::string argument : {"0", "-1", "1.5", "1|2", "1,2", "abc", "999999999999999999999999999999999"}) {
     SCOPED_TRACE(argument);
     EXPECT_THROW(Encoding("FourTwoTwoCode(" + argument + ")"), std::invalid_argument);
@@ -129,8 +125,8 @@ TEST(NewErrorCorrectionCodeFactory, NormalizesAndValidatesFourTwoTwoRounds) {
 TEST(FourTwoTwoCodeSyndrome, ConfiguredRoundsAndClonesRespectLocalization) {
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
   for (const std::size_t rounds : {1, 2, 3}) {
-    for (const std::string localization : {"CircuitLevel(0)", "CircuitLevel(1)", "GateLevel(1)",
-                                           "Phenomenological", "CodeCapacity"}) {
+    for (const std::string localization :
+         {"CircuitLevel(0)", "CircuitLevel(1)", "GateLevel(1)", "Phenomenological", "CodeCapacity"}) {
       for (const auto& [circuit, touchedBlocks] : std::vector<std::pair<CircuitLayout, std::size_t>>{
                {CircuitLayout{{{"I", {{0}}}}}, 1},
                {CircuitLayout{{{"I", {{0}}}}, {{"I", {{0}}}}}, 2},
@@ -140,15 +136,19 @@ TEST(FourTwoTwoCodeSyndrome, ConfiguredRoundsAndClonesRespectLocalization) {
         Encoding encoding("FourTwoTwoCode(" + std::to_string(rounds) + ")");
         auto clone = encoding().Clone();
         for (EncodingBase* code : {&encoding(), clone.get()}) {
-          code->Initialize({{"Rounds", circuit}}, {{initialization, {{{false, {}}, "Rounds"}}}},
-                           noise, false, false);
+          code->Initialize({{"Rounds", circuit}}, {{initialization, {{{false, {}}, "Rounds"}}}}, noise, false, false);
           std::size_t measurements = 0;
-          for (const auto& group : code->GetEncodedCircuit())
-            for (const CircuitLayout& layout : group)
-              for (const auto& cycle : layout)
-                for (const auto& [operation, qubits] : cycle)
-                  if (operation == "MZ")
+          for (const auto& group : code->GetEncodedCircuit()) {
+            for (const CircuitLayout& layout : group) {
+              for (const auto& cycle : layout) {
+                for (const auto& [operation, qubits] : cycle) {
+                  if (operation == "MZ") {
                     measurements += qubits.size();
+                  }
+                }
+              }
+            }
+          }
           EXPECT_EQ(measurements, localization == "CodeCapacity" ? 0 : 4 * rounds * touchedBlocks);
         }
       }
@@ -166,8 +166,13 @@ TEST(FourTwoTwoCodeRun, ConfiguredRoundsPreserveCleanAttemptsAcrossBackends) {
       SCOPED_TRACE(std::to_string(rounds) + " " + backend);
       Noise noise("Depolarizing[CircuitLevel(0)]", {0.0, 0.0, 1});
       Encoding encoding("FourTwoTwoCode(" + std::to_string(rounds) + ")", backend);
-      encoding().Initialize({{"CleanRounds", {{{"I", {{0}}}}}}},
-                            {{initialization, {{{false, {}}, "CleanRounds"}}}}, noise, false, false, backend);
+      encoding().Initialize(
+          {{"CleanRounds", {{{"I", {{0}}}}}}},
+          {{initialization, {{{false, {}}, "CleanRounds"}}}},
+          noise,
+          false,
+          false,
+          backend);
       noise.localization().Initialize(encoding, noise);
       noise.localization().UpdateNoiseParameter(0.0, 0);
       noise.localization().ConstructNoiseMap(encoding, noise);
@@ -191,19 +196,20 @@ TEST(FourTwoTwoCodeState, GaugeErrorsDoNotChangeDataFidelity) {
     Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
     FourTwoTwoCode code({}, backend);
     const PauliEigenstate initial{{{0}, {'Z', true}}};
-    code.Initialize({{"Gauge", {{{"I", {{0}}}}}}}, {{initial, {{{false, {}}, "Gauge"}}}},
-                    noise, false, false, backend);
+    code.Initialize({{"Gauge", {{{"I", {{0}}}}}}}, {{initial, {{{false, {}}, "Gauge"}}}}, noise, false, false, backend);
     Decoding decoding({"Native"});
     for (const char axis : {'X', 'Y', 'Z'}) {
       for (const bool positive : {false, true}) {
         const PauliEigenstate preparation{{{0}, {axis, positive}}};
-        for (const CircuitLayout& error : {
-                 CircuitLayout{{{"X", {{0, 0}, {2, 0}}}}},
-                 CircuitLayout{{{"Z", {{2, 0}, {3, 0}}}}}}) {
+        for (const CircuitLayout& error :
+             {CircuitLayout{{{"X", {{0, 0}, {2, 0}}}}}, CircuitLayout{{{"Z", {{2, 0}, {3, 0}}}}}}) {
           auto state = code.EncodeState(preparation, noise, backend);
           state().Evolve({error});
-          EXPECT_NEAR(code.DecodeObservableExpectations(decoding, state, preparation, {false, {}})
-                          .at(NATIVE_DECODER_IDENTIFIER), 1.0, 1e-10)
+          EXPECT_NEAR(
+              code.DecodeObservableExpectations(decoding, state, preparation, {false, {}})
+                  .at(NATIVE_DECODER_IDENTIFIER),
+              1.0,
+              1e-10)
               << backend << " axis " << axis << " sign " << positive;
         }
       }
@@ -211,13 +217,16 @@ TEST(FourTwoTwoCodeState, GaugeErrorsDoNotChangeDataFidelity) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Encoded preparations of every Pauli eigenstate satisfy both checks and the internal logical representatives.
+////////////////////////////////////////////////////////////
 TEST(FourTwoTwoCodeState, StabilizersAndInternalLogicalRepresentativesMatchEveryPreparedState) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   const std::string circuitIdentifier = "FourTwoTwoRepresentatives";
-  const std::unordered_map<std::string, CircuitLayout> circuits = {
-      {circuitIdentifier, {{{"I", {{0}}}}}}};
+  const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{"I", {{0}}}}}}};
   const PauliEigenstate configuredInitialization{{{0}, {'Z', true}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{configuredInitialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+  const CircuitConfigurationMap configurations = {
+      {configuredInitialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
   Encoding encoding("FourTwoTwoCode");
   Noise noise("Depolarizing[CodeCapacity]", range);
   encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
@@ -228,10 +237,8 @@ TEST(FourTwoTwoCodeState, StabilizersAndInternalLogicalRepresentativesMatchEvery
   const QubitCoordinates q1{1, 0};
   const QubitCoordinates q2{2, 0};
   const QubitCoordinates q3{3, 0};
-  const PauliOperator xStabilizer{
-      false, {{q0, 'X'}, {q1, 'X'}, {q2, 'X'}, {q3, 'X'}}};
-  const PauliOperator zStabilizer{
-      false, {{q0, 'Z'}, {q1, 'Z'}, {q2, 'Z'}, {q3, 'Z'}}};
+  const PauliOperator xStabilizer{false, {{q0, 'X'}, {q1, 'X'}, {q2, 'X'}, {q3, 'X'}}};
+  const PauliOperator zStabilizer{false, {{q0, 'Z'}, {q1, 'Z'}, {q2, 'Z'}, {q3, 'Z'}}};
 
   for (const char axis : {'X', 'Y', 'Z'}) {
     for (const bool plusEigen : {true, false}) {
@@ -244,26 +251,25 @@ TEST(FourTwoTwoCodeState, StabilizersAndInternalLogicalRepresentativesMatchEvery
       std::vector<PauliOperator> logicalRepresentatives;
       if (axis == 'X') {
         logicalRepresentatives = {
-            PauliOperator{false, {{q0, 'X'}, {q1, 'X'}}},
-            PauliOperator{false, {{q0, 'X'}, {q2, 'X'}}}};
+            PauliOperator{false, {{q0, 'X'}, {q1, 'X'}}}, PauliOperator{false, {{q0, 'X'}, {q2, 'X'}}}};
       } else if (axis == 'Z') {
         logicalRepresentatives = {
-            PauliOperator{false, {{q1, 'Z'}, {q3, 'Z'}}},
-            PauliOperator{false, {{q2, 'Z'}, {q3, 'Z'}}}};
+            PauliOperator{false, {{q1, 'Z'}, {q3, 'Z'}}}, PauliOperator{false, {{q2, 'Z'}, {q3, 'Z'}}}};
       } else {
         logicalRepresentatives = {
             PauliOperator{false, {{q0, 'X'}, {q1, 'Y'}, {q3, 'Z'}}},
             PauliOperator{false, {{q0, 'X'}, {q2, 'Y'}, {q3, 'Z'}}}};
       }
       for (const PauliOperator& representative : {logicalRepresentatives.front()}) {
-        EXPECT_DOUBLE_EQ(
-            state().PeekPauliExpectation(representative),
-            plusEigen ? 1.0 : -1.0);
+        EXPECT_DOUBLE_EQ(state().PeekPauliExpectation(representative), plusEigen ? 1.0 : -1.0);
       }
     }
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Malformed RepetitionCode arguments are rejected.
+////////////////////////////////////////////////////////////
 TEST(NewErrorCorrectionCodeFactory, RejectsMalformedRepetitionArguments) {
   EXPECT_THROW(Encoding("RepetitionCode"), std::invalid_argument);
   EXPECT_THROW(Encoding("RepetitionCode(Z|1)"), std::invalid_argument);
@@ -299,35 +305,30 @@ TEST(NewErrorCorrectionCodeFactory, ClonePreservesIdentifiersAndDistances) {
   EXPECT_EQ(xRepetition().GetCodeDistances().at('Z'), 5);
 }
 
+////////////////////////////////////////////////////////////
+/// @brief All six clean data preparations have unit fidelity.
+////////////////////////////////////////////////////////////
 TEST(FourTwoTwoCodeRun, AllSixCleanDataPreparationsHaveUnitFidelity) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   for (const char axis : {'X', 'Y', 'Z'}) {
     for (const bool plusEigen : {true, false}) {
-      const std::string circuitIdentifier =
-          std::string("FourTwoTwo(") + (plusEigen ? "+" : "-") + axis + ")";
+      const std::string circuitIdentifier = std::string("FourTwoTwo(") + (plusEigen ? "+" : "-") + axis + ")";
       SCOPED_TRACE(circuitIdentifier);
       const CircuitLayout logicalCircuit = {{{"I", {{0}}}}};
-      const std::unordered_map<std::string, CircuitLayout> circuits = {
-          {circuitIdentifier, logicalCircuit}};
+      const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, logicalCircuit}};
       const PauliEigenstate initialization{{{0}, {axis, plusEigen}}};
-      const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+      const CircuitConfigurationMap configurations = {
+          {initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
       Encoding encoding("FourTwoTwoCode");
       Noise noise("Depolarizing[CodeCapacity]", range);
-      encoding().Initialize(
-          circuits,
-          configurations,
-          noise,
-          false,
-          false,
-          "StabilizerState");
+      encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
       noise.localization().Initialize(encoding, noise);
       Decoding decoding({"Native"});
       const auto result = encoding().Run(noise, decoding);
       ASSERT_TRUE(result.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
       ASSERT_TRUE(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains(circuitIdentifier));
       EXPECT_DOUBLE_EQ(
-          result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).at(0).trialExpectation,
-          1.0);
+          result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).at(0).trialExpectation, 1.0);
       EXPECT_TRUE(result.rejectedConfigurations.empty());
     }
   }
@@ -345,16 +346,20 @@ TEST(FourTwoTwoCodeGates, ExpandedPrimitiveSingleFaultsPreserveAcceptedData) {
       const PauliEigenstate initial{{{0}, {axis, true}}};
       Noise noise("Depolarizing[CircuitLevel(1)]", {0.0, 0.0, 1});
       FourTwoTwoCodeTestProbe code;
-      code.Initialize({{"Audit", {{{operation, {{0}}}}}}}, {{initial, {{{false, {}}, "Audit"}}}},
-                      noise, false, false, "StabilizerState");
+      code.Initialize(
+          {{"Audit", {{{operation, {{0}}}}}}},
+          {{initial, {{{false, {}}, "Audit"}}}},
+          noise,
+          false,
+          false,
+          "StabilizerState");
       CircuitLayout body;
       for (const auto& group : code.GetEncodedCircuit()) {
         const auto layout = ConstructInterleavedCircuit(group);
         body.insert(body.end(), layout.begin(), layout.end());
       }
       Simulator logical("StabilizerState", 1);
-      logical().Evolve({CircuitLayout{{{std::string("R") + axis, {{0}}}},
-                                     {{operation, {{0}}}}}});
+      logical().Evolve({CircuitLayout{{{std::string("R") + axis, {{0}}}}, {{operation, {{0}}}}}});
       char outputAxis = 'Z';
       double expected = 0;
       for (const char candidate : {'X', 'Y', 'Z'}) {
@@ -369,8 +374,9 @@ TEST(FourTwoTwoCodeGates, ExpandedPrimitiveSingleFaultsPreserveAcceptedData) {
           const std::size_t arity = TWO_QUBIT_OPERATIONS.contains(gate) ? 2 : 1;
           for (std::size_t start = 0; start < operands.size(); start += arity) {
             for (std::size_t fault = 1; fault < (arity == 2 ? 16u : 4u); ++fault) {
-              SCOPED_TRACE(operation + " " + axis + " cycle=" + std::to_string(cycle) + " " + gate +
-                           " fault=" + std::to_string(fault));
+              SCOPED_TRACE(
+                  operation + " " + axis + " cycle=" + std::to_string(cycle) + " " + gate +
+                  " fault=" + std::to_string(fault));
               auto state = code.EncodeState(initial, noise, "StabilizerState");
               state().BeginPostselectedMeasurements({{{4, 0}, 1}, {{5, 0}, 1}});
               for (std::size_t i = 0; i < body.size(); ++i) {
@@ -379,18 +385,21 @@ TEST(FourTwoTwoCodeGates, ExpandedPrimitiveSingleFaultsPreserveAcceptedData) {
                   InstructionCycle error;
                   for (std::size_t j = 0; j < arity; ++j) {
                     const char pauli = "IXYZ"[(fault >> (2 * j)) & 3];
-                    if (pauli != 'I')
+                    if (pauli != 'I') {
                       error[std::string(1, pauli)].push_back(operands[start + j]);
+                    }
                   }
                   state().Evolve({CircuitLayout{error}});
                 }
               }
               const double bodyAcceptance = state().EndPostselectedMeasurements();
-              if (bodyAcceptance == 0.0 || code.CheckFourTwoTwoAcceptance(state, initial, noise) == 0.0)
+              if (bodyAcceptance == 0.0 || code.CheckFourTwoTwoAcceptance(state, initial, noise) == 0.0) {
                 continue;
+              }
               Decoding decoding({"Native"});
-              const auto value = code.DecodeObservableExpectations(
-                  decoding, state, initial, {false, {{{0}, outputAxis}}}).at(NATIVE_DECODER_IDENTIFIER);
+              const auto value =
+                  code.DecodeObservableExpectations(decoding, state, initial, {false, {{{0}, outputAxis}}})
+                      .at(NATIVE_DECODER_IDENTIFIER);
               ASSERT_NEAR(value, expected, 1e-10);
             }
           }
@@ -400,48 +409,36 @@ TEST(FourTwoTwoCodeGates, ExpandedPrimitiveSingleFaultsPreserveAcceptedData) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Only data-qubit flips, not gauge flips, make the projector report a logical failure.
+////////////////////////////////////////////////////////////
 TEST(FourTwoTwoCodeProjector, OnlyDataFlipsAreLogicalFailure) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   const std::string circuitIdentifier = "Projector";
-  const std::unordered_map<std::string, CircuitLayout> circuits = {
-      {circuitIdentifier, {{{"I", {{0}}}}}}};
+  const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{"I", {{0}}}}}}};
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+  const CircuitConfigurationMap configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
   Encoding encoding("FourTwoTwoCode");
   Noise noise("Depolarizing[CodeCapacity]", range);
-  encoding().Initialize(
-      circuits,
-      configurations,
-      noise,
-      false,
-      false,
-      "StabilizerState");
+  encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
   FourTwoTwoCode* code = dynamic_cast<FourTwoTwoCode*>(&encoding());
   ASSERT_NE(code, nullptr);
   Decoding decoding({"Native"});
 
   Simulator zeroZero = code->EncodeState(initialization, noise, "StabilizerState");
   EXPECT_DOUBLE_EQ(
-      code->DecodeObservableExpectations(
-              decoding,
-              zeroZero,
-              initialization,
-              PauliOperator{false, {}})
+      code->DecodeObservableExpectations(decoding, zeroZero, initialization, PauliOperator{false, {}})
           .at(NATIVE_DECODER_IDENTIFIER),
       1.0);
 
-  for (const std::vector<QubitCoordinates>& logicalX : {
-           std::vector<QubitCoordinates>{{0, 0}, {1, 0}},
-           std::vector<QubitCoordinates>{{0, 0}, {2, 0}},
-           std::vector<QubitCoordinates>{{1, 0}, {2, 0}}}) {
+  for (const std::vector<QubitCoordinates>& logicalX :
+       {std::vector<QubitCoordinates>{{0, 0}, {1, 0}},
+        std::vector<QubitCoordinates>{{0, 0}, {2, 0}},
+        std::vector<QubitCoordinates>{{1, 0}, {2, 0}}}) {
     Simulator disagreed = code->EncodeState(initialization, noise, "StabilizerState");
     disagreed().Evolve({CircuitLayout{{{"X", logicalX}}}});
     EXPECT_DOUBLE_EQ(
-        code->DecodeObservableExpectations(
-                decoding,
-                disagreed,
-                initialization,
-                PauliOperator{false, {}})
+        code->DecodeObservableExpectations(decoding, disagreed, initialization, PauliOperator{false, {}})
             .at(NATIVE_DECODER_IDENTIFIER),
         (logicalX == std::vector<QubitCoordinates>{{0, 0}, {2, 0}} ? 1.0 : -1.0));
   }
@@ -456,8 +453,8 @@ TEST(FourTwoTwoCodeState, VerifiedNoisyPreparationSingleFaults) {
     Noise noise("Depolarizing[CircuitLevel(1)]", {0.0, 0.0, 1});
     FourTwoTwoCodeTestProbe code;
     const CircuitLayout input{{{std::string("R") + axis, {{0}}}}, {{"I", {{0}}}}};
-    code.Initialize({{"Preparation", input}}, {{initial, {{{false, {}}, "Preparation"}}}},
-                    noise, true, false, "StabilizerState");
+    code.Initialize(
+        {{"Preparation", input}}, {{initial, {{{false, {}}, "Preparation"}}}}, noise, true, false, "StabilizerState");
     CircuitLayout body;
     for (const auto& group : code.GetEncodedCircuit()) {
       const auto layout = ConstructInterleavedCircuit(group);
@@ -468,8 +465,9 @@ TEST(FourTwoTwoCodeState, VerifiedNoisyPreparationSingleFaults) {
         const std::size_t arity = TWO_QUBIT_OPERATIONS.contains(gate) ? 2 : 1;
         for (std::size_t start = 0; start < operands.size(); start += arity) {
           for (std::size_t fault = 1; fault < (arity == 2 ? 16u : 4u); ++fault) {
-            SCOPED_TRACE(std::string(1, axis) + " cycle=" + std::to_string(cycle) + " " + gate +
-                         " fault=" + std::to_string(fault));
+            SCOPED_TRACE(
+                std::string(1, axis) + " cycle=" + std::to_string(cycle) + " " + gate +
+                " fault=" + std::to_string(fault));
             auto state = code.EncodeState(initial, noise, "StabilizerState");
             state().BeginPostselectedMeasurements({{{4, 0}, 1}, {{5, 0}, 1}});
             for (std::size_t i = 0; i < body.size(); ++i) {
@@ -478,18 +476,22 @@ TEST(FourTwoTwoCodeState, VerifiedNoisyPreparationSingleFaults) {
                 InstructionCycle error;
                 for (std::size_t j = 0; j < arity; ++j) {
                   const char pauli = "IXYZ"[(fault >> (2 * j)) & 3];
-                  if (pauli != 'I')
+                  if (pauli != 'I') {
                     error[std::string(1, pauli)].push_back(operands[start + j]);
+                  }
                 }
                 state().Evolve({CircuitLayout{error}});
               }
             }
             const double bodyAcceptance = state().EndPostselectedMeasurements();
-            if (bodyAcceptance == 0.0 || code.CheckFourTwoTwoAcceptance(state, initial, noise) == 0.0)
+            if (bodyAcceptance == 0.0 || code.CheckFourTwoTwoAcceptance(state, initial, noise) == 0.0) {
               continue;
+            }
             Decoding decoding({"Native"});
-            ASSERT_NEAR(code.DecodeObservableExpectations(decoding, state, initial, {false, {}})
-                            .at(NATIVE_DECODER_IDENTIFIER), 1.0, 1e-10);
+            ASSERT_NEAR(
+                code.DecodeObservableExpectations(decoding, state, initial, {false, {}}).at(NATIVE_DECODER_IDENTIFIER),
+                1.0,
+                1e-10);
           }
         }
       }
@@ -497,6 +499,9 @@ TEST(FourTwoTwoCodeState, VerifiedNoisyPreparationSingleFaults) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Supported logical gates map reference eigenstates to the expected signed observables.
+////////////////////////////////////////////////////////////
 TEST(FourTwoTwoCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   const std::vector<std::tuple<std::string, PauliEigenstate, PauliOperator>> cases = {
@@ -510,9 +515,8 @@ TEST(FourTwoTwoCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
   for (const auto& [operation, initialization, observable] : cases) {
     SCOPED_TRACE(operation);
     const std::string circuitIdentifier = "FourTwoTwoGate(" + operation + ")";
-    const std::unordered_map<std::string, CircuitLayout> circuits = {
-        {circuitIdentifier, {{{operation, {{0}}}}}}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{observable, circuitIdentifier}}}};
+    const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{operation, {{0}}}}}}};
+    const CircuitConfigurationMap configurations = {{initialization, {{observable, circuitIdentifier}}}};
     Encoding encoding("FourTwoTwoCode");
     Noise noise("Depolarizing[CodeCapacity]", range);
     encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
@@ -520,62 +524,53 @@ TEST(FourTwoTwoCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
     Decoding decoding({"Native"});
     const auto result = encoding().Run(noise, decoding);
     EXPECT_DOUBLE_EQ(
-        result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).at(0).trialExpectation,
-        1.0);
+        result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).at(0).trialExpectation, 1.0);
   }
 
-  for (const std::pair<std::string, PauliOperator>& operationObservable : {
-           std::pair<std::string, PauliOperator>{
-               "CNOT", PauliOperator{false, {{{0}, 'X'}, {{1}, 'X'}}}},
-           std::pair<std::string, PauliOperator>{
-               "CX", PauliOperator{false, {{{0}, 'X'}, {{1}, 'X'}}}},
-           std::pair<std::string, PauliOperator>{
-               "CZ", PauliOperator{false, {{{0}, 'X'}, {{1}, 'Z'}}}}}) {
+  for (const std::pair<std::string, PauliOperator>& operationObservable :
+       {std::pair<std::string, PauliOperator>{"CNOT", PauliOperator{false, {{{0}, 'X'}, {{1}, 'X'}}}},
+        std::pair<std::string, PauliOperator>{"CX", PauliOperator{false, {{{0}, 'X'}, {{1}, 'X'}}}},
+        std::pair<std::string, PauliOperator>{"CZ", PauliOperator{false, {{{0}, 'X'}, {{1}, 'Z'}}}}}) {
     const std::string& operation = operationObservable.first;
     SCOPED_TRACE(operation);
-    const PauliEigenstate initialization = operation == "CZ" ?
-        PauliEigenstate{{{0}, {'X', true}}, {{1}, {'X', true}}} :
-        PauliEigenstate{{{0}, {'X', true}}, {{1}, {'Z', true}}};
+    const PauliEigenstate initialization = operation == "CZ" ? PauliEigenstate{{{0}, {'X', true}}, {{1}, {'X', true}}}
+                                                             : PauliEigenstate{{{0}, {'X', true}}, {{1}, {'Z', true}}};
     const std::string circuitIdentifier = "FourTwoTwoTwoQubit(" + operation + ")";
-    const std::unordered_map<std::string, CircuitLayout> circuits = {
-        {circuitIdentifier, {{{operation, {{0}, {1}}}}}}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{operationObservable.second, circuitIdentifier}}}};
+    const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{operation, {{0}, {1}}}}}}};
+    const CircuitConfigurationMap configurations = {
+        {initialization, {{operationObservable.second, circuitIdentifier}}}};
     Encoding encoding("FourTwoTwoCode");
     Noise noise("Depolarizing[CodeCapacity]", range);
     encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
     noise.localization().Initialize(encoding, noise);
     Decoding decoding({"Native"});
     EXPECT_DOUBLE_EQ(
-        encoding().Run(noise, decoding)
+        encoding()
+            .Run(noise, decoding)
             .acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
-            .at(circuitIdentifier).at(0)
+            .at(circuitIdentifier)
+            .at(0)
             .trialExpectation,
         1.0);
   }
 
-  const PauliEigenstate swapInitialization = {
-      {{0}, {'Z', true}}, {{1}, {'Z', false}}};
+  const PauliEigenstate swapInitialization = {{{0}, {'Z', true}}, {{1}, {'Z', false}}};
   const PauliOperator swapObservable{true, {{{0}, 'Z'}}};
   const std::string swapCircuitIdentifier = "FourTwoTwoSwap";
   const std::unordered_map<std::string, CircuitLayout> swapCircuits = {
       {swapCircuitIdentifier, {{{"SWAP", {{0}, {1}}}}}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> swapConfigurations = {
-          {swapInitialization, {{swapObservable, swapCircuitIdentifier}}}};
+  const CircuitConfigurationMap swapConfigurations = {{swapInitialization, {{swapObservable, swapCircuitIdentifier}}}};
   Encoding swapEncoding("FourTwoTwoCode");
   Noise swapNoise("Depolarizing[CodeCapacity]", range);
-  swapEncoding().Initialize(
-      swapCircuits,
-      swapConfigurations,
-      swapNoise,
-      false,
-      false,
-      "StabilizerState");
+  swapEncoding().Initialize(swapCircuits, swapConfigurations, swapNoise, false, false, "StabilizerState");
   swapNoise.localization().Initialize(swapEncoding, swapNoise);
   Decoding swapDecoding({"Native"});
   EXPECT_DOUBLE_EQ(
-      swapEncoding().Run(swapNoise, swapDecoding)
+      swapEncoding()
+          .Run(swapNoise, swapDecoding)
           .acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
-          .at(swapCircuitIdentifier).at(0)
+          .at(swapCircuitIdentifier)
+          .at(0)
           .trialExpectation,
       1.0);
 }
@@ -590,30 +585,44 @@ TEST(FourTwoTwoCodeGates, TwoBlockCliffordsMatchLogicalPauliAlgebra) {
       const PauliEigenstate initial{{{0}, {axes.first, true}}, {{1}, {axes.second, true}}};
       Noise noise("Depolarizing[CircuitLevel(1)]", {0.0, 0.0, 1});
       FourTwoTwoCodeTestProbe code;
-      code.Initialize({{"Pair", {{{operation, {{0}, {1}}}}}}}, {{initial, {{{false, {}}, "Pair"}}}},
-                      noise, false, false, "StabilizerState");
+      code.Initialize(
+          {{"Pair", {{{operation, {{0}, {1}}}}}}},
+          {{initial, {{{false, {}}, "Pair"}}}},
+          noise,
+          false,
+          false,
+          "StabilizerState");
       auto state = code.EncodeState(initial, noise, "StabilizerState");
       // Independent gauge flips must not change the exposed two-wire channel.
       state().Evolve({CircuitLayout{{{"X", {{0, 0}, {2, 0}}}, {"Z", {{2, 1}, {3, 1}}}}}});
       state().BeginPostselectedMeasurements({{{4, 0}, 1}, {{5, 0}, 1}, {{4, 1}, 1}, {{5, 1}, 1}});
-      for (const auto& group : code.GetEncodedCircuit())
+      for (const auto& group : code.GetEncodedCircuit()) {
         state().Evolve(group);
+      }
       ASSERT_NEAR(state().EndPostselectedMeasurements(), 1.0, 1e-12);
       ASSERT_NEAR(code.CheckFourTwoTwoAcceptance(state, initial, noise), 1.0, 1e-12);
       Simulator reference("StabilizerState", 2);
-      reference().Evolve({CircuitLayout{{{std::string("R") + axes.first, {{0}}}},
-                                       {{std::string("R") + axes.second, {{1}}}},
-                                       {{operation, {{0}, {1}}}}}});
+      reference().Evolve({CircuitLayout{
+          {{std::string("R") + axes.first, {{0}}}},
+          {{std::string("R") + axes.second, {{1}}}},
+          {{operation, {{0}, {1}}}}}});
       Decoding decoding({"Native"});
       for (const char first : {'I', 'X', 'Y', 'Z'}) {
         for (const char second : {'I', 'X', 'Y', 'Z'}) {
-          if (first == 'I' && second == 'I')
+          if (first == 'I' && second == 'I') {
             continue;
+          }
           PauliOperator observable{false, {}};
-          if (first != 'I') observable.second[{0}] = first;
-          if (second != 'I') observable.second[{1}] = second;
-          EXPECT_NEAR(code.DecodeObservableExpectations(decoding, state, initial, observable).at(NATIVE_DECODER_IDENTIFIER),
-                      reference().PeekPauliExpectation(observable), 1e-12);
+          if (first != 'I') {
+            observable.second[{0}] = first;
+          }
+          if (second != 'I') {
+            observable.second[{1}] = second;
+          }
+          EXPECT_NEAR(
+              code.DecodeObservableExpectations(decoding, state, initial, observable).at(NATIVE_DECODER_IDENTIFIER),
+              reference().PeekPauliExpectation(observable),
+              1e-12);
         }
       }
     }
@@ -632,24 +641,36 @@ TEST(FourTwoTwoCodeGates, TwoBlockSingleFaultsPreserveAcceptedData) {
       const PauliEigenstate initial{{{0}, {axes.first, true}}, {{1}, {axes.second, true}}};
       Noise noise("Depolarizing[CircuitLevel(1)]", {0.0, 0.0, 1});
       FourTwoTwoCodeTestProbe code;
-      code.Initialize({{"PairFault", {{{operation, {{0}, {1}}}}}}},
-                      {{initial, {{{false, {}}, "PairFault"}}}}, noise, false, false, "StabilizerState");
+      code.Initialize(
+          {{"PairFault", {{{operation, {{0}, {1}}}}}}},
+          {{initial, {{{false, {}}, "PairFault"}}}},
+          noise,
+          false,
+          false,
+          "StabilizerState");
       CircuitLayout body;
       for (const auto& group : code.GetEncodedCircuit()) {
         const auto layout = ConstructInterleavedCircuit(group);
         body.insert(body.end(), layout.begin(), layout.end());
       }
       Simulator reference("StabilizerState", 2);
-      reference().Evolve({CircuitLayout{{{std::string("R") + axes.first, {{0}}}},
-                                       {{std::string("R") + axes.second, {{1}}}},
-                                       {{operation, {{0}, {1}}}}}});
+      reference().Evolve({CircuitLayout{
+          {{std::string("R") + axes.first, {{0}}}},
+          {{std::string("R") + axes.second, {{1}}}},
+          {{operation, {{0}, {1}}}}}});
       std::vector<std::pair<PauliOperator, double>> observables;
       for (char first : {'I', 'X', 'Y', 'Z'}) {
         for (char second : {'I', 'X', 'Y', 'Z'}) {
-          if (first == 'I' && second == 'I') continue;
+          if (first == 'I' && second == 'I') {
+            continue;
+          }
           PauliOperator observable{false, {}};
-          if (first != 'I') observable.second[{0}] = first;
-          if (second != 'I') observable.second[{1}] = second;
+          if (first != 'I') {
+            observable.second[{0}] = first;
+          }
+          if (second != 'I') {
+            observable.second[{1}] = second;
+          }
           observables.emplace_back(observable, reference().PeekPauliExpectation(observable));
         }
       }
@@ -658,26 +679,36 @@ TEST(FourTwoTwoCodeGates, TwoBlockSingleFaultsPreserveAcceptedData) {
           const std::size_t arity = TWO_QUBIT_OPERATIONS.contains(gate) ? 2 : 1;
           for (std::size_t start = 0; start < operands.size(); start += arity) {
             for (std::size_t fault = 1; fault < (arity == 2 ? 16u : 4u); ++fault) {
-              SCOPED_TRACE(operation + " cycle=" + std::to_string(cycle) + " " + gate +
-                           " fault=" + std::to_string(fault));
+              SCOPED_TRACE(
+                  operation + " cycle=" + std::to_string(cycle) + " " + gate + " fault=" + std::to_string(fault));
               auto state = code.EncodeState(initial, noise, "StabilizerState");
-              state().BeginPostselectedMeasurements({{{4,0},1}, {{5,0},1}, {{4,1},1}, {{5,1},1}});
+              state().BeginPostselectedMeasurements({{{4, 0}, 1}, {{5, 0}, 1}, {{4, 1}, 1}, {{5, 1}, 1}});
               for (std::size_t i = 0; i < body.size(); ++i) {
                 state().Evolve({CircuitLayout{body[i]}});
-                if (i != cycle) continue;
+                if (i != cycle) {
+                  continue;
+                }
                 InstructionCycle error;
                 for (std::size_t j = 0; j < arity; ++j) {
-                  const char pauli = "IXYZ"[(fault >> (2*j)) & 3];
-                  if (pauli != 'I') error[std::string(1, pauli)].push_back(operands[start+j]);
+                  const char pauli = "IXYZ"[(fault >> (2 * j)) & 3];
+                  if (pauli != 'I') {
+                    error[std::string(1, pauli)].push_back(operands[start + j]);
+                  }
                 }
                 state().Evolve({CircuitLayout{error}});
               }
               if (state().EndPostselectedMeasurements() == 0.0 ||
-                  code.CheckFourTwoTwoAcceptance(state, initial, noise) == 0.0) continue;
+                  code.CheckFourTwoTwoAcceptance(state, initial, noise) == 0.0) {
+                continue;
+              }
               Decoding decoding({"Native"});
-              for (const auto& [observable, expected] : observables)
-                ASSERT_NEAR(code.DecodeObservableExpectations(decoding, state, initial, observable)
-                                .at(NATIVE_DECODER_IDENTIFIER), expected, 1e-10);
+              for (const auto& [observable, expected] : observables) {
+                ASSERT_NEAR(
+                    code.DecodeObservableExpectations(decoding, state, initial, observable)
+                        .at(NATIVE_DECODER_IDENTIFIER),
+                    expected,
+                    1e-10);
+              }
             }
           }
         }
@@ -686,6 +717,9 @@ TEST(FourTwoTwoCodeGates, TwoBlockSingleFaultsPreserveAcceptedData) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Both check axes give unit fidelity for all six clean preparations.
+////////////////////////////////////////////////////////////
 TEST(RepetitionCodeRun, BothAxesAndAllSixCleanPreparationsHaveUnitFidelity) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   for (const char checkAxis : {'X', 'Z'}) {
@@ -693,49 +727,42 @@ TEST(RepetitionCodeRun, BothAxesAndAllSixCleanPreparationsHaveUnitFidelity) {
       for (const char stateAxis : {'X', 'Y', 'Z'}) {
         for (const bool plusEigen : {true, false}) {
           const std::string encodingIdentifier =
-              std::string("RepetitionCode(") + checkAxis + "|" +
-              std::to_string(distance) + ")";
+              std::string("RepetitionCode(") + checkAxis + "|" + std::to_string(distance) + ")";
           const std::string circuitIdentifier =
-              std::string("Repetition(") + checkAxis + "|" +
-              (plusEigen ? "+" : "-") + stateAxis + ")";
-          const std::unordered_map<std::string, CircuitLayout> circuits = {
-              {circuitIdentifier, {{{"I", {{0}}}}}}};
+              std::string("Repetition(") + checkAxis + "|" + (plusEigen ? "+" : "-") + stateAxis + ")";
+          const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{"I", {{0}}}}}}};
           const PauliEigenstate initialization{{{0}, {stateAxis, plusEigen}}};
-          const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+          const CircuitConfigurationMap configurations = {
+              {initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
           Encoding encoding(encodingIdentifier);
           Noise noise("Depolarizing[CodeCapacity]", range);
-          encoding().Initialize(
-              circuits,
-              configurations,
-              noise,
-              false,
-              false,
-              "StabilizerState");
+          encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
           noise.localization().Initialize(encoding, noise);
           Decoding decoding({"Native"});
           const auto result = encoding().Run(noise, decoding);
           ASSERT_TRUE(result.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
           ASSERT_TRUE(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains(circuitIdentifier));
           EXPECT_DOUBLE_EQ(
-              result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).at(0).trialExpectation,
-              1.0);
+              result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).at(0).trialExpectation, 1.0);
         }
       }
     }
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Encoded preparations of every prepared state satisfy the checks and logical representatives.
+////////////////////////////////////////////////////////////
 TEST(RepetitionCodeState, StabilizersAndLogicalRepresentativesMatchEveryPreparedState) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   const std::string circuitIdentifier = "RepetitionRepresentatives";
-  const std::unordered_map<std::string, CircuitLayout> circuits = {
-      {circuitIdentifier, {{{"I", {{0}}}}}}};
+  const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{"I", {{0}}}}}}};
   const PauliEigenstate configuredInitialization{{{0}, {'Z', true}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{configuredInitialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+  const CircuitConfigurationMap configurations = {
+      {configuredInitialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
 
   for (const char checkAxis : {'X', 'Z'}) {
-    const std::string identifier =
-        std::string("RepetitionCode(") + checkAxis + "|3)";
+    const std::string identifier = std::string("RepetitionCode(") + checkAxis + "|3)";
     Encoding encoding(identifier);
     Noise noise("Depolarizing[CodeCapacity]", range);
     encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
@@ -750,14 +777,13 @@ TEST(RepetitionCodeState, StabilizersAndLogicalRepresentativesMatchEveryPrepared
         SCOPED_TRACE(identifier + " " + (plusEigen ? "+" : "-") + stateAxis);
         const PauliEigenstate initialization{{{0}, {stateAxis, plusEigen}}};
         const Simulator state = code->EncodeState(initialization, noise, "StabilizerState");
-        for (const std::pair<QubitCoordinates, QubitCoordinates>& pair : {
-                 std::pair<QubitCoordinates, QubitCoordinates>{q0, q1},
-                 std::pair<QubitCoordinates, QubitCoordinates>{q1, q2}}) {
+        for (const std::pair<QubitCoordinates, QubitCoordinates>& pair :
+             {std::pair<QubitCoordinates, QubitCoordinates>{q0, q1},
+              std::pair<QubitCoordinates, QubitCoordinates>{q1, q2}}) {
           const char stabilizerAxis = checkAxis;
           EXPECT_DOUBLE_EQ(
-              state().PeekPauliExpectation(PauliOperator{
-                  false,
-                  {{pair.first, stabilizerAxis}, {pair.second, stabilizerAxis}}}),
+              state().PeekPauliExpectation(
+                  PauliOperator{false, {{pair.first, stabilizerAxis}, {pair.second, stabilizerAxis}}}),
               1.0);
         }
 
@@ -778,120 +804,113 @@ TEST(RepetitionCodeState, StabilizersAndLogicalRepresentativesMatchEveryPrepared
           logical.first = true;
           logical.second = {{q0, 'Y'}, {q1, 'Z'}, {q2, 'Z'}};
         }
-        const double signedExpectation =
-            (logical.first ? -1.0 : 1.0) * state().PeekPauliExpectation(logical);
+        const double signedExpectation = (logical.first ? -1.0 : 1.0) * state().PeekPauliExpectation(logical);
         EXPECT_DOUBLE_EQ(signedExpectation, plusEigen ? 1.0 : -1.0);
       }
     }
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Supported logical gates map reference eigenstates to the expected signed observables.
+////////////////////////////////////////////////////////////
 TEST(RepetitionCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   for (const char checkAxis : {'X', 'Z'}) {
-    const std::string encodingIdentifier =
-        std::string("RepetitionCode(") + checkAxis + "|3)";
-    for (const std::pair<std::string, PauliOperator>& singleGate : {
-             std::pair<std::string, PauliOperator>{
-                 "I", PauliOperator{false, {{{0}, 'X'}}}},
-             std::pair<std::string, PauliOperator>{
-                 "X", PauliOperator{false, {{{0}, 'X'}}}},
-             std::pair<std::string, PauliOperator>{
-                 "Y", PauliOperator{true, {{{0}, 'X'}}}},
-             std::pair<std::string, PauliOperator>{
-                 "Z", PauliOperator{true, {{{0}, 'X'}}}},
-             std::pair<std::string, PauliOperator>{
-                 "S", PauliOperator{false, {{{0}, 'Y'}}}},
-             std::pair<std::string, PauliOperator>{
-                 "St", PauliOperator{true, {{{0}, 'Y'}}}}}) {
+    const std::string encodingIdentifier = std::string("RepetitionCode(") + checkAxis + "|3)";
+    for (const std::pair<std::string, PauliOperator>& singleGate :
+         {std::pair<std::string, PauliOperator>{"I", PauliOperator{false, {{{0}, 'X'}}}},
+          std::pair<std::string, PauliOperator>{"X", PauliOperator{false, {{{0}, 'X'}}}},
+          std::pair<std::string, PauliOperator>{"Y", PauliOperator{true, {{{0}, 'X'}}}},
+          std::pair<std::string, PauliOperator>{"Z", PauliOperator{true, {{{0}, 'X'}}}},
+          std::pair<std::string, PauliOperator>{"S", PauliOperator{false, {{{0}, 'Y'}}}},
+          std::pair<std::string, PauliOperator>{"St", PauliOperator{true, {{{0}, 'Y'}}}}}) {
       SCOPED_TRACE(encodingIdentifier + " " + singleGate.first);
       const std::string circuitIdentifier = "RepetitionGate(" + singleGate.first + ")";
       const PauliEigenstate initialization{{{0}, {'X', true}}};
       const std::unordered_map<std::string, CircuitLayout> circuits = {
           {circuitIdentifier, {{{singleGate.first, {{0}}}}}}};
-      const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{singleGate.second, circuitIdentifier}}}};
+      const CircuitConfigurationMap configurations = {{initialization, {{singleGate.second, circuitIdentifier}}}};
       Encoding encoding(encodingIdentifier);
       Noise noise("Depolarizing[CodeCapacity]", range);
       encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
       noise.localization().Initialize(encoding, noise);
       Decoding decoding({"Native"});
       EXPECT_DOUBLE_EQ(
-          encoding().Run(noise, decoding)
+          encoding()
+              .Run(noise, decoding)
               .acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
-              .at(circuitIdentifier).at(0)
+              .at(circuitIdentifier)
+              .at(0)
               .trialExpectation,
           1.0);
     }
 
-    for (const std::pair<std::string, PauliOperator>& twoQubitGate : {
-             std::pair<std::string, PauliOperator>{
-                 "CNOT", PauliOperator{false, {{{0}, 'X'}, {{1}, 'X'}}}},
-             std::pair<std::string, PauliOperator>{
-                 "CX", PauliOperator{false, {{{0}, 'X'}, {{1}, 'X'}}}},
-             std::pair<std::string, PauliOperator>{
-                 "CZ", PauliOperator{false, {{{0}, 'X'}, {{1}, 'Z'}}}}}) {
-      const std::string circuitIdentifier =
-          "RepetitionTwoQubit(" + twoQubitGate.first + ")";
-      const PauliEigenstate initialization = twoQubitGate.first == "CZ" ?
-          PauliEigenstate{{{0}, {'X', true}}, {{1}, {'X', true}}} :
-          PauliEigenstate{{{0}, {'X', true}}, {{1}, {'Z', true}}};
+    for (const std::pair<std::string, PauliOperator>& twoQubitGate :
+         {std::pair<std::string, PauliOperator>{"CNOT", PauliOperator{false, {{{0}, 'X'}, {{1}, 'X'}}}},
+          std::pair<std::string, PauliOperator>{"CX", PauliOperator{false, {{{0}, 'X'}, {{1}, 'X'}}}},
+          std::pair<std::string, PauliOperator>{"CZ", PauliOperator{false, {{{0}, 'X'}, {{1}, 'Z'}}}}}) {
+      const std::string circuitIdentifier = "RepetitionTwoQubit(" + twoQubitGate.first + ")";
+      const PauliEigenstate initialization = twoQubitGate.first == "CZ"
+          ? PauliEigenstate{{{0}, {'X', true}}, {{1}, {'X', true}}}
+          : PauliEigenstate{{{0}, {'X', true}}, {{1}, {'Z', true}}};
       const std::unordered_map<std::string, CircuitLayout> circuits = {
           {circuitIdentifier, {{{twoQubitGate.first, {{0}, {1}}}}}}};
-      const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{twoQubitGate.second, circuitIdentifier}}}};
+      const CircuitConfigurationMap configurations = {{initialization, {{twoQubitGate.second, circuitIdentifier}}}};
       Encoding encoding(encodingIdentifier);
       Noise noise("Depolarizing[CodeCapacity]", range);
       encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
       noise.localization().Initialize(encoding, noise);
       Decoding decoding({"Native"});
       EXPECT_DOUBLE_EQ(
-          encoding().Run(noise, decoding)
+          encoding()
+              .Run(noise, decoding)
               .acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
-              .at(circuitIdentifier).at(0)
+              .at(circuitIdentifier)
+              .at(0)
               .trialExpectation,
           1.0);
     }
 
     const std::string swapCircuitIdentifier = "RepetitionSwap";
-    const PauliEigenstate swapInitialization = {
-        {{0}, {'Z', true}}, {{1}, {'Z', false}}};
+    const PauliEigenstate swapInitialization = {{{0}, {'Z', true}}, {{1}, {'Z', false}}};
     const PauliOperator swapObservable{true, {{{0}, 'Z'}}};
     const std::unordered_map<std::string, CircuitLayout> swapCircuits = {
         {swapCircuitIdentifier, {{{"SWAP", {{0}, {1}}}}}}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> swapConfigurations = {
-            {swapInitialization, {{swapObservable, swapCircuitIdentifier}}}};
+    const CircuitConfigurationMap swapConfigurations = {
+        {swapInitialization, {{swapObservable, swapCircuitIdentifier}}}};
     Encoding swapEncoding(encodingIdentifier);
     Noise swapNoise("Depolarizing[CodeCapacity]", range);
-    swapEncoding().Initialize(
-        swapCircuits,
-        swapConfigurations,
-        swapNoise,
-        false,
-        false,
-        "StabilizerState");
+    swapEncoding().Initialize(swapCircuits, swapConfigurations, swapNoise, false, false, "StabilizerState");
     swapNoise.localization().Initialize(swapEncoding, swapNoise);
     Decoding swapDecoding({"Native"});
     EXPECT_DOUBLE_EQ(
-        swapEncoding().Run(swapNoise, swapDecoding)
+        swapEncoding()
+            .Run(swapNoise, swapDecoding)
             .acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
-            .at(swapCircuitIdentifier).at(0)
+            .at(swapCircuitIdentifier)
+            .at(0)
             .trialExpectation,
         1.0);
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief The native decoder corrects protected faults, breaks ties as specified, and leaves complementary faults
+/// exposed.
+////////////////////////////////////////////////////////////
 TEST(RepetitionCodeNative, DecodesProtectedFaultsWithSpecifiedTieAndExposesComplementaryFaults) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   for (const char checkAxis : {'X', 'Z'}) {
     for (const std::size_t distance : {2U, 3U, 5U}) {
       const char correctionAxis = checkAxis == 'Z' ? 'X' : 'Z';
       const std::string encodingIdentifier =
-          std::string("RepetitionCode(") + checkAxis + "|" +
-          std::to_string(distance) + ")";
+          std::string("RepetitionCode(") + checkAxis + "|" + std::to_string(distance) + ")";
       const std::string circuitIdentifier = "ProtectedFault";
       const PauliEigenstate initialization{{{0}, {'Z', true}}};
-      const std::unordered_map<std::string, CircuitLayout> circuits = {
-          {circuitIdentifier, {{{"I", {{0}}}}}}};
-      const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+      const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{"I", {{0}}}}}}};
+      const CircuitConfigurationMap configurations = {
+          {initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
       Encoding encoding(encodingIdentifier);
       Noise noise("Depolarizing[CodeCapacity]", range);
       encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
@@ -901,33 +920,26 @@ TEST(RepetitionCodeNative, DecodesProtectedFaultsWithSpecifiedTieAndExposesCompl
       for (std::uint16_t dataIndex = 0; dataIndex < distance; ++dataIndex) {
         SCOPED_TRACE(encodingIdentifier + " data " + std::to_string(dataIndex));
         Simulator state = code->EncodeState(initialization, noise, "StabilizerState");
-        state().Evolve({CircuitLayout{{
-            {std::string(1, correctionAxis), {{dataIndex, 0}}}}}});
+        state().Evolve({CircuitLayout{{{std::string(1, correctionAxis), {{dataIndex, 0}}}}}});
         for (const std::vector<CircuitLayout>& encodedCycle : code->GetEncodedCircuit()) {
           state().Evolve(encodedCycle);
         }
-        const PauliOperator logicalZ = checkAxis == 'Z' ?
-            PauliOperator{false, {{{0, 0}, 'Z'}}} :
-            PauliOperator{false, {{{0, 0}, 'X'}}};
+        const PauliOperator logicalZ =
+            checkAxis == 'Z' ? PauliOperator{false, {{{0, 0}, 'Z'}}} : PauliOperator{false, {{{0, 0}, 'X'}}};
         InstructionCycle measurement;
         for (const auto& [qubit, letter] : logicalZ.second) {
           measurement[SINGLE_QUBIT_BASIS_TO_MEASUREMENT_PRIMITIVE.at(letter)].push_back(qubit);
         }
         state().Evolve({CircuitLayout{measurement}});
-        const auto registers =
-            code->DecodeLogicalRegisters(decoding, state, PauliOperator{false, {}});
-        const int expectedSign =
-            distance == 2 && dataIndex == 1 ? -1 : 1;
-        EXPECT_EQ(
-            registers.at(NATIVE_DECODER_IDENTIFIER).at({0}),
-            expectedSign);
+        const auto registers = code->DecodeLogicalRegisters(decoding, state, PauliOperator{false, {}});
+        const int expectedSign = distance == 2 && dataIndex == 1 ? -1 : 1;
+        EXPECT_EQ(registers.at(NATIVE_DECODER_IDENTIFIER).at({0}), expectedSign);
       }
 
       const PauliEigenstate xInitialization{{{0}, {'X', true}}};
       Simulator unprotected = code->EncodeState(xInitialization, noise, "StabilizerState");
       const char unprotectedAxis = correctionAxis == 'X' ? 'Z' : 'X';
-      unprotected().Evolve({CircuitLayout{{
-          {std::string(1, unprotectedAxis), {{0, 0}}}}}});
+      unprotected().Evolve({CircuitLayout{{{std::string(1, unprotectedAxis), {{0, 0}}}}}});
       for (const std::vector<CircuitLayout>& encodedCycle : code->GetEncodedCircuit()) {
         unprotected().Evolve(encodedCycle);
       }
@@ -941,10 +953,7 @@ TEST(RepetitionCodeNative, DecodesProtectedFaultsWithSpecifiedTieAndExposesCompl
       }
       unprotected().Evolve({CircuitLayout{xMeasurement}});
       EXPECT_EQ(
-          code->DecodeLogicalRegisters(
-                  decoding,
-                  unprotected,
-                  PauliOperator{false, {{{0}, 'X'}}})
+          code->DecodeLogicalRegisters(decoding, unprotected, PauliOperator{false, {{{0}, 'X'}}})
               .at(NATIVE_DECODER_IDENTIFIER)
               .at({0}),
           -1);
@@ -952,53 +961,51 @@ TEST(RepetitionCodeNative, DecodesProtectedFaultsWithSpecifiedTieAndExposesCompl
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief An even-distance tie selects the lexicographically smallest correction.
+////////////////////////////////////////////////////////////
 TEST(RepetitionCodeNative, EvenDistanceTieUsesLexicographicallySmallestCorrection) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   for (const char checkAxis : {'X', 'Z'}) {
     SCOPED_TRACE(std::string("check axis ") + checkAxis);
     const std::string circuitIdentifier = "EvenTie";
     const PauliEigenstate initialization{{{0}, {'Z', true}}};
-    const std::unordered_map<std::string, CircuitLayout> circuits = {
-        {circuitIdentifier, {{{"I", {{0}}}}}}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
-    Encoding encoding(
-        std::string("RepetitionCode(") + checkAxis + "|2)");
+    const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{"I", {{0}}}}}}};
+    const CircuitConfigurationMap configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+    Encoding encoding(std::string("RepetitionCode(") + checkAxis + "|2)");
     Noise noise("Depolarizing[CodeCapacity]", range);
     encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
     RepetitionCode* code = dynamic_cast<RepetitionCode*>(&encoding());
     ASSERT_NE(code, nullptr);
     Simulator state = code->EncodeState(initialization, noise, "StabilizerState");
-    state().Evolve({CircuitLayout{{{
-        checkAxis == 'Z' ? "X" : "Z",
-        {{1, 0}}}}}});
+    state().Evolve({CircuitLayout{{{checkAxis == 'Z' ? "X" : "Z", {{1, 0}}}}}});
     for (const std::vector<CircuitLayout>& encodedCycle : code->GetEncodedCircuit()) {
       state().Evolve(encodedCycle);
     }
-    state().Evolve({CircuitLayout{{{
-        checkAxis == 'Z' ? "MZ" : "MX",
-        {{0, 0}}}}}});
+    state().Evolve({CircuitLayout{{{checkAxis == 'Z' ? "MZ" : "MX", {{0, 0}}}}}});
     Decoding decoding({"Native"});
     EXPECT_EQ(
-        code->DecodeLogicalRegisters(decoding, state, PauliOperator{false, {}})
-            .at(NATIVE_DECODER_IDENTIFIER)
-            .at({0}),
+        code->DecodeLogicalRegisters(decoding, state, PauliOperator{false, {}}).at(NATIVE_DECODER_IDENTIFIER).at({0}),
         -1);
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Each localization schedules the expected syndrome measurements, including flag measurements.
+////////////////////////////////////////////////////////////
 TEST(NewErrorCorrectionCodeScheduling, LocalizationSelectsSyndromeRoundsIncludingFlags) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   const std::string circuitIdentifier = "Scheduling";
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
-  const std::unordered_map<std::string, CircuitLayout> circuits = {
-      {circuitIdentifier, {{{"I", {{0}}}}}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {{{0}, 'Z'}}}, circuitIdentifier}}}};
-  for (const std::pair<std::string, std::size_t>& encodingExpected : {
-           std::pair<std::string, std::size_t>{"FourTwoTwoCode", 0},
-           std::pair<std::string, std::size_t>{"RepetitionCode(Z|3|2)", 2},
-           std::pair<std::string, std::size_t>{"RepetitionCode(X|3|2)", 2},
-           std::pair<std::string, std::size_t>{"RepetitionCode(Z|3)", 2},
-           std::pair<std::string, std::size_t>{"RepetitionCode(X|3)", 2}}) {
+  const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{"I", {{0}}}}}}};
+  const CircuitConfigurationMap configurations = {
+      {initialization, {{PauliOperator{false, {{{0}, 'Z'}}}, circuitIdentifier}}}};
+  for (const std::pair<std::string, std::size_t>& encodingExpected :
+       {std::pair<std::string, std::size_t>{"FourTwoTwoCode", 0},
+        std::pair<std::string, std::size_t>{"RepetitionCode(Z|3|2)", 2},
+        std::pair<std::string, std::size_t>{"RepetitionCode(X|3|2)", 2},
+        std::pair<std::string, std::size_t>{"RepetitionCode(Z|3)", 2},
+        std::pair<std::string, std::size_t>{"RepetitionCode(X|3)", 2}}) {
     Encoding encoding(encodingExpected.first);
     Noise noise("Depolarizing[CodeCapacity]", range);
     encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
@@ -1017,12 +1024,12 @@ TEST(NewErrorCorrectionCodeScheduling, LocalizationSelectsSyndromeRoundsIncludin
     EXPECT_EQ(measurements, encodingExpected.second);
   }
 
-  for (const std::pair<std::string, std::size_t>& encodingExpected : {
-           std::pair<std::string, std::size_t>{"FourTwoTwoCode", 8},
-           std::pair<std::string, std::size_t>{"RepetitionCode(Z|3|2)", 4},
-           std::pair<std::string, std::size_t>{"RepetitionCode(X|3|2)", 4},
-           std::pair<std::string, std::size_t>{"RepetitionCode(Z|3)", 6},
-           std::pair<std::string, std::size_t>{"RepetitionCode(X|3)", 6}}) {
+  for (const std::pair<std::string, std::size_t>& encodingExpected :
+       {std::pair<std::string, std::size_t>{"FourTwoTwoCode", 8},
+        std::pair<std::string, std::size_t>{"RepetitionCode(Z|3|2)", 4},
+        std::pair<std::string, std::size_t>{"RepetitionCode(X|3|2)", 4},
+        std::pair<std::string, std::size_t>{"RepetitionCode(Z|3)", 6},
+        std::pair<std::string, std::size_t>{"RepetitionCode(X|3)", 6}}) {
     Encoding encoding(encodingExpected.first);
     Noise noise("Depolarizing[GateLevel]", range);
     encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
@@ -1042,18 +1049,20 @@ TEST(NewErrorCorrectionCodeScheduling, LocalizationSelectsSyndromeRoundsIncludin
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Gates that change the protected axis are rejected.
+////////////////////////////////////////////////////////////
 TEST(NewErrorCorrectionCodeOperations, RejectsUnsupportedAxisChangingGates) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, "Unsupported"}}}};
+  const CircuitConfigurationMap configurations = {{initialization, {{PauliOperator{false, {}}, "Unsupported"}}}};
   Noise repetitionNoise("Depolarizing[CodeCapacity]", range);
   for (const std::string operation : {"H", "V", "W", "CY", "XCY"}) {
     SCOPED_TRACE("RepetitionCode " + operation);
     Encoding repetition("RepetitionCode(Z|3)");
-    const std::vector<QubitCoordinates> qubits =
-        TWO_QUBIT_OPERATIONS.contains(operation) ?
-        std::vector<QubitCoordinates>{{0}, {1}} :
-        std::vector<QubitCoordinates>{{0}};
+    const std::vector<QubitCoordinates> qubits = TWO_QUBIT_OPERATIONS.contains(operation)
+        ? std::vector<QubitCoordinates>{{0}, {1}}
+        : std::vector<QubitCoordinates>{{0}};
     EXPECT_THROW(
         repetition().Initialize(
             {{"Unsupported", CircuitLayout{{{operation, qubits}}}}},
@@ -1069,10 +1078,9 @@ TEST(NewErrorCorrectionCodeOperations, RejectsUnsupportedAxisChangingGates) {
   for (const std::string operation : {"XCY"}) {
     SCOPED_TRACE("FourTwoTwoCode " + operation);
     Encoding fourTwoTwo("FourTwoTwoCode");
-    const std::vector<QubitCoordinates> qubits =
-        TWO_QUBIT_OPERATIONS.contains(operation) ?
-        std::vector<QubitCoordinates>{{0}, {1}} :
-        std::vector<QubitCoordinates>{{0}};
+    const std::vector<QubitCoordinates> qubits = TWO_QUBIT_OPERATIONS.contains(operation)
+        ? std::vector<QubitCoordinates>{{0}, {1}}
+        : std::vector<QubitCoordinates>{{0}};
     EXPECT_NO_THROW(
         fourTwoTwo().Initialize(
             {{"Unsupported", CircuitLayout{{{operation, qubits}}}}},
@@ -1084,46 +1092,39 @@ TEST(NewErrorCorrectionCodeOperations, RejectsUnsupportedAxisChangingGates) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief Noiseless physical SPAM preserves every prepared state and observable.
+////////////////////////////////////////////////////////////
 TEST(NewErrorCorrectionCodeNoisySpam, NoiselessPhysicalSpamPreservesAllPreparedStatesAndObservables) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
-  for (const std::string& encodingIdentifier : {
-           std::string("FourTwoTwoCode"),
-           std::string("RepetitionCode(Z|3)"),
-           std::string("RepetitionCode(X|3)")}) {
+  for (const std::string& encodingIdentifier :
+       {std::string("FourTwoTwoCode"), std::string("RepetitionCode(Z|3)"), std::string("RepetitionCode(X|3)")}) {
     for (const char axis : {'X', 'Y', 'Z'}) {
       for (const bool plusEigen : {true, false}) {
-        const std::string stateLabel =
-            std::string(plusEigen ? "+" : "-") + axis;
+        const std::string stateLabel = std::string(plusEigen ? "+" : "-") + axis;
         SCOPED_TRACE(encodingIdentifier + " " + stateLabel);
         const std::string reset = INITIALIZATION_OPERATIONS.at(stateLabel);
-        const std::string measurement =
-            SINGLE_QUBIT_BASIS_TO_MEASUREMENT_PRIMITIVE.at(axis);
+        const std::string measurement = SINGLE_QUBIT_BASIS_TO_MEASUREMENT_PRIMITIVE.at(axis);
         for (const bool useObservable : {false, true}) {
           const std::string circuitIdentifier =
               "NoisySpam(" + stateLabel + (useObservable ? "|Observable)" : "|Fidelity)");
           const PauliEigenstate initialization{{{0}, {axis, plusEigen}}};
-          const PauliOperator observable = useObservable ?
-              PauliOperator{!plusEigen, {{{0}, axis}}} :
-              PauliOperator{false, {}};
+          const PauliOperator observable =
+              useObservable ? PauliOperator{!plusEigen, {{{0}, axis}}} : PauliOperator{false, {}};
           const std::unordered_map<std::string, CircuitLayout> circuits = {
-              {circuitIdentifier,
-               {{{reset, {{0}}}}, {{"I", {{0}}}}, {{measurement, {{0}}}}}}};
-          const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{observable, circuitIdentifier}}}};
+              {circuitIdentifier, {{{reset, {{0}}}}, {{"I", {{0}}}}, {{measurement, {{0}}}}}}};
+          const CircuitConfigurationMap configurations = {{initialization, {{observable, circuitIdentifier}}}};
           Encoding encoding(encodingIdentifier);
           Noise noise("Depolarizing[CodeCapacity]", range);
-          encoding().Initialize(
-              circuits,
-              configurations,
-              noise,
-              true,
-              true,
-              "StabilizerState");
+          encoding().Initialize(circuits, configurations, noise, true, true, "StabilizerState");
           noise.localization().Initialize(encoding, noise);
           Decoding decoding({"Native"});
           EXPECT_DOUBLE_EQ(
-              encoding().Run(noise, decoding)
+              encoding()
+                  .Run(noise, decoding)
                   .acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
-                  .at(circuitIdentifier).at(0)
+                  .at(circuitIdentifier)
+                  .at(0)
                   .trialExpectation,
               1.0);
         }
@@ -1132,22 +1133,18 @@ TEST(NewErrorCorrectionCodeNoisySpam, NoiselessPhysicalSpamPreservesAllPreparedS
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief A retried run stores its accepted attempt and each rejected configuration.
+////////////////////////////////////////////////////////////
 TEST(ErrorCorrectionRetry, StoresAcceptedAttemptAndRejectedConfigurations) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   FourTwoTwoCodeTestProbe probe;
   Noise noise("Depolarizing[CodeCapacity]", range);
   const std::string circuitIdentifier = "RetryProbe";
-  const std::unordered_map<std::string, CircuitLayout> circuits = {
-      {circuitIdentifier, {{{"I", {{0}}}}}}};
+  const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{"I", {{0}}}}}}};
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
-  probe.Initialize(
-      circuits,
-      configurations,
-      noise,
-      false,
-      false,
-      "StabilizerState");
+  const CircuitConfigurationMap configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+  probe.Initialize(circuits, configurations, noise, false, false, "StabilizerState");
   probe.ForceRejectedAttempts(3);
   Decoding decoding({"Native"});
   const auto result = probe.Run(noise, decoding);
@@ -1155,18 +1152,13 @@ TEST(ErrorCorrectionRetry, StoresAcceptedAttemptAndRejectedConfigurations) {
   ASSERT_TRUE(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains(circuitIdentifier));
   ASSERT_TRUE(result.rejectedConfigurations.contains(NATIVE_DECODER_IDENTIFIER));
   ASSERT_TRUE(result.rejectedConfigurations.at(NATIVE_DECODER_IDENTIFIER).contains(circuitIdentifier));
+  EXPECT_EQ(result.rejectedConfigurations.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).size(), 3u);
   EXPECT_EQ(
-      result.rejectedConfigurations.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).size(),
-      3u);
-  EXPECT_EQ(
-      result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
-          .at(circuitIdentifier).at(0)
-          .trialFaultConfiguration.size(),
+      result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).at(0).trialFaultConfiguration.size(),
       1);
   EXPECT_EQ(probe.GetFinalizeAttemptCallCount(), 4);
   EXPECT_DOUBLE_EQ(
-      result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).at(0).trialExpectation,
-      1.0);
+      result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).at(0).trialExpectation, 1.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -1179,9 +1171,8 @@ TEST(ErrorCorrectionRetry, SharedPassesRetainAllInitializationOutcomes) {
   const PauliEigenstate second{{{0}, {'X', true}}};
   const CircuitLayout layout = {{{"I", {{0}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuits = {{"First", layout}, {"Second", layout}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {
-      {first, {{{false, {{{0}, 'Z'}}}, "First"}}},
-      {second, {{{false, {{{0}, 'X'}}}, "Second"}}}};
+  const CircuitConfigurationMap configurations = {
+      {first, {{{false, {{{0}, 'Z'}}}, "First"}}}, {second, {{{false, {{{0}, 'X'}}}, "Second"}}}};
   probe.Initialize(circuits, configurations, noise, false, false, "StabilizerState");
   probe.SetRejectionsPerInitialization(2);
   Decoding decoding({"Native"});
@@ -1191,7 +1182,8 @@ TEST(ErrorCorrectionRetry, SharedPassesRetainAllInitializationOutcomes) {
   EXPECT_EQ(probe.GetAttemptCount(second), 3u);
   for (const std::string id : {"First", "Second"}) {
     EXPECT_DOUBLE_EQ(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0).trialExpectation, 1.0);
-    EXPECT_DOUBLE_EQ(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0).configurationAcceptanceProbability, 1.0);
+    EXPECT_DOUBLE_EQ(
+        result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0).configurationAcceptanceProbability, 1.0);
     EXPECT_EQ(result.rejectedConfigurations.at(NATIVE_DECODER_IDENTIFIER).at(id).size(), 2u);
   }
 }
@@ -1207,14 +1199,24 @@ TEST(ErrorCorrectionRetry, SharedProposalsRetainExtraAcceptances) {
       Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
       const PauliEigenstate a{{{0}, {'Z', true}}}, b{{{0}, {'X', true}}}, c{{{0}, {'Y', true}}};
       const CircuitLayout layout = {{{"I", {{0}}}}};
-      std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations;
+      CircuitConfigurationMap configurations;
       const std::vector<PauliEigenstate> order = (reverse ? std::vector{c, b, a} : std::vector{a, b, c});
       for (const auto& init : order) {
         const std::string id(1, init.at({0}).first);
         configurations[init] = {{{false, {}}, id}, {{false, {{{0}, init.at({0}).first}}}, id + "Readout"}};
       }
-      probe.Initialize({{"Z", layout}, {"X", layout}, {"Y", layout},
-          {"ZReadout", layout}, {"XReadout", layout}, {"YReadout", layout}}, configurations, noise, false, false, backend);
+      probe.Initialize(
+          {{"Z", layout},
+           {"X", layout},
+           {"Y", layout},
+           {"ZReadout", layout},
+           {"XReadout", layout},
+           {"YReadout", layout}},
+          configurations,
+          noise,
+          false,
+          false,
+          backend);
       probe.SetRejectionsForInitialization(a, 1);
       probe.SetRejectionsForInitialization(b, 2);
       probe.SetRejectionsForInitialization(c, 3);
@@ -1226,8 +1228,9 @@ TEST(ErrorCorrectionRetry, SharedProposalsRetainExtraAcceptances) {
         const auto& rejected = result.rejectedConfigurations.at("NATIVE").at(id);
         ASSERT_EQ(accepted.size(), 4 - rejects);
         ASSERT_EQ(rejected.size(), rejects);
-        for (std::size_t i = 0; i < rejects; ++i)
+        for (std::size_t i = 0; i < rejects; ++i) {
           EXPECT_EQ(rejected[i].randomSeed, result.proposalSeeds[i].at(id));
+        }
         for (std::size_t i = rejects; i < 4; ++i) {
           EXPECT_EQ(accepted[i - rejects].randomSeed, result.proposalSeeds[i].at(id));
           EXPECT_EQ(result.proposalSeeds[i].at(id), result.proposalSeeds[i].at(id + "Readout"));
@@ -1249,8 +1252,7 @@ TEST(ErrorCorrectionRetry, SamplesAcceptanceProbabilityAndRejectsInvalidValues) 
   Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
   const std::unordered_map<std::string, CircuitLayout> circuits = {{"Probability", {{{"I", {{0}}}}}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {
-      {initialization, {{{false, {}}, "Probability"}}}};
+  const CircuitConfigurationMap configurations = {{initialization, {{{false, {}}, "Probability"}}}};
   probe.Initialize(circuits, configurations, noise, false, false, "StabilizerState");
   Decoding decoding({"Native"});
   probe.SetAcceptanceProbability(0.25);
@@ -1282,37 +1284,24 @@ TEST(FourTwoTwoCodeAcceptance, CleanStateAcceptsAndOneNegativeCheckRejects) {
   Noise noise("Depolarizing[CodeCapacity]", range);
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
   const std::string circuitIdentifier = "AcceptanceProbe";
-  const std::unordered_map<std::string, CircuitLayout> circuits = {
-      {circuitIdentifier, {{{"I", {{0}}}}}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
-  probe.Initialize(
-      circuits,
-      configurations,
-      noise,
-      false,
-      false,
-      "StabilizerState");
+  const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{"I", {{0}}}}}}};
+  const CircuitConfigurationMap configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+  probe.Initialize(circuits, configurations, noise, false, false, "StabilizerState");
 
   Simulator clean = probe.EncodeState(initialization, noise, "StabilizerState");
   EXPECT_DOUBLE_EQ(probe.CheckFourTwoTwoAcceptance(clean, initialization, noise), 1.0);
 
-  Simulator negativeZCheck =
-      probe.EncodeState(initialization, noise, "StabilizerState");
+  Simulator negativeZCheck = probe.EncodeState(initialization, noise, "StabilizerState");
   negativeZCheck().Evolve({CircuitLayout{{{"X", {{0, 0}}}}}});
-  EXPECT_DOUBLE_EQ(
-      probe.CheckFourTwoTwoAcceptance(negativeZCheck, initialization, noise), 0.0);
+  EXPECT_DOUBLE_EQ(probe.CheckFourTwoTwoAcceptance(negativeZCheck, initialization, noise), 0.0);
 
-  Simulator negativeXCheck =
-      probe.EncodeState(initialization, noise, "StabilizerState");
+  Simulator negativeXCheck = probe.EncodeState(initialization, noise, "StabilizerState");
   negativeXCheck().Evolve({CircuitLayout{{{"Z", {{0, 0}}}}}});
-  EXPECT_DOUBLE_EQ(
-      probe.CheckFourTwoTwoAcceptance(negativeXCheck, initialization, noise), 0.0);
+  EXPECT_DOUBLE_EQ(probe.CheckFourTwoTwoAcceptance(negativeXCheck, initialization, noise), 0.0);
 
-  Simulator logicalDataFlip =
-      probe.EncodeState(initialization, noise, "StabilizerState");
+  Simulator logicalDataFlip = probe.EncodeState(initialization, noise, "StabilizerState");
   logicalDataFlip().Evolve({CircuitLayout{{{"X", {{0, 0}, {1, 0}}}}}});
-  EXPECT_DOUBLE_EQ(
-      probe.CheckFourTwoTwoAcceptance(logicalDataFlip, initialization, noise), 1.0);
+  EXPECT_DOUBLE_EQ(probe.CheckFourTwoTwoAcceptance(logicalDataFlip, initialization, noise), 1.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -1325,8 +1314,7 @@ TEST(FourTwoTwoCodeAcceptance, ConditionsRandomClosingChecksAcrossBackends) {
     Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
     const PauliEigenstate initialization{{{0}, {'Z', true}}};
     const std::unordered_map<std::string, CircuitLayout> circuits = {{"Closing", {{{"I", {{0}}}}}}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {
-        {initialization, {{{false, {}}, "Closing"}}}};
+    const CircuitConfigurationMap configurations = {{initialization, {{{false, {}}, "Closing"}}}};
     probe.Initialize(circuits, configurations, noise, false, false, backend);
     Simulator state = probe.EncodeState(initialization, noise, backend);
     state().Evolve({CircuitLayout{{{"S", {{0, 0}}}}}});
@@ -1340,40 +1328,32 @@ TEST(FourTwoTwoCodeAcceptance, ConditionsRandomClosingChecksAcrossBackends) {
   }
 }
 
+////////////////////////////////////////////////////////////
+/// @brief MWPM fault outcomes are built for both check axes.
+////////////////////////////////////////////////////////////
 TEST(RepetitionCodeMwpm, BuildsFaultOutcomesForBothCheckAxes) {
   const std::tuple<double, double, std::size_t> range = {1e-5, 1e-3, 3};
   for (const char checkAxis : {'X', 'Z'}) {
     SCOPED_TRACE(std::string("check axis ") + checkAxis);
-    const std::string encodingIdentifier =
-        std::string("RepetitionCode(") + checkAxis + "|3)";
+    const std::string encodingIdentifier = std::string("RepetitionCode(") + checkAxis + "|3)";
     const std::string circuitIdentifier = "Memory(+Z)";
-    const std::unordered_map<std::string, CircuitLayout> circuits = {
-        {circuitIdentifier, {{{"I", {{0, 0}}}}}}};
+    const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{"I", {{0, 0}}}}}}};
     const PauliEigenstate initialization;
     const PauliOperator observable{false, {{{0, 0}, 'Z'}}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{observable, circuitIdentifier}}}};
+    const CircuitConfigurationMap configurations = {{initialization, {{observable, circuitIdentifier}}}};
     Encoding encoding(encodingIdentifier);
     Noise noise("Depolarizing[CodeCapacity]", range);
-    encoding().Initialize(
-        circuits,
-        configurations,
-        noise,
-        false,
-        false,
-        "StabilizerState");
+    encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
     noise.localization().Initialize(encoding, noise);
     EXPECT_NO_THROW({
-      const std::vector<FaultEvent>& outcomes =
-          encoding().GetFaultOutcomes(noise, circuitIdentifier);
+      const std::vector<FaultEvent>& outcomes = encoding().GetFaultOutcomes(noise, circuitIdentifier);
       EXPECT_FALSE(outcomes.empty());
-      const DetectorFamily expectedFamily = checkAxis == 'X' ?
-          DetectorFamily::XCheck : DetectorFamily::ZCheck;
+      const DetectorFamily expectedFamily = checkAxis == 'X' ? DetectorFamily::XCheck : DetectorFamily::ZCheck;
       bool foundExpectedFamily = false;
       for (const FaultEvent& event : outcomes) {
         for (const FaultOutcome& outcome : event.outcomes) {
           for (const Detector& detector : outcome.detectors) {
-            foundExpectedFamily =
-                foundExpectedFamily || detector.family == expectedFamily;
+            foundExpectedFamily = foundExpectedFamily || detector.family == expectedFamily;
           }
         }
       }
@@ -1390,28 +1370,17 @@ TEST(RepetitionCodeMwpm, BuildsFaultOutcomesForBothCheckAxes) {
 TEST(RepetitionCodeMwpm, StateVectorInitializationUsesStabilizerFaultOutcomeReference) {
   const std::tuple<double, double, std::size_t> range = {1e-3, 1e-3, 1};
   const std::string circuitIdentifier = "StateVectorFaultOutcomeReference";
-  const std::unordered_map<std::string, CircuitLayout> circuits = {
-      {circuitIdentifier, {{{"I", {{0, 0}}}}}}};
+  const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{"I", {{0, 0}}}}}}};
   const PauliEigenstate initialization;
   const PauliOperator observable{false, {{{0, 0}, 'Z'}}};
-  const std::unordered_map<
-      PauliEigenstate,
-      std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {
-          {initialization, {{observable, circuitIdentifier}}}};
+  const CircuitConfigurationMap configurations = {{initialization, {{observable, circuitIdentifier}}}};
   Encoding encoding("RepetitionCode(X|2)");
   Noise noise("AmplitudeDamping[CodeCapacity]", range);
-  encoding().Initialize(
-      circuits,
-      configurations,
-      noise,
-      false,
-      false,
-      "StateVector");
+  encoding().Initialize(circuits, configurations, noise, false, false, "StateVector");
   noise.localization().Initialize(encoding, noise);
 
   EXPECT_NO_THROW({
-    const std::vector<FaultEvent>& outcomes =
-        encoding().GetFaultOutcomes(noise, circuitIdentifier);
+    const std::vector<FaultEvent>& outcomes = encoding().GetFaultOutcomes(noise, circuitIdentifier);
     EXPECT_FALSE(outcomes.empty());
   });
 }
@@ -1422,33 +1391,23 @@ TEST(RepetitionCodeMwpm, StateVectorInitializationUsesStabilizerFaultOutcomeRefe
 TEST(FourTwoTwoCodeFaultOutcomes, DistinguishesXAndZCheckDetectorFamilies) {
   const std::tuple<double, double, std::size_t> range = {1e-3, 1e-3, 1};
   const std::string circuitIdentifier = "Memory(+Z)";
-  const std::unordered_map<std::string, CircuitLayout> circuits = {
-      {circuitIdentifier, {{{"I", {{0}}}}}}};
+  const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{"I", {{0}}}}}}};
   const PauliEigenstate initialization;
   const PauliOperator observable{false, {{{0}, 'Z'}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configurations = {{initialization, {{observable, circuitIdentifier}}}};
+  const CircuitConfigurationMap configurations = {{initialization, {{observable, circuitIdentifier}}}};
   Encoding encoding("FourTwoTwoCode");
   Noise noise("Depolarizing[GateLevel(1)]", range);
-  encoding().Initialize(
-      circuits,
-      configurations,
-      noise,
-      false,
-      false,
-      "StabilizerState");
+  encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
   noise.localization().Initialize(encoding, noise);
 
-  const std::vector<FaultEvent>& outcomes =
-      encoding().GetFaultOutcomes(noise, circuitIdentifier);
+  const std::vector<FaultEvent>& outcomes = encoding().GetFaultOutcomes(noise, circuitIdentifier);
   bool foundXCheck = false;
   bool foundZCheck = false;
   for (const FaultEvent& event : outcomes) {
     for (const FaultOutcome& outcome : event.outcomes) {
       for (const Detector& detector : outcome.detectors) {
-        foundXCheck =
-            foundXCheck || detector.family == DetectorFamily::XCheck;
-        foundZCheck =
-            foundZCheck || detector.family == DetectorFamily::ZCheck;
+        foundXCheck = foundXCheck || detector.family == DetectorFamily::XCheck;
+        foundZCheck = foundZCheck || detector.family == DetectorFamily::ZCheck;
       }
     }
   }

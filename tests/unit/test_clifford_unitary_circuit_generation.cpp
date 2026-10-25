@@ -699,8 +699,7 @@ TEST(CliffordUnitaryCircuitGeneration, SeedZeroMaxAndDefaultOverloads) {
 TEST(CliffordUnitaryCircuitGeneration, DeclaredWidthSurvivesEmptyAndUntouchedBodies) {
   const std::string circuitId = "NativeWidthFixture";
   const std::vector<QubitCoordinates> registerQubits = {{0}, {1}, {2}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> configs = {
-      {PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
+  const CircuitConfigurationMap configs = {{PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
   for (const auto& body : std::vector<CircuitLayout>{{}, {{{"H", {{0}}}}}}) {
     for (const std::string scheme : {"None", "CliNR(1|960101)"}) {
       Noise noise("Depolarizing[GateLevel(1|10)]", {1e-4, 1e-4, 1});

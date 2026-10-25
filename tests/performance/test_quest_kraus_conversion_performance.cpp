@@ -95,7 +95,7 @@ static void TestQuestKrausConversionPerformanceInitializeNoneEncodingForProfilin
     std::size_t circuitDepth) {
   const std::string circuitId = "Memory(+Z)";
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
+  CircuitConfigurationMap initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, std::size_t> circuitInfo;
 

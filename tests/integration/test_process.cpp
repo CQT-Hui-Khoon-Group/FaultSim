@@ -31,8 +31,9 @@
 ////////////////////////////////////////////////////////////
 static std::string QuotePath(const std::filesystem::path& path) {
   std::string result = "'";
-  for (const char c : path.string())
+  for (const char c : path.string()) {
     result += ((c == '\'') ? "'\\''" : std::string(1, c));
+  }
   return result + "'";
 }
 
@@ -55,8 +56,9 @@ TEST(ProcessTest, StreamsBinaryChunksAndClosesInput) {
   std::filesystem::create_directories(file.parent_path());
   const std::string chunk("abc\0xyz", 7);
   std::string largeChunk(1024 * 1024, '\0');
-  for (std::size_t i = 0; i < largeChunk.size(); ++i)
+  for (std::size_t i = 0; i < largeChunk.size(); ++i) {
     largeChunk[i] = static_cast<char>(i % 251);
+  }
   ASSERT_EQ(
       RunShellCommand(
           "exec cat > " + QuotePath(file),
@@ -80,8 +82,9 @@ TEST(ProcessTest, ClosedInputAndProducerFailuresDoNotSignalParent) {
           "exec true",
           [&](const auto& write) {
             const std::string chunk(1024 * 1024, 'x');
-            for (int i = 0; i < 32; ++i)
+            for (int i = 0; i < 32; ++i) {
               write(chunk);
+            }
           }),
       std::system_error);
   EXPECT_THROW(
@@ -110,8 +113,9 @@ TEST(ProcessTest, ConcurrentInputChildrenReceiveIndependentStreams) {
 /// @brief Compares private PNG rendering for opaque and transparent pixels.
 ////////////////////////////////////////////////////////////
 TEST(ProcessTest, PrivatePngRendererPreservesOpaqueAndTransparentPixels) {
-  if (RunShellCommand("command -v gnuplot >/dev/null && command -v ffmpeg >/dev/null") != 0)
+  if (RunShellCommand("command -v gnuplot >/dev/null && command -v ffmpeg >/dev/null") != 0) {
     GTEST_SKIP();
+  }
   const auto directory = std::filesystem::absolute(GetTestResultsPath() / "PngRendererPixels");
   std::filesystem::create_directories(directory);
   const auto read = [](const auto& path) {
@@ -183,7 +187,8 @@ TEST(ProcessTest, ChildrenCanOverlapAndStatusesRemainIndependent) {
   };
   auto first = std::async(std::launch::async, [&] { return RunShellCommand(command("first", "second", 3)); });
   auto second = std::async(std::launch::async, [&] { return RunShellCommand(command("second", "first", 5)); });
-  const int a = first.get(), b = second.get();
+  const int a = first.get();
+  const int b = second.get();
   EXPECT_EQ(a, 3 << 8);
   EXPECT_EQ(b, 5 << 8);
 }

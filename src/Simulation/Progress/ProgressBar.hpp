@@ -55,7 +55,8 @@ class ProgressBar {
     /// @brief Constructs a ProgressBar object.
     ///
     /// @param totalTasks Total number of high-level tasks (e.g., parameter sweeps).
-    /// @param batchSize Number of operations per batch for fine-grained reporting (optional; defaults to 0 for task-only mode).
+    /// @param batchSize Number of operations per batch for fine-grained reporting (optional; defaults to 0 for
+    ///        task-only mode).
     ////////////////////////////////////////////////////////////
     ProgressBar(std::size_t totalTasks, std::uint64_t batchSize = 0);
 

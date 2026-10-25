@@ -63,9 +63,7 @@ class Decoding {
     /// @param defects Observed detector identities.
     /// @param corrections Native decoder predictions in its correction-coordinate convention.
     ////////////////////////////////////////////////////////////
-    void RecordNativeDiagnostic(
-        const std::vector<Detector>& defects,
-        const std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>& corrections);
+    void RecordNativeDiagnostic(const std::vector<Detector>& defects, const QubitPauliCorrections& corrections);
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the writable native diagnostic, or null when recording is disabled.
@@ -140,8 +138,7 @@ class Decoding {
     /// @param defects Structured detector identities observed in a shot.
     /// @return Decoder names mapped to logical-qubit Pauli correction labels.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> Decode(
-        const std::vector<Detector>& defects);
+    std::unordered_map<std::string, QubitPauliCorrections> Decode(const std::vector<Detector>& defects);
 
     ////////////////////////////////////////////////////////////
     /// @brief Decodes defects with decoders tied to a component circuit context.
@@ -157,7 +154,7 @@ class Decoding {
     /// @param defects Structured detector identities observed in a shot.
     /// @return Decoder corrections for the requested context.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> DecodeWithContext(
+    std::unordered_map<std::string, QubitPauliCorrections> DecodeWithContext(
         const EncodingBase& encoding,
         const Noise& noise,
         const std::string& circuitIdentifier,

@@ -40,7 +40,6 @@ std::string Localization::ConstructLocalizationIdentifier(const std::string& loc
   auto [localizationName, localizationArgs] = ParseParameterizedIdentifier(effectiveScheme);
   std::string localizationIdentifier = localizationName;
 
-  // Normalize/format localization scheme args
   if (localizationName == "CircuitLevel") {
     localizationArgs = CircuitLevel::NormalizeArgumentFormat(localizationArgs);
   } else if (localizationName == "GateLevel") {

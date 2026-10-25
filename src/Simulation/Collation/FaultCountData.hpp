@@ -48,6 +48,9 @@ struct FaultCountData {
 
     ////////////////////////////////////////////////////////////
     /// @brief k and normalized P(k) or P(k|A).
+    ///
+    /// Rejecting collation conditions on the signed accepted mass, so non-stabilizer channels
+    /// can give negative P(k|A) entries; the entries still sum to one.
     ////////////////////////////////////////////////////////////
     std::vector<std::vector<double>> probability;
 
@@ -80,7 +83,8 @@ struct FaultCountData {
     std::vector<std::vector<double>> acceptanceObservations = std::vector<std::vector<double>>(3);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Marks component probabilities averaged independently, so they cannot define a joint conditioning identity.
+    /// @brief Marks component probabilities averaged independently, so they cannot define a joint conditioning
+    /// identity.
     ////////////////////////////////////////////////////////////
     bool averagedAcceptance = false;
 };
@@ -95,7 +99,8 @@ struct FaultCountData {
 /// @param tables Full-support k, P(k), P(A|k) tables from rejecting constituents.
 /// @return Independently averaged diagnostic columns, or three empty columns.
 ////////////////////////////////////////////////////////////
-std::vector<std::vector<double>> AverageAcceptanceDiagnostics(const std::vector<std::vector<std::vector<double>>>& tables);
+std::vector<std::vector<double>> AverageAcceptanceDiagnostics(
+    const std::vector<std::vector<std::vector<double>>>& tables);
 
 ////////////////////////////////////////////////////////////
 /// @brief Context-owned immutable shared fits, keyed by source and confidence level.
@@ -227,7 +232,8 @@ void AggregateCompositeFaultCountMaps(
     const std::string& circuitConfig,
     const std::vector<std::string>& estimators,
     double confidenceLevel,
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& exactByEstimator,
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>&
+        exactByEstimator,
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator);
 
 ////////////////////////////////////////////////////////////

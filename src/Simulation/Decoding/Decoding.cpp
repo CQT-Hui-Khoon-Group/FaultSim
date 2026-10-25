@@ -35,8 +35,9 @@ void Decoding::Initialize(const std::vector<FaultEvent>& faultEvents, const Nois
     if (decoderType == NATIVE_DECODER_IDENTIFIER) {
       continue;
     } else if (decoderType == "MWPM") {
-      if (ParseDecoderFaultModel(decoderIdentifier) != DecoderFaultModelMode::adaptive)
+      if (ParseDecoderFaultModel(decoderIdentifier) != DecoderFaultModelMode::adaptive) {
         throw std::invalid_argument("Uniform MWPM requires encoding context or policy-tagged complete calibration.");
+      }
       decoders[decoderIdentifier] = std::make_unique<MWPM>(faultEvents, noise);
     } else {
       throw std::invalid_argument(
@@ -110,9 +111,8 @@ Decoding& Decoding::operator=(const Decoding& other) {
   return *this;
 }
 
-std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> Decoding::Decode(
-    const std::vector<Detector>& defects) {
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> corrections;
+std::unordered_map<std::string, QubitPauliCorrections> Decoding::Decode(const std::vector<Detector>& defects) {
+  std::unordered_map<std::string, QubitPauliCorrections> corrections;
   for (const auto& [decoderIdentifier, decoder] : decoders) {
     corrections[decoderIdentifier] =
         (diagnosticOutput ? decoder->DecodeWithDiagnostics(defects, (*diagnosticOutput)[decoderIdentifier])
@@ -121,16 +121,17 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector
   return corrections;
 }
 
-std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> Decoding::DecodeWithContext(
+std::unordered_map<std::string, QubitPauliCorrections> Decoding::DecodeWithContext(
     const EncodingBase& encoding,
     const Noise& noise,
     const std::string& circuitIdentifier,
     const std::vector<Detector>& defects) {
   // This exact context was already validated by Initialize; do not construct it
   // again merely because the encoding uses the context-aware decoding entry point.
-  if (circuitIdentifier == initializedCircuitIdentifier && !decoders.empty())
+  if (circuitIdentifier == initializedCircuitIdentifier && !decoders.empty()) {
     return Decode(defects);
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> corrections;
+  }
+  std::unordered_map<std::string, QubitPauliCorrections> corrections;
   auto& contextDecoderMap = contextDecoders[BuildContextDecoderKey(encoding, circuitIdentifier)];
   for (const auto& decoderIdentifier : decoderIdentifiers) {
     auto [decoderType, decoderArgs] = ParseParameterizedIdentifier(decoderIdentifier);
@@ -152,9 +153,7 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector
   return corrections;
 }
 
-void Decoding::RecordNativeDiagnostic(
-    const std::vector<Detector>& defects,
-    const std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>& corrections) {
+void Decoding::RecordNativeDiagnostic(const std::vector<Detector>& defects, const QubitPauliCorrections& corrections) {
   if (!diagnosticOutput) {
     return;
   }
@@ -174,11 +173,14 @@ void Decoding::RefreshDecoderWeights(
     Initialize(encoding, noise, circuitIdentifier);
     return;
   }
-  for (auto& [identifier, decoder] : decoders)
+  for (auto& [identifier, decoder] : decoders) {
     decoder->RefreshDecoderWeights(noise);
-  for (auto& [context, group] : contextDecoders)
-    for (auto& [identifier, decoder] : group)
+  }
+  for (auto& [context, group] : contextDecoders) {
+    for (auto& [identifier, decoder] : group) {
       decoder->RefreshDecoderWeights(noise);
+    }
+  }
 }
 
 std::vector<std::string> Decoding::GetDecoderIdentifiers(bool ensureNative) const {
@@ -205,8 +207,9 @@ std::string Decoding::ConstructDecoderIdentifier(const std::string& decoderName,
     decoderIdentifier = NATIVE_DECODER_IDENTIFIER;
   }
 
-  if (ParseParameterizedIdentifier(decoderIdentifier).first == "MWPM")
+  if (ParseParameterizedIdentifier(decoderIdentifier).first == "MWPM") {
     decoderIdentifier = DecoderFaultModelIdentifier(ParseDecoderFaultModel(decoderIdentifier));
+  }
   if (filesystemSafe) {
     decoderIdentifier = FilesystemPathSanitizer(decoderIdentifier);
   }

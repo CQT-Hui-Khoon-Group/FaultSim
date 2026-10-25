@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <limits>
+#include <map>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -239,7 +240,8 @@ struct PlotCommandConfig {
         std::string,  // legend label (empty means notitle)
         std::string,  // color HEX
         int  // gnuplot dashtype (non-negative; -1 means omit `dt`, solid line)
-        >> dataFileInfo;
+        >>
+        dataFileInfo;
 };
 
 ////////////////////////////////////////////////////////////
@@ -534,5 +536,22 @@ void ExecuteGnuplotCommands(const std::vector<std::string>& commands);
 /// @param sweepFactorAttribute Optional `FaultCount(...)` sweep attribute.
 ////////////////////////////////////////////////////////////
 void VisualizeFaultCountInternal(const Configurator& cfg, const std::string& sweepFactorAttribute = "");
+
+////////////////////////////////////////////////////////////
+/// @brief Reuses decoder selections supported by every concrete component of a plot target.
+///
+/// @param cfg Configuration providing requested decoders and the physical-metric range.
+/// @param encoding Encoding identifier, possibly a composite parent.
+/// @param circuit Circuit identifier, possibly a composite parent.
+/// @param backend Simulator identifier used to construct capability probes.
+/// @param selections Selection cache owned by the current visualization invocation.
+/// @return Supported requested entries, without warning output.
+////////////////////////////////////////////////////////////
+const std::vector<std::string>& GetVisualizationDecoders(
+    const Configurator& cfg,
+    const std::string& encoding,
+    const std::string& circuit,
+    const std::string& backend,
+    std::map<std::tuple<std::string, std::string, std::string>, std::vector<std::string>>& selections);
 
 #endif  // VISUALIZATION_HPP

@@ -59,17 +59,22 @@ void CodeCapacity::Initialize(const Encoding& encoding, const Noise& noise) {
   }
 
   for (const auto& encodedInstructionCycle : encodedCircuit) {
-    std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> excludedQubits;
-    std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> encounteredQubits;
-    std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> measuredQubits;
+    QubitSet excludedQubits;
+    QubitSet encounteredQubits;
+    QubitSet measuredQubits;
     for (const auto& encodedSubcircuit : encodedInstructionCycle) {
       for (const auto& instructionCycle : encodedSubcircuit) {
         for (const auto& [operation, qubits] : instructionCycle) {
-          if (operation.empty() || operation == "I") continue;
+          if (operation.empty() || operation == "I") {
+            continue;
+          }
           for (const auto& qubit : qubits) {
-            if (operation[0] == 'M') measuredQubits.insert(qubit);
-            if (encounteredQubits.insert(qubit).second && (operation[0] == 'R' || operation[0] == 'M'))
+            if (operation[0] == 'M') {
+              measuredQubits.insert(qubit);
+            }
+            if (encounteredQubits.insert(qubit).second && (operation[0] == 'R' || operation[0] == 'M')) {
               excludedQubits.insert(qubit);
+            }
           }
         }
       }
@@ -115,8 +120,11 @@ void CodeCapacity::Initialize(const Encoding& encoding, const Noise& noise) {
 
             // Filter each operation instance separately, including disjoint targets sharing
             // its label; a reset/ancilla site must not suppress unrelated data.
-            if (std::any_of(circuitLocation.qubits.begin(), circuitLocation.qubits.end(),
-                [&](const auto& q) { return excludedQubits.contains(q); })) continue;
+            if (std::any_of(circuitLocation.qubits.begin(), circuitLocation.qubits.end(), [&](const auto& q) {
+                  return excludedQubits.contains(q);
+                })) {
+              continue;
+            }
 
             if (IsNoisyOperation(circuitLocation)) {
               encodedLocalizedInfo.push_back({circuitLocation, channelIndex});
@@ -127,7 +135,6 @@ void CodeCapacity::Initialize(const Encoding& encoding, const Noise& noise) {
         }
       }
 
-      // Handle noise on idle qubits
       for (const auto& qubit : idleQubits) {
         CircuitLocation circuitLocation;
         circuitLocation.cycleIndex = cycle + encodedCycleOffset;

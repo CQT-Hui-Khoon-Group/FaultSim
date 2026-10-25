@@ -50,8 +50,13 @@ TEST(DecodingPerformance, SurfaceBellSingleFaultCalibration) {
   Noise noise("StochasticStabilizer(29|0|1|1|0)[CircuitLevel(0)]", {1e-3, 1e-3, 1});
   noise.localization().UpdateNoiseParameter(1e-3, 0);
   Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-  encoding().Initialize({{"BellCalibrationCost", circuit}},
-                        {{initial, {{observable, "BellCalibrationCost"}}}}, noise, false, false, "StabilizerState");
+  encoding().Initialize(
+      {{"BellCalibrationCost", circuit}},
+      {{initial, {{observable, "BellCalibrationCost"}}}},
+      noise,
+      false,
+      false,
+      "StabilizerState");
   noise.localization().Initialize(encoding, noise);
   noise.localization().ConstructNoiseMap(encoding, noise);
   auto& surface = dynamic_cast<RotatedSurfaceCode&>(encoding());
@@ -60,35 +65,40 @@ TEST(DecodingPerformance, SurfaceBellSingleFaultCalibration) {
   std::size_t layers = 0;
   for (const auto& batch : encoding().GetEncodedCircuit()) {
     std::size_t depth = 0;
-    for (const auto& subcircuit : batch) depth = std::max(depth, subcircuit.size());
+    for (const auto& subcircuit : batch) {
+      depth = std::max(depth, subcircuit.size());
+    }
     layers += depth;
   }
-  std::cout << "Bell calibration qubits=" << encoding().GetEncodedQubitCount()
-            << " physical_layers=" << layers << " fault_sites=" << schedule.size()
-            << " literal_faults=" << 29 * schedule.size() << '\n';
-  for (const auto site : {std::size_t{0}, schedule.size() / 2, schedule.size() - 1})
+  std::cout << "Bell calibration qubits=" << encoding().GetEncodedQubitCount() << " physical_layers=" << layers
+            << " fault_sites=" << schedule.size() << " literal_faults=" << 29 * schedule.size() << '\n';
+  for (const auto site : {std::size_t{0}, schedule.size() / 2, schedule.size() - 1}) {
     for (const std::string label : {"H", "RX"}) {
       SampledFaultConfiguration faults;
       auto& cycle = faults[schedule[site].first.cycleIndex];
       auto& slot = noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before
-          ? cycle.first : cycle.second;
+          ? cycle.first
+          : cycle.second;
       slot.first.push_back(site);
       slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at(label));
       const auto start = std::chrono::steady_clock::now();
       const auto outcomes = surface.ComputeFaultConfigurationOutcomes(faults, noise, initial, observable);
       const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
       double mass = 0;
-      for (const auto& outcome : outcomes) mass += outcome.probability;
+      for (const auto& outcome : outcomes) {
+        mass += outcome.probability;
+      }
       EXPECT_DOUBLE_EQ(mass, 1.0);
       std::cout << "Symbolic calibration site=" << site << " fault=" << label << " outcomes=" << outcomes.size()
                 << " seconds=" << seconds << '\n';
     }
+  }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Per-stage decoder initialization timings and workload sizes.
 ////////////////////////////////////////////////////////////
-struct TestRotatedDecoderInitializationPerformanceRotatedDecoderInitializationTiming {
+struct TestRotatedDecoderInitializationPerformanceTiming {
     ////////////////////////////////////////////////////////////
     /// @brief Rotated-code distance used for this benchmark.
     ////////////////////////////////////////////////////////////
@@ -230,13 +240,19 @@ static std::size_t TestRotatedDecoderInitializationPerformanceCountFaultOutcomes
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Circuit layouts and initialization-to-observable/circuit rows of the benchmark.
+////////////////////////////////////////////////////////////
+using TestRotatedDecoderInitializationPerformanceCircuits =
+    std::tuple<std::unordered_map<std::string, CircuitLayout>, CircuitConfigurationMap>;
+
+////////////////////////////////////////////////////////////
 /// @brief Build the memory circuit and preparation/readout maps for decoder timing.
 ///
 /// @return Circuit-layout map and initialization-to-observable/circuit map.
 ////////////////////////////////////////////////////////////
-static std::tuple<std::unordered_map<std::string, CircuitLayout>, std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>> TestRotatedDecoderInitializationPerformanceBuildRotatedMemoryBenchmarkCircuits() {
+static TestRotatedDecoderInitializationPerformanceCircuits TestRotatedDecoderInitializationPerformanceBuildCircuits() {
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs;
+  CircuitConfigurationMap initializationObservableConfigs;
 
   const std::string circuitId = "RotatedMemoryDecoderInitializationBenchmark";
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
@@ -256,14 +272,14 @@ static std::tuple<std::unordered_map<std::string, CircuitLayout>, std::unordered
 /// @param distance Code distance.
 /// @return Timing record with event and outcome counts.
 ////////////////////////////////////////////////////////////
-static TestRotatedDecoderInitializationPerformanceRotatedDecoderInitializationTiming TestRotatedDecoderInitializationPerformanceMeasureRotatedDecoderInitialization(
+static TestRotatedDecoderInitializationPerformanceTiming TestRotatedDecoderInitializationPerformanceMeasure(
     const int distance) {
   constexpr double noiseParameter = 1e-3;
   const std::tuple<double, double, std::size_t> fixedNoiseRange{noiseParameter, noiseParameter, 1};
   const TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot cacheRoot(
       std::filesystem::path("Testing") / "Resources" / "Performance" / "RotatedDecoderInitialization");
   const auto [circuitLayouts, initializationObservableConfigs] =
-      TestRotatedDecoderInitializationPerformanceBuildRotatedMemoryBenchmarkCircuits();
+      TestRotatedDecoderInitializationPerformanceBuildCircuits();
 
   Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
   Noise noise("Depolarizing[CircuitLevel]", fixedNoiseRange);
@@ -292,7 +308,7 @@ static TestRotatedDecoderInitializationPerformanceRotatedDecoderInitializationTi
   warmDecoding.RefreshDecoderWeights(encoding, noise, "RotatedMemoryDecoderInitializationBenchmark");
   const auto weightRefreshEnd = std::chrono::high_resolution_clock::now();
 
-  TestRotatedDecoderInitializationPerformanceRotatedDecoderInitializationTiming timing;
+  TestRotatedDecoderInitializationPerformanceTiming timing;
   timing.distance = distance;
   timing.localizedFaultLocations = noise.localization().GetEncodedLocalizedSchedule().size();
   timing.faultEventCount = faultEvents.size();
@@ -332,8 +348,8 @@ TEST(DecodingPerformance, BenchmarkRotatedSurfaceCodeDecoderInitializationScalin
   dataStream << std::scientific << std::setprecision(15);
 
   for (const int distance : distances) {
-    const TestRotatedDecoderInitializationPerformanceRotatedDecoderInitializationTiming timing =
-        TestRotatedDecoderInitializationPerformanceMeasureRotatedDecoderInitialization(distance);
+    const TestRotatedDecoderInitializationPerformanceTiming timing =
+        TestRotatedDecoderInitializationPerformanceMeasure(distance);
     ASSERT_GT(timing.localizedFaultLocations, 0U);
     ASSERT_GT(timing.faultEventCount, 0U);
     ASSERT_GT(timing.faultOutcomeCount, 0U);

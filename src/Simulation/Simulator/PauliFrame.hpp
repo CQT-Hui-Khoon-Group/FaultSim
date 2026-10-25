@@ -97,7 +97,7 @@ class PauliFrame {
     ///
     /// Accepts any standard-like container whose first template parameter is
     /// `QubitCoordinates`, e.g., `std::vector<QubitCoordinates>`,
-    /// `std::set<QubitCoordinates>`, `std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>`, etc.
+    /// `std::set<QubitCoordinates>`, `QubitSet`, etc.
     /// Implemented in `PauliFrame.tpp`.
     ///
     /// @tparam Container A template taking element type first, followed by args.
@@ -507,7 +507,6 @@ class PauliFrame {
     mutable std::unordered_map<std::uint64_t, QubitCoordinates> qubitIDToCoordinate;
 };
 
-// Template definitions
 #include "PauliFrame.tpp"
 
 #endif  // PAULI_FRAME_HPP

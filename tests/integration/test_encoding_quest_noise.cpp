@@ -140,7 +140,7 @@ static void TestEncodingQuestNoiseBuildBrickworkInitializeInputs(
     const CircuitLayout& body,
     const std::size_t numQubits,
     std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initObs,
+    CircuitConfigurationMap& initObs,
     std::unordered_map<std::string, std::vector<QubitCoordinates>>& logicalQubits,
     std::unordered_map<std::string, int>& circuitInfo) {
   circuitLayouts.clear();
@@ -197,7 +197,7 @@ static void TestEncodingQuestNoiseInitializeEncodingRun(
     const TestEncodingQuestNoiseQuestEncodingNoiseCase& testCase,
     const CircuitLayout& body) {
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
+  CircuitConfigurationMap initObs;
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
   std::unordered_map<std::string, int> circuitInfo;
   TestEncodingQuestNoiseBuildBrickworkInitializeInputs(
@@ -267,23 +267,26 @@ INSTANTIATE_TEST_SUITE_P(
 ////////////////////////////////////////////////////////////
 TEST(QuestEncodingNoiseCrossSimulator, NoneUnitaryNoiseExpectationsAgreeAcrossQuestBackends) {
   constexpr int logicalQubits = 5;
-  const CircuitLayout body = {{{"H", {{0}, {2}}}}, {{"CNOT", {{0}, {1}, {2}, {3}}}},
-                             {{"S", {{1}}}}, {{"CZ", {{1}, {4}}}}};
+  const CircuitLayout body = {
+      {{"H", {{0}, {2}}}}, {{"CNOT", {{0}, {1}, {2}, {3}}}}, {{"S", {{1}}}}, {{"CZ", {{1}, {4}}}}};
   constexpr double infidelity = 5e-3;
   const std::tuple<double, double, std::size_t> noiseRange = {infidelity, infidelity, 1};
   const std::string noiseScheme = "Unitary(Z)[GateLevel]";
   const PauliEigenstate initialization = TestEncodingQuestNoiseBuildPlusZRegister(logicalQubits);
   for (const PauliOperator& observable : std::vector<PauliOperator>{
-           {false, {{{0}, 'X'}, {{1}, 'Y'}}}, {false, {{{0}, 'Y'}, {{1}, 'X'}}},
-           {false, {{{0}, 'Z'}, {{1}, 'Z'}}}}) {
+           {false, {{{0}, 'X'}, {{1}, 'Y'}}}, {false, {{{0}, 'Y'}, {{1}, 'X'}}}, {false, {{{0}, 'Z'}, {{1}, 'Z'}}}}) {
     std::vector<double> expectations;
     for (const std::string backend : {"StateVector", "DensityMatrix", "FrameFactoredStateVector"}) {
       SCOPED_TRACE(backend);
       Noise noise(noiseScheme, noiseRange);
       Encoding encoding("None", backend);
       encoding().Initialize(
-          {{BRICKWORK_CIRCUIT_ID, body}}, {{initialization, {{observable, BRICKWORK_CIRCUIT_ID}}}},
-          noise, false, false, backend);
+          {{BRICKWORK_CIRCUIT_ID, body}},
+          {{initialization, {{observable, BRICKWORK_CIRCUIT_ID}}}},
+          noise,
+          false,
+          false,
+          backend);
       noise.localization().Initialize(encoding, noise);
       noise.localization().UpdateNoiseParameter(infidelity, 0);
       noise.localization().ConstructNoiseMap(encoding, noise);

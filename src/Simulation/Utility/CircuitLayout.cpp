@@ -30,8 +30,9 @@ void ValidateDisjointTargets(const InstructionCycle& cycle, std::uint64_t cycleI
       const auto [it, inserted] = occupied.emplace(target, operation);
       if (!inserted) {
         std::string coordinate = "(";
-        for (const auto value : target)
+        for (const auto value : target) {
           coordinate += std::to_string(value) + ",";
+        }
         coordinate.back() = ')';
         throw std::invalid_argument(
             "ValidateDisjointTargets: target " + coordinate + " overlaps " + it->second + " and " + operation +
@@ -45,13 +46,15 @@ void ValidateDisjointTargets(const std::vector<std::vector<CircuitLayout>>& circ
   std::uint64_t offset = 0;
   for (const auto& batch : circuit) {
     std::size_t depth = 0;
-    for (const auto& layout : batch)
+    for (const auto& layout : batch) {
       depth = std::max(depth, layout.size());
+    }
     for (std::size_t i = 0; i < depth; ++i) {
       InstructionCycle combined;
       for (const auto& layout : batch) {
-        if (i >= layout.size())
+        if (i >= layout.size()) {
           continue;
+        }
         for (const auto& [operation, targets] : layout[i]) {
           auto& output = combined[operation];
           output.insert(output.end(), targets.begin(), targets.end());
@@ -354,8 +357,9 @@ std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(
       };
 
       for (const auto& [operation, qubits] : instructionCycle) {
-        if (operation.empty() || operation == "I")
+        if (operation.empty() || operation == "I") {
           continue;
+        }
         const std::size_t operationArity = (TWO_QUBIT_OPERATIONS.contains(operation) ? 2 : 1);
         for (std::size_t targetIndex = 0; targetIndex < qubits.size(); targetIndex += operationArity) {
           AppendGate(operation, std::span<const QubitCoordinates>(&qubits[targetIndex], operationArity));

@@ -345,13 +345,11 @@ void Unitary::SetRandomRotation() {
   }
 
   if (std::filesystem::exists(rotationFile)) {
-    // Load saved angles
     std::ifstream file(rotationFile);
     if (!(file >> theta >> phi)) {
       throw std::runtime_error("Error reading rotation angles from file.");
     }
   } else {
-    // Generate and save new random angles
     ClearCachePath(GetChannelDir() / GetChannelIdentifier(true) / "StableDistributionRegions" / "1q.bin");
     ClearCachePath(GetChannelDir() / GetChannelIdentifier(true) / "StableDistributionRegions" / "2q.bin");
     GenerateRandomRotation();

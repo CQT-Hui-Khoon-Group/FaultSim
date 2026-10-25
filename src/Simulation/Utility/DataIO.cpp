@@ -127,13 +127,15 @@ void WriteData(const std::filesystem::path& filename, const std::vector<std::vec
       const double value = columns[col][row];
       int precision = std::numeric_limits<double>::max_digits10;
       const double delta = 1.0 - value;
-      if (value > 0.0 && value < 1.0 && delta > 1e-12 && delta < 1e-3)
+      if (value > 0.0 && value < 1.0 && delta > 1e-12 && delta < 1e-3) {
         precision = std::max(precision, static_cast<int>(std::ceil(-std::log10(delta))) + precision - 3);
+      }
       char number[128];
       const auto result =
           std::to_chars(number, number + sizeof(number), value, std::chars_format::scientific, precision);
-      if (result.ec != std::errc{})
+      if (result.ec != std::errc{}) {
         throw std::runtime_error("WriteData: Cannot format numeric value.");
+      }
       buffer.append(number, result.ptr);
       if (col + 1 < columns.size()) {
         buffer += '\t';
@@ -147,8 +149,9 @@ void WriteData(const std::filesystem::path& filename, const std::vector<std::vec
   }
   out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
   out.close();
-  if (!out)
+  if (!out) {
     throw std::runtime_error("WriteData: Failed writing file: " + filename.string());
+  }
 }
 
 std::string FormatLogGroupedPointColumns(const std::vector<double>& points, int precision) {
@@ -237,23 +240,28 @@ std::vector<std::vector<double>> ReadData(const std::filesystem::path& filename)
     const char* cursor = line.data();
     const char* end = cursor + line.size();
     while (cursor != end) {
-      while (cursor != end && std::isspace(static_cast<unsigned char>(*cursor)))
+      while (cursor != end && std::isspace(static_cast<unsigned char>(*cursor))) {
         ++cursor;
-      if (cursor == end)
+      }
+      if (cursor == end) {
         break;
+      }
       const char* tokenEnd = cursor;
-      while (tokenEnd != end && !std::isspace(static_cast<unsigned char>(*tokenEnd)))
+      while (tokenEnd != end && !std::isspace(static_cast<unsigned char>(*tokenEnd))) {
         ++tokenEnd;
+      }
       // Floating from_chars is locale-independent and does not accept a leading '+'.
       if (*cursor == '+') {
         ++cursor;
-        if (cursor == tokenEnd || *cursor == '-' || *cursor == '+')
+        if (cursor == tokenEnd || *cursor == '-' || *cursor == '+') {
           throw std::runtime_error("ReadData: Invalid number in " + filename.string());
+        }
       }
       double value;
       const auto parsed = std::from_chars(cursor, tokenEnd, value);
-      if (parsed.ec != std::errc{} || parsed.ptr != tokenEnd)
+      if (parsed.ec != std::errc{} || parsed.ptr != tokenEnd) {
         throw std::runtime_error("ReadData: Invalid number in " + filename.string());
+      }
       cursor = tokenEnd;
       if (colIndex >= columns.size()) {
         columns.emplace_back();
@@ -288,7 +296,10 @@ EstimatorStats InterpolateFromFile(
   const std::size_t maxRelColumn = std::max({xCol, yCol, varianceCol, yLowerCol, yUpperCol});
 
   double prevX = std::numeric_limits<double>::quiet_NaN();
-  double prevY = 0.0, prevVariance = 0.0, prevLower = 0.0, prevUpper = 0.0;
+  double prevY = 0.0;
+  double prevVariance = 0.0;
+  double prevLower = 0.0;
+  double prevUpper = 0.0;
 
   std::string line;
   while (std::getline(file, line)) {

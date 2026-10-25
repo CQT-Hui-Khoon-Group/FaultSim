@@ -19,8 +19,9 @@
 #ifndef CLINR_HPP
 #define CLINR_HPP
 
-#include <cstddef>
 #include <Simulation/Numerics/FidelityFitting.hpp>
+
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -60,18 +61,16 @@ class StabilizerState;
 ////////////////////////////////////////////////////////////
 class CliNR : public EncodingBase {
   public:
-
     ////////////////////////////////////////////////////////////
     /// @brief Gets the encoding's configured-estimator fidelity model and paired uncertainty.
     ///
-    /// Uses a zero-tail stretched exponential without a synthetic endpoint anchor.
+    /// Uses the bounded stretched model with large-fault fidelity 0 (GetBoundedStretchedFidelityPredictor()).
     ///
     /// @param args Normalized encoding arguments.
     /// @param request Constituent estimator observations and structural fit metadata.
     /// @return Owned predictor and cross-k paired uncertainty draws.
     ////////////////////////////////////////////////////////////
-    static FidelityPredictor GetFidelityPredictor(
-        const std::string& args, const FidelityFitRequest& request);
+    static FidelityPredictor GetFidelityPredictor(const std::string& args, const FidelityFitRequest& request);
 
     ////////////////////////////////////////////////////////////
     /// @brief Fits a bounded stretched-exponential acceptance curve from proposal counts.
@@ -170,7 +169,7 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     void Initialize(
         const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initalStateObservableConfigs,
+        const CircuitConfigurationMap& initalStateObservableConfigs,
         Noise& noise,
         bool noisyLogicalInitialization,
         bool noisyLogicalObservables,
@@ -207,7 +206,8 @@ class CliNR : public EncodingBase {
     /// @param simulatorIdentifier Backend used for the trial simulation.
     /// @return Accepted native trial data and every rejected fault configuration encountered.
     ////////////////////////////////////////////////////////////
-    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState") override;
+    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState")
+        override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes a single circuit for the CliNR encoding scheme.
@@ -448,9 +448,9 @@ class CliNR : public EncodingBase {
     /// @param measurementRegister Measurement outcomes keyed by encoded block-0 coordinate.
     /// @return Available logical outcomes; missing block-0 measurements are omitted.
     ////////////////////////////////////////////////////////////
-    static std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> DecodeLogicalRegister(
+    static QubitOutcomes DecodeLogicalRegister(
         const std::vector<QubitCoordinates>& logicalQubits,
-        const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRegister);
+        const QubitOutcomes& measurementRegister);
 
     ////////////////////////////////////////////////////////////
     /// @brief Maps a logical Pauli observable to block-0 encoded coordinates.
@@ -561,9 +561,7 @@ class CliNR : public EncodingBase {
     /// @param teleportRoundRegister The measurement register from teleportation.
     /// @return A circuit layout containing propagated correction operations (empty if none).
     ////////////////////////////////////////////////////////////
-    CircuitLayout ConstructCorrectionCircuit(
-        std::size_t subcircuitIndex,
-        const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& teleportRoundRegister);
+    CircuitLayout ConstructCorrectionCircuit(std::size_t subcircuitIndex, const QubitOutcomes& teleportRoundRegister);
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs an encoded swap circuit for the given qubits.
@@ -618,7 +616,8 @@ class CliNR : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// Propagated Pauli corrections for each subcircuit, keyed by subcircuit index.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::size_t, std::vector<std::pair<PauliOperator, PauliOperator>>> propagatedTeleportCorrectionPaulis;
+    std::unordered_map<std::size_t, std::vector<std::pair<PauliOperator, PauliOperator>>>
+        propagatedTeleportCorrectionPaulis;
 
     ////////////////////////////////////////////////////////////
     /// @brief 1-based stabilizer set index (from encoding identifier) for file-backed random stabilizers.

@@ -264,7 +264,8 @@ class CircuitFile : public CircuitBase {
     /// Used when building `CircuitFile(...)` component
     /// identifiers (e.g. `GetComponentCircuitConfigurations`).
     ///
-    /// @param circuitArgs Raw path token from the `CircuitFile(...)` argument (same convention as `ResolveCircuitFilePath`).
+    /// @param circuitArgs Raw path token from the `CircuitFile(...)` argument (same convention as
+    ///        `ResolveCircuitFilePath`).
     /// @return Normalized path as a portable string (forward slashes, no redundant `.` / `..` segments where possible).
     ////////////////////////////////////////////////////////////
     static std::string NormalizeArgumentFormat(const std::string& circuitArgs);
@@ -328,8 +329,7 @@ class CircuitFile : public CircuitBase {
     /// @throws std::runtime_error If an existing identity is missing, unreadable, or different.
     /// @throws std::filesystem::filesystem_error If staging or publication fails.
     ////////////////////////////////////////////////////////////
-    static void ValidatePersistedIdentity(
-        const std::filesystem::path& directory, const std::string& canonicalLayout);
+    static void ValidatePersistedIdentity(const std::filesystem::path& directory, const std::string& canonicalLayout);
 
     ////////////////////////////////////////////////////////////
     /// @brief Infers `(initialization, observable)` Pauli eigenstate labels from a parsed logical layout.
@@ -360,7 +360,8 @@ class CircuitFile : public CircuitBase {
     /// `ConstructParameterizedIdentifier("CircuitFile", NormalizeArgumentFormat(circuitArgs))`, i.e. the
     /// same canonical `CircuitFile(...)` string the rest of the pipeline uses as the component key.
     ///
-    /// @param circuitArgs Argument string inside `CircuitFile(...)`, i.e. the path passed to `ParseParameterizedIdentifier`.
+    /// @param circuitArgs Argument string inside `CircuitFile(...)`, i.e. the path passed to
+    ///        `ParseParameterizedIdentifier`.
     /// @return One-element vector containing the normalized parameterized identifier.
     ////////////////////////////////////////////////////////////
     static std::vector<std::string> GetComponentCircuitConfigurations(const std::string& circuitArgs);
@@ -394,7 +395,8 @@ class CircuitFile : public CircuitBase {
     ///
     /// @param circuitArgs Argument string inside `CircuitFile(...)`.
     /// @param noise Unused by the current implementation; kept for a uniform API with other circuit types.
-    /// @return Always `false` so multi-component `CircuitFile` handling keeps per-component resolution when SPAM passes.
+    /// @return Always `false` so multi-component `CircuitFile` handling keeps per-component resolution when SPAM
+    ///        passes.
     ////////////////////////////////////////////////////////////
     static bool ComponentsShareCircuitBody(const std::string& circuitArgs, Noise& noise);
 

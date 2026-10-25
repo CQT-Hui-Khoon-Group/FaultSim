@@ -85,11 +85,14 @@ void Simulate(const Configurator& cfg) {
                 auto selection = decoderSelections.find(key);
                 if (selection == decoderSelections.end()) {
                   Encoding probe(encoding, simulatorIdentifier);
-                  selection = decoderSelections.emplace(
-                      key, Encoding::FilterSupportedDecoders(probe(), cfg.decoders, true)).first;
+                  selection =
+                      decoderSelections.emplace(key, Encoding::FilterSupportedDecoders(probe(), cfg.decoders, true))
+                          .first;
                 }
                 const auto& decoders = selection->second;
-                if (decoders.empty()) continue;
+                if (decoders.empty()) {
+                  continue;
+                }
                 if (!Quiet()) {
                   std::cout << "Simulation Parameters:\n"
                             << "\tSimulator: " << simulatorIdentifier << "\n"
@@ -259,6 +262,7 @@ void Conclude() {
 int main(int argc, char** argv) {
   try {
     Configurator cfg(argc, argv);
+    EncodingBase::SetMaximumAttemptsPerTrial(cfg.maxAttemptsPerTrial);
     Welcome(cfg);
     Simulate(cfg);
     Collate(cfg);

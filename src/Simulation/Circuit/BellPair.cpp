@@ -8,21 +8,10 @@
 
 #include "BellPair.hpp"
 
-namespace {
-////////////////////////////////////////////////////////////
-/// @brief Resolve logical SPAM flags for BellPair construction and metadata queries.
-///
-/// Uses the template sites documented by BellPair::HasSPAMErrors. Each flag is
-/// OR-reduced over both wires to match the encoding's circuit-wide SPAM policy.
-///
-/// @param args Valid inner arguments returned by BellPair::NormalizeArgumentFormat.
-/// @param noise Noise model supplying logical localization predicates.
-/// @return Pair {noisy preparation, noisy readout}; flags describe localization,
-///         not whether the current physical noise strength is nonzero.
-////////////////////////////////////////////////////////////
-std::pair<bool, bool> BellPairBoundaryNoise(const std::string& args, const Noise& noise) {
+std::pair<bool, bool> BellPair::GetBoundaryNoise(const std::string& args, const Noise& noise) {
   const auto [target, readout] = SplitStringFirstDelimiter(args, '|');
-  bool noisyInit = false, noisyReadout = false;
+  bool noisyInit = false;
+  bool noisyReadout = false;
   for (std::uint64_t q = 0; q < 2; ++q) {
     const auto qubit = EncodeFlatQubitIndex(q);
     const bool positive = q == 0 ? target.back() == '+' : target.starts_with("Phi");
@@ -33,7 +22,6 @@ std::pair<bool, bool> BellPairBoundaryNoise(const std::string& args, const Noise
   }
   return {noisyInit, noisyReadout};
 }
-}  // namespace
 
 BellPair::BellPair(
     const std::string& identifier,
@@ -47,12 +35,22 @@ BellPair::BellPair(
     NoisePlacement noisePlacement,
     double decompositionApproximationTolerance)
     : CircuitBase(
-          ConstructParameterizedIdentifier("BellPair", NormalizeArgumentFormat(ParseParameterizedIdentifier(identifier).second)),
-          noiseScheme, noiseRange, physicalMetric, encodingScheme, decoderNames,
-          simulatorIdentifier, quickSimulation, noisePlacement, decompositionApproximationTolerance) {
+          ConstructParameterizedIdentifier(
+              "BellPair",
+              NormalizeArgumentFormat(ParseParameterizedIdentifier(identifier).second)),
+          noiseScheme,
+          noiseRange,
+          physicalMetric,
+          encodingScheme,
+          decoderNames,
+          simulatorIdentifier,
+          quickSimulation,
+          noisePlacement,
+          decompositionApproximationTolerance) {
   const auto args = ParseParameterizedIdentifier(circuitIdentifier).second;
   const auto [target, readout] = SplitStringFirstDelimiter(args, '|');
-  const auto q0 = EncodeFlatQubitIndex(0), q1 = EncodeFlatQubitIndex(1);
+  const auto q0 = EncodeFlatQubitIndex(0);
+  const auto q1 = EncodeFlatQubitIndex(1);
   const bool plus0 = target.back() == '+', plus1 = target.starts_with("Phi");
   const PauliEigenstate initialization{{q0, {'Z', plus0}}, {q1, {'Z', plus1}}};
   PauliOperator observable{false, {}};
@@ -63,7 +61,7 @@ BellPair::BellPair(
     observable.second = {{q0, axis}, {q1, axis}};
   }
   CircuitLayout body{{{"H", {q0}}}, {{"CNOT", {q0, q1}}}};
-  const auto [noisyInit, noisyReadout] = BellPairBoundaryNoise(args, noise);
+  const auto [noisyInit, noisyReadout] = GetBoundaryNoise(args, noise);
   if (noisyReadout) {
     if (readout.empty()) {
       const auto inverse = ConstructInverseCircuit(body);
@@ -77,17 +75,24 @@ BellPair::BellPair(
     preparation[INITIALIZATION_OPERATIONS.at(plus1 ? "+Z" : "-Z")].push_back(q1);
     body.insert(body.begin(), std::move(preparation));
   }
-  Setup({{circuitIdentifier, std::move(body)}},
-        {{initialization, {{observable, circuitIdentifier}}}},
-        noisyInit, noisyReadout, simulatorIdentifier, 2);
+  Setup(
+      {{circuitIdentifier, std::move(body)}},
+      {{initialization, {{observable, circuitIdentifier}}}},
+      noisyInit,
+      noisyReadout,
+      simulatorIdentifier,
+      2);
 }
 
 std::string BellPair::NormalizeArgumentFormat(const std::string& args) {
-  if (args.empty()) return "Phi+";
+  if (args.empty()) {
+    return "Phi+";
+  }
   const auto [target, readout] = SplitStringFirstDelimiter(args, '|');
   if ((target != "Phi+" && target != "Phi-" && target != "Psi+" && target != "Psi-") ||
       (args.find('|') != std::string::npos && readout != "XX" && readout != "YY" && readout != "ZZ")) {
-    throw std::invalid_argument("BellPair: expected Phi+/Phi-/Psi+/Psi- with optional |XX, |YY or |ZZ; omit the readout for fidelity: " + args);
+    throw std::invalid_argument(
+        "BellPair: expected Phi+/Phi-/Psi+/Psi- with optional |XX, |YY or |ZZ; omit the readout for fidelity: " + args);
   }
   return target + (readout.empty() ? "" : "|" + readout);
 }
@@ -102,7 +107,7 @@ std::pair<std::size_t, std::size_t> BellPair::GetLogicalQubitAndGateCount(const 
 }
 
 bool BellPair::HasSPAMErrors(const std::string& args, Noise& noise) {
-  const auto [initialization, readout] = BellPairBoundaryNoise(NormalizeArgumentFormat(args), noise);
+  const auto [initialization, readout] = GetBoundaryNoise(NormalizeArgumentFormat(args), noise);
   return initialization || readout;
 }
 

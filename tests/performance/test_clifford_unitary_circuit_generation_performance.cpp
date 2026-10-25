@@ -41,8 +41,8 @@ TEST(CliffordUnitaryCircuitGenerationPerformance, IdentifierParsing) {
     }
   }
   RecordProperty("parse_count", 1000 * static_cast<int>(cases.size()));
-  RecordProperty("seconds", std::to_string(
-      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()));
+  RecordProperty(
+      "seconds", std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()));
 }
 
 ////////////////////////////////////////////////////////////

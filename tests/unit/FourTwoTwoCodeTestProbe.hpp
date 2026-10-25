@@ -21,8 +21,7 @@ class FourTwoTwoCodeTestProbe : public FourTwoTwoCode {
   public:
     /// @brief Constructs the parameter-free test probe.
     /// @param simulatorIdentifier Simulator backend identifier.
-    explicit FourTwoTwoCodeTestProbe(
-        const std::string& simulatorIdentifier = "StabilizerState");
+    explicit FourTwoTwoCodeTestProbe(const std::string& simulatorIdentifier = "StabilizerState");
 
     /// @brief Configures how many subsequent acceptance calls reject.
     /// @param rejectedAttempts Number of attempts to reject.
@@ -66,10 +65,7 @@ class FourTwoTwoCodeTestProbe : public FourTwoTwoCode {
     /// @param initialization Logical preparation reference.
     /// @param noise Noise configuration for the production hook.
     /// @return Probability of passing the ideal closing checks.
-    double CheckFourTwoTwoAcceptance(
-        Simulator& state,
-        const PauliEigenstate& initialization,
-        Noise& noise) const;
+    double CheckFourTwoTwoAcceptance(Simulator& state, const PauliEigenstate& initialization, Noise& noise) const;
 
   protected:
     /// @brief Evolves an attempt and deterministically rejects the configured number of calls.
@@ -96,10 +92,12 @@ class FourTwoTwoCodeTestProbe : public FourTwoTwoCode {
     /// @brief Initial attempts rejected separately for each logical preparation.
     ////////////////////////////////////////////////////////////
     std::size_t rejectionsPerInitialization = 0;
+
     ////////////////////////////////////////////////////////////
     /// @brief Probability returned for attempts after deterministic rejections.
     ////////////////////////////////////////////////////////////
     double acceptanceProbability = 1.0;
+
     ////////////////////////////////////////////////////////////
     /// @brief Attempt counts keyed by logical preparation.
     ////////////////////////////////////////////////////////////
@@ -113,7 +111,8 @@ class FourTwoTwoCodeTestProbe : public FourTwoTwoCode {
     ////////////////////////////////////////////////////////////
     /// @brief Sampled fault proposals observed for each logical preparation.
     ////////////////////////////////////////////////////////////
-    mutable std::unordered_map<PauliEigenstate, std::vector<SampledFaultConfiguration>, ProjectHash<PauliEigenstate>> attemptFaults;
+    mutable std::unordered_map<PauliEigenstate, std::vector<SampledFaultConfiguration>, ProjectHash<PauliEigenstate>>
+        attemptFaults;
 };
 
 #endif

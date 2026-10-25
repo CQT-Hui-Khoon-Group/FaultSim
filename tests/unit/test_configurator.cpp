@@ -47,11 +47,9 @@ class ConfiguratorTest : public ::testing::Test {
     /// @brief Initialize the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      // Create temporary test directory
       testDir = std::filesystem::temp_directory_path() / "FaultSimConfiguratorTest";
       std::filesystem::create_directories(testDir);
 
-      // Create test configuration files
       CreateTestConfigs();
     }
 
@@ -59,7 +57,6 @@ class ConfiguratorTest : public ::testing::Test {
     /// @brief Release per-test fixtures and restore the saved test environment.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      // Clean up test directory
       std::filesystem::remove_all(testDir);
       ApplyTestPathRedirects();
     }
@@ -68,25 +65,21 @@ class ConfiguratorTest : public ::testing::Test {
     /// @brief Write the fixture's configuration example files.
     ////////////////////////////////////////////////////////////
     void CreateTestConfigs() {
-      // Create test circuit config
       std::filesystem::path circuitConfigPath = testDir / "test_circuit_config.txt";
       std::ofstream circuitFile(circuitConfigPath);
       circuitFile << "Memory(+X)\n";
       circuitFile.close();
 
-      // Create test encoding config
       std::filesystem::path encodingConfigPath = testDir / "test_encoding_config.txt";
       std::ofstream encodingFile(encodingConfigPath);
       encodingFile << "RotatedSurfaceCode(qubits=5,depth=10)\n";
       encodingFile.close();
 
-      // Create test noise config
       std::filesystem::path noiseConfigPath = testDir / "test_noise_config.txt";
       std::ofstream noiseFile(noiseConfigPath);
       noiseFile << "Depolarizing(X:1|Y:1|Z:1)\n";
       noiseFile.close();
 
-      // Create test decoder config
       std::filesystem::path decoderConfigPath = testDir / "test_decoder_config.txt";
       std::ofstream decoderFile(decoderConfigPath);
       decoderFile << "MWPM\n";
@@ -595,25 +588,21 @@ TEST_F(ConfiguratorTest, LegacyMetricKeysThrow) {
 /// @brief Check generic type/argument extraction for example component identifiers.
 ////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, ExampleIdentifiersSplitIntoTypeAndArguments) {
-  // Test circuit parameter parsing
   std::string circuitConfig = "Memory(+X)";
   auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
   EXPECT_EQ(circuitType, "Memory");
   EXPECT_EQ(circuitArgs, "+X");
 
-  // Test encoding parameter parsing
   std::string encodingConfig = "RotatedSurfaceCode(qubits=5,depth=10)";
   auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingConfig);
   EXPECT_EQ(encodingType, "RotatedSurfaceCode");
   EXPECT_EQ(encodingArgs, "qubits=5,depth=10");
 
-  // Test noise parameter parsing
   std::string noiseConfig = "Depolarizing(X:1|Y:1|Z:1)";
   auto [noiseType, noiseArgs] = ParseParameterizedIdentifier(noiseConfig);
   EXPECT_EQ(noiseType, "Depolarizing");
   EXPECT_EQ(noiseArgs, "X:1|Y:1|Z:1");
 
-  // Test decoder parameter parsing
   std::string decoderConfig = "MWPM";
   auto [decoderType, decoderArgs] = ParseParameterizedIdentifier(decoderConfig);
   EXPECT_EQ(decoderType, "MWPM");
@@ -624,7 +613,6 @@ TEST_F(ConfiguratorTest, ExampleIdentifiersSplitIntoTypeAndArguments) {
 /// @brief Inspect parsed example identifiers without validating them through Configurator or component constructors.
 ////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, ExampleComponentIdentifiersExposeExpectedArguments) {
-  // Test valid circuit configurations
   std::vector<std::string> validCircuits = {"Memory(+X)", "Memory(-Y)", "Memory(+Z)"};
 
   for (const auto& circuit : validCircuits) {
@@ -634,7 +622,6 @@ TEST_F(ConfiguratorTest, ExampleComponentIdentifiersExposeExpectedArguments) {
     EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
   }
 
-  // Test valid encoding configurations
   std::vector<std::string> validEncodings = {
       "RotatedSurfaceCode(qubits=5,depth=10)", "RotatedSurfaceCode(qubits=3,depth=5)", "SteaneCode", "None"};
 
@@ -649,7 +636,6 @@ TEST_F(ConfiguratorTest, ExampleComponentIdentifiersExposeExpectedArguments) {
     }
   }
 
-  // Test valid noise configurations
   std::vector<std::string> validNoiseSchemes = {
       "Depolarizing(X:1|Y:1|Z:1)", "AmplitudeDamping", "Unitary(X)", "Unitary(Y)", "Unitary(Z)"};
 
@@ -668,7 +654,6 @@ TEST_F(ConfiguratorTest, ExampleComponentIdentifiersExposeExpectedArguments) {
     }
   }
 
-  // Test valid decoder configurations
   std::vector<std::string> validDecoders = {"MWPM", "Native"};
 
   for (const auto& decoder : validDecoders) {
@@ -682,7 +667,6 @@ TEST_F(ConfiguratorTest, ExampleComponentIdentifiersExposeExpectedArguments) {
 /// @brief Read fixture text lines and split their identifiers with ParseParameterizedIdentifier.
 ////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, FixtureTextIdentifiersSplitIntoExpectedFields) {
-  // Test reading and parsing circuit configuration
   std::filesystem::path circuitConfigPath = testDir / "test_circuit_config.txt";
   std::ifstream circuitFile(circuitConfigPath);
   std::string circuitLine;
@@ -693,7 +677,6 @@ TEST_F(ConfiguratorTest, FixtureTextIdentifiersSplitIntoExpectedFields) {
   EXPECT_EQ(circuitType, "Memory");
   EXPECT_EQ(circuitArgs, "+X");
 
-  // Test reading and parsing encoding configuration
   std::filesystem::path encodingConfigPath = testDir / "test_encoding_config.txt";
   std::ifstream encodingFile(encodingConfigPath);
   std::string encodingLine;
@@ -704,7 +687,6 @@ TEST_F(ConfiguratorTest, FixtureTextIdentifiersSplitIntoExpectedFields) {
   EXPECT_EQ(encodingType, "RotatedSurfaceCode");
   EXPECT_EQ(encodingArgs, "qubits=5,depth=10");
 
-  // Test reading and parsing noise configuration
   std::filesystem::path noiseConfigPath = testDir / "test_noise_config.txt";
   std::ifstream noiseFile(noiseConfigPath);
   std::string noiseLine;
@@ -715,7 +697,6 @@ TEST_F(ConfiguratorTest, FixtureTextIdentifiersSplitIntoExpectedFields) {
   EXPECT_EQ(noiseType, "Depolarizing");
   EXPECT_EQ(noiseArgs, "X:1|Y:1|Z:1");
 
-  // Test reading and parsing decoder configuration
   std::filesystem::path decoderConfigPath = testDir / "test_decoder_config.txt";
   std::ifstream decoderFile(decoderConfigPath);
   std::string decoderLine;
@@ -731,7 +712,6 @@ TEST_F(ConfiguratorTest, FixtureTextIdentifiersSplitIntoExpectedFields) {
 /// @brief Split example identifiers across combinations without validating component compatibility.
 ////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, ExampleComponentNamesParseAcrossCombinations) {
-  // Test that different parameter combinations work together
   std::vector<std::string> circuitConfigs = {"Memory(+X)", "Memory(-Y)", "Memory(+Z)"};
 
   std::vector<std::string> encodingConfigs = {
@@ -746,7 +726,6 @@ TEST_F(ConfiguratorTest, ExampleComponentNamesParseAcrossCombinations) {
     for (const auto& encoding : encodingConfigs) {
       for (const auto& noise : noiseConfigs) {
         for (const auto& decoder : decoderConfigs) {
-          // Test that we can parse all combinations
           auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuit);
           auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encoding);
           auto [noiseType, noiseArgs] = ParseParameterizedIdentifier(noise);
@@ -757,16 +736,12 @@ TEST_F(ConfiguratorTest, ExampleComponentNamesParseAcrossCombinations) {
           EXPECT_FALSE(noiseType.empty());
           EXPECT_FALSE(decoderType.empty());
 
-          // Test that circuit type is valid
           EXPECT_TRUE(circuitType == "Memory");
 
-          // Test that encoding type is valid
           EXPECT_TRUE(encodingType == "RotatedSurfaceCode" || encodingType == "SteaneCode" || encodingType == "None");
 
-          // Test that noise type is valid
           EXPECT_TRUE(noiseType == "Depolarizing" || noiseType == "AmplitudeDamping" || noiseType == "Unitary");
 
-          // Test that decoder type is valid
           EXPECT_TRUE(decoderType == "MWPM" || decoderType == "Native");
         }
       }
@@ -778,14 +753,12 @@ TEST_F(ConfiguratorTest, ExampleComponentNamesParseAcrossCombinations) {
 /// @brief Reject missing and empty configurations; separately check a malformed text file's contents.
 ////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, MissingAndEmptyConfigurationFilesThrow) {
-  // Test handling of non-existent configuration files
   std::filesystem::path nonExistentPath = testDir / "non_existent_config.txt";
   EXPECT_FALSE(std::filesystem::exists(nonExistentPath));
   const std::string nonExistentPathString = nonExistentPath.string();
   const char* nonExistentArgv[] = {"FaultSim", nonExistentPathString.c_str()};
   EXPECT_THROW(Configurator(2, const_cast<char**>(nonExistentArgv)), std::runtime_error);
 
-  // Test handling of empty configuration files
   std::filesystem::path emptyConfigPath = testDir / "empty_config.txt";
   std::ofstream emptyFile(emptyConfigPath);
   emptyFile.close();
@@ -800,7 +773,6 @@ TEST_F(ConfiguratorTest, MissingAndEmptyConfigurationFilesThrow) {
   const char* emptyConfigArgv[] = {"FaultSim", emptyConfigPathString.c_str()};
   EXPECT_THROW(Configurator(2, const_cast<char**>(emptyConfigArgv)), std::invalid_argument);
 
-  // Test handling of malformed configuration files
   std::filesystem::path malformedConfigPath = testDir / "malformed_config.txt";
   std::ofstream malformedFile(malformedConfigPath);
   malformedFile << "InvalidFormat\n";
@@ -819,7 +791,6 @@ TEST_F(ConfiguratorTest, MissingAndEmptyConfigurationFilesThrow) {
 /// @brief Check identifier splitting for example boundary-value strings without constructing components.
 ////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, BoundaryValueIdentifierStringsPreserveArguments) {
-  // Test edge case circuit configurations
   std::vector<std::string> edgeCaseCircuits = {
       "Memory(+X)", "Memory(-X)", "Memory(+Y)", "Memory(-Y)", "Memory(+Z)", "Memory(-Z)"};
 
@@ -830,7 +801,6 @@ TEST_F(ConfiguratorTest, BoundaryValueIdentifierStringsPreserveArguments) {
     EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
   }
 
-  // Test edge case encoding configurations
   std::vector<std::string> edgeCaseEncodings = {
       "RotatedSurfaceCode(qubits=1,depth=1)", "RotatedSurfaceCode(qubits=100,depth=1000)", "SteaneCode", "None"};
 
@@ -845,7 +815,6 @@ TEST_F(ConfiguratorTest, BoundaryValueIdentifierStringsPreserveArguments) {
     }
   }
 
-  // Test edge case noise configurations
   std::vector<std::string> edgeCaseNoiseSchemes = {
       "Depolarizing(X:0|Y:0|Z:0)",
       "Depolarizing(X:1|Y:1|Z:1)",
@@ -869,7 +838,6 @@ TEST_F(ConfiguratorTest, BoundaryValueIdentifierStringsPreserveArguments) {
     }
   }
 
-  // Test edge case decoder configurations
   std::vector<std::string> edgeCaseDecoders = {"MWPM", "Native"};
 
   for (const auto& decoder : edgeCaseDecoders) {

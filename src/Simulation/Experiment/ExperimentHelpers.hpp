@@ -14,11 +14,10 @@
 #ifndef EXPERIMENT_HELPERS_HPP
 #define EXPERIMENT_HELPERS_HPP
 
-#include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Numerics/FidelityFitting.hpp>
+#include <Simulation/Utility/Utility.hpp>
 
 #include <Eigen/Dense>
-
 #include <alglib/ap.h>
 #include <alglib/interpolation.h>
 #include <algorithm>
@@ -475,8 +474,12 @@ std::optional<double> ComputeUnweightedFidelity(const ExperimentStats& stats);
 /// @return Stratum classification code.
 ////////////////////////////////////////////////////////////
 int ClassifyFaultStratum(
-    double mean, double variance, double idealLogicalSuccess, bool canonicalEndpointOnly = false,
-    double confidenceLevel = 99.0, double convergenceThreshold = 0.0);
+    double mean,
+    double variance,
+    double idealLogicalSuccess,
+    bool canonicalEndpointOnly = false,
+    double confidenceLevel = 99.0,
+    double convergenceThreshold = 0.0);
 
 ////////////////////////////////////////////////////////////
 /// @brief Weighted mean of predictor values over an empirical fault distribution `P(k)`.
@@ -578,8 +581,8 @@ void AccumulateTrialStats(
 /// @brief Appends imported trials and fills per-row probability buffers.
 ///
 /// Each accepted trial contributes one row to the shared import-rejection population. Its stored
-/// expectation is retained, target weights are recalculated, @p configurationAccepted receives true, and its reference and
-/// target configuration log probabilities are calculated when @p hasRejectTargets is true.
+/// expectation is retained, target weights are recalculated, @p configurationAccepted receives true, and its
+/// reference and target configuration log probabilities are calculated when @p hasRejectTargets is true.
 /// Per-parameter all-identity log probabilities are reused across rows. The input batch is cleared
 /// after its records are appended.
 ///

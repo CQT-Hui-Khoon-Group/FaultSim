@@ -45,27 +45,32 @@ static std::unordered_map<std::string, double> TestChannelCompositionMinimumL1(
     for (const double sign : {1.0, -1.0}) {
       CoinPackedVector column;
       for (int row = 0; row < rows; ++row) {
-        if (ptm.data()[row] != 0.0)
+        if (ptm.data()[row] != 0.0) {
           column.insert(row, sign * ptm.data()[row]);
+        }
       }
       matrix.appendCol(column);
     }
   }
-  std::vector<double> lower(columns, 0.0), upper(columns, COIN_DBL_MAX), cost(columns, 1.0);
+  std::vector<double> lower(columns, 0.0);
+  std::vector<double> upper(columns, COIN_DBL_MAX);
+  std::vector<double> cost(columns, 1.0);
   ClpSimplex model;
   model.setLogLevel(0);
   model.setPrimalTolerance(1e-10);
   model.setDualTolerance(1e-10);
   model.loadProblem(matrix, lower.data(), upper.data(), cost.data(), target.data(), target.data());
   model.dual();
-  if (!model.isProvenOptimal())
+  if (!model.isProvenOptimal()) {
     throw std::runtime_error("JointComposition diagnostic: L1 solve failed.");
+  }
   std::unordered_map<std::string, double> result;
   const auto solution = model.primalColumnSolution();
   for (std::size_t i = 0; i < labels.size(); ++i) {
     const auto value = solution[2 * i] - solution[2 * i + 1];
-    if (value != 0.0)
+    if (value != 0.0) {
       result[labels[i]] = value;
+    }
   }
   Eigen::MatrixXd reconstructed = Eigen::MatrixXd::Zero(target.rows(), target.cols());
   double normalization = 0.0;
@@ -101,12 +106,15 @@ static double TestChannelCompositionL1(const std::unordered_map<std::string, dou
 ////////////////////////////////////////////////////////////
 static double TestChannelCompositionProxyNegativity(const std::unordered_map<std::string, double>& distribution) {
   const double nonIdentity = 1.0 - (distribution.contains("I") ? distribution.at("I") : 0.0);
-  if (std::abs(nonIdentity) < 1e-14)
+  if (std::abs(nonIdentity) < 1e-14) {
     return 0.0;
+  }
   double absolute = 0.0;
-  for (const auto& [label, weight] : distribution)
-    if (label != "I")
+  for (const auto& [label, weight] : distribution) {
+    if (label != "I") {
       absolute += std::abs(weight);
+    }
+  }
   return (absolute / std::abs(nonIdentity) - 1.0) / 2.0;
 }
 
@@ -120,14 +128,17 @@ static double TestChannelCompositionProxyNegativity(const std::unordered_map<std
 static double TestChannelCompositionRejectionAcceptance(
     const std::unordered_map<std::string, double>& reference,
     const std::unordered_map<std::string, double>& target) {
-  const double referenceNorm = TestChannelCompositionL1(reference), targetNorm = TestChannelCompositionL1(target);
+  const double referenceNorm = TestChannelCompositionL1(reference);
+  const double targetNorm = TestChannelCompositionL1(target);
   double envelope = 1.0;
   for (const auto& [label, coefficient] : target) {
-    if (std::abs(coefficient) < 1e-14)
+    if (std::abs(coefficient) < 1e-14) {
       continue;
+    }
     const auto found = reference.find(label);
-    if (found == reference.end() || std::abs(found->second) < 1e-14)
+    if (found == reference.end() || std::abs(found->second) < 1e-14) {
       return 0.0;
+    }
     envelope = std::max(envelope, std::abs(coefficient / found->second) * referenceNorm / targetNorm);
   }
   return 1.0 / envelope;
@@ -157,12 +168,14 @@ static double TestChannelCompositionEstimatorVariance(
       zOnly &= (digit == 0 || digit == 3);
       digits /= 4;
     }
-    if (zOnly)
+    if (zOnly) {
       input[i] = 1.0;
+    }
   }
   double norm = 1.0;
-  for (const auto& distribution : distributions)
+  for (const auto& distribution : distributions) {
     norm *= TestChannelCompositionL1(distribution);
+  }
   double secondMoment = 0.0;
   std::function<void(std::size_t, const Eigen::VectorXd&, double)> visit;
   visit = [&](std::size_t index, const Eigen::VectorXd& state, double absoluteWeight) {
@@ -217,17 +230,20 @@ TEST(ChannelComposition, NegativityAndCostComparison) {
   for (const std::size_t qubits : {1U, 2U}) {
     const auto& basis = GetStabilizerChannelPTMs(qubits);
     for (const auto& names : sequences) {
-      if (!extensive && qubits == 2 && names != sequences.back())
+      if (!extensive && qubits == 2 && names != sequences.back()) {
         continue;
+      }
       std::vector<Channel> channels;
-      for (const auto& name : names)
+      for (const auto& name : names) {
         channels.emplace_back(name, std::tuple{1e-5, 0.1, std::size_t{5}});
-      for (const double strength : strengths)
+      }
+      for (const double strength : strengths) {
         for (bool unequal : {false, true}) {
           SCOPED_TRACE(names.front() + " q=" + std::to_string(qubits) + " r=" + std::to_string(strength));
           std::vector<std::pair<Channel, double>> applications;
           std::vector<std::unordered_map<std::string, double>> separate;
-          double separateL1 = 1, separateOptimalL1 = 1;
+          double separateL1 = 1;
+          double separateOptimalL1 = 1;
           for (std::size_t i = 0; i < channels.size(); ++i) {
             const double value = (unequal ? strength / (i + 1) : strength);
             applications.emplace_back(channels[i], value);
@@ -248,12 +264,14 @@ TEST(ChannelComposition, NegativityAndCostComparison) {
           const auto optimum = TestChannelCompositionMinimumL1(target, basis);
           EXPECT_LE(TestChannelCompositionL1(optimum), TestChannelCompositionL1(proxy) + 1e-7);
           Eigen::MatrixXd reconstructed = Eigen::MatrixXd::Zero(target.rows(), target.cols());
-          for (const auto& [label, weight] : proxy)
+          for (const auto& [label, weight] : proxy) {
             reconstructed += weight * basis.at(label);
+          }
           EXPECT_LT((reconstructed - target).norm(), 1e-6);
           std::string name;
-          for (const auto& part : names)
+          for (const auto& part : names) {
             name += (name.empty() ? "" : "+") + part;
+          }
           double separateAcceptance = 1.0;
           auto neighborApplications = applications;
           for (std::size_t i = 0; i < channels.size(); ++i) {
@@ -272,6 +290,7 @@ TEST(ChannelComposition, NegativityAndCostComparison) {
                  << std::chrono::duration<double, std::milli>(warm - cold).count() << ',' << separateAcceptance << ','
                  << TestChannelCompositionRejectionAcceptance(proxy, neighbor) << '\n';
         }
+      }
     }
   }
 }

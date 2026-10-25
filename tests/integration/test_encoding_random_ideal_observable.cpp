@@ -214,7 +214,7 @@ static double TestEncodingRandomIdealObservableComputeIdealObservableExpectation
     const PauliOperator& observable,
     const std::string& encodingScheme) {
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, logicalCircuit}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
+  const CircuitConfigurationMap initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
   TestEncodingRandomIdealObservableIdealExpectationProbeCircuit probe(
       circuitId,

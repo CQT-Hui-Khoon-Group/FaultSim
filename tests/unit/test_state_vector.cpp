@@ -63,8 +63,7 @@ static void InitializeStateVectorMeasurementNoise(
     Encoding& encoding,
     const CircuitLayout& measurementLayout) {
   std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{"MeasuredCircuit", measurementLayout}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
-      {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MeasuredCircuit"}}}};
+  CircuitConfigurationMap initObs = {{PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MeasuredCircuit"}}}};
   encoding().Initialize(circuitLayouts, initObs, noise, false, true, "StateVector");
   noise.localization().Initialize(encoding, noise);
   noise.localization().UpdateNoiseParameter(1e-1, 0);
@@ -331,12 +330,16 @@ TEST_F(StateVectorTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
 TEST_F(StateVectorTest, KrausEnsemblesMatchDensityMatrix) {
   const CircuitLayout layout = {{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}, {{"X", {{1}}}}};
   const std::vector<PauliOperator> observables = {
-      {false, {{{0}, 'Z'}}}, {false, {{{1}, 'Z'}}}, {false, {{{0}, 'X'}}},
-      {false, {{{0}, 'X'}, {{1}, 'X'}}}, {false, {{{0}, 'Y'}, {{1}, 'Y'}}},
+      {false, {{{0}, 'Z'}}},
+      {false, {{{1}, 'Z'}}},
+      {false, {{{0}, 'X'}}},
+      {false, {{{0}, 'X'}, {{1}, 'X'}}},
+      {false, {{{0}, 'Y'}, {{1}, 'Y'}}},
       {false, {{{0}, 'Z'}, {{1}, 'Z'}}}};
   // Fixed-angle diluted channels have a bounded reachable infidelity.
   for (const auto& [scheme, infidelity] : std::vector<std::pair<std::string, double>>{
-           {"AmplitudeDamping", 0.1}, {"Depolarizing", 0.1},
+           {"AmplitudeDamping", 0.1},
+           {"Depolarizing", 0.1},
            {"Mixture(1|AmplitudeDamping|1|Unitary(Z))", 0.1},
            {"ScaledComposition(1|AmplitudeDamping|0.5|Unitary(Z))", 0.1},
            {"NonunitaryWithDilutedUnitaryKraus(2|74012|PI/4)", 0.05},
@@ -349,9 +352,11 @@ TEST_F(StateVectorTest, KrausEnsemblesMatchDensityMatrix) {
           Encoding encoding("None", "StateVector");
           encoding().Initialize(
               {{"KrausEnsemble", layout}},
-              {{PauliEigenstate{{{0}, {'Z', true}}, {{1}, {'Z', true}}},
-                {{observables.front(), "KrausEnsemble"}}}},
-              noise, false, false, "StateVector");
+              {{PauliEigenstate{{{0}, {'Z', true}}, {{1}, {'Z', true}}}, {{observables.front(), "KrausEnsemble"}}}},
+              noise,
+              false,
+              false,
+              "StateVector");
           noise.localization().Initialize(encoding, noise);
           noise.localization().UpdateNoiseParameter(infidelity, 0);
           // Also exercise shared experiment initialization before direct evolution.
@@ -388,6 +393,8 @@ TEST_F(StateVectorTest, KrausEnsemblesMatchDensityMatrix) {
 
 ////////////////////////////////////////////////////////////
 /// @brief Zero/full damping and the normalized no-jump branch retain their physical action.
+///
+/// Full damping faults every location, so that stratum requests all of them.
 ////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, KrausAmplitudeDampingBranches) {
   const CircuitLayout layout = {{{"I", {{0}}}}};
@@ -397,9 +404,13 @@ TEST_F(StateVectorTest, KrausAmplitudeDampingBranches) {
     encoding().Initialize(
         {{"DampingBranches", layout}},
         {{PauliEigenstate{{{0}, {'Z', true}}}, {{PauliOperator{false, {{{0}, 'Z'}}}, "DampingBranches"}}}},
-        noise, false, false, "StateVector");
+        noise,
+        false,
+        false,
+        "StateVector");
     noise.localization().Initialize(encoding, noise);
-    noise.localization().UpdateNoiseParameter(infidelity, 0);
+    const std::size_t faultCount = ((infidelity == 1.0) ? noise.localization().GetFaultLocationCount() : 0);
+    noise.localization().UpdateNoiseParameter(infidelity, faultCount);
     noise.localization().ConstructNoiseMap(encoding, noise);
     int jumps = 0;
     for (int shot = 0; shot < 1000; ++shot) {
@@ -442,7 +453,10 @@ TEST_F(StateVectorTest, KrausWorkspaceAndSeededOverloads) {
   encoding().Initialize(
       {{"KrausCopies", fullLayout}},
       {{PauliEigenstate{{{0}, {'Z', true}}}, {{PauliOperator{false, {{{0}, 'Z'}}}, "KrausCopies"}}}},
-      noise, false, false, "StateVector");
+      noise,
+      false,
+      false,
+      "StateVector");
   noise.localization().Initialize(encoding, noise);
   noise.localization().UpdateNoiseParameter(0.2, 0);
   noise.localization().ConstructNoiseMap(encoding, noise);
@@ -453,7 +467,8 @@ TEST_F(StateVectorTest, KrausWorkspaceAndSeededOverloads) {
     initial.Evolve(layout, {}, noise);
     initial.AddQubits(std::uint64_t{1});
     initial.RegisterQubits({{0}, {1}});
-    StateVector copy(initial), assigned(1);
+    StateVector copy(initial);
+    StateVector assigned(1);
     assigned = initial;
     SimulatorBase::ExecutionRecord record;
     copy.SetExecutionRecord(&record);
@@ -462,8 +477,10 @@ TEST_F(StateVectorTest, KrausWorkspaceAndSeededOverloads) {
     assigned.Evolve(*assigned.PrepareCircuit(layout), {}, noise);
     EXPECT_EQ(initial.GetMeasurementRegister(), copy.GetMeasurementRegister());
     EXPECT_EQ(initial.GetMeasurementRegister(), assigned.GetMeasurementRegister());
-    EXPECT_NEAR(initial.PeekPauliExpectation({false, {{{0}, 'X'}}}),
-                assigned.PeekPauliExpectation({false, {{{0}, 'X'}}}), 1e-12);
+    EXPECT_NEAR(
+        initial.PeekPauliExpectation({false, {{{0}, 'X'}}}),
+        assigned.PeekPauliExpectation({false, {{{0}, 'X'}}}),
+        1e-12);
     EXPECT_FALSE(record.operations.empty());
   }
 }
@@ -478,12 +495,16 @@ TEST_F(StateVectorTest, UnitaryNoisePreservesMeasurementRandomStream) {
   encoding().Initialize(
       {{"UnitaryStream", layout}},
       {{PauliEigenstate{{{0}, {'Z', true}}}, {{PauliOperator{false, {{{0}, 'Z'}}}, "UnitaryStream"}}}},
-      noise, false, false, "StateVector");
+      noise,
+      false,
+      false,
+      "StateVector");
   noise.localization().Initialize(encoding, noise);
   noise.localization().UpdateNoiseParameter(0.1, 0);
   noise.localization().ConstructNoiseMap(encoding, noise);
   for (std::uint64_t seed = 0; seed < 64; ++seed) {
-    StateVector reference(1), noisy(1);
+    StateVector reference(1);
+    StateVector noisy(1);
     reference.RegisterQubits({{0}});
     noisy.RegisterQubits({{0}});
     reference.H({0});

@@ -126,4 +126,14 @@ double DecoderUniformMixtureParameter(
 ////////////////////////////////////////////////////////////
 std::vector<FaultEvent> CanonicalizeDecoderFaults(const DecoderFaultCalibration& calibration, const Noise& noise);
 
+////////////////////////////////////////////////////////////
+/// @brief Computes the fixed endpoint metric once per policy and arity.
+///
+/// @param mode Uniform policy.
+/// @param arity Local noise arity.
+/// @param worst Whether to minimize pure-state fidelity.
+/// @return Infidelity at the original mixture endpoint q=1.
+////////////////////////////////////////////////////////////
+double ComputeUniformEndpointInfidelity(DecoderFaultModelMode mode, int arity, bool worst);
+
 #endif

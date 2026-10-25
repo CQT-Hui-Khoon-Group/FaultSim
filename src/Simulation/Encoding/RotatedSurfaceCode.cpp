@@ -26,8 +26,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <random>
 #include <set>
@@ -85,10 +85,12 @@ void RotatedSurfaceCode::Setup(Noise& noise) {
   surgeryReadoutParities.clear();
   surgeryFidelityImages.clear();
   CircuitLayout body = logicalCircuit;
-  if (noisyInitalization && !body.empty())
+  if (noisyInitalization && !body.empty()) {
     body.erase(body.begin());
-  if (noisyObservables && !body.empty())
+  }
+  if (noisyObservables && !body.empty()) {
     body.pop_back();
+  }
   const bool idle = std::all_of(body.begin(), body.end(), [](const auto& layer) {
     return std::all_of(layer.begin(), layer.end(), [](const auto& operation) { return operation.first == "I"; });
   });
@@ -100,8 +102,9 @@ void RotatedSurfaceCode::Setup(Noise& noise) {
   const bool noisyYBoundary = !logicalCircuit.empty() &&
       ((noisyInitalization && hasYBoundary(logicalCircuit.front())) ||
        (noisyObservables && hasYBoundary(logicalCircuit.back())));
-  if (idle && !noisyYBoundary)
+  if (idle && !noisyYBoundary) {
     return;
+  }
 
   const int d = CheckedIntegerCast<int>(distance, "surface surgery distance");
   const int step = 2 * d + 2;
@@ -111,29 +114,34 @@ void RotatedSurfaceCode::Setup(Noise& noise) {
         {offset + 1, offset + 2 * d - 1, offset + 1, offset + 2 * d - 1}, {'X', 'X', 'Z', 'Z'}, 2));
   }
   surgeryStages = BuildCliffordSurgery(distance, body, logicalQubits);
-  for (auto& stage : surgeryStages)
+  for (auto& stage : surgeryStages) {
     stage.logicalCycle += noisyInitalization ? 1 : 0;
+  }
   BuildPatches();
   CircuitLayout physical;
-  for (const auto& stage : surgeryStages)
+  for (const auto& stage : surgeryStages) {
     physical.insert(physical.end(), stage.circuit.begin(), stage.circuit.end());
+  }
 
   constexpr auto width = stim::MAX_BITWORD_WIDTH;
   auto tableau = [&](const CircuitLayout& layout) {
     std::ostringstream text;
     text << "I " << logicalQubits.size() - 1 << '\n';
-    for (const auto& layer : layout)
+    for (const auto& layer : layout) {
       for (const auto& [operation, targets] : layer) {
         const auto found = CLIFFORD_PRIMITIVE_EXECUTION_EXPANSIONS_ALL_QUBITS.find(operation);
         const auto primitives = found == CLIFFORD_PRIMITIVE_EXECUTION_EXPANSIONS_ALL_QUBITS.end()
-            ? std::vector<std::string>{operation} : found->second;
+            ? std::vector<std::string>{operation}
+            : found->second;
         for (const auto& primitive : primitives) {
           text << (primitive == "St" ? "S_DAG" : primitive == "CNOT" ? "CX" : primitive);
-          for (const auto& q : targets)
+          for (const auto& q : targets) {
             text << ' ' << logicalQubitID.at(q);
+          }
           text << '\n';
         }
       }
+    }
     return stim::circuit_to_tableau<width>(stim::Circuit(text.str()), false, false, false);
   };
   const auto ideal = tableau(body);
@@ -142,8 +150,9 @@ void RotatedSurfaceCode::Setup(Noise& noise) {
     PauliOperator result{bool(pauli.sign), {}};
     for (std::size_t block = 0; block < logicalQubits.size(); ++block) {
       const char axis = pauli.xs[block] ? (pauli.zs[block] ? 'Y' : 'X') : (pauli.zs[block] ? 'Z' : 'I');
-      if (axis != 'I')
+      if (axis != 'I') {
         result = MultiplyPauliOperators(result, BuildLogicalPauliOperator(block, axis));
+      }
     }
     return result;
   };
@@ -167,12 +176,14 @@ void RotatedSurfaceCode::Setup(Noise& noise) {
   }
 
   std::vector<std::pair<PauliOperator, PauliOperator>> logicalQueries;
-  for (const auto& [output, input] : requestedFlows)
+  for (const auto& [output, input] : requestedFlows) {
     logicalQueries.emplace_back(input, output);
+  }
   const auto logicalParities = GetSurgeryParitiesFromBasis(physicalFlows, logicalQueries);
   for (std::size_t i = 0; i < logicalQueries.size(); ++i) {
-    if (!logicalParities[i])
+    if (!logicalParities[i]) {
       throw std::invalid_argument("Surface surgery: requested logical Pauli flow does not exist");
+    }
     surgeryByproducts.emplace(logicalQueries[i].second, *logicalParities[i]);
   }
 
@@ -184,12 +195,15 @@ void RotatedSurfaceCode::Setup(Noise& noise) {
       std::string reset = "RZ";
       {
         const auto& q = logicalQubits[cell];
-        for (const auto& [operation, targets] : logicalCircuit.front())
-          if (std::find(targets.begin(), targets.end(), q) != targets.end())
+        for (const auto& [operation, targets] : logicalCircuit.front()) {
+          if (std::find(targets.begin(), targets.end(), q) != targets.end()) {
             reset = operation;
+          }
+        }
       }
-      if (reset.empty() || reset[0] != 'R')
+      if (reset.empty() || reset[0] != 'R') {
         throw std::invalid_argument("Surface surgery requires a reset initialization layer");
+      }
       if (reset.back() == 'Y') {
         auto stages = BuildYPreparationSurgery(distance);
         const auto shift = CheckedIntegerCast<std::uint16_t>((cell + 1) * step, "Y preparation offset");
@@ -199,28 +213,38 @@ void RotatedSurfaceCode::Setup(Noise& noise) {
             q[0] += shift;
             q[1] += shift;
           };
-          for (auto& layer : stage.circuit)
-            for (auto& [gate, sites] : layer)
-              for (auto& q : sites) move(q);
-          for (auto& q : stage.data) move(q);
+          for (auto& layer : stage.circuit) {
+            for (auto& [gate, sites] : layer) {
+              for (auto& q : sites) {
+                move(q);
+              }
+            }
+          }
+          for (auto& q : stage.data) {
+            move(q);
+          }
           for (auto& check : stage.checks) {
             move(check.ancilla);
-            for (auto& q : check.support) move(q);
+            for (auto& q : check.support) {
+              move(q);
+            }
           }
-          for (auto& face : stage.transitions)
+          for (auto& face : stage.transitions) {
             for (auto& p : face.vertices) {
               std::swap(p[0], p[1]);
               p[0] += shift;
               p[1] += shift;
             }
+          }
         }
         preparedY.emplace(cell, reset == "R_Y");
         preparations.push_back(std::move(stages));
         continue;
       }
       const char axis = reset.back();
-      if (axis != 'X' && axis != 'Z')
+      if (axis != 'X' && axis != 'Z') {
         throw std::invalid_argument("Surface surgery initialization axis must be X, Y or Z");
+      }
       const auto& patch = surgeryInputPatches[cell];
       CircuitLayout preparation(2);
       auto& targets = preparation[0][axis == 'X' ? "RX" : "RZ"];
@@ -230,15 +254,18 @@ void RotatedSurfaceCode::Setup(Noise& noise) {
         flips.insert(flips.end(), patch.data.begin(), patch.data.end());
       }
       std::vector<RotatedSurgeryStage> stages(GetRotatedRoundCount(noise, distance), patch);
-      for (auto& stage : stages)
+      for (auto& stage : stages) {
         stage.label = "Prepare: hold code space";
+      }
       stages.front().circuit.insert(stages.front().circuit.begin(), preparation.begin(), preparation.end());
       preparations.push_back(std::move(stages));
     }
     // Independent blocks prepare concurrently. Finished blocks keep checking
     // their code space while a longer neighboring preparation completes.
     std::size_t count = 0;
-    for (const auto& stages : preparations) count = std::max(count, stages.size());
+    for (const auto& stages : preparations) {
+      count = std::max(count, stages.size());
+    }
     for (std::size_t index = 0; index < count; ++index) {
       RotatedSurgeryStage combined;
       combined.label = index == 0 && !preparedY.empty() ? "Y: mixed-basis preparation" : "Prepare: hold code space";
@@ -249,25 +276,30 @@ void RotatedSurfaceCode::Setup(Noise& noise) {
         combined.checks.insert(combined.checks.end(), stage.checks.begin(), stage.checks.end());
         combined.transitions.insert(combined.transitions.end(), stage.transitions.begin(), stage.transitions.end());
         combined.circuit.resize(std::max(combined.circuit.size(), stage.circuit.size()));
-        for (std::size_t layer = 0; layer < stage.circuit.size(); ++layer)
+        for (std::size_t layer = 0; layer < stage.circuit.size(); ++layer) {
           for (const auto& [operation, sites] : stage.circuit[layer]) {
             auto& targets = combined.circuit[layer][operation];
             targets.insert(targets.end(), sites.begin(), sites.end());
           }
+        }
       }
       prefix.push_back(std::move(combined));
     }
   }
   std::uint64_t prefixCycles = 0;
-  for (const auto& stage : prefix)
+  for (const auto& stage : prefix) {
     prefixCycles += stage.circuit.size();
-  for (auto& [pauli, parity] : surgeryByproducts)
-    for (auto& [cycle, coordinate] : parity.measurements)
+  }
+  for (auto& [pauli, parity] : surgeryByproducts) {
+    for (auto& [cycle, coordinate] : parity.measurements) {
       cycle += prefixCycles;
+    }
+  }
   if (!preparedY.empty()) {
     CircuitLayout preparation;
-    for (const auto& stage : prefix)
+    for (const auto& stage : prefix) {
       preparation.insert(preparation.end(), stage.circuit.begin(), stage.circuit.end());
+    }
     for (const auto& [block, negative] : preparedY) {
       // Direct preparation yields a known, measurement-dependent Y sign.
       // Interpret its correction as logical X and propagate it through the
@@ -279,12 +311,17 @@ void RotatedSurfaceCode::Setup(Noise& noise) {
         bool anticommutes = false;
         for (const auto& [q, axis] : correction.second) {
           const auto found = input.second.find(q);
-          if (found != input.second.end() && found->second != axis) anticommutes = !anticommutes;
+          if (found != input.second.end() && found->second != axis) {
+            anticommutes = !anticommutes;
+          }
         }
-        if (!anticommutes) continue;
+        if (!anticommutes) {
+          continue;
+        }
         auto& byproduct = surgeryByproducts.at(output);
         byproduct.negative ^= parity.negative;
-        byproduct.measurements.insert(byproduct.measurements.end(), parity.measurements.begin(), parity.measurements.end());
+        byproduct.measurements.insert(
+            byproduct.measurements.end(), parity.measurements.begin(), parity.measurements.end());
       }
     }
   }
@@ -294,8 +331,9 @@ void RotatedSurfaceCode::Setup(Noise& noise) {
     std::uint64_t offset = prefixCycles + physical.size();
     std::set<std::size_t> measuredBlocks;
     for (const auto& [operation, targets] : logicalCircuit.back()) {
-      if (operation != "MX" && operation != "MY" && operation != "MZ")
+      if (operation != "MX" && operation != "MY" && operation != "MZ") {
         throw std::invalid_argument("Surface surgery requires a final Pauli readout layer");
+      }
       for (const auto& q : targets) {
         const auto block = logicalQubitID.at(q);
         std::vector<RotatedSurgeryStage> readout;
@@ -308,20 +346,29 @@ void RotatedSurfaceCode::Setup(Noise& noise) {
               site[0] = CheckedIntegerCast<std::uint16_t>(site[1] + shift, "Y readout x");
               site[1] = CheckedIntegerCast<std::uint16_t>(x + shift, "Y readout y");
             };
-            for (auto& layer : stage.circuit)
-              for (auto& [gate, sites] : layer)
-                for (auto& site : sites) move(site);
-            for (auto& site : stage.data) move(site);
+            for (auto& layer : stage.circuit) {
+              for (auto& [gate, sites] : layer) {
+                for (auto& site : sites) {
+                  move(site);
+                }
+              }
+            }
+            for (auto& site : stage.data) {
+              move(site);
+            }
             for (auto& check : stage.checks) {
               move(check.ancilla);
-              for (auto& site : check.support) move(site);
+              for (auto& site : check.support) {
+                move(site);
+              }
             }
-            for (auto& defect : stage.transitions)
+            for (auto& defect : stage.transitions) {
               for (auto& vertex : defect.vertices) {
                 std::swap(vertex[0], vertex[1]);
                 vertex[0] += shift;
                 vertex[1] += shift;
               }
+            }
           }
         } else {
           RotatedSurgeryStage finish;
@@ -332,17 +379,20 @@ void RotatedSurfaceCode::Setup(Noise& noise) {
         CircuitLayout physicalReadout;
         for (auto& stage : readout) {
           stage.logicalCycle = logicalCircuit.size() - 1;
-          for (std::size_t cell = 0; cell < surgeryInputPatches.size(); ++cell)
+          for (std::size_t cell = 0; cell < surgeryInputPatches.size(); ++cell) {
             if (cell != block && !measuredBlocks.contains(cell)) {
               const auto& patch = surgeryInputPatches[cell];
               stage.data.insert(stage.data.end(), patch.data.begin(), patch.data.end());
               stage.checks.insert(stage.checks.end(), patch.checks.begin(), patch.checks.end());
             }
+          }
           physicalReadout.insert(physicalReadout.end(), stage.circuit.begin(), stage.circuit.end());
         }
-        auto parity = GetSurgeryMeasurementParity(physicalReadout, BuildLogicalPauliOperator(block, operation.back()), {false, {}});
-        for (auto& [cycle, coordinate] : parity.measurements)
+        auto parity = GetSurgeryMeasurementParity(
+            physicalReadout, BuildLogicalPauliOperator(block, operation.back()), {false, {}});
+        for (auto& [cycle, coordinate] : parity.measurements) {
           cycle += offset;
+        }
         surgeryReadoutParities.emplace(q, std::move(parity));
         offset += physicalReadout.size();
         surgeryStages.insert(surgeryStages.end(), readout.begin(), readout.end());
@@ -351,52 +401,62 @@ void RotatedSurfaceCode::Setup(Noise& noise) {
     }
   }
   std::vector<PauliOperator> initialChecks;
-  if (!noisyInitalization)
-    for (const auto& patch : surgeryInputPatches)
+  if (!noisyInitalization) {
+    for (const auto& patch : surgeryInputPatches) {
       for (const auto& check : patch.checks) {
         PauliOperator pauli{false, {}};
-        for (const auto& site : check.support)
+        for (const auto& site : check.support) {
           pauli.second[site] = check.pauliType;
+        }
         initialChecks.push_back(std::move(pauli));
       }
+    }
+  }
   surgeryDetectorModel = BuildSurgeryDetectorModel(surgeryStages, initialChecks);
   std::uint64_t cycle = 0;
   std::set<QubitCoordinates> sites;
-  for (const auto& stage : surgeryStages)
+  for (const auto& stage : surgeryStages) {
     for (const auto& layer : stage.circuit) {
-      for (const auto& [operation, targets] : layer)
+      for (const auto& [operation, targets] : layer) {
         for (const auto& q : targets) {
           sites.insert(q);
-          if (operation[0] == 'M' &&
-              (!surgeryMeasurementAnchor || std::pair{cycle, q} < *surgeryMeasurementAnchor))
+          if (operation[0] == 'M' && (!surgeryMeasurementAnchor || std::pair{cycle, q} < *surgeryMeasurementAnchor)) {
             surgeryMeasurementAnchor = std::pair{cycle, q};
+          }
         }
+      }
       ++cycle;
     }
+  }
   encodedQubitCount = sites.size();
 }
 
 CircuitLayout RotatedSurfaceCode::BuildYBoundaryTransition(const std::size_t codeDistance) {
-  if (codeDistance < 3 || codeDistance % 2 == 0)
+  if (codeDistance < 3 || codeDistance % 2 == 0) {
     throw std::invalid_argument("BuildYBoundaryTransition: distance must be odd and at least three");
-  if (codeDistance > std::numeric_limits<std::uint16_t>::max() / 2)
+  }
+  if (codeDistance > std::numeric_limits<std::uint16_t>::max() / 2) {
     throw std::overflow_error("BuildYBoundaryTransition: patch coordinates exceed uint16 range");
+  }
 
   const int edge = static_cast<int>(2 * codeDistance);
   std::set<std::pair<int, int>> sites;
-  for (int x = 1; x < edge; x += 2)
-    for (int y = 1; y < edge; y += 2)
+  for (int x = 1; x < edge; x += 2) {
+    for (int y = 1; y < edge; y += 2) {
       sites.emplace(x, y);
+    }
+  }
   for (int x = 0; x <= edge; x += 2) {
     for (int y = 0; y <= edge; y += 2) {
-      if ((x == 0 || x == edge) && (y == 0 || y == edge))
+      if ((x == 0 || x == edge) && (y == 0 || y == edge)) {
         continue;
+      }
       const bool xCheck = (x + y) % 4 == 2;
       const bool input = ((y != 0 && y != edge) || xCheck) && ((x != 0 && x != edge) || !xCheck);
-      const bool output = (y != 0 || !xCheck) && (y != edge || xCheck) &&
-                          (x != 0 || !xCheck) && (x != edge || xCheck);
-      if (input || output)
+      const bool output = (y != 0 || !xCheck) && (y != edge || xCheck) && (x != 0 || !xCheck) && (x != edge || xCheck);
+      if (input || output) {
         sites.emplace(x, y);
+      }
     }
   }
 
@@ -404,10 +464,16 @@ CircuitLayout RotatedSurfaceCode::BuildYBoundaryTransition(const std::size_t cod
   auto coordinate = [](const int x, const int y) {
     return QubitCoordinates{static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y)};
   };
-  auto couple = [&](const std::size_t layer, const char* operation, const int x, const int y,
-                    const int dx, const int dy, const bool reverse) {
-    if (!sites.contains({x + dx, y + dy}))
+  auto couple = [&](const std::size_t layer,
+                    const char* operation,
+                    const int x,
+                    const int y,
+                    const int dx,
+                    const int dy,
+                    const bool reverse) {
+    if (!sites.contains({x + dx, y + dy})) {
       return;
+    }
     const auto check = coordinate(x, y);
     const auto data = coordinate(x + dx, y + dy);
     auto& targets = result[layer][operation];
@@ -415,12 +481,15 @@ CircuitLayout RotatedSurfaceCode::BuildYBoundaryTransition(const std::size_t cod
     targets.push_back(reverse ? check : data);
   };
   for (const auto& [x, y] : sites) {
-    if (x > y)
+    if (x > y) {
       result[6]["H"].push_back(coordinate(x, y));
-    if (x == y && x % 2 == 0)
+    }
+    if (x == y && x % 2 == 0) {
       result[6]["SqrtX"].push_back(coordinate(x, y));
-    if (x % 2 != 0)
+    }
+    if (x % 2 != 0) {
       continue;
+    }
     const bool xCheck = (x + y) % 4 == 2;
     const bool top = y == 0;
     const bool right = x == edge;
@@ -428,33 +497,42 @@ CircuitLayout RotatedSurfaceCode::BuildYBoundaryTransition(const std::size_t cod
     const bool diagonal = x == y || x == y + 2;
     const bool upper = x > y + 2;
 
-    if ((xCheck && !right) || top)
+    if ((xCheck && !right) || top) {
       result[0]["RX"].push_back(coordinate(x, y));
-    if ((!xCheck && !top) || right)
+    }
+    if ((!xCheck && !top) || right) {
       result[0]["RZ"].push_back(coordinate(x, y));
+    }
     if ((xCheck && !right) || (!xCheck && !top)) {
       couple(1, "CNOT", x, y, -1, 1, !xCheck);
       couple(2, "CNOT", x, y, xCheck ? 1 : -1, xCheck ? 1 : -1, !xCheck);
     }
     if (xCheck) {
       couple(3, "CNOT", x, y, -1, -1, !lower);
-      if (upper)
+      if (upper) {
         couple(4, "CNOT", x, y, -1, 1, true);
-      if (lower)
+      }
+      if (lower) {
         couple(4, "CNOT", x, y, 1, -1, false);
-      if (diagonal && !top)
+      }
+      if (diagonal && !top) {
         couple(5, "XCY", x, y, -1, 1, true);
+      }
     } else {
       couple(3, diagonal ? "XCY" : "CNOT", x, y, 1, 1, lower);
-      if (upper)
+      if (upper) {
         couple(4, "CNOT", x, y, -1, 1, false);
-      if (lower)
+      }
+      if (lower) {
         couple(4, "CNOT", x, y, 1, -1, true);
+      }
     }
-    if ((xCheck && !top) || right)
+    if ((xCheck && !top) || right) {
       result[7]["MX"].push_back(coordinate(x, y));
-    if ((!xCheck && !right) || top)
+    }
+    if ((!xCheck && !right) || top) {
       result[7]["MZ"].push_back(coordinate(x, y));
+    }
   }
   result[7]["MY"].push_back(coordinate(1, 1));
   return result;
@@ -473,8 +551,8 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildYReadoutSurgery(const 
         : std::array<std::pair<int, int>, 4>{{{1, -1}, {1, 1}, {-1, -1}, {-1, 1}}};
     for (std::size_t i = 0; i < check.support.size(); ++i) {
       const auto& target = check.support[i];
-      const std::pair delta{static_cast<int>(target[0]) - check.ancilla[0],
-                            static_cast<int>(target[1]) - check.ancilla[1]};
+      const std::pair delta{
+          static_cast<int>(target[0]) - check.ancilla[0], static_cast<int>(target[1]) - check.ancilla[1]};
       const auto layer = static_cast<std::size_t>(std::find(order.begin(), order.end(), delta) - order.begin());
       check.scheduleOrder[i] = layer;
       auto& targets = boundary.circuit[layer + 1]["CNOT"];
@@ -502,8 +580,9 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildYReadoutSurgery(const 
   stages.push_back(boundary);
   auto& readout = stages.back();
   readout.label = "Y: mixed-basis readout";
-  for (const auto& target : readout.data)
+  for (const auto& target : readout.data) {
     readout.circuit.back()[target[0] + target[1] < edge + 2 ? "MZ" : "MX"].push_back(target);
+  }
   readout.data.clear();
   readout.checks.clear();
   return stages;
@@ -519,14 +598,17 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildYPreparationSurgery(co
     stage.label = i == readout.size() - 1 ? "Y: mixed-basis preparation" : "Y: prepare boundary";
     stage.circuit.clear();
     stage.transitions = readout[i].transitions;
-    for (auto& face : stage.transitions)
-      for (auto& vertex : face.vertices)
+    for (auto& face : stage.transitions) {
+      for (auto& vertex : face.vertices) {
         vertex[2] = readout[i].circuit.size() - vertex[2];
+      }
+    }
     for (auto layer = readout[i].circuit.rbegin(); layer != readout[i].circuit.rend(); ++layer) {
       InstructionCycle reversed;
       for (const auto& [operation, sites] : *layer) {
         const auto inverse = operation[0] == 'M' ? "R" + operation.substr(1)
-            : operation[0] == 'R' ? "M" + operation.substr(1) : INVERSE_CLIFFORD_OPERATIONS.at(operation);
+            : operation[0] == 'R'                ? "M" + operation.substr(1)
+                                                 : INVERSE_CLIFFORD_OPERATIONS.at(operation);
         reversed[inverse] = sites;
       }
       stage.circuit.push_back(std::move(reversed));
@@ -535,10 +617,10 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildYPreparationSurgery(co
       // Keep each prepared patch's cap separate when several logical blocks
       // initialize concurrently; never span the space between their patches.
       const double extent = edge;
-      stage.transitions.push_back({'X', {{0, 0, 0}, {extent, 0, 0}, {0, extent, 0}},
-          true, "Mixed-basis Y preparation"});
-      stage.transitions.push_back({'Z', {{extent, 0, 0}, {extent, extent, 0}, {0, extent, 0}},
-          true, "Mixed-basis Y preparation"});
+      stage.transitions.push_back(
+          {'X', {{0, 0, 0}, {extent, 0, 0}, {0, extent, 0}}, true, "Mixed-basis Y preparation"});
+      stage.transitions.push_back(
+          {'Z', {{extent, 0, 0}, {extent, extent, 0}, {0, extent, 0}}, true, "Mixed-basis Y preparation"});
     }
     result.push_back(std::move(stage));
   }
@@ -546,10 +628,12 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildYPreparationSurgery(co
 }
 
 std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildHadamardSurgery(const std::size_t codeDistance) {
-  if (codeDistance < 3 || codeDistance % 2 == 0)
+  if (codeDistance < 3 || codeDistance % 2 == 0) {
     throw std::invalid_argument("BuildHadamardSurgery: distance must be odd and at least three");
-  if (codeDistance > (std::numeric_limits<std::uint16_t>::max() - 2) / 4)
+  }
+  if (codeDistance > (std::numeric_limits<std::uint16_t>::max() - 2) / 4) {
     throw std::overflow_error("BuildHadamardSurgery: patch coordinates exceed uint16 range");
+  }
   const int d = static_cast<int>(codeDistance);
   auto coordinate = [](const int x, const int y) {
     return QubitCoordinates{static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y)};
@@ -557,69 +641,76 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildHadamardSurgery(const 
   // The two irregular patches move the logical corner across the extended
   // rectangle. Their coupling orders differ to keep hooks transverse to the
   // changing logical paths. A uniform order across these stages loses distance.
-  auto patch = [&](const int y0, const int y1, const int xParity, const char kind,
-                   const int shiftX = 0, const int shiftY = 0) {
-    RotatedSurgeryStage result;
-    std::set<std::pair<int, int>> data;
-    for (int x = 1; x < 2 * d; x += 2)
-      for (int y = y0; y <= y1; y += 2)
-        if (kind != 'c' || x != 2 * d - 1 || y != 1)
-          data.emplace(x, y);
-    for (const auto& [x, y] : data)
-      result.data.push_back(coordinate(x + shiftX, y + shiftY));
-    for (int x = 0; x <= 2 * d; x += 2) {
-      for (int y = y0 - 1; y <= y1 + 1; y += 2) {
-        const char axis = (x + y) % 4 == xParity ? 'X' : 'Z';
-        if ((x == 0 || x == 2 * d) && (y == y0 - 1 || y == y1 + 1))
-          continue;
-        if (kind == 'c' || kind == 'd') {
-          if (x == 0 && (y == 2 * d || axis != (y < 2 * d ? 'X' : 'Z')))
-            continue;
-          if (x == 2 * d && axis != (kind == 'c' ? 'Z' : 'X'))
-            continue;
-          if ((y == y0 - 1 && axis != 'Z') || (y == y1 + 1 && axis != 'X'))
-            continue;
-        } else if (((x == 0 || x == 2 * d) && axis != 'X') ||
-                   ((y == y0 - 1 || y == y1 + 1) && axis != 'Z')) {
-          continue;
-        }
-        const bool flipped = kind == 'c' ? x + y >= 2 * d + 2 : kind == 'd' && y - x < 2 * d;
-        std::array<std::pair<int, int>, 4> order = (axis == 'X') != flipped
-            ? std::array<std::pair<int, int>, 4>{{{1, 1}, {1, -1}, {-1, 1}, {-1, -1}}}
-            : std::array<std::pair<int, int>, 4>{{{1, 1}, {-1, 1}, {1, -1}, {-1, -1}}};
-        RotatedStabilizerSpec check;
-        check.pauliType = axis;
-        check.ancilla = coordinate(x + shiftX, y + shiftY);
-        for (std::size_t layer = 0; layer < order.size(); ++layer) {
-          auto [dx, dy] = order[layer];
-          if (kind == 'd') {
-            const int oldDx = dx;
-            dx = -dy;
-            dy = oldDx;
-          }
-          if (data.contains({x + dx, y + dy})) {
-            check.support.push_back(coordinate(x + dx + shiftX, y + dy + shiftY));
-            check.scheduleOrder.push_back(layer);
+  auto patch =
+      [&](const int y0, const int y1, const int xParity, const char kind, const int shiftX = 0, const int shiftY = 0) {
+        RotatedSurgeryStage result;
+        std::set<std::pair<int, int>> data;
+        for (int x = 1; x < 2 * d; x += 2) {
+          for (int y = y0; y <= y1; y += 2) {
+            if (kind != 'c' || x != 2 * d - 1 || y != 1) {
+              data.emplace(x, y);
+            }
           }
         }
-        if (check.support.size() >= 2) {
-          check.stabilizerId = result.checks.size();
-          result.checks.push_back(std::move(check));
+        for (const auto& [x, y] : data) {
+          result.data.push_back(coordinate(x + shiftX, y + shiftY));
         }
-      }
-    }
-    result.circuit.resize(6);
-    for (const auto& check : result.checks) {
-      result.circuit.front()[check.pauliType == 'X' ? "RX" : "RZ"].push_back(check.ancilla);
-      for (std::size_t i = 0; i < check.support.size(); ++i) {
-        auto& targets = result.circuit[1 + check.scheduleOrder[i]]["CNOT"];
-        targets.push_back(check.pauliType == 'X' ? check.ancilla : check.support[i]);
-        targets.push_back(check.pauliType == 'X' ? check.support[i] : check.ancilla);
-      }
-      result.circuit.back()[check.pauliType == 'X' ? "MX" : "MZ"].push_back(check.ancilla);
-    }
-    return result;
-  };
+        for (int x = 0; x <= 2 * d; x += 2) {
+          for (int y = y0 - 1; y <= y1 + 1; y += 2) {
+            const char axis = (x + y) % 4 == xParity ? 'X' : 'Z';
+            if ((x == 0 || x == 2 * d) && (y == y0 - 1 || y == y1 + 1)) {
+              continue;
+            }
+            if (kind == 'c' || kind == 'd') {
+              if (x == 0 && (y == 2 * d || axis != (y < 2 * d ? 'X' : 'Z'))) {
+                continue;
+              }
+              if (x == 2 * d && axis != (kind == 'c' ? 'Z' : 'X')) {
+                continue;
+              }
+              if ((y == y0 - 1 && axis != 'Z') || (y == y1 + 1 && axis != 'X')) {
+                continue;
+              }
+            } else if (((x == 0 || x == 2 * d) && axis != 'X') || ((y == y0 - 1 || y == y1 + 1) && axis != 'Z')) {
+              continue;
+            }
+            const bool flipped = kind == 'c' ? x + y >= 2 * d + 2 : kind == 'd' && y - x < 2 * d;
+            std::array<std::pair<int, int>, 4> order = (axis == 'X') != flipped
+                ? std::array<std::pair<int, int>, 4>{{{1, 1}, {1, -1}, {-1, 1}, {-1, -1}}}
+                : std::array<std::pair<int, int>, 4>{{{1, 1}, {-1, 1}, {1, -1}, {-1, -1}}};
+            RotatedStabilizerSpec check;
+            check.pauliType = axis;
+            check.ancilla = coordinate(x + shiftX, y + shiftY);
+            for (std::size_t layer = 0; layer < order.size(); ++layer) {
+              auto [dx, dy] = order[layer];
+              if (kind == 'd') {
+                const int oldDx = dx;
+                dx = -dy;
+                dy = oldDx;
+              }
+              if (data.contains({x + dx, y + dy})) {
+                check.support.push_back(coordinate(x + dx + shiftX, y + dy + shiftY));
+                check.scheduleOrder.push_back(layer);
+              }
+            }
+            if (check.support.size() >= 2) {
+              check.stabilizerId = result.checks.size();
+              result.checks.push_back(std::move(check));
+            }
+          }
+        }
+        result.circuit.resize(6);
+        for (const auto& check : result.checks) {
+          result.circuit.front()[check.pauliType == 'X' ? "RX" : "RZ"].push_back(check.ancilla);
+          for (std::size_t i = 0; i < check.support.size(); ++i) {
+            auto& targets = result.circuit[1 + check.scheduleOrder[i]]["CNOT"];
+            targets.push_back(check.pauliType == 'X' ? check.ancilla : check.support[i]);
+            targets.push_back(check.pauliType == 'X' ? check.support[i] : check.ancilla);
+          }
+          result.circuit.back()[check.pauliType == 'X' ? "MX" : "MZ"].push_back(check.ancilla);
+        }
+        return result;
+      };
   auto difference = [](const auto& first, const auto& second) {
     std::vector<QubitCoordinates> result;
     std::set_difference(first.begin(), first.end(), second.begin(), second.end(), std::back_inserter(result));
@@ -635,20 +726,26 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildHadamardSurgery(const 
   const auto initial = patch(2 * d + 1, 4 * d - 1, 2, 'r');
   const auto expanded = patch(1, 4 * d - 1, 0, 'c');
   append(expanded, "H: extend", {{{"H", initial.data}, {"RX", difference(expanded.data, initial.data)}}});
-  stages.back().transitions.push_back({'H', {{0, 2.0 * d, 0.5}, {2.0 * d, 2.0 * d, 0.5},
-      {2.0 * d, 4.0 * d, 0.5}, {0, 4.0 * d, 0.5}}, false, "H + deformation"});
-  for (int round = 1; round < d; ++round)
+  stages.back().transitions.push_back(
+      {'H',
+       {{0, 2.0 * d, 0.5}, {2.0 * d, 2.0 * d, 0.5}, {2.0 * d, 4.0 * d, 0.5}, {0, 4.0 * d, 0.5}},
+       false,
+       "H + deformation"});
+  for (int round = 1; round < d; ++round) {
     append(expanded, "H: hold extension", {});
+  }
   const auto switched = patch(1, 4 * d - 1, 0, 'd');
   append(switched, "H: move boundary", {{{"RZ", difference(switched.data, expanded.data)}}});
-  for (int round = 1; round < d; ++round)
+  for (int round = 1; round < d; ++round) {
     append(switched, "H: hold boundary", {});
+  }
   const auto bottom = patch(1, 2 * d - 1, 0, 'r');
   append(bottom, "H: contract", {{{"MZ", difference(switched.data, bottom.data)}}});
   const auto extended = patch(1, 4 * d - 3, 0, 'r');
   append(extended, "H: extend return", {{{"RZ", difference(extended.data, bottom.data)}}});
-  for (int round = 1; round < d; ++round)
+  for (int round = 1; round < d; ++round) {
     append(extended, "H: hold return", {});
+  }
   auto raised = patch(2 * d - 1, 4 * d - 3, 0, 'r');
   append(raised, "H: contract return", {{{"MZ", difference(extended.data, raised.data)}}});
   for (const int dx : {1, -1}) {
@@ -675,49 +772,56 @@ RotatedSurgeryStage RotatedSurfaceCode::BuildSurgeryBoundaryPatch(
     const int xParity) {
   const auto [left, right, bottom, top] = bounds;
   const auto coordinate = [](const int x, const int y) {
-    return QubitCoordinates{CheckedIntegerCast<std::uint16_t>(x, "surgery patch x"),
-                            CheckedIntegerCast<std::uint16_t>(y, "surgery patch y")};
+    return QubitCoordinates{
+        CheckedIntegerCast<std::uint16_t>(x, "surgery patch x"),
+        CheckedIntegerCast<std::uint16_t>(y, "surgery patch y")};
   };
   std::set<std::pair<int, int>> data;
   std::map<std::pair<int, int>, char> ancillas;
   const std::array<std::pair<int, int>, 4> neighbors{{{1, 1}, {1, -1}, {-1, 1}, {-1, -1}}};
-  for (int x = left; x <= right; x += 2)
-    for (int y = bottom; y <= top; y += 2)
+  for (int x = left; x <= right; x += 2) {
+    for (int y = bottom; y <= top; y += 2) {
       data.emplace(x, y);
+    }
+  }
   for (int x = left - 1; x <= right + 1; x += 2) {
     for (int y = bottom - 1; y <= top + 1; y += 2) {
       const char axis = (x + y) % 4 == xParity ? 'X' : 'Z';
       if ((x == left - 1 && axis != boundaries[0]) || (x == right + 1 && axis != boundaries[1]) ||
-          (y == bottom - 1 && axis != boundaries[2]) || (y == top + 1 && axis != boundaries[3]))
+          (y == bottom - 1 && axis != boundaries[2]) || (y == top + 1 && axis != boundaries[3])) {
         continue;
+      }
       const auto count = std::count_if(neighbors.begin(), neighbors.end(), [&](const auto& offset) {
         return data.contains({x + offset.first, y + offset.second});
       });
-      if (count >= 2)
+      if (count >= 2) {
         ancillas.emplace(std::pair{x, y}, axis);
+      }
     }
   }
   std::erase_if(data, [&](const auto& site) {
     return std::count_if(neighbors.begin(), neighbors.end(), [&](const auto& offset) {
-      return ancillas.contains({site.first + offset.first, site.second + offset.second});
-    }) < 2;
+             return ancillas.contains({site.first + offset.first, site.second + offset.second});
+           }) < 2;
   });
   RotatedSurgeryStage result;
   result.circuit.resize(6);
-  for (const auto& [x, y] : data)
+  for (const auto& [x, y] : data) {
     result.data.push_back(coordinate(x, y));
+  }
   for (const auto& [site, axis] : ancillas) {
     RotatedStabilizerSpec check;
     check.stabilizerId = result.checks.size();
     check.pauliType = axis;
     check.ancilla = coordinate(site.first, site.second);
-    const auto order = axis == 'X' ? neighbors
-        : std::array<std::pair<int, int>, 4>{{{1, 1}, {-1, 1}, {1, -1}, {-1, -1}}};
+    const auto order =
+        axis == 'X' ? neighbors : std::array<std::pair<int, int>, 4>{{{1, 1}, {-1, 1}, {1, -1}, {-1, -1}}};
     result.circuit.front()[axis == 'X' ? "RX" : "RZ"].push_back(check.ancilla);
     for (std::size_t layer = 0; layer < order.size(); ++layer) {
       const auto [dx, dy] = order[layer];
-      if (!data.contains({site.first + dx, site.second + dy}))
+      if (!data.contains({site.first + dx, site.second + dy})) {
         continue;
+      }
       const auto target = coordinate(site.first + dx, site.second + dy);
       check.support.push_back(target);
       check.scheduleOrder.push_back(layer);
@@ -732,10 +836,12 @@ RotatedSurgeryStage RotatedSurfaceCode::BuildSurgeryBoundaryPatch(
 }
 
 std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildCnotSurgery(const std::size_t codeDistance) {
-  if (codeDistance < 3 || codeDistance % 2 == 0)
+  if (codeDistance < 3 || codeDistance % 2 == 0) {
     throw std::invalid_argument("BuildCnotSurgery: distance must be odd and at least three");
-  if (codeDistance > (std::numeric_limits<std::uint16_t>::max() - 2) / 4)
+  }
+  if (codeDistance > (std::numeric_limits<std::uint16_t>::max() - 2) / 4) {
     throw std::overflow_error("BuildCnotSurgery: patch coordinates exceed uint16 range");
+  }
   const int d = static_cast<int>(codeDistance);
   const int offset = 2 * d + 2;
   auto patch = [&](const int left, const int right, const int bottom, const int top) {
@@ -750,9 +856,12 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildCnotSurgery(const std:
         check.stabilizerId = result.checks.size();
         result.checks.push_back(std::move(check));
       }
-      for (std::size_t layer = 0; layer < 6; ++layer)
-        for (const auto& [operation, targets] : patch.circuit[layer])
-          result.circuit[layer][operation].insert(result.circuit[layer][operation].end(), targets.begin(), targets.end());
+      for (std::size_t layer = 0; layer < 6; ++layer) {
+        for (const auto& [operation, targets] : patch.circuit[layer]) {
+          result.circuit[layer][operation].insert(
+              result.circuit[layer][operation].end(), targets.begin(), targets.end());
+        }
+      }
     }
     std::sort(result.data.begin(), result.data.end());
     return result;
@@ -776,17 +885,20 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildCnotSurgery(const std:
     stages.back().circuit.insert(stages.back().circuit.begin(), prefix.begin(), prefix.end());
   };
   append(separate, "CNOT: prepare X ancilla", {{{"RX", ancilla.data}}});
-  for (int round = 1; round < d; ++round)
+  for (int round = 1; round < d; ++round) {
     append(separate, "CNOT: hold preparation", {});
+  }
   const auto zzBridge = difference(zz.data, separate.data);
   append(zz, "CNOT: merge ZZ", {{{"RX", zzBridge}}});
-  for (int round = 1; round < d; ++round)
+  for (int round = 1; round < d; ++round) {
     append(zz, "CNOT: hold ZZ", {});
+  }
   append(separate, "CNOT: split ZZ", {{{"MX", zzBridge}}});
   const auto xxBridge = difference(xx.data, separate.data);
   append(xx, "CNOT: merge XX", {{{"RZ", xxBridge}}});
-  for (int round = 1; round < d; ++round)
+  for (int round = 1; round < d; ++round) {
     append(xx, "CNOT: hold XX", {});
+  }
   append(separate, "CNOT: split XX", {{{"MZ", xxBridge}}});
   append(initial, "CNOT: read Z ancilla", {{{"MZ", ancilla.data}}});
   return stages;
@@ -795,14 +907,15 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildCnotSurgery(const std:
 std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildPhaseSurgery(const std::size_t codeDistance) {
   // Grow one encoded patch, split off its correlated branch, then consume that
   // branch in Y. Unlike resource injection this needs no full logical CNOT.
-  if (codeDistance > (std::numeric_limits<std::uint16_t>::max() - 2) / 4)
+  if (codeDistance > (std::numeric_limits<std::uint16_t>::max() - 2) / 4) {
     throw std::overflow_error("BuildPhaseSurgery: patch coordinates exceed uint16 range");
+  }
   const auto readout = BuildYReadoutSurgery(codeDistance);
   const int d = static_cast<int>(codeDistance);
   const int offset = 2 * d + 2;
   const auto control = BuildSurgeryBoundaryPatch({1, 2 * d - 1, 1, 2 * d - 1}, {'X', 'X', 'Z', 'Z'}, 2);
-  const auto branch = BuildSurgeryBoundaryPatch(
-      {offset + 1, offset + 2 * d - 1, 1, 2 * d - 1}, {'X', 'X', 'Z', 'Z'}, 2);
+  const auto branch =
+      BuildSurgeryBoundaryPatch({offset + 1, offset + 2 * d - 1, 1, 2 * d - 1}, {'X', 'X', 'Z', 'Z'}, 2);
   const auto expanded = BuildSurgeryBoundaryPatch({1, 4 * d + 1, 1, 2 * d - 1}, {'X', 'X', 'Z', 'Z'}, 2);
   auto difference = [](const auto& first, const auto& second) {
     std::vector<QubitCoordinates> result;
@@ -820,9 +933,12 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildPhaseSurgery(const std
   auto separate = control;
   separate.data.insert(separate.data.end(), branch.data.begin(), branch.data.end());
   separate.checks.insert(separate.checks.end(), branch.checks.begin(), branch.checks.end());
-  for (std::size_t layer = 0; layer < branch.circuit.size(); ++layer)
-    for (const auto& [operation, targets] : branch.circuit[layer])
-      separate.circuit[layer][operation].insert(separate.circuit[layer][operation].end(), targets.begin(), targets.end());
+  for (std::size_t layer = 0; layer < branch.circuit.size(); ++layer) {
+    for (const auto& [operation, targets] : branch.circuit[layer]) {
+      separate.circuit[layer][operation].insert(
+          separate.circuit[layer][operation].end(), targets.begin(), targets.end());
+    }
+  }
   separate.label = "S: split";
   separate.circuit.insert(separate.circuit.begin(), {{"MX", difference(expanded.data, separate.data)}});
   stages.push_back(std::move(separate));
@@ -831,37 +947,46 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildPhaseSurgery(const std
   };
   for (auto stage : readout) {
     stage.label = "S: " + stage.label;
-    for (auto& layer : stage.circuit)
-      for (auto& [operation, targets] : layer)
-        for (auto& site : targets)
+    for (auto& layer : stage.circuit) {
+      for (auto& [operation, targets] : layer) {
+        for (auto& site : targets) {
           site = relocate(site);
-    for (auto& site : stage.data)
+        }
+      }
+    }
+    for (auto& site : stage.data) {
       site = relocate(site);
+    }
     for (auto& check : stage.checks) {
       check.ancilla = relocate(check.ancilla);
-      for (auto& site : check.support)
+      for (auto& site : check.support) {
         site = relocate(site);
+      }
     }
-    for (auto& defect : stage.transitions)
+    for (auto& defect : stage.transitions) {
       for (auto& vertex : defect.vertices) {
         std::swap(vertex[0], vertex[1]);
         vertex[0] += offset;
       }
+    }
     // The surviving data patch is checked concurrently while
     // its branch is measured. The branch is never re-prepared after readout.
     const auto start = stage.circuit.size() - control.circuit.size();
-    for (std::size_t layer = 0; layer < control.circuit.size(); ++layer)
-      for (const auto& [operation, targets] : control.circuit[layer])
+    for (std::size_t layer = 0; layer < control.circuit.size(); ++layer) {
+      for (const auto& [operation, targets] : control.circuit[layer]) {
         stage.circuit[start + layer][operation].insert(
             stage.circuit[start + layer][operation].end(), targets.begin(), targets.end());
+      }
+    }
     stage.data.insert(stage.data.end(), control.data.begin(), control.data.end());
     stage.checks.insert(stage.checks.end(), control.checks.begin(), control.checks.end());
     stages.push_back(std::move(stage));
   }
   for (auto& stage : stages) {
     std::sort(stage.data.begin(), stage.data.end());
-    for (std::size_t i = 0; i < stage.checks.size(); ++i)
+    for (std::size_t i = 0; i < stage.checks.size(); ++i) {
       stage.checks[i].stabilizerId = i;
+    }
   }
   return stages;
 }
@@ -870,51 +995,63 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildCliffordSurgery(
     const std::size_t codeDistance,
     const CircuitLayout& circuit,
     const std::vector<QubitCoordinates>& qubits) {
-  if (codeDistance < 3 || codeDistance % 2 == 0 || qubits.empty())
+  if (codeDistance < 3 || codeDistance % 2 == 0 || qubits.empty()) {
     throw std::invalid_argument("BuildCliffordSurgery: invalid distance or empty register");
+  }
   const auto d = CheckedIntegerCast<int>(codeDistance, "surgery distance");
   const int step = 2 * d + 2;
   const auto cells = CheckedIntegerCast<int>(qubits.size(), "surgery patch cells");
-  if (static_cast<std::uint64_t>(cells + 2) * step > std::numeric_limits<std::uint16_t>::max())
+  if (static_cast<std::uint64_t>(cells + 2) * step > std::numeric_limits<std::uint16_t>::max()) {
     throw std::overflow_error("BuildCliffordSurgery: physical grid exceeds uint16 range");
+  }
   std::map<QubitCoordinates, int> logicalCells;
-  for (std::size_t i = 0; i < qubits.size(); ++i)
-    if (!logicalCells.emplace(qubits[i], static_cast<int>(i)).second)
+  for (std::size_t i = 0; i < qubits.size(); ++i) {
+    if (!logicalCells.emplace(qubits[i], static_cast<int>(i)).second) {
       throw std::invalid_argument("BuildCliffordSurgery: duplicate logical coordinate");
+    }
+  }
   auto transform = [&](RotatedSurgeryStage stage, const auto& coordinate) {
-    for (auto& layer : stage.circuit)
-      for (auto& [operation, targets] : layer)
-        for (auto& site : targets)
+    for (auto& layer : stage.circuit) {
+      for (auto& [operation, targets] : layer) {
+        for (auto& site : targets) {
           site = coordinate(site);
-    for (auto& site : stage.data)
+        }
+      }
+    }
+    for (auto& site : stage.data) {
       site = coordinate(site);
+    }
     for (auto& check : stage.checks) {
       check.ancilla = coordinate(check.ancilla);
-      for (auto& site : check.support)
+      for (auto& site : check.support) {
         site = coordinate(site);
+      }
     }
     const auto origin = coordinate(QubitCoordinates{0, 0});
     const auto xAxis = coordinate(QubitCoordinates{1, 0});
     const auto yAxis = coordinate(QubitCoordinates{0, 1});
-    for (auto& defect : stage.transitions)
+    for (auto& defect : stage.transitions) {
       for (auto& vertex : defect.vertices) {
-        const double x = vertex[0], y = vertex[1];
-        for (std::size_t axis = 0; axis < 2; ++axis)
+        const double x = vertex[0];
+        const double y = vertex[1];
+        for (std::size_t axis = 0; axis < 2; ++axis) {
           vertex[axis] = origin[axis] + x * (static_cast<int>(xAxis[axis]) - origin[axis]) +
               y * (static_cast<int>(yAxis[axis]) - origin[axis]);
+        }
       }
+    }
     return stage;
   };
   auto coordinate = [](const int x, const int y) {
-    return QubitCoordinates{CheckedIntegerCast<std::uint16_t>(x, "compiled surgery x"),
-                            CheckedIntegerCast<std::uint16_t>(y, "compiled surgery y")};
+    return QubitCoordinates{
+        CheckedIntegerCast<std::uint16_t>(x, "compiled surgery x"),
+        CheckedIntegerCast<std::uint16_t>(y, "compiled surgery y")};
   };
   const auto canonical = BuildSurgeryBoundaryPatch({1, 2 * d - 1, 1, 2 * d - 1}, {'X', 'X', 'Z', 'Z'}, 2);
   std::vector<RotatedSurgeryStage> patches;
   for (int cell = 0; cell < cells; ++cell) {
-    patches.push_back(transform(canonical, [&](const auto& q) {
-      return coordinate(q[0] + (cell + 1) * step, q[1] + (cell + 1) * step);
-    }));
+    patches.push_back(transform(
+        canonical, [&](const auto& q) { return coordinate(q[0] + (cell + 1) * step, q[1] + (cell + 1) * step); }));
   }
   std::vector<RotatedSurgeryStage> result;
   std::size_t logicalCycle = 0;
@@ -922,37 +1059,46 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildCliffordSurgery(
     stage.logicalCycle = logicalCycle;
     // Idle syndrome rounds occupy the final six layers, on disjoint patches.
     // Keep every primitive layer and required hold; never squeeze its duration.
-    if (stage.circuit.size() < 6)
+    if (stage.circuit.size() < 6) {
       stage.circuit.resize(6);
+    }
     const auto start = stage.circuit.size() - 6;
     for (int cell = 0; cell < cells; ++cell) {
-      if (active.contains(cell))
+      if (active.contains(cell)) {
         continue;
+      }
       stage.serialIdleCycles += 6;
       const auto& idle = patches[cell];
       stage.data.insert(stage.data.end(), idle.data.begin(), idle.data.end());
       stage.checks.insert(stage.checks.end(), idle.checks.begin(), idle.checks.end());
-      for (std::size_t layer = 0; layer < 6; ++layer)
+      for (std::size_t layer = 0; layer < 6; ++layer) {
         for (const auto& [operation, targets] : idle.circuit[layer]) {
           auto& combined = stage.circuit[start + layer][operation];
           combined.insert(combined.end(), targets.begin(), targets.end());
         }
+      }
     }
     std::sort(stage.data.begin(), stage.data.end());
-    for (std::size_t i = 0; i < stage.checks.size(); ++i)
+    for (std::size_t i = 0; i < stage.checks.size(); ++i) {
       stage.checks[i].stabilizerId = i;
+    }
     result.push_back(std::move(stage));
   };
   const auto cnot = BuildCnotSurgery(codeDistance);
   auto adjacentCnot = [&](const int control, const int target) {
-    if (std::abs(control - target) != 1)
+    if (std::abs(control - target) != 1) {
       throw std::invalid_argument("BuildCliffordSurgery: CNOT cells must be adjacent");
+    }
     for (const auto& stage : cnot) {
-      append(transform(stage, [&](const auto& q) {
-        const int offset = (control + 1) * step;
-        return control < target ? coordinate(offset + q[0], offset + q[1])
-                                : coordinate(offset + 2 * d - q[0], offset + 2 * d - q[1]);
-      }), {control, target});
+      append(
+          transform(
+              stage,
+              [&](const auto& q) {
+                const int offset = (control + 1) * step;
+                return control < target ? coordinate(offset + q[0], offset + q[1])
+                                        : coordinate(offset + 2 * d - q[0], offset + 2 * d - q[1]);
+              }),
+          {control, target});
     }
   };
   auto swap = [&](const int first, const int second) {
@@ -961,8 +1107,9 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildCliffordSurgery(
     adjacentCnot(first, second);
   };
   auto routedCnot = [&](const int control, const int target) {
-    if (control == target)
+    if (control == target) {
       throw std::invalid_argument("BuildCliffordSurgery: CNOT cannot target its control");
+    }
     std::vector<std::pair<int, int>> route;
     int position = control;
     const int direction = control < target ? 1 : -1;
@@ -972,33 +1119,47 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildCliffordSurgery(
       position += direction;
     }
     adjacentCnot(position, target);
-    for (auto move = route.rbegin(); move != route.rend(); ++move)
+    for (auto move = route.rbegin(); move != route.rend(); ++move) {
       swap(move->first, move->second);
+    }
   };
   const auto hadamard = BuildHadamardSurgery(codeDistance);
   const auto phase = BuildPhaseSurgery(codeDistance);
   auto single = [&](const std::string& operation, const int cell) {
     for (const auto& primitive : CLIFFORD_PRIMITIVE_EXECUTION_EXPANSIONS_ALL_QUBITS.at(operation)) {
       if (primitive == "H") {
-        for (const auto& stage : hadamard)
-          append(transform(stage, [&](const auto& q) {
-            const int offset = (cell + 1) * step;
-            return coordinate(offset + 2 * d - q[0], offset + q[1] - 2 * d);
-          }), {cell});
+        for (const auto& stage : hadamard) {
+          append(
+              transform(
+                  stage,
+                  [&](const auto& q) {
+                    const int offset = (cell + 1) * step;
+                    return coordinate(offset + 2 * d - q[0], offset + q[1] - 2 * d);
+                  }),
+              {cell});
+        }
       } else if (primitive == "S" || primitive == "St") {
-        for (const auto& stage : phase)
-          append(transform(stage, [&](const auto& q) {
-            const int offset = (cell + 1) * step;
-            return coordinate(offset + q[0], offset + q[1]);
-          }), {cell});
-        if (primitive == "S")
+        for (const auto& stage : phase) {
+          append(
+              transform(
+                  stage,
+                  [&](const auto& q) {
+                    const int offset = (cell + 1) * step;
+                    return coordinate(offset + q[0], offset + q[1]);
+                  }),
+              {cell});
+        }
+        if (primitive == "S") {
           continue;
+        }
         auto correction = patches[cell];
         correction.label = "S dagger: logical Z";
         std::vector<QubitCoordinates> support;
-        for (const auto& q : correction.data)
-          if (q[0] == (cell + 1) * step + 1)
+        for (const auto& q : correction.data) {
+          if (q[0] == (cell + 1) * step + 1) {
             support.push_back(q);
+          }
+        }
         correction.circuit.insert(correction.circuit.begin(), {{"Z", support}});
         append(std::move(correction), {cell});
       } else {
@@ -1008,8 +1169,9 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildCliffordSurgery(
         for (const auto& q : pauli.data) {
           const bool x = primitive != "Z" && q[1] == (cell + 1) * step + 1;
           const bool z = primitive != "X" && q[0] == (cell + 1) * step + 1;
-          if (x || z)
+          if (x || z) {
             layer[x && z ? "Y" : x ? "X" : "Z"].push_back(q);
+          }
         }
         pauli.circuit.insert(pauli.circuit.begin(), std::move(layer));
         append(std::move(pauli), {cell});
@@ -1019,16 +1181,19 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildCliffordSurgery(
   for (const auto& layer : circuit) {
     std::set<QubitCoordinates> occupied;
     for (const auto& [operation, targets] : layer) {
-      for (const auto& q : targets)
-        if (!logicalCells.contains(q) || !occupied.insert(q).second)
+      for (const auto& q : targets) {
+        if (!logicalCells.contains(q) || !occupied.insert(q).second) {
           throw std::invalid_argument("BuildCliffordSurgery: invalid or conflicting logical target");
+        }
+      }
       if (operation == "I") {
         auto idle = patches.front();
         idle.label = "Logical idle";
         append(std::move(idle), {0});
       } else if (CLIFFORD_PRIMITIVE_EXECUTION_EXPANSIONS_ALL_QUBITS.contains(operation)) {
-        for (const auto& q : targets)
+        for (const auto& q : targets) {
           single(operation, logicalCells.at(q));
+        }
       } else if (TWO_QUBIT_OPERATIONS.contains(operation) && targets.size() % 2 == 0) {
         for (std::size_t i = 0; i < targets.size(); i += 2) {
           const int control = logicalCells.at(targets[i]);
@@ -1044,13 +1209,15 @@ std::vector<RotatedSurgeryStage> RotatedSurfaceCode::BuildCliffordSurgery(
             routedCnot(control, target);
             single("H", target);
           } else if (operation == "CY" || operation == "XCY") {
-            if (operation == "XCY")
+            if (operation == "XCY") {
               single("H", control);
+            }
             single("St", target);
             routedCnot(control, target);
             single("S", target);
-            if (operation == "XCY")
+            if (operation == "XCY") {
               single("H", control);
+            }
           } else {
             throw std::invalid_argument("BuildCliffordSurgery: unsupported controlled Clifford");
           }
@@ -1068,14 +1235,16 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
     const std::vector<RotatedSurgeryStage>& stages,
     const std::vector<RotatedSurgeryStage>& inputPatches) {
   std::vector<CircuitSpacetimeDefect> result;
-  if (stages.empty())
+  if (stages.empty()) {
     return result;
+  }
   using Point = std::pair<int, int>;
   std::set<Point> previous;
   std::vector<RotatedStabilizerSpec> previousChecks;
   for (const auto& patch : inputPatches) {
-    for (const auto& q : patch.data)
+    for (const auto& q : patch.data) {
       previous.emplace(q[0], q[1]);
+    }
     previousChecks.insert(previousChecks.end(), patch.checks.begin(), patch.checks.end());
   }
   // Omitted corner sites affect the microscopic check layout without introducing notches in
@@ -1086,27 +1255,35 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
     while (!remaining.empty()) {
       std::vector<Point> component{*remaining.begin()};
       remaining.erase(component.front());
-      int left = component.front().first, right = left;
-      int bottom = component.front().second, top = bottom;
+      int left = component.front().first;
+      int right = left;
+      int bottom = component.front().second;
+      int top = bottom;
       for (std::size_t i = 0; i < component.size(); ++i) {
         const auto [x, y] = component[i];
         left = std::min(left, x);
         right = std::max(right, x);
         bottom = std::min(bottom, y);
         top = std::max(top, y);
-        for (const auto [dx, dy] : std::array<Point, 4>{{{-2, 0}, {2, 0}, {0, -2}, {0, 2}}})
-          if (remaining.erase({x + dx, y + dy}))
+        for (const auto [dx, dy] : std::array<Point, 4>{{{-2, 0}, {2, 0}, {0, -2}, {0, 2}}}) {
+          if (remaining.erase({x + dx, y + dy})) {
             component.emplace_back(x + dx, y + dy);
+          }
+        }
       }
-      if (left == right || bottom == top)
+      if (left == right || bottom == top) {
         continue;
+      }
       std::vector<Point> missing;
-      for (const Point& corner : {Point{left, bottom}, Point{left, top}, Point{right, bottom}, Point{right, top}})
-        if (!sites.contains(corner))
+      for (const Point& corner : {Point{left, bottom}, Point{left, top}, Point{right, bottom}, Point{right, top}}) {
+        if (!sites.contains(corner)) {
           missing.push_back(corner);
+        }
+      }
       if (component.size() + missing.size() ==
-          static_cast<std::size_t>((right - left + 2) / 2) * ((top - bottom + 2) / 2))
+          static_cast<std::size_t>((right - left + 2) / 2) * ((top - bottom + 2) / 2)) {
         sites.insert(missing.begin(), missing.end());
+      }
     }
   };
   auto previousDisplay = previous;
@@ -1119,23 +1296,32 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
   for (const auto& stage : stages) {
     const double end = time + stage.circuit.size();
     std::set<Point> data;
-    for (const auto& q : stage.data)
+    for (const auto& q : stage.data) {
       data.emplace(q[0], q[1]);
+    }
     const auto outputData = data;
-    if (outputData != previous)
+    if (outputData != previous) {
       cornerWalls.clear();
-    for (const auto& wall : stage.transitions)
-      if (wall.type == 'H' && wall.label == "H + deformation")
+    }
+    for (const auto& wall : stage.transitions) {
+      if (wall.type == 'H' && wall.label == "H + deformation") {
         cornerWalls.push_back(wall);
+      }
+    }
     auto boundaryChecks = stage.checks;
     // A branch destroyed in the last layer still occupies its volume throughout
     // the readout round. Output-only geometry would leave a floating temporal cap.
-    if (!stage.circuit.empty())
-      for (const auto& [operation, targets] : stage.circuit.back())
-        if (operation == "MX" || operation == "MZ" || operation == "MY")
-          for (const auto& q : targets)
-            if (previous.contains({q[0], q[1]}) && !outputData.contains({q[0], q[1]}))
+    if (!stage.circuit.empty()) {
+      for (const auto& [operation, targets] : stage.circuit.back()) {
+        if (operation == "MX" || operation == "MZ" || operation == "MY") {
+          for (const auto& q : targets) {
+            if (previous.contains({q[0], q[1]}) && !outputData.contains({q[0], q[1]})) {
               data.emplace(q[0], q[1]);
+            }
+          }
+        }
+      }
+    }
     // Initializing a SWAP destination and measuring its vacated source do not
     // prepare/destroy a logical boundary: the encoded state is being translated.
     std::set<Point> transferred;
@@ -1145,20 +1331,26 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
       const auto a = stage.circuit[layer].find("CNOT");
       const auto b = stage.circuit[layer + 1].find("CNOT");
       const auto c = stage.circuit[layer + 2].find("CNOT");
-      if (a == stage.circuit[layer].end() || b == stage.circuit[layer + 1].end() || c == stage.circuit[layer + 2].end())
+      if (a == stage.circuit[layer].end() || b == stage.circuit[layer + 1].end() ||
+          c == stage.circuit[layer + 2].end()) {
         continue;
+      }
       for (std::size_t i = 0; i + 1 < a->second.size(); i += 2) {
         const auto& first = a->second[i];
         const auto& second = a->second[i + 1];
-        bool reverse = false, repeat = false;
-        for (std::size_t j = 0; j + 1 < b->second.size(); j += 2)
+        bool reverse = false;
+        bool repeat = false;
+        for (std::size_t j = 0; j + 1 < b->second.size(); j += 2) {
           reverse |= b->second[j] == second && b->second[j + 1] == first;
-        for (std::size_t j = 0; j + 1 < c->second.size(); j += 2)
+        }
+        for (std::size_t j = 0; j + 1 < c->second.size(); j += 2) {
           repeat |= c->second[j] == first && c->second[j + 1] == second;
+        }
         if (reverse && repeat) {
           transferred.emplace(first[0], first[1]);
           transferred.emplace(second[0], second[1]);
-          const Point source{first[0], first[1]}, destination{second[0], second[1]};
+          const Point source{first[0], first[1]};
+          const Point destination{second[0], second[1]};
           if (previous.contains(source) && outputData.contains(destination)) {
             transfers[source] = destination;
             motionEnd = std::max(motionEnd, time + layer + 3);
@@ -1168,13 +1360,16 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
     }
     // A vacated SWAP source may immediately become a measured check ancilla.
     // That measurement does not keep the old logical data footprint alive.
-    for (const auto& site : transferred)
-      if (!outputData.contains(site))
+    for (const auto& site : transferred) {
+      if (!outputData.contains(site)) {
         data.erase(site);
+      }
+    }
     auto outputDisplay = outputData;
     closeDisplayCorners(outputDisplay);
-    if (std::any_of(data.begin(), data.end(), [&](const auto& p) { return !outputDisplay.contains(p); }))
+    if (std::any_of(data.begin(), data.end(), [&](const auto& p) { return !outputDisplay.contains(p); })) {
       boundaryChecks.insert(boundaryChecks.end(), previousChecks.begin(), previousChecks.end());
+    }
     closeDisplayCorners(data);
     // Describe a rigid transfer as a continuous ruled surface during its reset/
     // SWAP prefix, followed by the stationary syndrome hold. Unmoved patches
@@ -1201,23 +1396,31 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
           p.second <= movingHi[1];
     };
     double retirement = time;
-    for (std::size_t cycle = 0; cycle < stage.circuit.size(); ++cycle)
-      for (const auto& [operation, targets] : stage.circuit[cycle])
-        if (operation == "MX" || operation == "MY" || operation == "MZ")
-          for (const auto& q : targets)
+    for (std::size_t cycle = 0; cycle < stage.circuit.size(); ++cycle) {
+      for (const auto& [operation, targets] : stage.circuit[cycle]) {
+        if (operation == "MX" || operation == "MY" || operation == "MZ") {
+          for (const auto& q : targets) {
             if (previous.contains({q[0], q[1]}) && !outputDisplay.contains({q[0], q[1]}) &&
-                !transferred.contains({q[0], q[1]}))
+                !transferred.contains({q[0], q[1]})) {
               retirement = std::max(retirement, time + cycle + 1);
+            }
+          }
+        }
+      }
+    }
     double interfaceTime = retirement;
-    for (const auto& wall : stage.transitions)
-      if (wall.type == 'H' && wall.label == "Y transition" && !wall.vertices.empty())
+    for (const auto& wall : stage.transitions) {
+      if (wall.type == 'H' && wall.label == "Y transition" && !wall.vertices.empty()) {
         interfaceTime = std::max(interfaceTime, time + wall.vertices.front()[2]);
+      }
+    }
     std::map<std::tuple<char, int, int>, std::set<int>> edgeRuns;
     std::map<std::pair<int, int>, std::map<int, char>> exposed;
     for (const auto& [x, y] : data) {
       for (const auto [dx, dy] : std::array<Point, 4>{{{-1, 0}, {1, 0}, {0, -1}, {0, 1}}}) {
-        if (data.contains({x + 2 * dx, y + 2 * dy}))
+        if (data.contains({x + 2 * dx, y + 2 * dy})) {
           continue;
+        }
         const int normal = dx != 0 ? 0 : 1;
         const int line = normal == 0 ? x + dx : y + dy;
         const int along = normal == 0 ? y : x;
@@ -1225,8 +1428,9 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
         for (const auto& check : boundaryChecks) {
           // The notch at a moving corner has a weight-three boundary check.
           // Interior weight-four checks must never classify an exposed wall.
-          if (check.support.size() < 2 || check.support.size() > 3 || check.ancilla[normal] != line)
+          if (check.support.size() < 2 || check.support.size() > 3 || check.ancilla[normal] != line) {
             continue;
+          }
           if (std::any_of(
                   check.support.begin(), check.support.end(), [&](const auto& q) { return q[0] == x && q[1] == y; })) {
             // The absent check family is the parity absorbed at this edge.
@@ -1242,17 +1446,20 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
       auto begin = sites.begin();
       while (begin != sites.end()) {
         auto end = std::next(begin);
-        while (end != sites.end() && end->first == std::prev(end)->first + 2)
+        while (end != sites.end() && end->first == std::prev(end)->first + 2) {
           ++end;
+        }
         for (auto site = begin; site != end; ++site) {
           char type = site->second;
           int nearest = std::numeric_limits<int>::max();
-          if (!type)
-            for (auto candidate = begin; candidate != end; ++candidate)
+          if (!type) {
+            for (auto candidate = begin; candidate != end; ++candidate) {
               if (candidate->second && std::abs(candidate->first - site->first) < nearest) {
                 nearest = std::abs(candidate->first - site->first);
                 type = candidate->second;
               }
+            }
+          }
           site->second = type;
         }
         begin = end;
@@ -1261,22 +1468,30 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
       // by one data cell. The conceptual domain-wall endpoint defines that
       // corner; omit this microscopic offset just as we omit the missing site.
       for (const auto& wall : cornerWalls) {
-        if (wall.type != 'H' || wall.label != "H + deformation")
+        if (wall.type != 'H' || wall.label != "H + deformation") {
           continue;
+        }
         for (const auto& vertex : wall.vertices) {
-          const int normal = edge.first, along = 1 - normal;
-          if (vertex[normal] != edge.second)
+          const int normal = edge.first;
+          const int along = 1 - normal;
+          if (vertex[normal] != edge.second) {
             continue;
+          }
           const int corner = static_cast<int>(vertex[along]);
-          const auto at = sites.find(corner), before = sites.find(corner - 2), after = sites.find(corner + 2);
+          const auto at = sites.find(corner);
+          const auto before = sites.find(corner - 2);
+          const auto after = sites.find(corner + 2);
           if (at != sites.end() && before != sites.end() && after != sites.end() && at->second == before->second &&
-              at->second != after->second)
+              at->second != after->second) {
             at->second = after->second;
+          }
         }
       }
-      for (const auto& [along, type] : sites)
-        if (type)
+      for (const auto& [along, type] : sites) {
+        if (type) {
           edgeRuns[{type, edge.first, edge.second}].insert(along);
+        }
+      }
     }
     std::map<std::tuple<char, int, int, int, int>, std::size_t> nextSheets;
     for (const auto& [key, starts] : edgeRuns) {
@@ -1285,8 +1500,9 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
       while (begin != starts.end()) {
         const int first = *begin;
         int last = first + 2;
-        while (++begin != starts.end() && *begin == last)
+        while (++begin != starts.end() && *begin == last) {
           last += 2;
+        }
         const Point a = normal == 0 ? Point{line, first} : Point{first, line};
         const Point b = normal == 0 ? Point{line, last} : Point{last, line};
         const auto sheetKey = std::tuple{type, normal, line, first, last};
@@ -1321,17 +1537,23 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
     }
     // Prefix readout finishes after the prior stage boundary. Carry retiring
     // walls to that measurement cap, closing the one-cycle gap.
-    if (interfaceTime > time)
-      for (const auto& [key, index] : openSheets)
+    if (interfaceTime > time) {
+      for (const auto& [key, index] : openSheets) {
         if (!nextSheets.contains(key)) {
           auto& vertices = result[index].vertices;
           vertices[2][2] = vertices[3][2] = interfaceTime;
         }
+      }
+    }
     std::vector<std::array<double, 3>> yWall;
     for (const auto& wall : stage.transitions) {
-      if (wall.type != 'H' || wall.label != "Y transition")
+      if (wall.type != 'H' || wall.label != "Y transition") {
         continue;
-      int loX = INT_MAX, loY = INT_MAX, hiX = INT_MIN, hiY = INT_MIN;
+      }
+      int loX = INT_MAX;
+      int loY = INT_MAX;
+      int hiX = INT_MIN;
+      int hiY = INT_MIN;
       for (const auto& p : wall.vertices) {
         loX = std::min(loX, int(p[0]));
         hiX = std::max(hiX, int(p[0]));
@@ -1343,33 +1565,42 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
       for (std::size_t i = 0; i < 4; ++i) {
         const auto [x, y] = corners[i];
         const auto [xx, yy] = corners[(i + 1) % 4];
-        const int normal = x == xx ? 0 : 1, line = normal == 0 ? x : y;
+        const int normal = x == xx ? 0 : 1;
+        const int line = normal == 0 ? x : y;
         const double midpoint = normal == 0 ? (y + yy) / 2.0 : (x + xx) / 2.0;
-        char before = 0, after = 0;
+        char before = 0;
+        char after = 0;
         for (const auto& [key, index] : openSheets) {
           const auto [type, n, l, first, last] = key;
-          if (n == normal && l == line && midpoint >= first && midpoint < last)
+          if (n == normal && l == line && midpoint >= first && midpoint < last) {
             before = type;
+          }
         }
         for (const auto& [key, index] : nextSheets) {
           const auto [type, n, l, first, last] = key;
-          if (n == normal && l == line && midpoint >= first && midpoint < last)
+          if (n == normal && l == line && midpoint >= first && midpoint < last) {
             after = type;
+          }
         }
         changed[i] = before && after && before != after;
       }
       // Determine which half exchanges type from the actual incoming/outgoing
       // boundaries, including mirrored/rotated placements of the Y primitive.
-      for (std::size_t i = 0; i < 4; ++i)
-        if (changed[(i + 3) % 4] && changed[i])
-          for (const auto j : {(i + 3) % 4, i, (i + 1) % 4})
+      for (std::size_t i = 0; i < 4; ++i) {
+        if (changed[(i + 3) % 4] && changed[i]) {
+          for (const auto j : {(i + 3) % 4, i, (i + 1) % 4}) {
             yWall.push_back({double(corners[j].first), double(corners[j].second), wall.vertices.front()[2]});
+          }
+        }
+      }
     }
     for (auto defect : stage.transitions) {
-      if (defect.type == 'Y' && !defect.temporal)
+      if (defect.type == 'Y' && !defect.temporal) {
         defect.label = "Y transition";
-      if (defect.label == "Y transition" && yWall.size() == 3)
+      }
+      if (defect.label == "Y transition" && yWall.size() == 3) {
         defect.vertices = defect.type == 'H' ? yWall : std::vector<std::array<double, 3>>{yWall.front(), yWall.back()};
+      }
       for (auto& vertex : defect.vertices) {
         vertex[0] /= 2;
         vertex[1] /= 2;
@@ -1377,8 +1608,9 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
         // The conceptual type exchange is at the stage interface. The actual
         // H gate remains in its original prefix cycle; the half-cycle annotation
         // must not float away from the adjoining boundary sheets.
-        if (defect.label == "H + deformation")
+        if (defect.label == "H + deformation") {
           vertex[2] = time;
+        }
       }
       result.push_back(std::move(defect));
     }
@@ -1386,43 +1618,58 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
     // Only data preparation/destruction creates temporal faces. Routine ancilla
     // resets and syndrome measurements must not cap the live quantum volume.
     const std::size_t temporalBegin = result.size();
-    for (std::size_t cycle = 0; cycle < stage.circuit.size(); ++cycle)
+    for (std::size_t cycle = 0; cycle < stage.circuit.size(); ++cycle) {
       for (const auto& [operation, targets] : stage.circuit[cycle]) {
-        if (operation.size() < 2 || (operation[0] != 'R' && operation[0] != 'M'))
+        if (operation.size() < 2 || (operation[0] != 'R' && operation[0] != 'M')) {
           continue;
-        if (operation.back() != 'X' && operation.back() != 'Z')
+        }
+        if (operation.back() != 'X' && operation.back() != 'Z') {
           continue;
+        }
         std::map<int, std::set<int>> rows;
         for (const auto& q : targets) {
           const Point p{q[0], q[1]};
-          if (transferred.contains(p))
+          if (transferred.contains(p)) {
             continue;
-          if (operation[0] == 'R' && std::any_of(stage.transitions.begin(), stage.transitions.end(), [&](const auto& face) {
-                if (!face.temporal || face.label != "Mixed-basis Y preparation") return false;
-                double left = INFINITY, bottom = INFINITY, right = -INFINITY, top = -INFINITY;
+          }
+          if (operation[0] == 'R' &&
+              std::any_of(stage.transitions.begin(), stage.transitions.end(), [&](const auto& face) {
+                if (!face.temporal || face.label != "Mixed-basis Y preparation") {
+                  return false;
+                }
+                double left = INFINITY;
+                double bottom = INFINITY;
+                double right = -INFINITY;
+                double top = -INFINITY;
                 for (const auto& v : face.vertices) {
-                  left = std::min(left, v[0]); right = std::max(right, v[0]);
-                  bottom = std::min(bottom, v[1]); top = std::max(top, v[1]);
+                  left = std::min(left, v[0]);
+                  right = std::max(right, v[0]);
+                  bottom = std::min(bottom, v[1]);
+                  top = std::max(top, v[1]);
                 }
                 return q[0] >= left && q[0] <= right && q[1] >= bottom && q[1] <= top;
-              }))
+              })) {
             continue;
+          }
           const bool preparation = operation[0] == 'R' && outputData.contains(p) && !previousDisplay.contains(p);
           const bool readout = operation[0] == 'M' && previous.contains(p) && !outputDisplay.contains(p);
-          if (!preparation && !readout)
+          if (!preparation && !readout) {
             continue;
+          }
           rows[q[1]].insert(q[0]);
         }
-        for (const auto& [x, y] : outputDisplay)
+        for (const auto& [x, y] : outputDisplay) {
           if (!outputData.contains({x, y}) && !previousDisplay.contains({x, y}) && operation[0] == 'R') {
             int adjacent = 0;
             for (const auto [dx, dy] : std::array<Point, 4>{{{-2, 0}, {2, 0}, {0, -2}, {0, 2}}}) {
               const auto row = rows.find(y + dy);
               adjacent += row != rows.end() && row->second.contains(x + dx);
             }
-            if (adjacent >= 2)
+            if (adjacent >= 2) {
               rows[y].insert(x);
+            }
           }
+        }
         // Join coplanar, same-basis neighboring data cells. This removes the
         // artificial checkerboard outline without bridging a missing site.
         std::map<std::pair<int, int>, std::set<int>> rectangles;
@@ -1431,8 +1678,9 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
           while (begin != columns.end()) {
             const int first = *begin - 1;
             int last = *begin + 1;
-            while (++begin != columns.end() && *begin == last + 1)
+            while (++begin != columns.end() && *begin == last + 1) {
               last += 2;
+            }
             rectangles[{first, last}].insert(y);
           }
         }
@@ -1441,10 +1689,13 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
           while (begin != rows.end()) {
             const double bottom = (*begin - 1) / 2.0;
             int last = *begin + 1;
-            while (++begin != rows.end() && *begin == last + 1)
+            while (++begin != rows.end() && *begin == last + 1) {
               last += 2;
-            const double left = span.first / 2.0, right = span.second / 2.0;
-            const double top = last / 2.0, t = time + cycle + (operation[0] == 'M' ? 1 : 0);
+            }
+            const double left = span.first / 2.0;
+            const double right = span.second / 2.0;
+            const double top = last / 2.0;
+            const double t = time + cycle + (operation[0] == 'M' ? 1 : 0);
             result.push_back(
                 {operation.back() == 'X' ? 'Z' : 'X',
                  {{left, bottom, t}, {right, bottom, t}, {right, top, t}, {left, top, t}},
@@ -1453,12 +1704,17 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
           }
         }
       }
+    }
     if (stage.label.ends_with("Y: mixed-basis readout") && result.size() > temporalBegin) {
       // The mixed physical readout is a microscopic staircase with omitted
       // corner sites. Its conceptual cap is two solid triangles, meeting along
       // the remaining diagonal; measured data cells do not perforate this surface.
-      double left = INFINITY, bottom = INFINITY, right = -INFINITY, top = -INFINITY, t = 0;
-      for (std::size_t i = temporalBegin; i < result.size(); ++i)
+      double left = INFINITY;
+      double bottom = INFINITY;
+      double right = -INFINITY;
+      double top = -INFINITY;
+      double t = 0;
+      for (std::size_t i = temporalBegin; i < result.size(); ++i) {
         for (const auto& p : result[i].vertices) {
           left = std::min(left, p[0]);
           right = std::max(right, p[0]);
@@ -1466,14 +1722,18 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
           top = std::max(top, p[1]);
           t = p[2];
         }
-      char bottomType = 0, leftType = 0;
+      }
+      char bottomType = 0;
+      char leftType = 0;
       for (const auto& [key, starts] : edgeRuns) {
         const auto [type, normal, line] = key;
         for (const int start : starts) {
-          if (normal == 1 && line == 2 * bottom && start <= left + right && start + 2 > left + right)
+          if (normal == 1 && line == 2 * bottom && start <= left + right && start + 2 > left + right) {
             bottomType = type;
-          if (normal == 0 && line == 2 * left && start <= bottom + top && start + 2 > bottom + top)
+          }
+          if (normal == 0 && line == 2 * left && start <= bottom + top && start + 2 > bottom + top) {
             leftType = type;
+          }
         }
       }
       if (bottomType && leftType) {
@@ -1510,29 +1770,38 @@ RotatedSurgeryDetectorModel RotatedSurfaceCode::BuildSurgeryDetectorModel(
   std::uint64_t cycleOffset = 0;
   for (const auto& stage : stages) {
     std::vector<QubitCoordinates> untouched;
-    for (const auto& [pauli, parity] : result.outputChecks)
-      for (const auto& [coordinate, axis] : pauli.second)
+    for (const auto& [pauli, parity] : result.outputChecks) {
+      for (const auto& [coordinate, axis] : pauli.second) {
         untouched.push_back(coordinate);
+      }
+    }
     auto basis = GetSurgeryFlowBasis(stage.circuit, untouched);
-    for (auto& flow : basis)
-      for (auto& [cycle, coordinate] : flow.parity.measurements)
+    for (auto& flow : basis) {
+      for (auto& [cycle, coordinate] : flow.parity.measurements) {
         cycle += cycleOffset;
+      }
+    }
     std::vector<RotatedSurgeryFlow> relations;
-    for (const auto& [pauli, parity] : result.outputChecks)
+    for (const auto& [pauli, parity] : result.outputChecks) {
       relations.push_back({pauli, {false, {}}, parity});
+    }
     relations.insert(relations.end(), basis.begin(), basis.end());
     std::map<QubitCoordinates, std::size_t> indices;
     std::map<std::pair<std::uint64_t, QubitCoordinates>, std::int32_t> recordIndices;
     for (const auto& relation : relations) {
-      for (const auto* pauli : {&relation.input, &relation.output})
-        for (const auto& [coordinate, axis] : pauli->second)
+      for (const auto* pauli : {&relation.input, &relation.output}) {
+        for (const auto& [coordinate, axis] : pauli->second) {
           indices.try_emplace(coordinate, 0);
-      for (const auto& record : relation.parity.measurements)
+        }
+      }
+      for (const auto& record : relation.parity.measurements) {
         recordIndices.try_emplace(record, 0);
+      }
     }
     std::size_t nextIndex = 0;
-    for (auto& [coordinate, id] : indices)
+    for (auto& [coordinate, id] : indices) {
       id = nextIndex++;
+    }
     std::vector<std::pair<std::uint64_t, QubitCoordinates>> records;
     for (auto& [record, id] : recordIndices) {
       id = CheckedIntegerCast<std::int32_t>(records.size(), "surgery detector measurement index");
@@ -1542,8 +1811,9 @@ RotatedSurgeryDetectorModel RotatedSurfaceCode::BuildSurgeryDetectorModel(
       stim::PauliString<width> converted(indices.size());
       converted.sign = pauli.first;
       for (const auto& [coordinate, axis] : pauli.second) {
-        if (axis != 'I' && axis != 'X' && axis != 'Y' && axis != 'Z')
+        if (axis != 'I' && axis != 'X' && axis != 'Y' && axis != 'Z') {
           throw std::invalid_argument("BuildSurgeryDetectorModel: invalid check axis");
+        }
         converted.xs[indices.at(coordinate)] = axis == 'X' || axis == 'Y';
         converted.zs[indices.at(coordinate)] = axis == 'Z' || axis == 'Y';
       }
@@ -1557,8 +1827,9 @@ RotatedSurgeryDetectorModel RotatedSurfaceCode::BuildSurgeryDetectorModel(
       auto start = convert(relation.input);
       start.sign ^= relation.parity.negative;
       std::vector<std::int32_t> measured;
-      for (const auto& record : relation.parity.measurements)
+      for (const auto& record : relation.parity.measurements) {
         measured.push_back(recordIndices.at(record));
+      }
       std::sort(measured.begin(), measured.end());
       algebra.table.push_back({start, convert(relation.output), measured});
     }
@@ -1574,8 +1845,9 @@ RotatedSurgeryDetectorModel RotatedSurfaceCode::BuildSurgeryDetectorModel(
     for (std::size_t row = 0; row < algebra.table.size(); ++row) {
       bool independent = false;
       for (std::size_t column = 0; column < columns; ++column) {
-        if (!bit(algebra.table[row], column))
+        if (!bit(algebra.table[row], column)) {
           continue;
+        }
         if (pivots[column] == missing) {
           pivots[column] = row;
           independent = true;
@@ -1583,12 +1855,14 @@ RotatedSurgeryDetectorModel RotatedSurfaceCode::BuildSurgeryDetectorModel(
         }
         algebra.mult_row_into(pivots[column], row);
       }
-      if (!independent && !algebra.table[row].measurements.empty())
+      if (!independent && !algebra.table[row].measurements.empty()) {
         candidates.push_back(row);
+      }
     }
     auto symmetricDifferenceSize = [](const auto& first, const auto& second) {
       std::vector<std::int32_t> combined;
-      std::set_symmetric_difference(first.begin(), first.end(), second.begin(), second.end(), std::back_inserter(combined));
+      std::set_symmetric_difference(
+          first.begin(), first.end(), second.begin(), second.end(), std::back_inserter(combined));
       return combined.size();
     };
     // Echelon rows span the correct detector space but may be extensive. Shorten
@@ -1599,8 +1873,9 @@ RotatedSurgeryDetectorModel RotatedSurfaceCode::BuildSurgeryDetectorModel(
       shortened = false;
       for (const auto row : candidates) {
         for (const auto other : candidates) {
-          if (row == other)
+          if (row == other) {
             continue;
+          }
           const auto size = symmetricDifferenceSize(algebra.table[row].measurements, algebra.table[other].measurements);
           if (size > 0 && size < algebra.table[row].measurements.size()) {
             algebra.mult_row_into(other, row);
@@ -1617,8 +1892,9 @@ RotatedSurgeryDetectorModel RotatedSurfaceCode::BuildSurgeryDetectorModel(
     auto parity = [&](const auto& row) {
       RotatedMeasurementParity converted;
       converted.negative = bool(row.input.sign) != bool(row.output.sign);
-      for (const auto record : row.measurements)
+      for (const auto record : row.measurements) {
         converted.measurements.push_back(records.at(static_cast<std::size_t>(record)));
+      }
       return converted;
     };
     std::map<std::int32_t, std::set<std::int32_t>> emitted;
@@ -1633,16 +1909,21 @@ RotatedSurgeryDetectorModel RotatedSurfaceCode::BuildSurgeryDetectorModel(
           break;
         }
         std::set<std::int32_t> combined;
-        std::set_symmetric_difference(reduced.begin(), reduced.end(), found->second.begin(), found->second.end(),
-                                      std::inserter(combined, combined.end()));
+        std::set_symmetric_difference(
+            reduced.begin(),
+            reduced.end(),
+            found->second.begin(),
+            found->second.end(),
+            std::inserter(combined, combined.end()));
         reduced = std::move(combined);
       }
     }
     std::vector<std::pair<PauliOperator, PauliOperator>> outputQueries;
     for (const auto& check : stage.checks) {
       PauliOperator output{false, {}};
-      for (const auto& coordinate : check.support)
+      for (const auto& coordinate : check.support) {
         output.second.emplace(coordinate, check.pauliType);
+      }
       outputQueries.emplace_back(PauliOperator{false, {}}, std::move(output));
     }
     const auto localParities = GetSurgeryParitiesFromBasis(basis, outputQueries);
@@ -1663,10 +1944,12 @@ RotatedSurgeryDetectorModel RotatedSurfaceCode::BuildSurgeryDetectorModel(
       const auto target = algebra.table.size();
       algebra.table.push_back({stim::PauliString<width>(indices.size()), convert(output), {}});
       for (std::size_t column = 0; column < columns; ++column) {
-        if (!bit(algebra.table[target], column))
+        if (!bit(algebra.table[target], column)) {
           continue;
-        if (pivots[column] == missing)
+        }
+        if (pivots[column] == missing) {
           throw std::invalid_argument("BuildSurgeryDetectorModel: output check has no physical flow");
+        }
         algebra.mult_row_into(pivots[column], target);
       }
       result.outputChecks.emplace(std::move(output), parity(algebra.table[target]));
@@ -1681,42 +1964,50 @@ std::vector<RotatedSurgeryFlow> RotatedSurfaceCode::GetSurgeryFlowBasis(
     const std::vector<QubitCoordinates>& untouched) {
   std::map<QubitCoordinates, std::size_t> indices;
   std::vector<std::pair<std::uint64_t, QubitCoordinates>> measurements;
-  const std::map<std::string, std::string> operations{
-      {"I", "I"}, {"X", "X"}, {"Y", "Y"}, {"Z", "Z"}, {"H", "H"}, {"S", "S"}, {"St", "S_DAG"},
-      {"SqrtX", "SQRT_X"}, {"SqrtXt", "SQRT_X_DAG"}, {"RX", "RX"}, {"RY", "RY"}, {"RZ", "R"},
-      {"MX", "MX"}, {"MY", "MY"}, {"MZ", "M"}, {"CNOT", "CX"}, {"CX", "CX"}, {"CY", "CY"},
-      {"CZ", "CZ"}, {"XCY", "XCY"}, {"SWAP", "SWAP"}};
+  const std::map<std::string, std::string> operations{{"I", "I"},      {"X", "X"},          {"Y", "Y"},
+                                                      {"Z", "Z"},      {"H", "H"},          {"S", "S"},
+                                                      {"St", "S_DAG"}, {"SqrtX", "SQRT_X"}, {"SqrtXt", "SQRT_X_DAG"},
+                                                      {"RX", "RX"},    {"RY", "RY"},        {"RZ", "R"},
+                                                      {"MX", "MX"},    {"MY", "MY"},        {"MZ", "M"},
+                                                      {"CNOT", "CX"},  {"CX", "CX"},        {"CY", "CY"},
+                                                      {"CZ", "CZ"},    {"XCY", "XCY"},      {"SWAP", "SWAP"}};
   for (const auto& layer : circuit) {
     std::set<QubitCoordinates> occupied;
     for (const auto& [operation, targets] : layer) {
-      if (!operations.contains(operation) ||
-          (TWO_QUBIT_OPERATIONS.contains(operation) && targets.size() % 2 != 0))
+      if (!operations.contains(operation) || (TWO_QUBIT_OPERATIONS.contains(operation) && targets.size() % 2 != 0)) {
         throw std::invalid_argument("GetSurgeryMeasurementParity: unsupported physical instruction");
+      }
       for (const auto& target : targets) {
-        if (!occupied.insert(target).second)
+        if (!occupied.insert(target).second) {
           throw std::invalid_argument("GetSurgeryMeasurementParity: conflicting physical layer");
+        }
         indices.try_emplace(target, 0);
       }
     }
   }
-  for (const auto& coordinate : untouched)
+  for (const auto& coordinate : untouched) {
     indices.try_emplace(coordinate, 0);
+  }
   std::size_t index = 0;
-  for (auto& [coordinate, id] : indices)
+  for (auto& [coordinate, id] : indices) {
     id = index++;
+  }
 
   std::ostringstream text;
-  if (!indices.empty())
+  if (!indices.empty()) {
     text << "I " << indices.size() - 1 << '\n';
+  }
   for (std::size_t cycle = 0; cycle < circuit.size(); ++cycle) {
     for (const auto& [operation, targets] : circuit[cycle]) {
-      if (targets.empty())
+      if (targets.empty()) {
         continue;
+      }
       text << operations.at(operation);
       for (const auto& target : targets) {
         text << ' ' << indices.at(target);
-        if (operation[0] == 'M')
+        if (operation[0] == 'M') {
           measurements.emplace_back(cycle, target);
+        }
       }
       text << '\n';
     }
@@ -1735,14 +2026,17 @@ std::vector<RotatedSurgeryFlow> RotatedSurfaceCode::GetSurgeryFlowBasis(
       };
       const char start = letter(flow.input, id);
       const char end = letter(flow.output, id);
-      if (start != 'I')
+      if (start != 'I') {
         converted.input.second.emplace(coordinate, start);
-      if (end != 'I')
+      }
+      if (end != 'I') {
         converted.output.second.emplace(coordinate, end);
+      }
     }
     converted.parity.negative = bool(flow.input.sign) != bool(flow.output.sign);
-    for (const auto record : flow.measurements)
+    for (const auto record : flow.measurements) {
       converted.parity.measurements.push_back(measurements.at(static_cast<std::size_t>(record)));
+    }
     result.push_back(std::move(converted));
   }
   return result;
@@ -1753,39 +2047,50 @@ RotatedMeasurementParity RotatedSurfaceCode::GetSurgeryMeasurementParity(
     const PauliOperator& input,
     const PauliOperator& output) {
   std::vector<QubitCoordinates> untouched;
-  for (const auto* pauli : {&input, &output})
-    for (const auto& [coordinate, axis] : pauli->second)
+  for (const auto* pauli : {&input, &output}) {
+    for (const auto& [coordinate, axis] : pauli->second) {
       untouched.push_back(coordinate);
+    }
+  }
   const auto result = GetSurgeryParitiesFromBasis(GetSurgeryFlowBasis(circuit, untouched), {{input, output}});
-  if (!result.front())
+  if (!result.front()) {
     throw std::invalid_argument("GetSurgeryMeasurementParity: requested Pauli flow does not exist");
+  }
   return *result.front();
 }
 
 std::vector<std::optional<RotatedMeasurementParity>> RotatedSurfaceCode::GetSurgeryParitiesFromBasis(
     const std::vector<RotatedSurgeryFlow>& basis,
     const std::vector<std::pair<PauliOperator, PauliOperator>>& queries) {
-  if (queries.empty())
+  if (queries.empty()) {
     return {};
+  }
   std::map<QubitCoordinates, std::size_t> indices;
   std::map<std::pair<std::uint64_t, QubitCoordinates>, std::int32_t> recordIndices;
-  for (const auto& [input, output] : queries)
-    for (const auto* pauli : {&input, &output})
+  for (const auto& [input, output] : queries) {
+    for (const auto* pauli : {&input, &output}) {
       for (const auto& [coordinate, axis] : pauli->second) {
-        if (axis != 'I' && axis != 'X' && axis != 'Y' && axis != 'Z')
+        if (axis != 'I' && axis != 'X' && axis != 'Y' && axis != 'Z') {
           throw std::invalid_argument("GetSurgeryMeasurementParity: invalid Pauli axis");
+        }
         indices.try_emplace(coordinate, 0);
       }
+    }
+  }
   for (const auto& flow : basis) {
-    for (const auto* pauli : {&flow.input, &flow.output})
-      for (const auto& [coordinate, axis] : pauli->second)
+    for (const auto* pauli : {&flow.input, &flow.output}) {
+      for (const auto& [coordinate, axis] : pauli->second) {
         indices.try_emplace(coordinate, 0);
-    for (const auto& record : flow.parity.measurements)
+      }
+    }
+    for (const auto& record : flow.parity.measurements) {
       recordIndices.try_emplace(record, 0);
+    }
   }
   std::size_t index = 0;
-  for (auto& [coordinate, id] : indices)
+  for (auto& [coordinate, id] : indices) {
     id = index++;
+  }
   std::vector<std::pair<std::uint64_t, QubitCoordinates>> measurements;
   for (auto& [record, id] : recordIndices) {
     id = CheckedIntegerCast<std::int32_t>(measurements.size(), "surgery measurement index");
@@ -1809,8 +2114,9 @@ std::vector<std::optional<RotatedMeasurementParity>> RotatedSurfaceCode::GetSurg
     auto start = convert(flow.input);
     start.sign ^= flow.parity.negative;
     std::vector<std::int32_t> records;
-    for (const auto& record : flow.parity.measurements)
+    for (const auto& record : flow.parity.measurements) {
       records.push_back(recordIndices.at(record));
+    }
     std::sort(records.begin(), records.end());
     algebra.table.push_back({start, convert(flow.output), records});
   }
@@ -1824,8 +2130,9 @@ std::vector<std::optional<RotatedMeasurementParity>> RotatedSurfaceCode::GetSurg
   std::vector<std::size_t> pivots(columns, missing);
   for (std::size_t row = 0; row < algebra.table.size(); ++row) {
     for (std::size_t column = 0; column < columns; ++column) {
-      if (!bit(algebra.table[row], column))
+      if (!bit(algebra.table[row], column)) {
         continue;
+      }
       if (pivots[column] == missing) {
         pivots[column] = row;
         break;
@@ -1842,8 +2149,9 @@ std::vector<std::optional<RotatedMeasurementParity>> RotatedSurfaceCode::GetSurg
     algebra.table.push_back({convert(input), convert(output), {}});
     bool exists = true;
     for (std::size_t column = 0; column < columns; ++column) {
-      if (!bit(algebra.table[target], column))
+      if (!bit(algebra.table[target], column)) {
         continue;
+      }
       if (pivots[column] == missing) {
         exists = false;
         break;
@@ -1854,8 +2162,9 @@ std::vector<std::optional<RotatedMeasurementParity>> RotatedSurfaceCode::GetSurg
       const auto& reduced = algebra.table[target];
       RotatedMeasurementParity result;
       result.negative = bool(reduced.input.sign) != bool(reduced.output.sign);
-      for (const auto record : reduced.measurements)
+      for (const auto record : reduced.measurements) {
         result.measurements.push_back(measurements.at(static_cast<std::size_t>(record)));
+      }
       results.emplace_back(std::move(result));
     } else {
       results.emplace_back(std::nullopt);
@@ -1882,7 +2191,6 @@ const std::vector<RotatedStabilizerSpec>& RotatedSurfaceCode::GetStabilizerSpecs
   return stabilizerIt->second;
 }
 
-
 void RotatedSurfaceCode::BuildPatches() {
   patchGeometries.clear();
   stabilizerSpecsByBlock.clear();
@@ -1893,18 +2201,22 @@ void RotatedSurfaceCode::BuildPatches() {
       RotatedPatchGeometry patch;
       patch.logicalBlockId = block;
       patch.distance = distance;
-      patch.latticeCell = {CheckedIntegerCast<std::uint16_t>(block + 1, "surgery logical cell"),
-                            CheckedIntegerCast<std::uint16_t>(block + 1, "surgery logical cell")};
+      patch.latticeCell = {
+          CheckedIntegerCast<std::uint16_t>(block + 1, "surgery logical cell"),
+          CheckedIntegerCast<std::uint16_t>(block + 1, "surgery logical cell")};
       patch.dataQubits = input.data;
       const auto origin = (block + 1) * (2 * distance + 2) + 1;
       for (const auto& site : input.data) {
-        if (site[1] == origin)
+        if (site[1] == origin) {
           patch.logicalXRepresentative.push_back(site);
-        if (site[0] == origin)
+        }
+        if (site[0] == origin) {
           patch.logicalZRepresentative.push_back(site);
+        }
       }
-      for (const auto& check : input.checks)
+      for (const auto& check : input.checks) {
         patch.syndromeQubits.push_back(check.ancilla);
+      }
       patchGeometries.emplace(block, std::move(patch));
       stabilizerSpecsByBlock.emplace(block, input.checks);
     }
@@ -2216,7 +2528,6 @@ CircuitLayout RotatedSurfaceCode::BuildSyndromeMeasurementCircuit(
   return syndromeCircuit;
 }
 
-
 CircuitLayout RotatedSurfaceCode::EncodeReset(
     const std::string& resetOperation,
     const std::size_t logicalBlockId,
@@ -2271,8 +2582,9 @@ std::vector<CircuitLayout> RotatedSurfaceCode::EncodeLogicalOperation(
   if (logicalOperation == "I") {
     for (const std::size_t blockId : blockIds) {
       CircuitLayout idle;
-      if (logicalCycleIndex > 0)
+      if (logicalCycleIndex > 0) {
         idle = BuildSyndromeMeasurementCircuit(blockId, noise, GetRotatedRoundCount(noise, distance), true);
+      }
       encodedOperationCircuits.push_back(std::move(idle));
     }
     return encodedOperationCircuits;
@@ -2305,49 +2617,56 @@ void RotatedSurfaceCode::EncodeCircuit(Noise& noise) {
 
   if (!surgeryStages.empty()) {
     encodedCircuit.resize(logicalCircuit.size());
-    for (auto& batch : encodedCircuit)
+    for (auto& batch : encodedCircuit) {
       batch.emplace_back();
+    }
     for (const auto& stage : surgeryStages) {
       auto& layout = encodedCircuit.at(stage.logicalCycle).front();
       layout.insert(layout.end(), stage.circuit.begin(), stage.circuit.end());
     }
     for (const auto& parity : surgeryDetectorModel.detectors) {
       Detector detector;
-      for (const auto& [cycle, q] : parity.measurements)
+      for (const auto& [cycle, q] : parity.measurements) {
         detector[q].push_back(cycle);
+      }
       detectors.push_back(std::move(detector));
     }
     std::uint64_t terminalCycle = 0;
-    for (const auto& stage : surgeryStages)
+    for (const auto& stage : surgeryStages) {
       terminalCycle += stage.circuit.size();
+    }
     for (const auto& [pauli, parity] : surgeryDetectorModel.outputChecks) {
       Detector terminal;
-      for (const auto& [site, axis] : pauli.second)
+      for (const auto& [site, axis] : pauli.second) {
         terminal[site] = {terminalCycle};
+      }
       detectors.push_back(std::move(terminal));
     }
-    for (const auto& [initialization, observables] : circuitConfigurations)
+    for (const auto& [initialization, observables] : circuitConfigurations) {
       for (const auto& [observable, id] : observables) {
         (void)id;
         if (!noisyObservables) {
           std::vector<CircuitLayout> terminalRounds;
-          for (const auto& patch : surgeryInputPatches)
+          for (const auto& patch : surgeryInputPatches) {
             terminalRounds.push_back(patch.circuit);
+          }
           encodedIdealObservableCircuits.emplace(
               std::pair{initialization, observable},
               std::vector<std::vector<CircuitLayout>>{{ConstructInterleavedCircuit(terminalRounds)}});
         }
-        if (observable.second.empty())
+        if (observable.second.empty()) {
           for (const auto& q : logicalQubits) {
             const auto prepared = initialization.find(q);
             const char axis = prepared == initialization.end() ? 'Z' : prepared->second.first;
             fidelityReadoutPaulis[initialization][q] = surgeryFidelityImages.at({q, axis});
           }
+        }
       }
+    }
     return;
   }
 
-  std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> encodedQubits;
+  QubitSet encodedQubits;
   for (const auto& [blockId, patchGeometry] : patchGeometries) {
     (void)(blockId);
     encodedQubits.insert(patchGeometry.dataQubits.begin(), patchGeometry.dataQubits.end());
@@ -2406,8 +2725,7 @@ void RotatedSurfaceCode::EncodeCircuit(Noise& noise) {
             }
             fidelityReadoutPaulis[initialization][logicalQubit] =
                 BuildLogicalPauliOperator(logicalQubitID.at(logicalQubit), axis);
-            AppendRotatedCircuitLayouts(
-                observableLayout, BuildLogicalReadoutCircuit(logicalQubit, axis));
+            AppendRotatedCircuitLayouts(observableLayout, BuildLogicalReadoutCircuit(logicalQubit, axis));
           }
         } else if (isIdleLogicalCircuit) {
           for (const QubitCoordinates& logicalQubit : logicalQubits) {
@@ -2463,19 +2781,27 @@ CircuitDiagramDescription RotatedSurfaceCode::DescribeCircuit(
   if (!surgeryStages.empty()) {
     description.spacetimeDefects = DescribeSurgerySpacetime(
         surgeryStages, noisyInitalization ? std::vector<RotatedSurgeryStage>{} : surgeryInputPatches);
-    std::uint64_t depth = 0, serialDepth = 0, volume = 0, serialVolume = 0, peak = 0, rounds = 0;
+    std::uint64_t depth = 0;
+    std::uint64_t serialDepth = 0;
+    std::uint64_t volume = 0;
+    std::uint64_t serialVolume = 0;
+    std::uint64_t peak = 0;
+    std::uint64_t rounds = 0;
     std::set<QubitCoordinates> footprint;
     for (const auto& stage : surgeryStages) {
       std::set<QubitCoordinates> live(stage.data.begin(), stage.data.end());
-      for (const auto& check : stage.checks)
+      for (const auto& check : stage.checks) {
         live.insert(check.ancilla);
+      }
       for (const auto& layer : stage.circuit) {
         bool checksMeasured = false;
         for (const auto& [operation, targets] : layer) {
           live.insert(targets.begin(), targets.end());
-          if (!operation.empty() && operation[0] == 'M')
-            for (const auto& check : stage.checks)
+          if (!operation.empty() && operation[0] == 'M') {
+            for (const auto& check : stage.checks) {
               checksMeasured |= std::find(targets.begin(), targets.end(), check.ancilla) != targets.end();
+            }
+          }
         }
         rounds += checksMeasured;
       }
@@ -2489,7 +2815,8 @@ CircuitDiagramDescription RotatedSurfaceCode::DescribeCircuit(
     auto& notes = description.spacetimeNotes;
     notes.push_back("Compiled schedule (d=" + std::to_string(distance) + ")");
     notes.push_back("Physical depth: " + std::to_string(depth) + " cycles");
-    notes.push_back("Peak occupied sites: " + std::to_string(peak) + "; layout sites: " + std::to_string(footprint.size()));
+    notes.push_back(
+        "Peak occupied sites: " + std::to_string(peak) + "; layout sites: " + std::to_string(footprint.size()));
     notes.push_back("Syndrome-readout layers: " + std::to_string(rounds));
     notes.push_back("Occupied qubit-cycles: " + std::to_string(volume));
     notes.push_back("Serial idle-check baseline:");
@@ -2500,15 +2827,18 @@ CircuitDiagramDescription RotatedSurfaceCode::DescribeCircuit(
     notes.push_back("Patch map (physical x,y centers):");
     for (std::size_t cell = 0; cell < surgeryInputPatches.size(); ++cell) {
       const auto& data = surgeryInputPatches[cell].data;
-      double x = 0, y = 0;
-      for (const auto& q : data) { x += q[0]; y += q[1]; }
+      double x = 0;
+      double y = 0;
+      for (const auto& q : data) {
+        x += q[0];
+        y += q[1];
+      }
       std::ostringstream line;
-      line << "Logical " << cell << ": ("
-           << x / (2 * data.size()) << ", " << y / (2 * data.size()) << ")";
+      line << "Logical " << cell << ": (" << x / (2 * data.size()) << ", " << y / (2 * data.size()) << ")";
       notes.push_back(line.str());
     }
     notes.push_back("Classical output-frame dependencies:");
-    for (std::size_t block = 0; block < logicalQubits.size(); ++block)
+    for (std::size_t block = 0; block < logicalQubits.size(); ++block) {
       for (const char axis : {'X', 'Z'}) {
         const auto& parity = surgeryByproducts.at(BuildLogicalPauliOperator(block, axis));
         std::ostringstream line;
@@ -2517,37 +2847,45 @@ CircuitDiagramDescription RotatedSurfaceCode::DescribeCircuit(
           line << "fixed sign " << (parity.negative ? '-' : '+');
         } else {
           const auto bounds = std::minmax_element(parity.measurements.begin(), parity.measurements.end());
-          line << "XOR " << parity.measurements.size() << " records, cycles "
-               << bounds.first->first << ".." << bounds.second->first;
-          if (parity.negative) line << ", inverted";
+          line << "XOR " << parity.measurements.size() << " records, cycles " << bounds.first->first << ".."
+               << bounds.second->first;
+          if (parity.negative) {
+            line << ", inverted";
+          }
         }
         notes.push_back(line.str());
       }
+    }
     notes.push_back("Parity products update readout signs, not extra gates.");
   }
   for (const auto& qubit : description.wires) {
     if (!surgeryStages.empty() && qubit.size() == 2) {
       description.positions[qubit] = {qubit[0] / 2.0, qubit[1] / 2.0};
-      for (const auto& [block, patch] : patchGeometries)
-        if (std::find(patch.dataQubits.begin(), patch.dataQubits.end(), qubit) != patch.dataQubits.end())
+      for (const auto& [block, patch] : patchGeometries) {
+        if (std::find(patch.dataQubits.begin(), patch.dataQubits.end(), qubit) != patch.dataQubits.end()) {
           description.recoveryWires.push_back(qubit);
+        }
+      }
       continue;
     }
     if (qubit.size() != 4) {
       continue;
     }
     const double scale = ((qubit[3] == 0) ? 1.0 : 0.5);
-    double x = qubit[0] * scale, y = qubit[1] * scale;
+    double x = qubit[0] * scale;
+    double y = qubit[1] * scale;
     if (qubit[3] != 0) {
       // Boundary identifiers use unsigned edge coordinates; display the checks outside the patch.
-      if (x == 0)
+      if (x == 0) {
         x -= 0.5;
-      else if (x == distance - 1)
+      } else if (x == distance - 1) {
         x += 0.5;
-      if (y == 0)
+      }
+      if (y == 0) {
         y -= 0.5;
-      else if (y == distance - 1)
+      } else if (y == distance - 1) {
         y += 0.5;
+      }
     }
     description.positions[qubit] = {x + qubit[2] * (distance + 2.0), y};
     if (qubit[3] == 0) {
@@ -2566,35 +2904,43 @@ CircuitDiagramDescription RotatedSurfaceCode::DescribeCircuit(
         center.second += xy.second / region.boundary.size();
       }
       std::sort(region.boundary.begin(), region.boundary.end(), [&](const auto& a, const auto& b) {
-        const auto p = description.positions.at(a), q = description.positions.at(b);
+        const auto p = description.positions.at(a);
+        const auto q = description.positions.at(b);
         return std::atan2(p.second - center.second, p.first - center.first) <
             std::atan2(q.second - center.second, q.first - center.first);
       });
       description.topologyRegions.push_back(std::move(region));
     }
   }
-  for(const auto& [initialization,observables]:circuitConfigurations)
-    for(const auto& [observable,identifier]:observables)
-      if(identifier==circuitConfig) {
-        DescribeExperimentSpacetime(description,initialization,observable);
+  for (const auto& [initialization, observables] : circuitConfigurations) {
+    for (const auto& [observable, identifier] : observables) {
+      if (identifier == circuitConfig) {
+        DescribeExperimentSpacetime(description, initialization, observable);
         return description;
       }
+    }
+  }
   return description;
 }
 
-void RotatedSurfaceCode::DescribeExperimentSpacetime(CircuitDiagramDescription& description,
-    const PauliEigenstate& initialization, const PauliOperator& observable) const {
-  description.spacetimeCodeDistance=distance;
-  description.spacetimeReferenceRoundCycles=8;
-  description.spacetimeNotes.push_back("Display units: x/d, y/d; time/(8d physical cycles). One reference memory round = 8 cycles.");
+void RotatedSurfaceCode::DescribeExperimentSpacetime(
+    CircuitDiagramDescription& description,
+    const PauliEigenstate& initialization,
+    const PauliOperator& observable) const {
+  description.spacetimeCodeDistance = distance;
+  description.spacetimeReferenceRoundCycles = 8;
+  description.spacetimeNotes.push_back(
+      "Display units: x/d, y/d; time/(8d physical cycles). One reference memory round = 8 cycles.");
   const double preparation = noisyInitalization ? 0 : description.preparation.size();
   double body = 0;
-  for (const auto& batch : description.batches)
+  for (const auto& batch : description.batches) {
     body += MaxDepth(batch);
+  }
   const double readout = noisyObservables ? 0 : description.readout.size();
   description.spacetimeNotes.push_back(
       "Ideal endpoint heights use preparation/readout definition layers, not fault-tolerant syndrome repetitions: "
-      "preparation=" + std::to_string(static_cast<std::size_t>(preparation)) +
+      "preparation=" +
+      std::to_string(static_cast<std::size_t>(preparation)) +
       ", readout=" + std::to_string(static_cast<std::size_t>(readout)) + ".");
   std::vector<RotatedSurgeryStage> patches = surgeryInputPatches;
   if (patches.empty()) {
@@ -2608,24 +2954,28 @@ void RotatedSurfaceCode::DescribeExperimentSpacetime(CircuitDiagramDescription& 
             CheckedIntegerCast<std::uint16_t>(std::llround(2 * xy.first + 2), "spacetime x"),
             CheckedIntegerCast<std::uint16_t>(std::llround(2 * xy.second + 2), "spacetime y")};
       };
-      for (const auto& q : patchGeometries.at(block).dataQubits)
+      for (const auto& q : patchGeometries.at(block).dataQubits) {
         patch.data.push_back(convert(q));
+      }
       for (const auto& spec : stabilizerSpecsByBlock.at(block)) {
         auto check = spec;
         check.support.clear();
-        for (const auto& q : spec.support)
+        for (const auto& q : spec.support) {
           check.support.push_back(convert(q));
-        double x = 0, y = 0;
+        }
+        double x = 0;
+        double y = 0;
         for (const auto& q : check.support) {
           x += double(q[0]) / check.support.size();
           y += double(q[1]) / check.support.size();
         }
         if (check.support.size() == 2) {
           const double left = 2 * block * (distance + 2) + 2;
-          if (check.support[0][0] == check.support[1][0])
+          if (check.support[0][0] == check.support[1][0]) {
             x += x == left ? -1 : 1;
-          else
+          } else {
             y += y == 2 ? -1 : 1;
+          }
         }
         check.ancilla = {static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y)};
         patch.checks.push_back(std::move(check));
@@ -2635,8 +2985,9 @@ void RotatedSurfaceCode::DescribeExperimentSpacetime(CircuitDiagramDescription& 
   }
   const auto appendInterval =
       [&](const std::vector<RotatedSurgeryStage>& geometry, double start, double duration, bool ideal) {
-        if (duration <= 0)
+        if (duration <= 0) {
           return;
+        }
         RotatedSurgeryStage stage;
         for (const auto& patch : geometry) {
           stage.data.insert(stage.data.end(), patch.data.begin(), patch.data.end());
@@ -2646,26 +2997,34 @@ void RotatedSurfaceCode::DescribeExperimentSpacetime(CircuitDiagramDescription& 
         auto faces = DescribeSurgerySpacetime({stage}, geometry);
         for (auto& face : faces) {
           face.ideal = ideal;
-          for (auto& vertex : face.vertices)
+          for (auto& vertex : face.vertices) {
             vertex[2] += start;
+          }
           description.spacetimeDefects.push_back(std::move(face));
         }
       };
-  if (surgeryStages.empty())
+  if (surgeryStages.empty()) {
     description.spacetimeDefects.clear();
-  else
-    for (auto& face : description.spacetimeDefects)
-      for (auto& vertex : face.vertices)
+  } else {
+    for (auto& face : description.spacetimeDefects) {
+      for (auto& vertex : face.vertices) {
         vertex[2] += preparation;
+      }
+    }
+  }
   appendInterval(patches, 0, preparation, true);
-  if (surgeryStages.empty())
+  if (surgeryStages.empty()) {
     appendInterval(patches, preparation, body, false);
+  }
   const auto output = surgeryStages.empty() ? patches : std::vector<RotatedSurgeryStage>{surgeryStages.back()};
   appendInterval(output, preparation + body, readout, true);
 
   const auto cap = [&](std::size_t block, char axis, bool positive, double time, bool ideal, const std::string& label) {
     const auto& data = patches.at(block).data;
-    double left = std::numeric_limits<double>::infinity(), bottom = left, right = -left, top = -left;
+    double left = std::numeric_limits<double>::infinity();
+    double bottom = left;
+    double right = -left;
+    double top = -left;
     for (const auto& q : data) {
       left = std::min(left, (q[0] - 1.0) / 2);
       right = std::max(right, (q[0] + 1.0) / 2);
@@ -2686,17 +3045,20 @@ void RotatedSurfaceCode::DescribeExperimentSpacetime(CircuitDiagramDescription& 
       const double inner = initial ? preparation : preparation + body;
       const double middle = (time + inner) / 2;
       char bottomType = 'X';
-      for (const auto& face : description.spacetimeDefects)
+      for (const auto& face : description.spacetimeDefects) {
         if (face.ideal && (face.type == 'X' || face.type == 'Z') && !face.temporal &&
             std::all_of(face.vertices.begin(), face.vertices.end(), [&](const auto& p) {
               return p[1] == bottom && p[0] >= left && p[0] <= right && p[2] >= std::min(time, inner) &&
                   p[2] <= std::max(time, inner);
-            }))
+            })) {
           bottomType = face.type;
+        }
+      }
       std::vector<CircuitSpacetimeDefect> split;
       for (auto& face : description.spacetimeDefects) {
-        if (!face.ideal || face.temporal || (face.type != 'X' && face.type != 'Z'))
+        if (!face.ideal || face.temporal || (face.type != 'X' && face.type != 'Z')) {
           continue;
+        }
         const bool selected = std::all_of(
                                   face.vertices.begin(),
                                   face.vertices.end(),
@@ -2706,16 +3068,21 @@ void RotatedSurfaceCode::DescribeExperimentSpacetime(CircuitDiagramDescription& 
                                   }) &&
             (std::all_of(face.vertices.begin(), face.vertices.end(), [&](const auto& p) { return p[0] == right; }) ||
              std::all_of(face.vertices.begin(), face.vertices.end(), [&](const auto& p) { return p[1] == top; }));
-        if (!selected)
+        if (!selected) {
           continue;
+        }
         auto outer = face;
         outer.type = face.type == 'X' ? 'Z' : 'X';
-        for (auto& p : face.vertices)
-          if (p[2] == time)
+        for (auto& p : face.vertices) {
+          if (p[2] == time) {
             p[2] = middle;
-        for (auto& p : outer.vertices)
-          if (p[2] == inner)
+          }
+        }
+        for (auto& p : outer.vertices) {
+          if (p[2] == inner) {
             p[2] = middle;
+          }
+        }
         split.push_back(std::move(outer));
       }
       description.spacetimeDefects.insert(description.spacetimeDefects.end(), split.begin(), split.end());
@@ -2752,15 +3119,17 @@ void RotatedSurfaceCode::DescribeExperimentSpacetime(CircuitDiagramDescription& 
     const char axis = it == initialization.end() ? 'Z' : it->second.first;
     const bool positive = it == initialization.end() || it->second.second;
     description.spacetimeNotes.push_back("Initial L" + std::to_string(block) + " " + (positive ? "+" : "-") + axis);
-    if (!noisyInitalization || surgeryStages.empty())
+    if (!noisyInitalization || surgeryStages.empty()) {
       cap(block, axis, positive, 0, !noisyInitalization, "Preparation");
+    }
   }
   if (!noisyObservables) {
     if (!observable.second.empty()) {
       description.spacetimeNotes.push_back(std::string("Observable product sign: ") + (observable.first ? "-" : "+"));
       for (const auto& [q, axis] : observable.second) {
-        if (axis == 'I')
+        if (axis == 'I') {
           continue;
+        }
         cap(logicalQubitID.at(q),
             axis,
             !observable.first,
@@ -2779,12 +3148,14 @@ void RotatedSurfaceCode::DescribeExperimentSpacetime(CircuitDiagramDescription& 
             bool parity = false;
             for (const auto& [site, p] : BuildLogicalPauliOperator(block, axis).second) {
               const auto found = pauli.second.find(site);
-              if (found != pauli.second.end() && found->second != p)
+              if (found != pauli.second.end() && found->second != p) {
                 parity = !parity;
+              }
             }
             return parity;
           };
-          const bool x = anti('Z'), z = anti('X');
+          const bool x = anti('Z');
+          const bool z = anti('X');
           if (x || z) {
             const char axis = x ? (z ? 'Y' : 'X') : 'Z';
             axes[block].insert(axis);
@@ -2795,26 +3166,32 @@ void RotatedSurfaceCode::DescribeExperimentSpacetime(CircuitDiagramDescription& 
         const bool negative = pauli.first != (initial != initialization.end() && !initial->second.second);
         description.spacetimeNotes.push_back(note + (negative ? " (-)" : " (+)"));
       }
-      for (const auto& [block, types] : axes)
+      for (const auto& [block, types] : axes) {
         cap(block,
             types.size() == 1 ? *types.begin() : 'P',
             true,
             preparation + body + readout,
             true,
             "Fidelity projector");
+      }
     }
   } else if (surgeryStages.empty() && !logicalCircuit.empty()) {
-    for (const auto& [operation, targets] : logicalCircuit.back())
-      if (operation == "MX" || operation == "MY" || operation == "MZ")
-        for (const auto& q : targets)
+    for (const auto& [operation, targets] : logicalCircuit.back()) {
+      if (operation == "MX" || operation == "MY" || operation == "MZ") {
+        for (const auto& q : targets) {
           cap(logicalQubitID.at(q), operation.back(), true, body, false, "Physical readout");
+        }
+      }
+    }
   }
-  if (surgeryStages.empty())
-    for (auto& face : description.spacetimeDefects)
+  if (surgeryStages.empty()) {
+    for (auto& face : description.spacetimeDefects) {
       for (auto& vertex : face.vertices) {
         vertex[0] -= 1;
         vertex[1] -= 1;
       }
+    }
+  }
   RebuildCircuitSpacetimeTwists(description.spacetimeDefects);
 }
 
@@ -2876,43 +3253,54 @@ std::int8_t RotatedSurfaceCode::ReadSurgeryParity(
     const PauliEigenstate& initialization,
     AffineBit* expression) const {
   std::int8_t result = parity.negative ? -1 : 1;
-  if (expression) *expression = {parity.negative, {}};
-  if (parity.measurements.empty())
+  if (expression) {
+    *expression = {parity.negative, {}};
+  }
+  if (parity.measurements.empty()) {
     return result;
-  if (!surgeryMeasurementAnchor)
+  }
+  if (!surgeryMeasurementAnchor) {
     throw std::logic_error("Surface surgery has measurement parities but no measurement schedule");
+  }
   const auto& anchor = *surgeryMeasurementAnchor;
   std::size_t skip = 0;
   if (!noisyInitalization) {
     const auto* reference = GetDetectorReferenceState(initialization);
-    if (reference == nullptr)
+    if (reference == nullptr) {
       throw std::runtime_error("Surface surgery is missing its ideal preparation reference");
-    for (const auto& [cycle, measurements] : (*reference)().GetMeasurementRegister())
+    }
+    for (const auto& [cycle, measurements] : (*reference)().GetMeasurementRegister()) {
       skip += measurements.contains(anchor.second);
+    }
   }
   const auto& registerData = state().GetMeasurementRegister();
   std::optional<std::uint64_t> offset;
   for (const auto& [cycle, measurements] : registerData) {
-    if (!measurements.contains(anchor.second))
+    if (!measurements.contains(anchor.second)) {
       continue;
+    }
     if (skip > 0) {
       --skip;
       continue;
     }
-    if (cycle < anchor.first)
+    if (cycle < anchor.first) {
       throw std::runtime_error("Surface surgery measurement precedes its compiled location");
+    }
     offset = cycle - anchor.first;
     break;
   }
-  if (!offset)
+  if (!offset) {
     throw std::runtime_error("Surface surgery body measurement anchor is absent");
+  }
   for (const auto& [cycle, q] : parity.measurements) {
     const auto found = registerData.find(*offset + cycle);
-    if (found == registerData.end() || !found->second.contains(q))
+    if (found == registerData.end() || !found->second.contains(q)) {
       throw std::runtime_error("Surface surgery required measurement is absent");
+    }
     result *= RotatedMeasurementSign(found->second.at(q));
-    if (expression)
+    if (expression) {
       *expression ^= static_cast<const StabilizerState&>(state()).RegisteredSymbolicOutcome(*offset + cycle, q);
+    }
   }
   return result;
 }
@@ -3043,18 +3431,21 @@ void RotatedSurfaceCode::CompleteCircuitTrace(CircuitExecutionTrace& trace) cons
     std::map<std::string, std::uint64_t> cycles;
     for (std::size_t index = 0; index < surgeryDetectorModel.detectors.size(); ++index) {
       std::uint64_t cycle = 0;
-      for (const auto& [local, site] : surgeryDetectorModel.detectors[index].measurements)
+      for (const auto& [local, site] : surgeryDetectorModel.detectors[index].measurements) {
         cycle = std::max(cycle, local);
+      }
       cycles.emplace(FaultOutcomeDetectorKey(detectors.at(index)), trace.execution.firstCycle + cycle);
     }
-    for (std::size_t index = surgeryDetectorModel.detectors.size(); index < detectors.size(); ++index)
+    for (std::size_t index = surgeryDetectorModel.detectors.size(); index < detectors.size(); ++index) {
       cycles.emplace(FaultOutcomeDetectorKey(detectors[index]), trace.execution.endCycle);
+    }
     for (auto& [decoder, diagnostic] : trace.decoders) {
       diagnostic.executionCycles.resize(diagnostic.detectors.size());
       for (std::size_t row = 0; row < diagnostic.detectors.size(); ++row) {
         const auto found = cycles.find(FaultOutcomeDetectorKey(diagnostic.detectors[row]));
-        if (found != cycles.end())
+        if (found != cycles.end()) {
           diagnostic.executionCycles[row] = found->second;
+        }
       }
     }
     return;
@@ -3092,22 +3483,26 @@ std::vector<Detector> RotatedSurfaceCode::ExtractDetectorFlipsForInitialization(
     const Simulator& state,
     const PauliEigenstate* referenceInitialization) const {
   if (!surgeryStages.empty()) {
-    if (referenceInitialization == nullptr)
+    if (referenceInitialization == nullptr) {
       throw std::invalid_argument("Surface surgery detector extraction requires its preparation key");
+    }
     std::vector<Detector> result;
     std::size_t index = 0;
     for (const auto& parity : surgeryDetectorModel.detectors) {
-      if (ReadSurgeryParity(state, parity, *referenceInitialization) < 0)
+      if (ReadSurgeryParity(state, parity, *referenceInitialization) < 0) {
         result.push_back(detectors.at(index));
+      }
       ++index;
     }
     for (const auto& [check, parity] : surgeryDetectorModel.outputChecks) {
       const auto sign = ReadSurgeryParity(state, parity, *referenceInitialization);
       const double expectation = state().PeekPauliExpectation(check);
-      if (std::abs(expectation) < 1.0 - 1e-6)
+      if (std::abs(expectation) < 1.0 - 1e-6) {
         throw std::runtime_error("Surface surgery terminal check was not projected before decoding");
-      if ((expectation < 0 ? -1 : 1) != sign)
+      }
+      if ((expectation < 0 ? -1 : 1) != sign) {
         result.push_back(detectors.at(index));
+      }
       ++index;
     }
     return result;
@@ -3196,8 +3591,9 @@ std::vector<Detector> RotatedSurfaceCode::ExtractDecoderDetectorFlips(
     const Simulator& state,
     const PauliEigenstate& referenceInitialization) const {
   const std::vector<Detector> rawDefects = ExtractDetectorFlipsForInitialization(state, &referenceInitialization);
-  if (!surgeryStages.empty())
+  if (!surgeryStages.empty()) {
     return rawDefects;
+  }
   const std::vector<Detector> cleanBaseline = CleanDetectorBaseline(referenceInitialization);
   return SymmetricDifferenceRotatedDetectors(rawDefects, cleanBaseline);
 }
@@ -3227,21 +3623,27 @@ std::int8_t RotatedSurfaceCode::ReadLogicalSign(
     const PauliEigenstate* initialization,
     AffineBit* expression) const {
   if (!surgeryStages.empty()) {
-    if (initialization == nullptr)
+    if (initialization == nullptr) {
       throw std::invalid_argument("Surface surgery logical readout requires its preparation key");
+    }
     const auto physical = readout ? *readout : BuildLogicalPauliOperator(logicalQubitID.at(logicalQubit), axis);
     const auto correction = ReadSurgeryParity(state, surgeryByproducts.at(physical), *initialization, expression);
     if (noisyObservables) {
       AffineBit readoutExpression;
-      const auto sign = ReadSurgeryParity(state, surgeryReadoutParities.at(logicalQubit), *initialization,
-                                         expression ? &readoutExpression : nullptr);
-      if (expression) *expression ^= readoutExpression;
+      const auto sign = ReadSurgeryParity(
+          state, surgeryReadoutParities.at(logicalQubit), *initialization, expression ? &readoutExpression : nullptr);
+      if (expression) {
+        *expression ^= readoutExpression;
+      }
       return correction * sign;
     }
     const double expectation = (physical.first ? -1.0 : 1.0) * state().PeekPauliExpectation(physical);
-    if (std::abs(expectation) < 1.0 - 1e-6)
+    if (std::abs(expectation) < 1.0 - 1e-6) {
       throw std::runtime_error("Surface surgery logical observable was not measured before register readout");
-    if (expression) *expression ^= static_cast<const StabilizerState&>(state()).SymbolicPauliSign(physical);
+    }
+    if (expression) {
+      *expression ^= static_cast<const StabilizerState&>(state()).SymbolicPauliSign(physical);
+    }
     return correction * (expectation < 0 ? -1 : 1);
   }
   const auto& measurementRegister = state().GetMeasurementRegister();
@@ -3260,8 +3662,9 @@ std::int8_t RotatedSurfaceCode::ReadLogicalSign(
     if (RotatedRoundContainsSupport(roundIt->second, representative)) {
       if (expression) {
         *expression = {logicalPauli.first, {}};
-        for (const auto& q : representative)
+        for (const auto& q : representative) {
           *expression ^= static_cast<const StabilizerState&>(state()).RegisteredSymbolicOutcome(roundIt->first, q);
+        }
       }
       std::int8_t logicalSign = ProductRotatedMeasurementSigns(roundIt->second, representative);
       if (logicalPauli.first) {
@@ -3271,7 +3674,9 @@ std::int8_t RotatedSurfaceCode::ReadLogicalSign(
     }
   }
   const double expectation = (logicalPauli.first ? -1.0 : 1.0) * state().PeekPauliExpectation(logicalPauli);
-  if (expression) *expression = static_cast<const StabilizerState&>(state()).SymbolicPauliSign(logicalPauli);
+  if (expression) {
+    *expression = static_cast<const StabilizerState&>(state()).SymbolicPauliSign(logicalPauli);
+  }
   constexpr double deterministicTolerance = 1e-6;
   if (expectation >= 1.0 - deterministicTolerance) {
     return 1;
@@ -3297,12 +3702,13 @@ char RotatedSurfaceCode::ResolveReadoutAxis(
   return (prepared == initialization.end()) ? 'Z' : prepared->second.first;
 }
 
-std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> RotatedSurfaceCode::ExtractObservableFlips(
+QubitPauliCorrections RotatedSurfaceCode::ExtractObservableFlips(
     const Simulator& state,
     const PauliEigenstate& referenceInitialization) const {
-  std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> observableFlips;
+  QubitPauliCorrections observableFlips;
   const auto& preparation = !surgeryStages.empty() && activeFaultOutcomeReadout != nullptr
-      ? activeFaultOutcomeReadout->first : referenceInitialization;
+      ? activeFaultOutcomeReadout->first
+      : referenceInitialization;
   std::map<QubitCoordinates, std::pair<char, std::int8_t>> outputReference;
   if (!surgeryStages.empty() && activeFaultOutcomeReadout != nullptr &&
       !activeFaultOutcomeReadout->second.second.empty()) {
@@ -3313,11 +3719,12 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
     for (const auto& q : logicalQubits) {
       const auto prepared = preparation.find(q);
       const auto axis = prepared == preparation.end() ? std::pair{'Z', true} : prepared->second;
-      ideal().Evolve(CircuitLayout{{{INITIALIZATION_OPERATIONS.at(
-          std::string(axis.second ? "+" : "-") + axis.first), {q}}}});
+      ideal().Evolve(
+          CircuitLayout{{{INITIALIZATION_OPERATIONS.at(std::string(axis.second ? "+" : "-") + axis.first), {q}}}});
     }
-    for (std::size_t cycle = 0; cycle < logicalCircuit.size() - (noisyObservables ? 1 : 0); ++cycle)
+    for (std::size_t cycle = 0; cycle < logicalCircuit.size() - (noisyObservables ? 1 : 0); ++cycle) {
       ideal().Evolve(CircuitLayout{logicalCircuit[cycle]});
+    }
     int product = 1;
     for (const auto& [q, axis] : activeFaultOutcomeReadout->second.second) {
       const auto sign = ideal().PeekPauliExpectation({false, {{q, axis}}}) < 0 ? -1 : 1;
@@ -3325,23 +3732,26 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
       product *= sign;
     }
     const double joint = ideal().PeekPauliExpectation(activeFaultOutcomeReadout->second);
-    if (std::abs(joint) > 1.0 - 1e-6 && product != (joint < 0 ? -1 : 1))
+    if (std::abs(joint) > 1.0 - 1e-6 && product != (joint < 0 ? -1 : 1)) {
       outputReference.begin()->second.second *= -1;
+    }
   }
   for (const QubitCoordinates& logicalQubit : logicalQubits) {
-    if (!outputReference.empty() && !outputReference.contains(logicalQubit))
+    if (!outputReference.empty() && !outputReference.contains(logicalQubit)) {
       continue;
+    }
     char axis = 'Z';
     const auto initIt = preparation.find(logicalQubit);
     if (initIt != preparation.end()) {
       axis = initIt->second.first;
     }
-    if (!outputReference.empty())
+    if (!outputReference.empty()) {
       axis = outputReference.at(logicalQubit).first;
+    }
     const auto representative = EncodeObservable({false, {{logicalQubit, axis}}});
     const std::int8_t measuredSign = ReadLogicalSign(state, logicalQubit, axis, &representative, &preparation);
     const std::int8_t expectedSign = outputReference.empty() ? RotatedExpectedSign(preparation, logicalQubit)
-        : outputReference.at(logicalQubit).second;
+                                                             : outputReference.at(logicalQubit).second;
     if (measuredSign != expectedSign) {
       observableFlips[logicalQubit] = RotatedCorrectionLettersForAxis(axis);
     }
@@ -3350,12 +3760,15 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
 }
 
 std::vector<std::pair<FaultOutcome, AffineBit>> RotatedSurfaceCode::ExtractSymbolicFaultParities(
-    const Simulator& state, const PauliEigenstate& initialization, const FaultOutcome& reference) const {
+    const Simulator& state,
+    const PauliEigenstate& initialization,
+    const FaultOutcome& reference) const {
   const auto& analyzed = static_cast<const StabilizerState&>(state());
   std::vector<std::pair<FaultOutcome, AffineBit>> result;
   std::set<std::string> referenceDetectors;
-  for (const auto& detector : reference.detectors)
+  for (const auto& detector : reference.detectors) {
     referenceDetectors.insert(FaultOutcomeDetectorKey(detector));
+  }
   std::map<std::string, std::size_t> detectorRows;
   const auto AddDetector = [&](const Detector& detector, AffineBit expression) {
     // Concrete and symbolic extraction share the same reference trajectory. Use
@@ -3378,14 +3791,17 @@ std::vector<std::pair<FaultOutcome, AffineBit>> RotatedSurfaceCode::ExtractSymbo
   };
   const auto ReadRecorded = [&](std::uint64_t cycle, const QubitCoordinates& q) -> AffineBit {
     const auto& registered = analyzed.GetOutcomeAnalysis()->registered;
-    if (registered.contains(cycle))
+    if (registered.contains(cycle)) {
       return analyzed.RegisteredSymbolicOutcome(cycle, q);
+    }
     // Preparation preceding analysis is fixed, including the legacy memory
     // calibration prelude. Only records strictly before the analyzed body may
     // be treated as constants; missing body occurrences remain an error.
     const auto& records = state().GetMeasurementRegister();
-    if (!registered.empty() && cycle < registered.begin()->first && records.contains(cycle) && records.at(cycle).contains(q))
+    if (!registered.empty() && cycle < registered.begin()->first && records.contains(cycle) &&
+        records.at(cycle).contains(q)) {
       return {RotatedMeasurementSign(records.at(cycle).at(q)) < 0, {}};
+    }
     throw std::runtime_error("Missing symbolic syndrome measurement occurrence.");
   };
   if (!surgeryStages.empty()) {
@@ -3405,13 +3821,17 @@ std::vector<std::pair<FaultOutcome, AffineBit>> RotatedSurfaceCode::ExtractSymbo
     std::map<std::pair<std::size_t, std::size_t>, AffineBit> previous;
     std::map<std::pair<std::size_t, std::size_t>, const RotatedMeasurementRecord*> last;
     for (const auto& record : measurementRecords) {
-      if (record.detectorIdentity.empty()) continue;
+      if (record.detectorIdentity.empty()) {
+        continue;
+      }
       const auto key = std::pair{std::size_t(record.logicalBlockId), std::size_t(record.stabilizerId)};
       auto expression = ReadRecorded(record.simulatorMeasurementCycle, record.ancilla);
       AffineBit prior{record.predictedSign < 0, {}};
-      if (previous.contains(key)) prior = previous.at(key);
-      else if (record.hasReferenceSimulatorMeasurementCycle)
+      if (previous.contains(key)) {
+        prior = previous.at(key);
+      } else if (record.hasReferenceSimulatorMeasurementCycle) {
         prior = ReadRecorded(record.referenceSimulatorMeasurementCycle, record.ancilla);
+      }
       AddDetector(record.detectorIdentity, expression ^ prior);
       previous[key] = std::move(expression);
       last[key] = &record;
@@ -3419,24 +3839,28 @@ std::vector<std::pair<FaultOutcome, AffineBit>> RotatedSurfaceCode::ExtractSymbo
     for (const auto& [key, record] : last) {
       const auto& spec = stabilizerSpecsByBlock.at(record->logicalBlockId).at(record->stabilizerId);
       PauliOperator check{false, {}};
-      for (const auto& q : spec.support) check.second[q] = spec.pauliType;
+      for (const auto& q : spec.support) {
+        check.second[q] = spec.pauliType;
+      }
       Detector terminal;
       terminal.family = record->detectorIdentity.family;
       terminal[record->ancilla] = {static_cast<std::uint64_t>(record->roundIndex + 1)};
       // Memory's existing terminal rule maps a zero expectation to a positive
       // sign (e.g. checks erased by destructive readout). Zero remains zero in
       // every relative-Pauli history; do not invent an additional measurement.
-      const auto terminalSign = state().PeekPauliExpectation(check) == 0.0
-          ? AffineBit{} : analyzed.SymbolicPauliSign(check);
+      const auto terminalSign =
+          state().PeekPauliExpectation(check) == 0.0 ? AffineBit{} : analyzed.SymbolicPauliSign(check);
       AddDetector(terminal, terminalSign ^ previous.at(key));
     }
   }
-  const auto& preparation = !surgeryStages.empty() && activeFaultOutcomeReadout
-      ? activeFaultOutcomeReadout->first : initialization;
+  const auto& preparation =
+      !surgeryStages.empty() && activeFaultOutcomeReadout ? activeFaultOutcomeReadout->first : initialization;
   for (const auto& q : logicalQubits) {
     char axis = preparation.contains(q) ? preparation.at(q).first : 'Z';
     if (!surgeryStages.empty() && activeFaultOutcomeReadout && !activeFaultOutcomeReadout->second.second.empty()) {
-      if (!activeFaultOutcomeReadout->second.second.contains(q)) continue;
+      if (!activeFaultOutcomeReadout->second.second.contains(q)) {
+        continue;
+      }
       axis = activeFaultOutcomeReadout->second.second.at(q);
     }
     const auto physical = EncodeObservable({false, {{q, axis}}});
@@ -3450,11 +3874,9 @@ std::vector<std::pair<FaultOutcome, AffineBit>> RotatedSurfaceCode::ExtractSymbo
   return result;
 }
 
-std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> RotatedSurfaceCode::Decode(
-    const std::vector<Detector>& defects,
-    const Simulator& state) const {
+QubitPauliCorrections RotatedSurfaceCode::Decode(const std::vector<Detector>& defects, const Simulator& state) const {
   (void)(state);
-  std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> logicalFlips;
+  QubitPauliCorrections logicalFlips;
   if (defects.empty()) {
     return logicalFlips;
   }
@@ -3462,8 +3884,8 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
 }
 
 void RotatedSurfaceCode::ApplyLogicalCorrections(
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>>& registers,
-    const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>>& decodedFlipsByDecoder,
+    std::unordered_map<std::string, QubitOutcomes>& registers,
+    const std::unordered_map<std::string, QubitPauliCorrections>& decodedFlipsByDecoder,
     const PauliOperator& observable,
     const PauliEigenstate& initialization) const {
   for (const auto& [decoderIdentifier, decodedFlips] : decodedFlipsByDecoder) {
@@ -3485,28 +3907,29 @@ void RotatedSurfaceCode::ApplyLogicalCorrections(
   }
 }
 
-std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> RotatedSurfaceCode::DecodeLogicalRegisters(
+std::unordered_map<std::string, QubitOutcomes> RotatedSurfaceCode::DecodeLogicalRegisters(
     Decoding& decoding,
     const Simulator& state,
     const PauliOperator& observable,
     const PauliEigenstate& initialization) {
-  const std::vector<Detector> defects = surgeryStages.empty() ? ExtractDetectorFlips(state)
-      : ExtractDecoderDetectorFlips(state, initialization);
+  const std::vector<Detector> defects =
+      surgeryStages.empty() ? ExtractDetectorFlips(state) : ExtractDecoderDetectorFlips(state, initialization);
   Simulator measured(state);
   if (!surgeryStages.empty() && !noisyObservables) {
     // Joint commuting logical products must be measured on one shared copy.
     // Multiplying independent marginal expectations would lose correlations.
     for (const auto& q : logicalQubits) {
-      if (!observable.second.empty() && !observable.second.contains(q))
+      if (!observable.second.empty() && !observable.second.contains(q)) {
         continue;
+      }
       const auto axis = ResolveReadoutAxis(initialization, q, observable);
       const auto physical = observable.second.empty() ? fidelityReadoutPaulis.at(initialization).at(q)
-          : BuildLogicalPauliOperator(logicalQubitID.at(q), axis);
+                                                      : BuildLogicalPauliOperator(logicalQubitID.at(q), axis);
       MeasureLogicalPauliSign(measured, logicalQubitID.at(q), physical);
     }
   }
 
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> decodedFlipsByDecoder;
+  std::unordered_map<std::string, QubitPauliCorrections> decodedFlipsByDecoder;
   decodedFlipsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(defects, state);
   decoding.RecordNativeDiagnostic(defects, decodedFlipsByDecoder.at(NATIVE_DECODER_IDENTIFIER));
   for (const auto& [decoderIdentifier, correctionFlips] :
@@ -3514,18 +3937,20 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t
     decodedFlipsByDecoder[decoderIdentifier] = correctionFlips;
   }
 
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> registers;
+  std::unordered_map<std::string, QubitOutcomes> registers;
   for (const auto& [decoderIdentifier, decodedFlips] : decodedFlipsByDecoder) {
     (void)(decodedFlips);
     for (const QubitCoordinates& logicalQubit : logicalQubits) {
-      if (!observable.second.empty() && !observable.second.contains(logicalQubit))
+      if (!observable.second.empty() && !observable.second.contains(logicalQubit)) {
         continue;
+      }
       const char axis = ResolveReadoutAxis(initialization, logicalQubit, observable);
       const auto readout = fidelityReadoutPaulis.find(initialization);
       const PauliOperator* representative =
           ((observable.second.empty() && readout != fidelityReadoutPaulis.end() &&
-            (surgeryStages.empty() || !noisyObservables)) ? &readout->second.at(logicalQubit)
-                                                                                 : nullptr);
+            (surgeryStages.empty() || !noisyObservables))
+               ? &readout->second.at(logicalQubit)
+               : nullptr);
       registers[decoderIdentifier][logicalQubit] = ReadLogicalSign(
           surgeryStages.empty() ? state : measured, logicalQubit, axis, representative, &initialization);
     }
@@ -3539,9 +3964,6 @@ std::unordered_map<std::string, double> RotatedSurfaceCode::DecodeObservableExpe
     const Simulator& state,
     const PauliEigenstate& initialization,
     const PauliOperator& observable) {
-  // Ideal readout is performed on a copy so decoding cannot change the simulated noisy state.
-  // For idle memory, the ideal observable circuit contributes the terminal syndrome round before
-  // detector extraction; the logical Pauli expectation is then corrected only in the Pauli frame.
   Simulator workState(state);
   const auto& observableMeasurmentCircuits = encodedIdealObservableCircuits.at({initialization, observable});
   for (const auto& observableMeasurmentCircuit : observableMeasurmentCircuits) {
@@ -3550,7 +3972,7 @@ std::unordered_map<std::string, double> RotatedSurfaceCode::DecodeObservableExpe
 
   const std::vector<Detector> defects = ExtractDecoderDetectorFlips(workState, initialization);
 
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> decodedFlipsByDecoder;
+  std::unordered_map<std::string, QubitPauliCorrections> decodedFlipsByDecoder;
   decodedFlipsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(defects, state);
   decoding.RecordNativeDiagnostic(defects, decodedFlipsByDecoder.at(NATIVE_DECODER_IDENTIFIER));
   const std::string decoderCircuitIdentifier = FindDecoderCircuitIdentifier(initialization, observable);
@@ -3566,11 +3988,12 @@ std::unordered_map<std::string, double> RotatedSurfaceCode::DecodeObservableExpe
   }
 
   double pauliExpectation = workState().PeekPauliExpectation(EncodeObservable(observable));
-  if (!surgeryStages.empty())
+  if (!surgeryStages.empty()) {
     for (const auto& [q, axis] : observable.second) {
       const auto physical = BuildLogicalPauliOperator(logicalQubitID.at(q), axis);
       pauliExpectation *= ReadSurgeryParity(workState, surgeryByproducts.at(physical), initialization);
     }
+  }
   std::unordered_map<std::string, double> expectationsByDecoder;
   for (const auto& [decoderIdentifier, decodedFlips] : decodedFlipsByDecoder) {
     double correctedExpectation = pauliExpectation;
@@ -3599,9 +4022,7 @@ std::vector<FaultEvent> RotatedSurfaceCode::CombineMemoryProbeOutcomes(
     const std::vector<FaultEvent>& xFaults,
     const std::vector<FaultEvent>& zFaults,
     const PauliEigenstate& primaryInitialization) {
-  const auto IsBoundary = [](const FaultEvent& event) {
-    return event.synthetic;
-  };
+  const auto IsBoundary = [](const FaultEvent& event) { return event.synthetic; };
   const auto EventKey = [](const FaultEvent& event) {
     return FaultOutcomeLocationKey(event.circuitLocation) + "|" + event.faultOperationType;
   };
@@ -3609,8 +4030,9 @@ std::vector<FaultEvent> RotatedSurfaceCode::CombineMemoryProbeOutcomes(
     std::set<std::string> pattern;
     for (const auto& detector : outcome.detectors) {
       const auto [it, inserted] = pattern.insert(FaultOutcomeDetectorKey(detector));
-      if (!inserted)
+      if (!inserted) {
         pattern.erase(it);
+      }
     }
     return pattern;
   };
@@ -3630,8 +4052,9 @@ std::vector<FaultEvent> RotatedSurfaceCode::CombineMemoryProbeOutcomes(
             }
             parity ^= (correction != axis);
           }
-          if (parity)
+          if (parity) {
             flipped.insert(qubit);
+          }
         }
         return flipped;
       };
@@ -3656,8 +4079,9 @@ std::vector<FaultEvent> RotatedSurfaceCode::CombineMemoryProbeOutcomes(
       if (!finite || probability < 0.0 || probability > 1.0) {
         throw std::runtime_error("CombineMemoryProbeOutcomes: invalid probability for " + EventKey(event));
       }
-      if (probability == 0.0)
+      if (probability == 0.0) {
         continue;
+      }
       const auto parity = LogicalParity(outcome, initialization, defaultAxis);
       auto [it, inserted] = groups.try_emplace(DetectorPattern(outcome), std::make_pair(0.0, parity));
       if (!inserted && it->second.second != parity) {
@@ -3681,8 +4105,9 @@ std::vector<FaultEvent> RotatedSurfaceCode::CombineMemoryProbeOutcomes(
   }
   auto combined = primaryFaults;
   for (auto& event : combined) {
-    if (IsBoundary(event))
+    if (IsBoundary(event)) {
       continue;
+    }
     const auto key = EventKey(event);
     const auto xEvent = xEvents.find(key);
     const auto zEvent = zEvents.find(key);
@@ -3696,8 +4121,9 @@ std::vector<FaultEvent> RotatedSurfaceCode::CombineMemoryProbeOutcomes(
       throw std::runtime_error("CombineMemoryProbeOutcomes: different detector patterns for " + key);
     }
     for (auto& outcome : event.outcomes) {
-      if (outcome.probability == 0.0)
+      if (outcome.probability == 0.0) {
         continue;
+      }
       const auto pattern = DetectorPattern(outcome);
       const auto x = xGroups.find(pattern);
       const auto z = zGroups.find(pattern);
@@ -3709,10 +4135,12 @@ std::vector<FaultEvent> RotatedSurfaceCode::CombineMemoryProbeOutcomes(
         throw std::runtime_error("CombineMemoryProbeOutcomes: incompatible detector probabilities for " + key);
       }
       outcome.observables.clear();
-      for (const auto& qubit : x->second.second)
+      for (const auto& qubit : x->second.second) {
         outcome.observables[qubit].push_back('Z');
-      for (const auto& qubit : z->second.second)
+      }
+      for (const auto& qubit : z->second.second) {
         outcome.observables[qubit].push_back('X');
+      }
       if (LogicalParity(outcome, primaryInitialization, 'Z') != measuredParity) {
         throw std::runtime_error(
             "CombineMemoryProbeOutcomes: reconstructed logical parity disagrees with the primary probe for " + key);
@@ -3992,7 +4420,7 @@ std::size_t GetRotatedRoundCount(const Noise& noise, const std::size_t distance)
 }
 
 std::int8_t ProductRotatedMeasurementSigns(
-    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRound,
+    const QubitOutcomes& measurementRound,
     const std::vector<QubitCoordinates>& support) {
   std::int8_t sign = 1;
   for (const QubitCoordinates& qubit : support) {
@@ -4005,9 +4433,7 @@ std::int8_t ProductRotatedMeasurementSigns(
   return sign;
 }
 
-bool RotatedRoundContainsSupport(
-    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRound,
-    const std::vector<QubitCoordinates>& support) {
+bool RotatedRoundContainsSupport(const QubitOutcomes& measurementRound, const std::vector<QubitCoordinates>& support) {
   for (const QubitCoordinates& qubit : support) {
     if (!measurementRound.contains(qubit)) {
       return false;
@@ -4096,10 +4522,11 @@ RotatedFaultEventFingerprint BuildRotatedDetectorFingerprint(const Detector& det
   return fingerprint;
 }
 
-FidelityPredictor RotatedSurfaceCode::GetFidelityPredictor(
-    const std::string& args, const FidelityFitRequest& request) {
+FidelityPredictor RotatedSurfaceCode::GetFidelityPredictor(const std::string& args, const FidelityFitRequest& request) {
   (void)args;
-  return GetLogisticFidelityPredictor(request);
+  FidelityFitRequest bounded = request;
+  bounded.tailFidelity = 0.5;
+  return GetBoundedStretchedFidelityPredictor(bounded);
 }
 
 RotatedFaultEventFingerprint BuildRotatedFaultEventFingerprint(const FaultEvent& faultEvent) {

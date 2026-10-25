@@ -159,7 +159,6 @@ class ProgressBarTest : public ::testing::Test {
     /// @brief Reset the global logging level to INFO.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      // Reset logging level
       LOGGING = Logging::INFO;
     }
 };
@@ -168,19 +167,16 @@ class ProgressBarTest : public ::testing::Test {
 /// @brief Test basic construction
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, Construction) {
-  // Test with task-only mode
   ProgressBar taskOnly(5);
   EXPECT_NO_THROW(taskOnly.StartTask("TestTask"));
   EXPECT_NO_THROW(taskOnly.EndTask("TestTask"));
 
-  // Test with batch mode
   ProgressBar batchMode(10, 100);
   EXPECT_NO_THROW(batchMode.StartTask("BatchTask"));
   EXPECT_NO_THROW(batchMode.StartBatch());
   EXPECT_NO_THROW(batchMode.UpdateBatch(TestProgressMakeProgressStats({{"test", 1.0}}), 50));
   EXPECT_NO_THROW(batchMode.EndTask("BatchTask"));
 
-  // Test with zero tasks
   ProgressBar zeroTasks(0);
   EXPECT_NO_THROW(zeroTasks.StartTask("ZeroTask"));
   EXPECT_NO_THROW(zeroTasks.EndTask("ZeroTask"));
@@ -192,17 +188,13 @@ TEST_F(ProgressBarTest, Construction) {
 TEST_F(ProgressBarTest, TaskManagement) {
   ProgressBar progress(3);
 
-  // Test StartTask
   EXPECT_NO_THROW(progress.StartTask("TestTask"));
 
-  // Test EndTask
   EXPECT_NO_THROW(progress.EndTask("TestTask"));
 
-  // Test multiple tasks
   EXPECT_NO_THROW(progress.StartTask("Task2"));
   EXPECT_NO_THROW(progress.EndTask("Task2"));
 
-  // Test with early termination
   EXPECT_NO_THROW(progress.StartTask("Task3"));
   EXPECT_NO_THROW(progress.EndTask("Task3", true));  // Early termination
 }
@@ -215,22 +207,17 @@ TEST_F(ProgressBarTest, BatchOperations) {
 
   progress.StartTask("BatchTask");
 
-  // Test StartBatch
   std::unordered_map<std::string, double> stats = {{"error_rate", 0.01}, {"confidence", 0.95}};
   EXPECT_NO_THROW(progress.StartBatch(TestProgressMakeProgressStats(stats)));
 
-  // Test UpdateBatch
   EXPECT_NO_THROW(progress.UpdateBatch(TestProgressMakeProgressStats(stats), 10));
 
-  // Test UpdateBatch with default increment
   EXPECT_NO_THROW(progress.UpdateBatch(TestProgressMakeProgressStats(stats)));
 
-  // Test multiple batch updates
   for (std::size_t i = 0; i < 39; ++i) {
     progress.UpdateBatch(TestProgressMakeProgressStats(stats));
   }
 
-  // Test starting new batch
   EXPECT_NO_THROW(progress.StartBatch(TestProgressMakeProgressStats(stats)));
 
   progress.EndTask("BatchTask");
@@ -242,13 +229,10 @@ TEST_F(ProgressBarTest, BatchOperations) {
 TEST_F(ProgressBarTest, AddTasks) {
   ProgressBar progress(2);
 
-  // Test adding tasks
   EXPECT_NO_THROW(progress.AddTasks(3));
 
-  // Test adding zero tasks
   EXPECT_NO_THROW(progress.AddTasks(0));
 
-  // Complete the tasks
   progress.StartTask("Task1");
   progress.EndTask("Task1");
   progress.StartTask("Task2");
@@ -262,12 +246,10 @@ TEST_F(ProgressBarTest, StatisticsHandling) {
   ProgressBar progress(1, 20);
   progress.StartTask("StatsTask");
 
-  // Test with empty statistics
   std::unordered_map<std::string, double> emptyStats;
   EXPECT_NO_THROW(progress.StartBatch(TestProgressMakeProgressStats(emptyStats)));
   EXPECT_NO_THROW(progress.UpdateBatch(TestProgressMakeProgressStats(emptyStats)));
 
-  // Test with various statistics
   std::unordered_map<std::string, double> stats1 = {{"error_rate", 0.01}};
   std::unordered_map<std::string, double> stats2 = {{"confidence", 0.95}, {"samples", 1000}};
   std::unordered_map<std::string, double> stats3 = {{"temperature", 273.15}, {"pressure", 101.325}, {"humidity", 0.5}};
@@ -276,7 +258,6 @@ TEST_F(ProgressBarTest, StatisticsHandling) {
   EXPECT_NO_THROW(progress.UpdateBatch(TestProgressMakeProgressStats(stats2)));
   EXPECT_NO_THROW(progress.UpdateBatch(TestProgressMakeProgressStats(stats3)));
 
-  // Test with extreme values
   std::unordered_map<std::string, double> extremeStats = {
       {"very_small", 1e-10}, {"very_large", 1e10}, {"negative", -1.0}, {"zero", 0.0}};
 
@@ -289,24 +270,20 @@ TEST_F(ProgressBarTest, StatisticsHandling) {
 /// @brief Test edge cases
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, EdgeCases) {
-  // Test with single task
   ProgressBar singleTask(1);
   EXPECT_NO_THROW(singleTask.StartTask("Single"));
   EXPECT_NO_THROW(singleTask.EndTask("Single"));
 
-  // Test with very large task count
   ProgressBar largeTasks(1000000);
   EXPECT_NO_THROW(largeTasks.StartTask("Large"));
   EXPECT_NO_THROW(largeTasks.EndTask("Large"));
 
-  // Test with very large batch size
   ProgressBar largeBatch(1, 1000000);
   largeBatch.StartTask("LargeBatch");
   largeBatch.StartBatch();
   EXPECT_NO_THROW(largeBatch.UpdateBatch(TestProgressMakeProgressStats({{"test", 1.0}}), 500000));
   largeBatch.EndTask("LargeBatch");
 
-  // Test with zero batch size
   ProgressBar zeroBatch(1, 0);
   zeroBatch.StartTask("ZeroBatch");
   zeroBatch.StartBatch();
@@ -318,7 +295,6 @@ TEST_F(ProgressBarTest, EdgeCases) {
 /// @brief Quiet mode suppresses task and batch output.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, QuietModeBehavior) {
-  // Set quiet mode
   LOGGING = Logging::NONE;
 
   ProgressBar quietProgress(2);
@@ -329,7 +305,6 @@ TEST_F(ProgressBarTest, QuietModeBehavior) {
     EXPECT_NO_THROW(quietProgress.StartTask("QuietTask2"));
     EXPECT_NO_THROW(quietProgress.EndTask("QuietTask2"));
 
-    // Test batch operations in quiet mode
     ProgressBar quietBatch(1, 10);
     quietBatch.StartTask("QuietBatch");
     quietBatch.StartBatch();
@@ -365,16 +340,13 @@ TEST_F(ProgressBarTest, BatchCompletionScenarios) {
   ProgressBar progress(1, 100);
   progress.StartTask("BatchTask");
 
-  // Test completing exactly one batch
   progress.StartBatch();
   for (std::size_t i = 0; i < 100; ++i) {
     progress.UpdateBatch(TestProgressMakeProgressStats({{"iteration", i}}));
   }
 
-  // Test starting next batch
   progress.StartBatch();
 
-  // Test partial batch completion
   progress.UpdateBatch(TestProgressMakeProgressStats({{"partial", 0.5}}), 25);
 
   progress.EndTask("BatchTask");
@@ -536,7 +508,6 @@ TEST_F(ProgressBarTest, ThousandQuietBatchUpdatesCompleteWithinOneMillisecond) {
 
   auto start = std::chrono::high_resolution_clock::now();
 
-  // Perform many batch operations
   const ProgressStats stats = TestProgressMakeProgressStats({{"iteration", 1.0}});
   for (std::size_t i = 0; i < 1000; ++i) {
     (void)(i);
@@ -559,12 +530,10 @@ TEST_F(ProgressBarTest, ManyProgressBarsCanBeConstructedUsedAndDestroyed) {
   // Lifetime smoke test; no memory usage or leak detection is performed here.
   std::vector<std::unique_ptr<ProgressBar>> progressBars;
 
-  // Create many progress bars
   for (std::size_t i = 0; i < 100; ++i) {
     progressBars.push_back(std::make_unique<ProgressBar>(i + 1, (i + 1) * 10));
   }
 
-  // Use them
   for (auto& progress : progressBars) {
     progress->StartTask("MemoryTest");
     progress->StartBatch();
@@ -572,7 +541,6 @@ TEST_F(ProgressBarTest, ManyProgressBarsCanBeConstructedUsedAndDestroyed) {
     progress->EndTask("MemoryTest");
   }
 
-  // Clear them
   progressBars.clear();
 
   // Reaching this point completes the lifetime smoke test.

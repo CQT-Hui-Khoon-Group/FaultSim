@@ -30,7 +30,9 @@ std::string PauliTwirling::NormalizeArgumentFormat(const std::string& channelArg
 }
 
 double PauliTwirling::ResolveChannelInfidelity(
-    double noiseParameter, std::size_t numQubits, const std::string& physicalMetric) const {
+    double noiseParameter,
+    std::size_t numQubits,
+    const std::string& physicalMetric) const {
   return innerChannel().ResolveChannelInfidelity(noiseParameter, numQubits, physicalMetric);
 }
 

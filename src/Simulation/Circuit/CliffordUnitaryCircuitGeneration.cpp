@@ -361,7 +361,8 @@ std::vector<QuantumOperation> ConstructCliffordCircuit(const BravyiMaslovLayers&
       CliffordUnitaryCircuitGenerationAppendSingle(operations, OPERATION_H, q);
     }
   }
-  std::vector<std::uint32_t> current(n), positions(n);
+  std::vector<std::uint32_t> current(n);
+  std::vector<std::uint32_t> positions(n);
   // Output wire i receives input permutation[i], as in Appendix D.
   const auto& target = layers.permutation;
   std::iota(current.begin(), current.end(), 0U);

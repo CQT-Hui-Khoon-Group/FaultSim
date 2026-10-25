@@ -31,29 +31,33 @@ std::vector<std::string> Encoding::FilterSupportedDecoders(
     const auto [family, argument] = ParseParameterizedIdentifier(canonical);
     if (identifiers.contains((family == "MWPM") ? family : canonical)) {
       supported.push_back(decoder);
-    } else if (warnUnsupported &&
-               std::find(unsupported.begin(), unsupported.end(), decoder) == unsupported.end()) {
+    } else if (warnUnsupported && std::find(unsupported.begin(), unsupported.end(), decoder) == unsupported.end()) {
       unsupported.push_back(decoder);
     }
   }
   if (warnUnsupported && !unsupported.empty()) {
     std::cerr << "WARNING: " << encoding.GetEncodingIdentifier() << " does not support: ";
     for (std::size_t i = 0; i < unsupported.size(); ++i) {
-      if (i != 0) std::cerr << ", ";
+      if (i != 0) {
+        std::cerr << ", ";
+      }
       std::cerr << unsupported[i];
     }
     std::cerr << '\n';
     if (!supported.empty()) {
       std::cerr << "Continuing with: ";
       for (std::size_t i = 0; i < supported.size(); ++i) {
-        if (i != 0) std::cerr << ", ";
+        if (i != 0) {
+          std::cerr << ", ";
+        }
         std::cerr << supported[i];
       }
       std::cerr << "\n\n";
     }
   }
-  if (warnUnsupported && supported.empty())
+  if (warnUnsupported && supported.empty()) {
     std::cerr << "No supported decoders remain; skipping this configuration.\n\n";
+  }
   return supported;
 }
 
@@ -129,16 +133,24 @@ bool Encoding::CheckRejectionSupport(const std::string& encodingScheme) {
   return false;
 }
 
+double Encoding::GetLargeFaultFidelity(const std::string& encodingScheme) {
+  const auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingScheme);
+  (void)(encodingArgs);
+  return (encodingType == "None" || encodingType == "CliNR") ? 0.0 : 0.5;
+}
+
 std::function<double(std::size_t)> Encoding::GetAcceptancePredictor(
     const std::string& encodingScheme,
     const std::string& circuitConfig,
     const std::vector<std::pair<std::size_t, double>>& successesByFaultCount,
     const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount) {
   const auto [type, args] = ParseParameterizedIdentifier(ConstructEncodingIdentifier(encodingScheme));
-  if (type == "CliNR")
+  if (type == "CliNR") {
     return CliNR::GetAcceptancePredictor(args, circuitConfig, successesByFaultCount, trialsByFaultCount);
-  if (type == "FourTwoTwoCode")
+  }
+  if (type == "FourTwoTwoCode") {
     return FourTwoTwoCode::GetAcceptancePredictor(args, circuitConfig, successesByFaultCount, trialsByFaultCount);
+  }
   return [](std::size_t) { return 1.0; };
 }
 
@@ -158,7 +170,7 @@ std::vector<std::vector<double>> Encoding::AggregateData(
   throw std::invalid_argument("Encoding::AggregateData: unknown encoding type: " + encodingType);
 }
 
-std::pair<std::string, std::unordered_map<std::string, std::unordered_map<std::string, double>>> Encoding::GetRelevantEncodingInfo(
+SweepFactorInfo Encoding::GetRelevantEncodingInfo(
     const std::vector<std::string>& encodingSchemes,
     const std::string& encodingAttribute) {
   std::string formattedEncodingAttribute;
@@ -210,16 +222,41 @@ EncodingBase& Encoding::operator()() {
   return *encodingBase;
 }
 
-FidelityPredictor Encoding::GetFidelityPredictor(
-    const std::string& encodingScheme, const FidelityFitRequest& request) {
+FidelityPredictor Encoding::GetFidelityPredictor(const std::string& encodingScheme, const FidelityFitRequest& request) {
   const auto [type, args] = ParseParameterizedIdentifier(ConstructEncodingIdentifier(encodingScheme));
-  if (type == "CliNR") return CliNR::GetFidelityPredictor(args, request);
-  if (type == "None") return None::GetFidelityPredictor(args, request);
-  if (type == "SteaneCode") return SteaneCode::GetFidelityPredictor(args, request);
-  if (type == "RotatedSurfaceCode") return RotatedSurfaceCode::GetFidelityPredictor(args, request);
-  if (type == "RepetitionCode") return RepetitionCode::GetFidelityPredictor(args, request);
-  if (type == "FourTwoTwoCode") return FourTwoTwoCode::GetFidelityPredictor(args, request);
+  if (type == "CliNR") {
+    return CliNR::GetFidelityPredictor(args, request);
+  }
+  if (type == "None") {
+    return None::GetFidelityPredictor(args, request);
+  }
+  if (type == "SteaneCode") {
+    return SteaneCode::GetFidelityPredictor(args, request);
+  }
+  if (type == "RotatedSurfaceCode") {
+    return RotatedSurfaceCode::GetFidelityPredictor(args, request);
+  }
+  if (type == "RepetitionCode") {
+    return RepetitionCode::GetFidelityPredictor(args, request);
+  }
+  if (type == "FourTwoTwoCode") {
+    return FourTwoTwoCode::GetFidelityPredictor(args, request);
+  }
   throw std::invalid_argument("Encoding::GetFidelityPredictor: unsupported encoding: " + type);
+}
+
+bool Encoding::UsesBoundedStretchedModel(const std::string& encodingScheme) {
+  const auto [type, args] = ParseParameterizedIdentifier(ConstructEncodingIdentifier(encodingScheme));
+  (void)args;
+  return (
+      type == "None" || type == "CliNR" || type == "RepetitionCode" || type == "SteaneCode" ||
+      type == "RotatedSurfaceCode");
+}
+
+bool Encoding::UsesSignedAcceptanceProjection(const std::string& encodingScheme) {
+  const auto [type, args] = ParseParameterizedIdentifier(ConstructEncodingIdentifier(encodingScheme));
+  (void)args;
+  return (type == "CliNR");
 }
 
 const EncodingBase& Encoding::operator()() const {

@@ -15,8 +15,11 @@
 #include "Statistics.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <limits>
 #include <map>
+#include <nlopt.hpp>
 
 double SampleTruncatedNormal(double mean, double deviation, double lower, double upper, std::mt19937& rng) {
   if (!std::isfinite(mean) || !std::isfinite(deviation) || !(deviation > 0.0) || !(lower < upper)) {
@@ -63,10 +66,8 @@ double Mean(const std::vector<double>& data, const std::vector<double>& weights)
   }
 
   if (weights.empty()) {
-    // Simple mean
     return std::reduce(std::execution::par_unseq, data.begin(), data.end(), 0.0) / data.size();
   } else {
-    // Weighted mean
     if (weights.size() != data.size()) {
       throw std::invalid_argument("Weights size must match the data size.");
     }
@@ -75,6 +76,19 @@ double Mean(const std::vector<double>& data, const std::vector<double>& weights)
     double weightSum = std::reduce(std::execution::par_unseq, weights.begin(), weights.end(), 0.0);
     return weightedSum / weightSum;
   }
+}
+
+double Median(std::vector<double> values) {
+  if (values.empty()) {
+    throw std::invalid_argument("Median: values cannot be empty.");
+  }
+  const std::size_t middle = values.size() / 2;
+  std::nth_element(values.begin(), values.begin() + middle, values.end());
+  const double upper = values[middle];
+  if (values.size() % 2 == 1) {
+    return upper;
+  }
+  return 0.5 * (*std::max_element(values.begin(), values.begin() + middle) + upper);
 }
 
 std::vector<double> GenerateRange(double minValue, double maxValue, std::size_t resolution, bool logScale) {
@@ -113,20 +127,18 @@ double NormalDistributionQuantile(double confidenceLevel) {
   confidenceLevel /= 100.0;
   confidenceLevel = 1 - ((1 - confidenceLevel) / 2);
 
-  // Initial guess using a rough approximation
   constexpr std::size_t maxIterations = 1000;
   double tolerance = 1e-10;
   double erfInv = (2 * confidenceLevel - 1) * 0.7071067811865476;  // sqrt(2) / 2 for a good initial guess
   for (std::size_t i = 0; i < maxIterations; ++i) {
     double error = std::erf(erfInv) - (2 * confidenceLevel - 1);
     if (std::fabs(error) < tolerance) {
-      break;  // Converged
+      break;
     }
     double deltaErfInv = error / (2.0 / std::sqrt(M_PI) * std::exp(-erfInv * erfInv));
     erfInv -= deltaErfInv;  // Update x using Newton's method
   }
 
-  // Compute the z-score using erfInv
   return std::sqrt(2.0) * erfInv;
 }
 
@@ -253,9 +265,14 @@ std::tuple<double, double, double, double> ComputeMinimumVarianceISEstimators(
 
   const auto [directMean, directVariance, directLowerCI, directUpperCI] = direct;
   const auto [complementMean, complementVariance, complementLowerCI, complementUpperCI] = complement;
+  const double complementSecondMoment = totalSqrWeightSum - 2.0 * totalSqrWeightExpectSum + totalSqrWeightSqrExpectSum;
+  const double roundingScale = weightMagnitude * weightMagnitude *
+      std::max(std::fabs(totalSqrWeightSqrExpectSum), std::fabs(complementSecondMoment)) /
+      (totalNumTrials * totalNumTrials);
+  const bool tied = (std::fabs(complementVariance - directVariance) <= 1e-12 * roundingScale);
   const bool useComplement =
       (std::isfinite(complementVariance) &&
-       (!std::isfinite(directVariance) || std::fabs(complementVariance) < std::fabs(directVariance)));
+       (!std::isfinite(directVariance) || (!tied && std::fabs(complementVariance) < std::fabs(directVariance))));
   if (!useComplement) {
     return direct;
   }
@@ -422,6 +439,77 @@ std::function<double(std::size_t)> FitBinomialIsotonic(
       }
     }
     return std::clamp(fittedBlocks.front().Rate(), 0.0, 1.0);
+  };
+}
+
+std::function<double(std::size_t)> FitStretchedAcceptance(const std::vector<std::array<double, 3>>& observations) {
+  if (observations.empty()) {
+    throw std::invalid_argument("FitStretchedAcceptance: no observations");
+  }
+  double total = 0.0;
+  double accepted = 0.0;
+  double maximum = 1.0;
+  double smallestRate = 1.0;
+  for (const auto& [k, successes, attempts] : observations) {
+    if (!(k >= 1.0) || !(attempts > 0.0) || successes < 0.0 || successes > attempts) {
+      throw std::invalid_argument("FitStretchedAcceptance: invalid observation");
+    }
+    maximum = std::max(maximum, k);
+    total += attempts;
+    accepted += successes;
+    if (successes > 0.0) {
+      smallestRate = std::min(smallestRate, successes / attempts);
+    }
+  }
+  if (accepted == 0.0 || accepted == total) {
+    throw std::invalid_argument("FitStretchedAcceptance: counts must mix accepted and rejected attempts");
+  }
+  std::vector<std::array<double, 3>> rows = observations;
+  for (auto& row : rows) {
+    row[0] /= maximum;
+    row[1] /= total;
+    row[2] /= total;
+  }
+  constexpr double minimumFloor = 1e-12;
+  const auto NegativeLogLikelihood = [](const std::vector<double>& p, std::vector<double>&, void* context) {
+    const auto& data = *static_cast<const std::vector<std::array<double, 3>>*>(context);
+    const double floor = std::exp(p[0]);
+    double loss = 0.0;
+    for (const auto& [k, successes, attempts] : data) {
+      const double q =
+          std::clamp(floor + (1.0 - floor) * std::exp(-std::pow(k / std::exp(p[1]), p[2])), 1e-15, 1.0 - 1e-15);
+      loss -= successes * std::log(q) + (attempts - successes) * std::log1p(-q);
+    }
+    return loss;
+  };
+  std::vector<double> best;
+  double bestLoss = std::numeric_limits<double>::infinity();
+  for (const double floor : {minimumFloor, smallestRate / 10.0, smallestRate / 2.0, 0.5 * accepted / total}) {
+    for (const double logScale : {-3.0, -1.0, 0.0}) {
+      for (const double shape : {0.5, 1.0, 2.0}) {
+        std::vector<double> parameters{std::log(std::max(floor, minimumFloor)), logScale, shape};
+        nlopt::opt optimizer(nlopt::LN_NELDERMEAD, 3);
+        optimizer.set_lower_bounds({std::log(minimumFloor), -12.0, 0.1});
+        optimizer.set_upper_bounds({0.0, 12.0, 5.0});
+        optimizer.set_min_objective(NegativeLogLikelihood, &rows);
+        optimizer.set_xtol_rel(1e-10);
+        optimizer.set_maxeval(4000);
+        double loss;
+        try {
+          optimizer.optimize(parameters, loss);
+        } catch (const nlopt::roundoff_limited&) {
+          std::vector<double> unusedGradient;
+          loss = NegativeLogLikelihood(parameters, unusedGradient, &rows);
+        }
+        if (loss < bestLoss) {
+          bestLoss = loss;
+          best = parameters;
+        }
+      }
+    }
+  }
+  return [floor = std::exp(best[0]), scale = maximum * std::exp(best[1]), shape = best[2]](std::size_t k) {
+    return ((k == 0) ? 1.0 : floor + (1.0 - floor) * std::exp(-std::pow(static_cast<double>(k) / scale, shape)));
   };
 }
 

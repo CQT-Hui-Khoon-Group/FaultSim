@@ -64,7 +64,7 @@ Random::Random(
 
   bool anyNoisyInitializations = false;
   bool anyNoisyObservables = false;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initalStateObservableConfigs;
+  CircuitConfigurationMap initalStateObservableConfigs;
   for (const auto& componentCircuitConfig : componentCircuitConfigs) {
     auto& circuitLayout = componentCircuitLayouts.at(componentCircuitConfig);
     const PauliEigenstate initializationEigen{};

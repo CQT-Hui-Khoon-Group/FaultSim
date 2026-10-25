@@ -15,6 +15,7 @@
 #define STATISTICS_HPP
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -83,8 +84,7 @@ inline constexpr std::size_t ESTIMATOR_UNCERTAINTY_SAMPLE_COUNT = 2000;
 /// @return One finite draw inside the specified interval.
 /// @throws std::runtime_error For invalid inputs, collapsed intervals, or numerical exhaustion.
 ////////////////////////////////////////////////////////////
-double SampleTruncatedNormal(
-    double mean, double deviation, double lower, double upper, std::mt19937& rng);
+double SampleTruncatedNormal(double mean, double deviation, double lower, double upper, std::mt19937& rng);
 
 ////////////////////////////////////////////////////////////
 /// @brief Computes the arithmetic mean (expected value) of a dataset.
@@ -99,6 +99,15 @@ double SampleTruncatedNormal(
 /// @throws std::invalid_argument If data is empty or nonempty weights have a different size.
 ////////////////////////////////////////////////////////////
 double Mean(const std::vector<double>& data, const std::vector<double>& weights = {});
+
+////////////////////////////////////////////////////////////
+/// @brief Median of a dataset; the mean of the two middle values for an even count.
+///
+/// @param values Input dataset.
+/// @return The median.
+/// @throws std::invalid_argument If values is empty.
+////////////////////////////////////////////////////////////
+double Median(std::vector<double> values);
 
 ////////////////////////////////////////////////////////////
 /// @brief Generates an evenly-spaced range on a linear or log-10 scale.
@@ -150,6 +159,19 @@ double NormalDistributionQuantile(double confidenceLevel);
 std::function<double(std::size_t)> FitBinomialIsotonic(
     const std::vector<std::pair<std::size_t, double>>& successesByFaultCount,
     const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount);
+
+////////////////////////////////////////////////////////////
+/// @brief Fits P(A|k) = a + (1 - a) exp(-(k/scale)^shape) with P(A|0) = 1.
+///
+/// Maximizes the binomial likelihood of the counts. The floor a is fitted on a log scale in [1e-12, 1] and the shape
+/// in [0.1, 5]. Starting floors span the smallest observed rate up to half the pooled rate, because acceptance can
+/// fall by orders of magnitude within a few faults and a floor started above the tail traps the fit.
+///
+/// @param observations Rows {k, accepted, attempts} with k >= 1 and 0 <= accepted <= attempts.
+/// @return Callable mapping fault count k to fitted P(A|k).
+/// @throws std::invalid_argument If @p observations is empty or invalid, or every attempt was accepted or rejected.
+////////////////////////////////////////////////////////////
+std::function<double(std::size_t)> FitStretchedAcceptance(const std::vector<std::array<double, 3>>& observations);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds P(k|A) from P(k) and a fitted per-stratum acceptance predictor.
@@ -278,7 +300,8 @@ std::tuple<double, double, double, double> ComputeISComplementEstimators(
 ///
 /// Evaluates both the direct estimator of @f$f@f$ and one minus the direct estimator of
 /// @f$1-f@f$. Compares absolute variances, preferring a finite complementary variance over a
-/// nonfinite direct variance; exact ties retain the direct estimator. Both candidates use the supplied sufficient
+/// nonfinite direct variance; ties, including variances equal up to rounding (1e-12 of the second-moment terms),
+/// retain the direct estimator. Both candidates use the supplied sufficient
 /// statistics, so no individual trial data are required.
 ///
 /// @param weightMagnitude Multiplicative denormalization applied to stored importance weights.
@@ -505,7 +528,6 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
     }
   }
 
-  // Now map sampledIndices to data and weights
   for (std::size_t s = 0; s < numSamples; s++) {
     sampledData[s] = data[sampledIndices[s]];
     if (weights.empty()) {

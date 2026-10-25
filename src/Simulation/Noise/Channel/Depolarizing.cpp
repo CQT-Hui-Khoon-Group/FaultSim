@@ -154,7 +154,6 @@ std::unordered_map<std::string, double> Depolarizing::GetQuasiDistribution(
     double channelStrength = GetStrength(channelInfidelity, numQubits);
     distribution["I"] = (1.0 - channelStrength);
 
-    // Add equal probability for all non-identity Pauli operators
     const auto pauliBasis = GetOrderedPauliBasis(numQubits);
     for (const auto& [pauliLabel, pauliOperator] : pauliBasis) {
       if (pauliLabel != "I") {

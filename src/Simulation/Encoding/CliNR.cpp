@@ -18,10 +18,11 @@
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
-#include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Utility/Serialization.hpp>
+#include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/CircuitVisualization.hpp>
 
 #include <algorithm>
@@ -34,7 +35,6 @@
 #include <fstream>
 #include <limits>
 #include <map>
-#include <nlopt.hpp>
 #include <random>
 #include <set>
 #include <sstream>
@@ -60,65 +60,36 @@ std::function<double(std::size_t)> CliNR::GetAcceptancePredictor(
   ParseResolvedAttributes(encodingArgs);
   Circuit::GetLogicalQubitAndGateCount(circuitConfig);
   std::map<std::size_t, double> successes;
-  for (const auto& [k, s] : successesByFaultCount)
-    if (!std::isfinite(s) || s < 0 || !successes.emplace(k, s).second)
+  for (const auto& [k, s] : successesByFaultCount) {
+    if (!std::isfinite(s) || s < 0 || !successes.emplace(k, s).second) {
       throw std::invalid_argument("CliNR acceptance: invalid or duplicate accepted counts");
+    }
+  }
   std::vector<std::array<double, 3>> rows;
   std::set<std::size_t> seen;
-  double total = 0, accepted = 0, maximum = 1;
+  double total = 0;
+  double accepted = 0;
   for (const auto& [k, n] : trialsByFaultCount) {
-    if (!seen.insert(k).second || !successes.contains(k) || !std::isfinite(n) || n < successes.at(k))
+    if (!seen.insert(k).second || !successes.contains(k) || !std::isfinite(n) || n < successes.at(k)) {
       throw std::invalid_argument("CliNR acceptance: inconsistent proposal counts");
+    }
     const double s = successes.at(k);
-    if (k == 0 && s != n)
+    if (k == 0 && s != n) {
       throw std::invalid_argument("CliNR acceptance: zero-fault proposals must be accepted");
+    }
     if (k && n > 0) {
       rows.push_back({static_cast<double>(k), s, n});
-      maximum = std::max(maximum, static_cast<double>(k));
       total += n;
       accepted += s;
     }
   }
-  if (seen.size() != successes.size() || rows.empty())
+  if (seen.size() != successes.size() || rows.empty()) {
     throw std::invalid_argument("CliNR acceptance: missing positive-fault observations");
-  if (accepted == total || accepted == 0)
-    return [allAccepted = (accepted == total)](std::size_t k) { return k == 0 || allAccepted ? 1.0 : 0.0; };
-  // Normalize coordinates and counts so optimization is insensitive to circuit or batch size.
-  for (auto& row : rows) {
-    row[0] /= maximum;
-    row[1] /= total;
-    row[2] /= total;
   }
-  const auto objective = [](const std::vector<double>& p, std::vector<double>&, void* context) {
-    const auto& observations = *static_cast<const std::vector<std::array<double, 3>>*>(context);
-    double loss = 0;
-    for (const auto& [k, s, n] : observations) {
-      const double q = std::clamp(p[0] + (1 - p[0]) * std::exp(-std::pow(k / std::exp(p[1]), p[2])), 1e-15, 1 - 1e-15);
-      loss -= s * std::log(q) + (n - s) * std::log1p(-q);
-    }
-    return loss;
-  };
-  std::vector<double> best;
-  double bestLoss = std::numeric_limits<double>::infinity();
-  for (double floor : {0.0, 0.5 * accepted / total})
-    for (double shape : {0.5, 1.0, 2.0}) {
-      std::vector<double> parameters{floor, -1.0, shape};
-      nlopt::opt optimizer(nlopt::LN_NELDERMEAD, 3);
-      optimizer.set_lower_bounds({0.0, -12.0, 0.1});
-      optimizer.set_upper_bounds({1.0, 12.0, 5.0});
-      optimizer.set_min_objective(objective, &rows);
-      optimizer.set_xtol_rel(1e-8);
-      optimizer.set_maxeval(2000);
-      double loss;
-      optimizer.optimize(parameters, loss);
-      if (loss < bestLoss) {
-        bestLoss = loss;
-        best = parameters;
-      }
-    }
-  return [floor = best[0], scale = maximum * std::exp(best[1]), shape = best[2]](std::size_t k) {
-    return k == 0 ? 1.0 : floor + (1 - floor) * std::exp(-std::pow(static_cast<double>(k) / scale, shape));
-  };
+  if (accepted == total || accepted == 0) {
+    return [allAccepted = (accepted == total)](std::size_t k) { return k == 0 || allAccepted ? 1.0 : 0.0; };
+  }
+  return FitStretchedAcceptance(rows);
 }
 
 std::string CliNR::NormalizeArgumentFormat(const std::string& encodingArgs) {
@@ -258,10 +229,10 @@ std::pair<std::size_t, std::size_t> CliNR::ParseResolvedAttributes(const std::st
       ParsePositiveSize(stabilizerSetText, "CliNR::ParseResolvedAttributes stabilizer set index")};
 }
 
-std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> CliNR::DecodeLogicalRegister(
+QubitOutcomes CliNR::DecodeLogicalRegister(
     const std::vector<QubitCoordinates>& logicalQubits,
-    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRegister) {
-  std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> logicalMeasurementRegister;
+    const QubitOutcomes& measurementRegister) {
+  QubitOutcomes logicalMeasurementRegister;
   logicalMeasurementRegister.reserve(logicalQubits.size());
   for (const QubitCoordinates& logicalQubit : logicalQubits) {
     QubitCoordinates block0Qubit = logicalQubit;
@@ -299,7 +270,8 @@ std::vector<std::vector<double>> CliNR::AggregateData(
       requestedStabilizerSetIndices.begin(), requestedStabilizerSetIndices.end());
   const auto [numLogicalQubits, gateCount] = Circuit::GetLogicalQubitAndGateCount(circuitConfig);
 
-  std::map<std::size_t, std::unordered_map<std::string, std::vector<std::vector<double>>>> componentResultsByNumSubcircuits;
+  std::map<std::size_t, std::unordered_map<std::string, std::vector<std::vector<double>>>>
+      componentResultsByNumSubcircuits;
   std::map<std::size_t, std::set<std::size_t>> observedStabilizerSetsByNumSubcircuits;
   for (const auto& [componentEncoding, componentResults] : componentEncodingResults) {
     const auto [componentType, componentArgs] = ParseParameterizedIdentifier(componentEncoding);
@@ -395,7 +367,7 @@ std::vector<std::vector<double>> CliNR::AggregateData(
 
 void CliNR::Initialize(
     const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initializationObservableConfigs,
+    const CircuitConfigurationMap& initializationObservableConfigs,
     Noise& noise,
     const bool noisyLogicalInitialization,
     const bool noisyLogicalObservables,
@@ -541,7 +513,9 @@ EncodingRunResult CliNR::RunImpl(
   const bool isStabilizerSimulation = (simulatorIdentifier == "StabilizerState");
 
   std::unordered_set<PauliEigenstate, ProjectHash<PauliEigenstate>> acceptedInitializations;
-  while (acceptedInitializations.size() < circuitConfigurations.size()) {
+  const std::size_t attemptLimit = GetMaximumAttemptsPerTrial();
+  for (std::size_t attempt = 0; acceptedInitializations.size() < circuitConfigurations.size() && attempt < attemptLimit;
+       ++attempt) {
     SampledFaultConfiguration faultConfiguration;
     double trialWeight = 1.0;
     if constexpr (recordExecution) {
@@ -562,8 +536,9 @@ EncodingRunResult CliNR::RunImpl(
       const auto& preparedCircuitRef = prepared.batches;
       const std::uint64_t numEncodedQubits = encodedQubitCount;
       const auto attemptSeed = (recordExecution ? *trace->seed : GenerateTrialSeed());
-      for (const auto& [observable, circuitConfig] : observableConfigs)
+      for (const auto& [observable, circuitConfig] : observableConfigs) {
         results.proposalSeeds.back()[circuitConfig] = attemptSeed;
+      }
       Simulator state;
       double configurationAcceptanceProbability = 1.0;
       bool reject = false;
@@ -708,8 +683,9 @@ EncodingRunResult CliNR::RunImpl(
           auto& configurations = results.rejectedConfigurations[NATIVE_DECODER_IDENTIFIER][circuitConfig];
           configurations.push_back({faultConfiguration, attemptSeed});
         }
-        if constexpr (recordExecution)
+        if constexpr (recordExecution) {
           return results;
+        }
         continue;
       }
 
@@ -770,8 +746,9 @@ EncodingRunResult CliNR::RunImpl(
         trialData.trialExpectation = trialSample;
         results.acceptedTrials[NATIVE_DECODER_IDENTIFIER][circuitConfig].push_back(trialData);
         if constexpr (recordExecution) {
-          if (circuitConfig == trace->circuitConfig)
+          if (circuitConfig == trace->circuitConfig) {
             return results;
+          }
         }
       }
     }
@@ -783,11 +760,11 @@ EncodingRunResult CliNR::RunImpl(
 void CliNR::Setup(Noise& noise) {
   (void)noise;
   std::tie(numRandomStabilizers, encodedQubitCount) = CalculateCliNRParameters(logicalCircuit);
-  // Loading a fresh instance precedes Setup; only now is the required check count known.
   if (replayStabilizers) {
     for (std::size_t index = 0; index < numSubcircuits; ++index) {
-      if (replayStabilizers->at(index).size() != numRandomStabilizers)
+      if (replayStabilizers->at(index).size() != numRandomStabilizers) {
         throw std::runtime_error("Saved CliNR replay checks have the wrong size.");
+      }
     }
   }
 }
@@ -940,7 +917,7 @@ std::pair<std::size_t, std::uint64_t> CliNR::CalculateCliNRParameters(const Circ
     bodyCircuitLayout.pop_back();
   }
 
-  constexpr std::size_t CLI_NR_ENCODING_OVERHEAD = 3;  // 3n qubits for encoding.
+  constexpr std::size_t CLI_NR_ENCODING_OVERHEAD = 3;
 
   // The initialized register can include wires absent from the body (even identity).
   const std::uint64_t numLogicalQubits = logicalQubitCount;
@@ -949,7 +926,6 @@ std::pair<std::size_t, std::uint64_t> CliNR::CalculateCliNRParameters(const Circ
   }
   const std::size_t gateCount = CountCircuitGates(bodyCircuitLayout);
 
-  // Calculate the number of checks from the nonidentity gate-to-qubit ratio.
   const double gateToQubitRatio = 1.0 * gateCount / numLogicalQubits;
   const std::size_t numRandomStabilizers = ((gateToQubitRatio > 1.0) ? std::ceil(std::log(gateToQubitRatio)) : 1);
 
@@ -998,13 +974,12 @@ CircuitLayout CliNR::ConstructBellStatePreparationCircuit(const std::vector<Qubi
     QubitCoordinates encodedQubit1 = logicalQubit;
     QubitCoordinates encodedQubit2 = logicalQubit;
     encodedQubit1.push_back(1);  // Block 1
-    encodedQubit2.push_back(2);  // Block 2
+    encodedQubit2.push_back(2);
 
     // Prepare block 1 in |+> and block 2 in |0>.
     bellstatePrepCircuit[0]["RX"].push_back(encodedQubit1);
     bellstatePrepCircuit[0]["RZ"].push_back(encodedQubit2);
 
-    // Prepare the entangled states
     bellstatePrepCircuit[1]["CNOT"].push_back(encodedQubit1);
     bellstatePrepCircuit[1]["CNOT"].push_back(encodedQubit2);
   }
@@ -1115,7 +1090,7 @@ std::vector<std::pair<PauliOperator, PauliOperator>> CliNR::ComputePropagatedTel
 
 CircuitLayout CliNR::ConstructCorrectionCircuit(
     std::size_t subcircuitIndex,
-    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& teleportRoundRegister) {
+    const QubitOutcomes& teleportRoundRegister) {
   CircuitLayout correctionCircuit;
   const auto& propagatedPaulis = propagatedTeleportCorrectionPaulis.at(subcircuitIndex);
 
@@ -1223,8 +1198,8 @@ std::vector<PauliOperator> CliNR::GetRandomStabilizers(std::size_t subcircuitInd
       ClearCachePath(stabilizerFilePath);
     }
     if (std::filesystem::exists(stabilizerFilePath)) {
-      auto randomStabilizers = ReadStabilizersFromFile(
-          stabilizerFilePath, postEntangledStabilizerGenerators.at(subcircuitIndex));
+      auto randomStabilizers =
+          ReadStabilizersFromFile(stabilizerFilePath, postEntangledStabilizerGenerators.at(subcircuitIndex));
       if (randomStabilizers.size() != numRandomStabilizers) {
         throw std::runtime_error(
             "CliNR::GetRandomStabilizers: cached stabilizer count does not match "
@@ -1396,8 +1371,9 @@ void CliNR::SetOutcomeAnalysisEnabled(bool enabled) {
   analyzeMeasurementOutcomes = enabled;
 }
 
-FidelityPredictor CliNR::GetFidelityPredictor(
-    const std::string& args, const FidelityFitRequest& request) {
+FidelityPredictor CliNR::GetFidelityPredictor(const std::string& args, const FidelityFitRequest& request) {
   (void)args;
-  return GetStretchedExponentialFidelityPredictor(request);
+  FidelityFitRequest bounded = request;
+  bounded.tailFidelity = 0.0;
+  return GetBoundedStretchedFidelityPredictor(bounded);
 }

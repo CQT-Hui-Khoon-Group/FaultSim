@@ -35,14 +35,13 @@ class StabilizerStateGateEquivalenceTest : public ::testing::Test {
     /// @brief Initialize the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      rng.seed(42);  // Fixed seed for reproducible tests
+      rng.seed(42);
     }
 
     ////////////////////////////////////////////////////////////
     /// @brief No-op fixture hook; this fixture needs no shared cleanup.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      // Clean up any test data
     }
 
     ////////////////////////////////////////////////////////////
@@ -53,8 +52,9 @@ class StabilizerStateGateEquivalenceTest : public ::testing::Test {
     ////////////////////////////////////////////////////////////
     StabilizerState CreateKnownState(int numQubits) {
       StabilizerState state(0, rng);
-      for (std::uint16_t qubit = 0; qubit < numQubits; ++qubit)
+      for (std::uint16_t qubit = 0; qubit < numQubits; ++qubit) {
         state.AddQubits({{qubit}});
+      }
       return state;
     }
 
@@ -66,22 +66,26 @@ class StabilizerStateGateEquivalenceTest : public ::testing::Test {
     /// @return True when register sizes and every Pauli expectation agree.
     ////////////////////////////////////////////////////////////
     bool StatesAreEquivalent(const StabilizerState& state1, const StabilizerState& state2) {
-      if (state1.GetNumQubits() != state2.GetNumQubits())
+      if (state1.GetNumQubits() != state2.GetNumQubits()) {
         return false;
+      }
       std::size_t pauliCount = 1;
-      for (std::size_t qubit = 0; qubit < state1.GetNumQubits(); ++qubit)
+      for (std::size_t qubit = 0; qubit < state1.GetNumQubits(); ++qubit) {
         pauliCount *= 4;
+      }
       for (std::size_t index = 0; index < pauliCount; ++index) {
         PauliOperator pauli{false, {}};
         std::size_t digits = index;
         for (std::uint16_t qubit = 0; qubit < state1.GetNumQubits(); ++qubit) {
           const char letter = "IXYZ"[digits % 4];
-          if (letter != 'I')
+          if (letter != 'I') {
             pauli.second[{qubit}] = letter;
+          }
           digits /= 4;
         }
-        if (state1.PeekPauliExpectation(pauli) != state2.PeekPauliExpectation(pauli))
+        if (state1.PeekPauliExpectation(pauli) != state2.PeekPauliExpectation(pauli)) {
           return false;
+        }
       }
       return true;
     }
@@ -163,8 +167,6 @@ class StabilizerStateGateEquivalenceTest : public ::testing::Test {
     ////////////////////////////////////////////////////////////
     StabilizerState CreateBellState() {
       StabilizerState state = CreateKnownState(2);
-      // |00⟩ state
-      // Apply H to first qubit, then CNOT
       state.H({0});
       state.CNOT({0, 1});
       return state;
@@ -183,7 +185,6 @@ class StabilizerStateGateEquivalenceTest : public ::testing::Test {
 /// to single Pauli gates, following quantum circuit identities.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, PauliGateEquivalences) {
-  // Test Z = SS equivalence
   StabilizerState state1 = CreateKnownState(1);
   StabilizerState state2 = CreateKnownState(1);
 
@@ -192,10 +193,8 @@ TEST_F(StabilizerStateGateEquivalenceTest, PauliGateEquivalences) {
   state2.S({0});
   state2.S({0});  // SS = Z
 
-  // Test that both states are equivalent
   EXPECT_TRUE(StatesAreEquivalent(state1, state2)) << "Z should be equivalent to SS";
 
-  // Test HXH = Z equivalence
   StabilizerState state3 = CreateKnownState(1);
   StabilizerState state4 = CreateKnownState(1);
 
@@ -207,7 +206,6 @@ TEST_F(StabilizerStateGateEquivalenceTest, PauliGateEquivalences) {
 
   EXPECT_TRUE(StatesAreEquivalent(state3, state4)) << "HXH should be equivalent to Z";
 
-  // Test HZH = X equivalence
   StabilizerState state5 = CreateKnownState(1);
   StabilizerState state6 = CreateKnownState(1);
 
@@ -335,7 +333,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, SquareRootGateEquivalences) {
   StabilizerState state2 = CreateKnownState(1);
 
   state1.SqrtX({0});
-  state1.SqrtX({0});  // SqrtX²
+  state1.SqrtX({0});
 
   state2.X({0});
 
@@ -346,7 +344,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, SquareRootGateEquivalences) {
   StabilizerState state4 = CreateKnownState(1);
 
   state3.SqrtXt({0});
-  state3.SqrtXt({0});  // SqrtXt²
+  state3.SqrtXt({0});
 
   state4.X({0});
 
@@ -357,9 +355,9 @@ TEST_F(StabilizerStateGateEquivalenceTest, SquareRootGateEquivalences) {
   StabilizerState state6 = CreateKnownState(1);
 
   state5.SqrtX({0});
-  state5.SqrtXt({0});  // SqrtX SqrtXt = I
+  state5.SqrtXt({0});
 
-  state6.I({0});  // Identity
+  state6.I({0});
 
   EXPECT_TRUE(StatesAreEquivalent(state5, state6)) << "SqrtX SqrtXt should be equivalent to I";
 }
@@ -378,9 +376,9 @@ TEST_F(StabilizerStateGateEquivalenceTest, SGateEquivalences) {
   state1.S({0});
   state1.S({0});
   state1.S({0});
-  state1.S({0});  // S⁴
+  state1.S({0});
 
-  state2.I({0});  // Identity
+  state2.I({0});
 
   EXPECT_TRUE(StatesAreEquivalent(state1, state2)) << "S⁴ should be equivalent to I";
 
@@ -389,9 +387,9 @@ TEST_F(StabilizerStateGateEquivalenceTest, SGateEquivalences) {
   StabilizerState state4 = CreateKnownState(1);
 
   state3.St({0});
-  state3.S({0});  // St S
+  state3.S({0});
 
-  state4.I({0});  // Identity
+  state4.I({0});
 
   EXPECT_TRUE(StatesAreEquivalent(state3, state4)) << "St S should be equivalent to I";
 
@@ -400,9 +398,9 @@ TEST_F(StabilizerStateGateEquivalenceTest, SGateEquivalences) {
   StabilizerState state6 = CreateKnownState(1);
 
   state5.S({0});
-  state5.St({0});  // S St
+  state5.St({0});
 
-  state6.I({0});  // Identity
+  state6.I({0});
 
   EXPECT_TRUE(StatesAreEquivalent(state5, state6)) << "S St should be equivalent to I";
 
@@ -412,7 +410,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, SGateEquivalences) {
 
   state7.S({0});
   state7.S({0});
-  state7.S({0});  // S*S*S
+  state7.S({0});
 
   state8.St({0});
 
@@ -431,9 +429,9 @@ TEST_F(StabilizerStateGateEquivalenceTest, TwoQubitGateEquivalences) {
   StabilizerState state2 = CreateKnownState(2);
 
   state1.CNOT({0, 1});
-  state1.CNOT({0, 1});  // CNOT²
+  state1.CNOT({0, 1});
 
-  state2.I({0, 1});  // Identity
+  state2.I({0, 1});
 
   EXPECT_TRUE(StatesAreEquivalent(state1, state2)) << "CNOT² should be equivalent to I";
 
@@ -442,9 +440,9 @@ TEST_F(StabilizerStateGateEquivalenceTest, TwoQubitGateEquivalences) {
   StabilizerState state4 = CreateKnownState(2);
 
   state3.CZ({0, 1});
-  state3.CZ({0, 1});  // CZ²
+  state3.CZ({0, 1});
 
-  state4.I({0, 1});  // Identity
+  state4.I({0, 1});
 
   EXPECT_TRUE(StatesAreEquivalent(state3, state4)) << "CZ² should be equivalent to I";
 
@@ -453,9 +451,9 @@ TEST_F(StabilizerStateGateEquivalenceTest, TwoQubitGateEquivalences) {
   StabilizerState state6 = CreateKnownState(2);
 
   state5.XCY({0, 1});
-  state5.XCY({0, 1});  // XCY²
+  state5.XCY({0, 1});
 
-  state6.I({0, 1});  // Identity
+  state6.I({0, 1});
 
   EXPECT_TRUE(StatesAreEquivalent(state5, state6)) << "XCY² should be equivalent to I";
 }
@@ -467,7 +465,6 @@ TEST_F(StabilizerStateGateEquivalenceTest, TwoQubitGateEquivalences) {
 /// the same quantum states.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, StatePreparationEquivalences) {
-  // Test |+⟩ = H|0⟩ preparation
   StabilizerState state1 = CreateKnownState(1);
   StabilizerState state2 = CreatePlusState();
 
@@ -475,7 +472,6 @@ TEST_F(StabilizerStateGateEquivalenceTest, StatePreparationEquivalences) {
 
   EXPECT_TRUE(StatesAreEquivalent(state1, state2)) << "H|0⟩ should be equivalent to |+⟩";
 
-  // Test |-⟩ = ZH|0⟩ preparation.
   StabilizerState state3 = CreateKnownState(1);
   StabilizerState state4 = CreateMinusState();
 
@@ -484,7 +480,6 @@ TEST_F(StabilizerStateGateEquivalenceTest, StatePreparationEquivalences) {
 
   EXPECT_TRUE(StatesAreEquivalent(state3, state4)) << "HZ|0⟩ should be equivalent to |-⟩";
 
-  // Test |+i⟩ = SH|0⟩ preparation.
   StabilizerState state5 = CreateKnownState(1);
   StabilizerState state6 = CreatePlusIState();
 
@@ -493,7 +488,6 @@ TEST_F(StabilizerStateGateEquivalenceTest, StatePreparationEquivalences) {
 
   EXPECT_TRUE(StatesAreEquivalent(state5, state6)) << "HS|0⟩ should be equivalent to |+i⟩";
 
-  // Test |-i⟩ = ZSH|0⟩ preparation
   StabilizerState state7 = CreateKnownState(1);
   StabilizerState state8 = CreateMinusIState();
 
@@ -515,7 +509,6 @@ TEST_F(StabilizerStateGateEquivalenceTest, BellStatePreparationEquivalences) {
   StabilizerState state1 = CreateKnownState(2);
   StabilizerState state2 = CreateBellState();
 
-  // Method 1: H on first qubit, then CNOT
   state1.H({0});
   state1.CNOT({0, 1});
 
@@ -547,50 +540,50 @@ TEST_F(StabilizerStateGateEquivalenceTest, BellStatePreparationEquivalences) {
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, MeasurementEquivalences) {
   // Test that measuring |+⟩ in X basis gives +1
-  StabilizerState state1 = CreatePlusState();  // |+⟩
+  StabilizerState state1 = CreatePlusState();
 
   auto results = state1.MX({0});
   EXPECT_EQ(results.size(), 1);
   EXPECT_EQ(results[0], 1) << "Measuring |+⟩ in X basis should give +1";
 
   // Test that measuring |-⟩ in X basis gives -1
-  StabilizerState state2 = CreateMinusState();  // |-⟩
+  StabilizerState state2 = CreateMinusState();
 
   auto results2 = state2.MX({0});
   EXPECT_EQ(results2.size(), 1);
   EXPECT_EQ(results2[0], -1) << "Measuring |-⟩ in X basis should give -1";
 
   // Test that measuring |+i⟩ in Y basis gives +1
-  StabilizerState state3 = CreatePlusIState();  // |+i⟩
+  StabilizerState state3 = CreatePlusIState();
 
   auto results3 = state3.MY({0});
   EXPECT_EQ(results3.size(), 1);
   EXPECT_EQ(results3[0], 1) << "Measuring |+i⟩ in Y basis should give +1";
 
   // Test that measuring |-i⟩ in Y basis gives -1
-  StabilizerState state4 = CreateMinusIState();  // |-i⟩
+  StabilizerState state4 = CreateMinusIState();
 
   auto results4 = state4.MY({0});
   EXPECT_EQ(results4.size(), 1);
   EXPECT_EQ(results4[0], -1) << "Measuring |-i⟩ in Y basis should give -1";
 
   // Test that measuring |0⟩ in Z basis gives +1
-  StabilizerState state5 = CreateZeroState();  // |0⟩
+  StabilizerState state5 = CreateZeroState();
 
   auto results5 = state5.MZ({0});
   EXPECT_EQ(results5.size(), 1);
   EXPECT_EQ(results5[0], 1) << "Measuring |0⟩ in Z basis should give +1";
 
   // Test that measuring |1⟩ in Z basis gives -1
-  StabilizerState state6 = CreateOneState();  // |1⟩
+  StabilizerState state6 = CreateOneState();
 
   auto results6 = state6.MZ({0});
   EXPECT_EQ(results6.size(), 1);
   EXPECT_EQ(results6[0], -1) << "Measuring |1⟩ in Z basis should give -1";
 
   // Test MX = H * MZ * H
-  StabilizerState state7 = CreatePlusState();  // |+⟩
-  StabilizerState state8 = CreatePlusState();  // |+⟩
+  StabilizerState state7 = CreatePlusState();
+  StabilizerState state8 = CreatePlusState();
 
   auto results7 = state7.MX({0});
 
@@ -603,8 +596,8 @@ TEST_F(StabilizerStateGateEquivalenceTest, MeasurementEquivalences) {
   EXPECT_TRUE(StatesAreEquivalent(state7, state8)) << "MX should be equivalent to H * MZ";
 
   // Test MY = S * H * MZ * H * St
-  StabilizerState state9 = CreatePlusIState();  // |+i⟩
-  StabilizerState state10 = CreatePlusIState();  // |+i⟩
+  StabilizerState state9 = CreatePlusIState();
+  StabilizerState state10 = CreatePlusIState();
 
   auto results9 = state9.MY({0});
 

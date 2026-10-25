@@ -9,7 +9,6 @@
 #ifndef REPETITIONCODE_HPP
 #define REPETITIONCODE_HPP
 
-#include "ErrorCorrectionCodeBase.hpp"
 #include <Simulation/Numerics/FidelityFitting.hpp>
 
 #include <cstddef>
@@ -17,66 +16,67 @@
 #include <unordered_map>
 #include <vector>
 
+#include "ErrorCorrectionCodeBase.hpp"
+
 ////////////////////////////////////////////////////////////
 /// @struct RepetitionSyndromeMeasurementRecord
 /// @brief Metadata for one adjacent-pair repetition-code check measurement.
 ////////////////////////////////////////////////////////////
 struct RepetitionSyndromeMeasurementRecord {
+    ////////////////////////////////////////////////////////////
+    /// @brief Logical block containing the measured check.
+    ////////////////////////////////////////////////////////////
+    std::size_t logicalBlockId = 0;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Logical block containing the measured check.
-  ////////////////////////////////////////////////////////////
-  std::size_t logicalBlockId = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Syndrome round index within the encoded logical cycle.
+    ////////////////////////////////////////////////////////////
+    std::size_t roundIndex = 0;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Syndrome round index within the encoded logical cycle.
-  ////////////////////////////////////////////////////////////
-  std::size_t roundIndex = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Adjacent-pair check index.
+    ////////////////////////////////////////////////////////////
+    std::size_t checkIndex = 0;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Adjacent-pair check index.
-  ////////////////////////////////////////////////////////////
-  std::size_t checkIndex = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Left data-qubit coordinate of the check.
+    ////////////////////////////////////////////////////////////
+    QubitCoordinates leftDataQubit;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Left data-qubit coordinate of the check.
-  ////////////////////////////////////////////////////////////
-  QubitCoordinates leftDataQubit;
+    ////////////////////////////////////////////////////////////
+    /// @brief Right data-qubit coordinate of the check.
+    ////////////////////////////////////////////////////////////
+    QubitCoordinates rightDataQubit;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Right data-qubit coordinate of the check.
-  ////////////////////////////////////////////////////////////
-  QubitCoordinates rightDataQubit;
+    ////////////////////////////////////////////////////////////
+    /// @brief Ancilla coordinate used for the check.
+    ////////////////////////////////////////////////////////////
+    QubitCoordinates ancilla;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Ancilla coordinate used for the check.
-  ////////////////////////////////////////////////////////////
-  QubitCoordinates ancilla;
+    ////////////////////////////////////////////////////////////
+    /// @brief Encoded-layout measurement cycle recorded during construction.
+    ////////////////////////////////////////////////////////////
+    std::uint64_t encodedMeasurementCycleIndex = 0;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Encoded-layout measurement cycle recorded during construction.
-  ////////////////////////////////////////////////////////////
-  std::uint64_t encodedMeasurementCycleIndex = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Simulator measurement-register cycle bound after evolution.
+    ////////////////////////////////////////////////////////////
+    std::uint64_t simulatorMeasurementCycle = 0;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Simulator measurement-register cycle bound after evolution.
-  ////////////////////////////////////////////////////////////
-  std::uint64_t simulatorMeasurementCycle = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Registration order among syndrome measurements.
+    ////////////////////////////////////////////////////////////
+    std::uint64_t measurementOrdinal = 0;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Registration order among syndrome measurements.
-  ////////////////////////////////////////////////////////////
-  std::uint64_t measurementOrdinal = 0;
+    ////////////////////////////////////////////////////////////
+    /// @brief Clean predicted stabilizer sign.
+    ////////////////////////////////////////////////////////////
+    std::int8_t predictedSign = 1;
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Clean predicted stabilizer sign.
-  ////////////////////////////////////////////////////////////
-  std::int8_t predictedSign = 1;
-
-  ////////////////////////////////////////////////////////////
-  /// @brief Detector identity exposed to decoder/fault-outcome machinery.
-  ////////////////////////////////////////////////////////////
-  Detector detectorIdentity;
+    ////////////////////////////////////////////////////////////
+    /// @brief Detector identity exposed to decoder/fault-outcome machinery.
+    ////////////////////////////////////////////////////////////
+    Detector detectorIdentity;
 };
 
 ////////////////////////////////////////////////////////////
@@ -90,10 +90,9 @@ struct RepetitionSyndromeMeasurementRecord {
 class RepetitionCode : public ErrorCorrectionCodeBase {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Fits conditional fidelity using the shared error-correction logistic policy.
+    /// @brief Gets the encoding's configured-estimator fidelity model and paired uncertainty.
     ///
-    /// Retains the correction/scaling bounds, endpoint selection, and joint uncertainty
-    /// procedure used by the other error-correcting encodings.
+    /// Uses the bounded stretched model with large-fault fidelity 1/2 (GetBoundedStretchedFidelityPredictor()).
     ///
     /// @param args Canonical encoding arguments; correction metadata is supplied in request.
     /// @param request Estimator observations, correction metadata, and uncertainty settings.
@@ -107,9 +106,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param encodingArgs Canonical fields @c axis|d or @c axis|d|r.
     /// @param simulatorIdentifier Simulator backend identifier.
     ////////////////////////////////////////////////////////////
-    RepetitionCode(
-        const std::string& encodingArgs,
-        const std::string& simulatorIdentifier = "StabilizerState");
+    RepetitionCode(const std::string& encodingArgs, const std::string& simulatorIdentifier = "StabilizerState");
 
     ////////////////////////////////////////////////////////////
     /// @brief Virtual destructor.
@@ -153,7 +150,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param initialization Preparation reference; configured readout metadata determines the axes.
     /// @return Corrected logical registers keyed by decoder.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> DecodeLogicalRegisters(
+    std::unordered_map<std::string, QubitOutcomes> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
         const PauliOperator& observable,
@@ -181,9 +178,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param state Simulator containing terminal syndrome measurements.
     /// @return Physical correction coordinates and Pauli letters.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> Decode(
-        const std::vector<Detector>& defects,
-        const Simulator& state) const;
+    QubitPauliCorrections Decode(const std::vector<Detector>& defects, const Simulator& state) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a polymorphic copy.
@@ -198,7 +193,6 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     bool UsesReadoutParityFaultModel() const override;
 
   protected:
-
     ////////////////////////////////////////////////////////////
     /// @brief Applies terminal recovery before resolving ideal calibration observables.
     ///
@@ -230,12 +224,10 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param referenceInitialization Expected logical preparation.
     /// @return Logical Pauli correction labels.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ExtractObservableFlips(
-        const Simulator& state,
-        const PauliEigenstate& referenceInitialization) const override;
+    QubitPauliCorrections ExtractObservableFlips(const Simulator& state, const PauliEigenstate& referenceInitialization)
+        const override;
 
   private:
-
     ////////////////////////////////////////////////////////////
     /// @brief Encodes the ideal inverse used by fidelity readout and correction transport.
     /// @return Physical circuit mapping encoded blocks back to logical input wires.
@@ -316,9 +308,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param axis Requested logical Pauli axis.
     /// @return Physical representative in the code's basis.
     ////////////////////////////////////////////////////////////
-    PauliOperator BuildLogicalPauliOperator(
-        std::size_t logicalBlockId,
-        char axis) const;
+    PauliOperator BuildLogicalPauliOperator(std::size_t logicalBlockId, char axis) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds physical preparation of a logical Pauli eigenstate.
@@ -328,10 +318,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param plusEigen Whether to prepare the positive eigenstate.
     /// @return Physical state-preparation circuit.
     ////////////////////////////////////////////////////////////
-    CircuitLayout BuildLogicalStatePreparation(
-        std::size_t logicalBlockId,
-        char axis,
-        bool plusEigen) const;
+    CircuitLayout BuildLogicalStatePreparation(std::size_t logicalBlockId, char axis, bool plusEigen) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds one adjacent-check syndrome round for a block.
@@ -341,10 +328,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param registerDetectors Whether to retain detector and measurement records.
     /// @return Physical circuit for the requested syndrome round.
     ////////////////////////////////////////////////////////////
-    CircuitLayout BuildSyndromeRound(
-        std::size_t logicalBlockId,
-        std::size_t roundIndex,
-        bool registerDetectors);
+    CircuitLayout BuildSyndromeRound(std::size_t logicalBlockId, std::size_t roundIndex, bool registerDetectors);
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds all configured rounds for every logical block.
@@ -353,9 +337,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param registerDetectors Whether to retain detector and measurement records.
     /// @return Combined physical syndrome circuit.
     ////////////////////////////////////////////////////////////
-    CircuitLayout BuildAllBlockSyndromeRounds(
-        std::size_t roundCount,
-        bool registerDetectors);
+    CircuitLayout BuildAllBlockSyndromeRounds(std::size_t roundCount, bool registerDetectors);
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes one logical operation and scheduled syndrome rounds.
@@ -379,9 +361,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param logicalBlockId Index of the logical block.
     /// @return Physical implementation of the gate.
     ////////////////////////////////////////////////////////////
-    CircuitLayout EncodeSingleQubitOperation(
-        const std::string& logicalOperation,
-        std::size_t logicalBlockId) const;
+    CircuitLayout EncodeSingleQubitOperation(const std::string& logicalOperation, std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes one supported two-logical-qubit operation.
@@ -401,9 +381,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param logicalBlockId Index of the logical block.
     /// @return Physical reset and preparation circuit.
     ////////////////////////////////////////////////////////////
-    CircuitLayout EncodeReset(
-        const std::string& resetOperation,
-        std::size_t logicalBlockId);
+    CircuitLayout EncodeReset(const std::string& resetOperation, std::size_t logicalBlockId);
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes one noisy destructive logical measurement.
@@ -412,9 +390,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param logicalBlockId Index of the logical block.
     /// @return Physical destructive measurement circuit.
     ////////////////////////////////////////////////////////////
-    CircuitLayout EncodeMeasurement(
-        const std::string& measurementOperation,
-        std::size_t logicalBlockId);
+    CircuitLayout EncodeMeasurement(const std::string& measurementOperation, std::size_t logicalBlockId);
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds an ideal destructive readout circuit.
@@ -423,9 +399,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param observable Requested Pauli readout, or empty support for fidelity.
     /// @return Ideal syndrome recovery and physical readout circuit.
     ////////////////////////////////////////////////////////////
-    CircuitLayout BuildLogicalReadoutCircuit(
-        const PauliEigenstate& initialization,
-        const PauliOperator& observable);
+    CircuitLayout BuildLogicalReadoutCircuit(const PauliEigenstate& initialization, const PauliOperator& observable);
 
     ////////////////////////////////////////////////////////////
     /// @brief Binds syndrome records to simulator measurement cycles.
@@ -441,9 +415,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param record Scheduled check and its measurement location.
     /// @return Sampled check eigenvalue, +1 or -1.
     ////////////////////////////////////////////////////////////
-    std::int8_t ReadSyndromeSign(
-        const Simulator& state,
-        const RepetitionSyndromeMeasurementRecord& record) const;
+    std::int8_t ReadSyndromeSign(const Simulator& state, const RepetitionSyndromeMeasurementRecord& record) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Reads a logical sign from destructive measurements.
@@ -453,10 +425,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param axis Logical Pauli axis to reconstruct.
     /// @return Logical readout eigenvalue, +1 or -1.
     ////////////////////////////////////////////////////////////
-    std::int8_t ReadLogicalSign(
-        const Simulator& state,
-        std::size_t logicalBlockId,
-        char axis) const;
+    std::int8_t ReadLogicalSign(const Simulator& state, std::size_t logicalBlockId, char axis) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Chooses the deterministic minimum-weight data correction.
@@ -464,8 +433,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param terminalSyndrome Adjacent-check eigenvalues in check order.
     /// @return Corrected data-site indices; equal-weight ties use lexicographic order.
     ////////////////////////////////////////////////////////////
-    std::vector<std::size_t> FindMinimumWeightBitCorrection(
-        const std::vector<std::int8_t>& terminalSyndrome) const;
+    std::vector<std::size_t> FindMinimumWeightBitCorrection(const std::vector<std::int8_t>& terminalSyndrome) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves the current observable or fidelity context's logical readout axis.
@@ -489,13 +457,8 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     /// @param initialization Preparation identifying the current fidelity-readout basis.
     ////////////////////////////////////////////////////////////
     void ApplyLogicalCorrections(
-        std::unordered_map<
-            std::string,
-            std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>>& registers,
-        const std::unordered_map<
-            std::string,
-            std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>>&
-            decodedFlipsByDecoder,
+        std::unordered_map<std::string, QubitOutcomes>& registers,
+        const std::unordered_map<std::string, QubitPauliCorrections>& decodedFlipsByDecoder,
         const PauliOperator& observable,
         const PauliEigenstate& initialization) const;
 

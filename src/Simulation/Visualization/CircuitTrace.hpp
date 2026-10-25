@@ -271,8 +271,9 @@ struct BundleCompletion {
     /// @brief Notifies the caller once both rendering branches succeed.
     ////////////////////////////////////////////////////////////
     void Done() {
-      if (remaining.fetch_sub(1) == 1 && completed)
+      if (remaining.fetch_sub(1) == 1 && completed) {
         completed();
+      }
     }
 };
 
@@ -1389,9 +1390,11 @@ static void RenderParallel(std::size_t count, Action action) {
       errors[i] = std::current_exception();
     }
   });
-  for (const auto& error : errors)
-    if (error)
+  for (const auto& error : errors) {
+    if (error) {
       std::rethrow_exception(error);
+    }
+  }
 }
 
 #endif  // CIRCUIT_TRACE_HPP

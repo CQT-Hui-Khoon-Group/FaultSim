@@ -97,7 +97,6 @@ class ChannelCalculationsTest : public ::testing::Test {
     /// @brief Initialize the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      // Create test channels
       CreateTestChannels();
       CreateTestStates();
     }
@@ -106,7 +105,6 @@ class ChannelCalculationsTest : public ::testing::Test {
     /// @brief No-op fixture hook; this fixture needs no shared cleanup.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      // Clean up any test resources
     }
 
     ////////////////////////////////////////////////////////////
@@ -119,20 +117,16 @@ class ChannelCalculationsTest : public ::testing::Test {
     /// - Custom test channels
     ////////////////////////////////////////////////////////////
     void CreateTestChannels() {
-      // Identity channel
       identityKraus = {I};
 
-      // Depolarizing channel with p=0.1
       double p = 0.1;
       depolarizingKraus = {std::sqrt(1 - p) * I, std::sqrt(p / 3) * X, std::sqrt(p / 3) * Y, std::sqrt(p / 3) * Z};
 
-      // Amplitude damping channel with γ=0.1
       double gamma = 0.1;
       amplitudeDampingKraus = {
           (Eigen::MatrixXcd(2, 2) << 1, 0, 0, std::sqrt(1 - gamma)).finished(),
           (Eigen::MatrixXcd(2, 2) << 0, std::sqrt(gamma), 0, 0).finished()};
 
-      // Custom test channel
       customKraus = {std::sqrt(0.9) * I, std::sqrt(0.07) * X, std::sqrt(0.03) * Y};
     }
 
@@ -145,25 +139,18 @@ class ChannelCalculationsTest : public ::testing::Test {
     /// - Mixed states
     ////////////////////////////////////////////////////////////
     void CreateTestStates() {
-      // |0⟩ state
       rho0 = (Eigen::MatrixXcd(2, 2) << 1, 0, 0, 0).finished();
 
-      // |1⟩ state
       rho1 = (Eigen::MatrixXcd(2, 2) << 0, 0, 0, 1).finished();
 
-      // |+⟩ state
       rhoPlus = (Eigen::MatrixXcd(2, 2) << 0.5, 0.5, 0.5, 0.5).finished();
 
-      // |+i⟩ state
       rhoPlusI =
           (Eigen::MatrixXcd(2, 2) << 0.5, -0.5 * std::complex<double>(0, 1), 0.5 * std::complex<double>(0, 1), 0.5)
               .finished();
 
-      // Mixed state
       rhoMixed = 0.7 * rho0 + 0.3 * rho1;
     }
-
-    // Test channels
 
     ////////////////////////////////////////////////////////////
     /// @brief Identity-channel Kraus fixture.
@@ -184,8 +171,6 @@ class ChannelCalculationsTest : public ::testing::Test {
     /// @brief Custom Kraus fixture for reconstruction tests.
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> customKraus;
-
-    // Test states
 
     ////////////////////////////////////////////////////////////
     /// @brief Density matrix of the +Z state.
@@ -263,11 +248,13 @@ class ChannelCalculationsTest : public ::testing::Test {
         const std::vector<Eigen::MatrixXcd>& A,
         const std::vector<Eigen::MatrixXcd>& B,
         double tolerance = 1e-10) {
-      if (A.size() != B.size())
+      if (A.size() != B.size()) {
         return false;
+      }
       for (std::size_t i = 0; i < A.size(); ++i) {
-        if (!A[i].isApprox(B[i], tolerance))
+        if (!A[i].isApprox(B[i], tolerance)) {
           return false;
+        }
       }
       return true;
     }
@@ -313,21 +300,17 @@ class ChannelCalculationsTest : public ::testing::Test {
 /// for one through three qubits, checking counts and selected ordered matrices.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, PauliBasisGeneration) {
-  // Test single qubit basis
   auto singleQubitBasis = GetOrderedPauliBasisFromOperators(1);
   EXPECT_EQ(singleQubitBasis.size(), 4) << "Single qubit basis should have 4 elements";
 
-  // Check that the basis contains I, X, Y, Z
   EXPECT_TRUE(MatricesApproximatelyEqual(singleQubitBasis[0], I)) << "First element should be I";
   EXPECT_TRUE(MatricesApproximatelyEqual(singleQubitBasis[1], X)) << "Second element should be X";
   EXPECT_TRUE(MatricesApproximatelyEqual(singleQubitBasis[2], Y)) << "Third element should be Y";
   EXPECT_TRUE(MatricesApproximatelyEqual(singleQubitBasis[3], Z)) << "Fourth element should be Z";
 
-  // Test two qubit basis
   auto twoQubitBasis = GetOrderedPauliBasisFromOperators(2);
   EXPECT_EQ(twoQubitBasis.size(), 16) << "Two qubit basis should have 16 elements";
 
-  // Check that the basis contains II, IX, IY, IZ, XI, XX, XY, XZ, etc.
   EXPECT_TRUE(MatricesApproximatelyEqual(twoQubitBasis[0], Eigen::kroneckerProduct(I, I)))
       << "First element should be II";
   EXPECT_TRUE(MatricesApproximatelyEqual(twoQubitBasis[1], Eigen::kroneckerProduct(I, X)))
@@ -337,7 +320,6 @@ TEST_F(ChannelCalculationsTest, PauliBasisGeneration) {
   EXPECT_TRUE(MatricesApproximatelyEqual(twoQubitBasis[5], Eigen::kroneckerProduct(X, X)))
       << "Sixth element should be XX";
 
-  // Test three qubit basis
   auto threeQubitBasis = GetOrderedPauliBasisFromOperators(3);
   EXPECT_EQ(threeQubitBasis.size(), 64) << "Three qubit basis should have 64 elements";
 }
@@ -585,16 +567,13 @@ TEST_F(ChannelCalculationsTest, KrausOperatorDecompositionRejectsInvalidBasisTyp
 /// Tests both single-qubit and two-qubit cases.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
-  // Test single-qubit channels
   auto identityPTM = ComputePauliTransferMatrix(identityKraus);
   auto depolarizingPTM = ComputePauliTransferMatrix(depolarizingKraus);
   auto amplitudeDampingPTM = ComputePauliTransferMatrix(amplitudeDampingKraus);
 
-  // Test various single-qubit input states
   std::vector<Eigen::MatrixXcd> singleQubitStates = {rho0, rho1, rhoPlus, rhoPlusI, rhoMixed};
   std::vector<std::string> stateNames = {"|0⟩", "|1⟩", "|+⟩", "|+i⟩", "mixed"};
 
-  // Test identity channel
   for (std::size_t i = 0; i < singleQubitStates.size(); ++i) {
     auto krausResult = ApplyChannel(identityKraus, singleQubitStates[i]);
     auto ptmResult = ApplyChannel(identityPTM, singleQubitStates[i]);
@@ -602,7 +581,6 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
         << "Identity channel should produce identical results for " << stateNames[i];
   }
 
-  // Test depolarizing channel
   for (std::size_t i = 0; i < singleQubitStates.size(); ++i) {
     auto krausResult = ApplyChannel(depolarizingKraus, singleQubitStates[i]);
     auto ptmResult = ApplyChannel(depolarizingPTM, singleQubitStates[i]);
@@ -610,7 +588,6 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
         << "Depolarizing channel should produce identical results for " << stateNames[i];
   }
 
-  // Test amplitude damping channel
   for (std::size_t i = 0; i < singleQubitStates.size(); ++i) {
     auto krausResult = ApplyChannel(amplitudeDampingKraus, singleQubitStates[i]);
     auto ptmResult = ApplyChannel(amplitudeDampingPTM, singleQubitStates[i]);
@@ -618,7 +595,6 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
         << "Amplitude damping channel should produce identical results for " << stateNames[i];
   }
 
-  // Test two-qubit channels by extending single-qubit channels
   auto identityKraus2Qubit = ExtendChannel(identityKraus, 2);
   auto depolarizingKraus2Qubit = ExtendChannel(depolarizingKraus, 2);
   auto amplitudeDampingKraus2Qubit = ExtendChannel(amplitudeDampingKraus, 2);
@@ -627,20 +603,18 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
   auto depolarizingPTM2Qubit = ExtendChannel(depolarizingPTM, 2);
   auto amplitudeDampingPTM2Qubit = ExtendChannel(amplitudeDampingPTM, 2);
 
-  // Create two-qubit test states
   Eigen::MatrixXcd rho00 = Eigen::MatrixXcd::Zero(4, 4);
-  rho00(0, 0) = 1.0;  // |00⟩⟨00|
+  rho00(0, 0) = 1.0;
 
   Eigen::MatrixXcd rho01 = Eigen::MatrixXcd::Zero(4, 4);
-  rho01(1, 1) = 1.0;  // |01⟩⟨01|
+  rho01(1, 1) = 1.0;
 
   Eigen::MatrixXcd rho10 = Eigen::MatrixXcd::Zero(4, 4);
-  rho10(2, 2) = 1.0;  // |10⟩⟨10|
+  rho10(2, 2) = 1.0;
 
   Eigen::MatrixXcd rho11 = Eigen::MatrixXcd::Zero(4, 4);
-  rho11(3, 3) = 1.0;  // |11⟩⟨11|
+  rho11(3, 3) = 1.0;
 
-  // Create |+⟩|+⟩ state
   Eigen::MatrixXcd rhoPlusPlus = Eigen::MatrixXcd::Zero(4, 4);
   rhoPlusPlus(0, 0) = 0.25;
   rhoPlusPlus(0, 1) = 0.25;
@@ -662,7 +636,6 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
   std::vector<Eigen::MatrixXcd> twoQubitStates = {rho00, rho01, rho10, rho11, rhoPlusPlus};
   std::vector<std::string> twoQubitStateNames = {"|00⟩", "|01⟩", "|10⟩", "|11⟩", "|+⟩|+⟩"};
 
-  // Test two-qubit identity channel
   for (std::size_t i = 0; i < twoQubitStates.size(); ++i) {
     auto krausResult = ApplyChannel(identityKraus2Qubit, twoQubitStates[i]);
     auto ptmResult = ApplyChannel(identityPTM2Qubit, twoQubitStates[i]);
@@ -670,7 +643,6 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
         << "2-qubit identity channel should produce identical results for " << twoQubitStateNames[i];
   }
 
-  // Test two-qubit depolarizing channel
   for (std::size_t i = 0; i < twoQubitStates.size(); ++i) {
     auto krausResult = ApplyChannel(depolarizingKraus2Qubit, twoQubitStates[i]);
     auto ptmResult = ApplyChannel(depolarizingPTM2Qubit, twoQubitStates[i]);
@@ -678,7 +650,6 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
         << "2-qubit depolarizing channel should produce identical results for " << twoQubitStateNames[i];
   }
 
-  // Test two-qubit amplitude damping channel
   for (std::size_t i = 0; i < twoQubitStates.size(); ++i) {
     auto krausResult = ApplyChannel(amplitudeDampingKraus2Qubit, twoQubitStates[i]);
     auto ptmResult = ApplyChannel(amplitudeDampingPTM2Qubit, twoQubitStates[i]);
@@ -686,7 +657,6 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
         << "2-qubit amplitude damping channel should produce identical results for " << twoQubitStateNames[i];
   }
 
-  // Test linearity property for both representations
   auto result1Kraus = ApplyChannel(depolarizingKraus, rho0);
   auto result2Kraus = ApplyChannel(depolarizingKraus, rho1);
   auto resultMixedKraus = ApplyChannel(depolarizingKraus, rhoMixed);
@@ -701,7 +671,6 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
   EXPECT_TRUE(MatricesApproximatelyEqual(resultMixedPTM, expectedMixedPTM, 1e-10))
       << "PTM channel application should be linear";
 
-  // Verify that both representations give the same linear result
   EXPECT_TRUE(MatricesApproximatelyEqual(resultMixedKraus, resultMixedPTM, 1e-10))
       << "Both Kraus and PTM should give identical linear results";
 }
@@ -713,36 +682,30 @@ TEST_F(ChannelCalculationsTest, ChannelApplicationConsistency) {
 /// to multi-qubit channels using tensor products.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ChannelExtension) {
-  // Test extending identity channel to 2 qubits
   auto identityPTM = ComputePauliTransferMatrix(identityKraus);
   auto extendedPTM = ExtendChannel(identityPTM, 2);
   EXPECT_EQ(extendedPTM.rows(), 16) << "Extended PTM should be 16x16 for 2 qubits";
   EXPECT_EQ(extendedPTM.cols(), 16) << "Extended PTM should be 16x16 for 2 qubits";
 
-  // Test extending depolarizing channel to 2 qubits
   auto depolarizingPTM = ComputePauliTransferMatrix(depolarizingKraus);
   auto extendedDepolarizingPTM = ExtendChannel(depolarizingPTM, 2);
   EXPECT_EQ(extendedDepolarizingPTM.rows(), 16) << "Extended depolarizing PTM should be 16x16 for 2 qubits";
   EXPECT_EQ(extendedDepolarizingPTM.cols(), 16) << "Extended depolarizing PTM should be 16x16 for 2 qubits";
 
-  // Test extending to 3 qubits
   auto extended3QubitPTM = ExtendChannel(identityPTM, 3);
   EXPECT_EQ(extended3QubitPTM.rows(), 64) << "Extended PTM should be 64x64 for 3 qubits";
   EXPECT_EQ(extended3QubitPTM.cols(), 64) << "Extended PTM should be 64x64 for 3 qubits";
 
-  // Test Kraus operator extension
   auto extendedKraus = ExtendChannel(identityKraus, 2);
   EXPECT_EQ(extendedKraus.size(), 1) << "Extended identity Kraus should have 1 operator";
   EXPECT_EQ(extendedKraus[0].rows(), 4) << "Extended Kraus operator should be 4x4 for 2 qubits";
   EXPECT_EQ(extendedKraus[0].cols(), 4) << "Extended Kraus operator should be 4x4 for 2 qubits";
 
-  // Test extending amplitude damping channel to 2 qubits
   auto amplitudeDampingPTM = ComputePauliTransferMatrix(amplitudeDampingKraus);
   auto extendedAmplitudeDampingPTM = ExtendChannel(amplitudeDampingPTM, 2);
   EXPECT_EQ(extendedAmplitudeDampingPTM.rows(), 16) << "Extended amplitude damping PTM should be 16x16 for 2 qubits";
   EXPECT_EQ(extendedAmplitudeDampingPTM.cols(), 16) << "Extended amplitude damping PTM should be 16x16 for 2 qubits";
 
-  // Test Kraus operator extension for amplitude damping
   auto extendedAmplitudeDampingKraus = ExtendChannel(amplitudeDampingKraus, 2);
   EXPECT_EQ(extendedAmplitudeDampingKraus.size(), amplitudeDampingKraus.size() * amplitudeDampingKraus.size())
       << "Extended amplitude damping Kraus should have correct number of operators for 2 qubits";
@@ -759,25 +722,21 @@ TEST_F(ChannelCalculationsTest, ChannelExtension) {
 /// correctly from Kraus operators, checking the conversion is accurate.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, PTMComputationFromKraus) {
-  // Test identity channel PTM
   auto identityPTM = ComputePauliTransferMatrix(identityKraus);
   Eigen::MatrixXd expectedIdentity = Eigen::MatrixXd::Identity(4, 4);
   EXPECT_TRUE(MatricesApproximatelyEqual(identityPTM, expectedIdentity))
       << "Identity channel PTM should be identity matrix";
 
-  // Test depolarizing channel PTM
   auto depolarizingPTM = ComputePauliTransferMatrix(depolarizingKraus);
   EXPECT_EQ(depolarizingPTM.rows(), 4) << "Depolarizing PTM should be 4x4";
   EXPECT_EQ(depolarizingPTM.cols(), 4) << "Depolarizing PTM should be 4x4";
 
-  // Check that PTM is real
   for (Eigen::Index i = 0; i < depolarizingPTM.rows(); ++i) {
     for (Eigen::Index j = 0; j < depolarizingPTM.cols(); ++j) {
       EXPECT_TRUE(std::isfinite(depolarizingPTM(i, j))) << "PTM elements should be finite";
     }
   }
 
-  // Test amplitude damping channel PTM
   auto amplitudeDampingPTM = ComputePauliTransferMatrix(amplitudeDampingKraus);
   EXPECT_EQ(amplitudeDampingPTM.rows(), 4) << "Amplitude damping PTM should be 4x4";
   EXPECT_EQ(amplitudeDampingPTM.cols(), 4) << "Amplitude damping PTM should be 4x4";
@@ -790,30 +749,25 @@ TEST_F(ChannelCalculationsTest, PTMComputationFromKraus) {
 /// from Kraus operators, checking the conversion is accurate.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ChoiConstructionFromKraus) {
-  // Test identity channel Choi matrix
   auto identityChoi = ConstructChoiFromKraus(identityKraus);
   EXPECT_EQ(identityChoi.rows(), 4) << "Single qubit Choi matrix should be 4x4";
   EXPECT_EQ(identityChoi.cols(), 4) << "Single qubit Choi matrix should be 4x4";
   EXPECT_EQ(identityChoi.trace().real(), 1.0) << "Single qubit Choi matrix should be normalized";
 
-  // Test 2-qubit identity channel Choi matrix
   auto identity2QubitChoi = ConstructChoiFromKraus(ExtendChannel(identityKraus, 2));
   EXPECT_EQ(identity2QubitChoi.rows(), 16) << "2-qubit Choi matrix should be 16x16";
   EXPECT_EQ(identity2QubitChoi.cols(), 16) << "2-qubit Choi matrix should be 16x16";
   EXPECT_EQ(identity2QubitChoi.trace().real(), 1.0) << "2-qubit Choi matrix should be normalized";
 
-  // Check that Choi matrix is positive semidefinite
   Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd> solver(identityChoi);
   for (Eigen::Index i = 0; i < solver.eigenvalues().size(); ++i) {
     EXPECT_GE(solver.eigenvalues()(i), -1e-10) << "Choi matrix should be positive semidefinite";
   }
 
-  // Test depolarizing channel Choi matrix
   auto depolarizingChoi = ConstructChoiFromKraus(depolarizingKraus);
   EXPECT_EQ(depolarizingChoi.rows(), 4) << "Depolarizing Choi matrix should be 4x4";
   EXPECT_EQ(depolarizingChoi.cols(), 4) << "Depolarizing Choi matrix should be 4x4";
 
-  // Check that Choi matrix is positive semidefinite
   solver.compute(depolarizingChoi);
   for (Eigen::Index i = 0; i < solver.eigenvalues().size(); ++i) {
     EXPECT_GE(solver.eigenvalues()(i), -1e-10) << "Choi matrix should be positive semidefinite";
@@ -827,7 +781,6 @@ TEST_F(ChannelCalculationsTest, ChoiConstructionFromKraus) {
 /// from Pauli Transfer Matrices, checking the conversion is accurate.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ChoiConstructionFromPTM) {
-  // Test identity channel
   auto identityPTM = ComputePauliTransferMatrix(identityKraus);
   auto identityChoiFromPTM = ConstructChoiFromPTM(identityPTM);
   auto identityChoiFromKraus = ConstructChoiFromKraus(identityKraus);
@@ -836,14 +789,12 @@ TEST_F(ChannelCalculationsTest, ChoiConstructionFromPTM) {
       << "Choi matrices from PTM and Kraus should match for identity channel";
   EXPECT_EQ(identityChoiFromPTM.trace().real(), 1.0) << "Identity Choi matrix should be normalized";
 
-  // Test 2-qubit identity channel Choi matrix
   auto identity2QubitChoiFromPTM = ConstructChoiFromPTM(ExtendChannel(identityPTM, 2));
   auto identity2QubitChoiFromKraus = ConstructChoiFromKraus(ExtendChannel(identityKraus, 2));
   EXPECT_TRUE(MatricesApproximatelyEqual(identity2QubitChoiFromPTM, identity2QubitChoiFromKraus))
       << "Choi matrices from PTM and Kraus should match for 2-qubit identity channel";
   EXPECT_EQ(identity2QubitChoiFromPTM.trace().real(), 1.0) << "2-qubit Identity Choi matrix should be normalized";
 
-  // Test depolarizing channel
   auto depolarizingPTM = ComputePauliTransferMatrix(depolarizingKraus);
   auto depolarizingChoiFromPTM = ConstructChoiFromPTM(depolarizingPTM);
   auto depolarizingChoiFromKraus = ConstructChoiFromKraus(depolarizingKraus);
@@ -859,7 +810,6 @@ TEST_F(ChannelCalculationsTest, ChoiConstructionFromPTM) {
 /// from Choi matrices, checking the conversion is accurate.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, PTMConstructionFromChoi) {
-  // Test identity channel
   auto identityChoi = ConstructChoiFromKraus(identityKraus);
   auto identityPTMFromChoi = ConstructPTMFromChoi(identityChoi);
   auto identityPTMFromKraus = ComputePauliTransferMatrix(identityKraus);
@@ -867,7 +817,6 @@ TEST_F(ChannelCalculationsTest, PTMConstructionFromChoi) {
   EXPECT_TRUE(MatricesApproximatelyEqual(identityPTMFromChoi, identityPTMFromKraus))
       << "PTMs from Choi and Kraus should match for identity channel";
 
-  // Test depolarizing channel
   auto depolarizingChoi = ConstructChoiFromKraus(depolarizingKraus);
   auto depolarizingPTMFromChoi = ConstructPTMFromChoi(depolarizingChoi);
   auto depolarizingPTMFromKraus = ComputePauliTransferMatrix(depolarizingKraus);
@@ -883,17 +832,14 @@ TEST_F(ChannelCalculationsTest, PTMConstructionFromChoi) {
 /// from Choi matrices, checking the conversion is accurate.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, KrausReconstructionFromChoi) {
-  // Test identity channel
   auto identityChoi = ConstructChoiFromKraus(identityKraus);
   auto reconstructedKraus = ConstructKrausFromChoi(identityChoi);
 
-  // The reconstructed Kraus operators should reproduce the same channel
   auto originalResult = ApplyChannel(identityKraus, rho0);
   auto reconstructedResult = ApplyChannel(reconstructedKraus, rho0);
   EXPECT_TRUE(MatricesApproximatelyEqual(originalResult, reconstructedResult))
       << "Reconstructed Kraus operators should reproduce the same channel";
 
-  // Test depolarizing channel
   auto depolarizingChoi = ConstructChoiFromKraus(depolarizingKraus);
   auto reconstructedDepolarizingKraus = ConstructKrausFromChoi(depolarizingChoi);
 
@@ -902,7 +848,6 @@ TEST_F(ChannelCalculationsTest, KrausReconstructionFromChoi) {
   EXPECT_TRUE(MatricesApproximatelyEqual(originalResult, reconstructedResult))
       << "Reconstructed Kraus operators should reproduce the same channel";
 
-  // Test amplitude damping channel
   auto amplitudeDampingChoi = ConstructChoiFromKraus(amplitudeDampingKraus);
   auto reconstructedAmplitudeDampingKraus = ConstructKrausFromChoi(amplitudeDampingChoi);
 
@@ -920,41 +865,30 @@ TEST_F(ChannelCalculationsTest, KrausReconstructionFromChoi) {
 /// Kraus lists need not match because a channel can have multiple Kraus representations.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ChannelConversionSequence) {
-  // Start with depolarizing channel
   auto originalKraus = depolarizingKraus;
 
-  // Step 1: Kraus to PTM
   auto ptm1 = ComputePauliTransferMatrix(originalKraus);
 
-  // Step 2: PTM to Choi
   auto choi1 = ConstructChoiFromPTM(ptm1);
 
-  // Step 3: Choi to Kraus
   auto kraus2 = ConstructKrausFromChoi(choi1);
 
-  // Step 4: Kraus to Choi
   auto choi2 = ConstructChoiFromKraus(kraus2);
 
-  // Step 5: Choi to PTM
   auto ptm2 = ConstructPTMFromChoi(choi2);
 
-  // Step 6: PTM to Choi
   auto choi3 = ConstructChoiFromPTM(ptm2);
 
-  // The PTM matrices should be the same
   EXPECT_TRUE(MatricesApproximatelyEqual(ptm1, ptm2)) << "PTM matrices should be the same after conversion sequence";
 
-  // The Choi matrices should be the same
   EXPECT_TRUE(MatricesApproximatelyEqual(choi1, choi2)) << "Choi matrices should be the same after conversion sequence";
   EXPECT_TRUE(MatricesApproximatelyEqual(choi1, choi3)) << "Choi matrices should be the same after conversion sequence";
 
-  // Test that the channel action is preserved
   auto originalResult = ApplyChannel(originalKraus, rho0);
   auto convertedResult = ApplyChannel(ptm2, rho0);
   EXPECT_TRUE(MatricesApproximatelyEqual(originalResult, convertedResult))
       << "Channel action should be preserved through conversion sequence";
 
-  // Test with different input states
   originalResult = ApplyChannel(originalKraus, rhoPlus);
   convertedResult = ApplyChannel(ptm2, rhoPlus);
   EXPECT_TRUE(MatricesApproximatelyEqual(originalResult, convertedResult))
@@ -968,29 +902,24 @@ TEST_F(ChannelCalculationsTest, ChannelConversionSequence) {
 /// for both single and two-qubit channels.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, StabilizerChannelPTMGeneration) {
-  // Test single qubit stabilizer channels
   const auto& singleQubitPTMs = GetSingleQubitStabilizerChannelPTMs();
   EXPECT_EQ(singleQubitPTMs.size(), 24 + 6)
       << "Should have 24 clifford and 6 reset channels in the single qubit stabilizer channels";
 
-  // Check that all PTMs are 4x4
   for (const auto& [name, ptm] : singleQubitPTMs) {
     EXPECT_EQ(ptm.rows(), 4) << "Single qubit PTM should be 4x4 for channel: " << name;
     EXPECT_EQ(ptm.cols(), 4) << "Single qubit PTM should be 4x4 for channel: " << name;
   }
 
-  // Test two qubit stabilizer channels
   const auto& twoQubitPTMs = GetTwoQubitStabilizerChannelPTMs();
   EXPECT_EQ(twoQubitPTMs.size(), 11520 + 30)
       << "Should have 11520 clifford and 30 reset channels in the two qubit stabilizer channels";
 
-  // Check that all PTMs are 16x16
   for (const auto& [name, ptm] : twoQubitPTMs) {
     EXPECT_EQ(ptm.rows(), 16) << "Two qubit PTM should be 16x16 for channel: " << name;
     EXPECT_EQ(ptm.cols(), 16) << "Two qubit PTM should be 16x16 for channel: " << name;
   }
 
-  // Test general stabilizer channel function
   const auto& singleQubitPTMsGeneral = GetStabilizerChannelPTMs(1);
   const auto& twoQubitPTMsGeneral = GetStabilizerChannelPTMs(2);
 
@@ -1007,7 +936,6 @@ TEST_F(ChannelCalculationsTest, StabilizerChannelPTMGeneration) {
 /// for both PTM and Kraus operator representations.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ChannelInfidelityCalculations) {
-  // Test identity channel (should have zero infidelity)
   auto identityPTM = ComputePauliTransferMatrix(identityKraus);
   auto identityInfidelityPTM = CalculateChannelInfidelity(identityPTM);
   auto identityInfidelityKraus = CalculateChannelInfidelity(identityKraus);
@@ -1015,7 +943,6 @@ TEST_F(ChannelCalculationsTest, ChannelInfidelityCalculations) {
       << "Identity channel infidelity should be the same for PTM and Kraus";
   EXPECT_NEAR(identityInfidelityPTM, 0.0, 1e-10) << "Identity channel should have zero infidelity";
 
-  // Test depolarizing channel infidelity
   auto depolarizingPTM = ComputePauliTransferMatrix(depolarizingKraus);
   auto depolarizingInfidelityPTM = CalculateChannelInfidelity(depolarizingPTM);
   auto depolarizingInfidelityKraus = CalculateChannelInfidelity(depolarizingKraus);
@@ -1024,7 +951,6 @@ TEST_F(ChannelCalculationsTest, ChannelInfidelityCalculations) {
   EXPECT_GT(depolarizingInfidelityPTM, 0.0) << "Depolarizing channel should have positive infidelity";
   EXPECT_LT(depolarizingInfidelityPTM, 1.0) << "Depolarizing channel infidelity should be less than 1";
 
-  // Test amplitude damping channel for two qubits
   auto ampDampInfidelity2QubitKraus = CalculateChannelInfidelity(ExtendChannel(amplitudeDampingKraus, 2));
   auto amplitudeDampingPTM = ComputePauliTransferMatrix(amplitudeDampingKraus);
   auto ampDampInfidelity2QubitPTM = CalculateChannelInfidelity(ExtendChannel(amplitudeDampingPTM, 2));
@@ -1044,17 +970,24 @@ TEST_F(ChannelCalculationsTest, PureStateFidelityObjectiveAndGradient) {
     Eigen::MatrixXcd fourier(dimension, dimension);
     for (Eigen::Index row = 0; row < dimension; ++row) {
       for (Eigen::Index col = 0; col < dimension; ++col) {
-        fourier(row, col) = std::exp(std::complex<double>(0.0, 2.0 * M_PI * row * col / dimension)) / std::sqrt(dimension);
+        fourier(row, col) =
+            std::exp(std::complex<double>(0.0, 2.0 * M_PI * row * col / dimension)) / std::sqrt(dimension);
       }
     }
-    for (auto& op : kraus) op = (fourier * op).eval();
+    for (auto& op : kraus) {
+      op = (fourier * op).eval();
+    }
     const auto DensityObjective = [&](const std::vector<double>& angles) {
       Eigen::VectorXcd state(dimension);
       double product = 1.0;
       for (Eigen::Index i = 0; i < dimension; ++i) {
         state(i) = product * (i + 1 < dimension ? std::cos(angles[i] / 4.0) : 1.0);
-        if (i > 0) state(i) *= std::exp(std::complex<double>(0.0, angles[dimension + i - 2]));
-        if (i + 1 < dimension) product *= std::sin(angles[i] / 4.0);
+        if (i > 0) {
+          state(i) *= std::exp(std::complex<double>(0.0, angles[dimension + i - 2]));
+        }
+        if (i + 1 < dimension) {
+          product *= std::sin(angles[i] / 4.0);
+        }
       }
       const Eigen::MatrixXcd density = state * state.adjoint();
       return (density * ApplyChannel(kraus, density)).trace().real();
@@ -1062,7 +995,9 @@ TEST_F(ChannelCalculationsTest, PureStateFidelityObjectiveAndGradient) {
     for (const double origin : {0.0, 0.73, 2.0 * M_PI, -1.4, 4.0 * M_PI}) {
       std::vector<double> angles(2 * (dimension - 1), origin);
       if (origin == 0.73) {
-        for (std::size_t i = 0; i < angles.size(); ++i) angles[i] += 0.29 * i;
+        for (std::size_t i = 0; i < angles.size(); ++i) {
+          angles[i] += 0.29 * i;
+        }
       }
       std::vector<double> gradient(angles.size()), unused;
       const double value = ObjectiveChannelFidelityKraus(angles, gradient, &kraus);
@@ -1070,8 +1005,10 @@ TEST_F(ChannelCalculationsTest, PureStateFidelityObjectiveAndGradient) {
       EXPECT_DOUBLE_EQ(value, ObjectiveChannelFidelityKraus(angles, unused, &kraus));
       constexpr double step = 1e-5;
       for (std::size_t coordinate = 0; coordinate < angles.size(); ++coordinate) {
-        SCOPED_TRACE(::testing::Message() << "qubits=" << qubits << " origin=" << origin << " coordinate=" << coordinate);
-        auto plus = angles, minus = angles;
+        SCOPED_TRACE(
+            ::testing::Message() << "qubits=" << qubits << " origin=" << origin << " coordinate=" << coordinate);
+        auto plus = angles;
+        auto minus = angles;
         plus[coordinate] += step;
         minus[coordinate] -= step;
         const double difference = (DensityObjective(plus) - DensityObjective(minus)) / (2.0 * step);
@@ -1087,8 +1024,8 @@ TEST_F(ChannelCalculationsTest, PureStateFidelityObjectiveAndGradient) {
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, WorstCaseInfidelityKnownChannelsAndWeakNoise) {
   const Eigen::MatrixXcd x = (Eigen::MatrixXcd(2, 2) << 0.0, 1.0, 1.0, 0.0).finished();
-  const Eigen::MatrixXcd y = (Eigen::MatrixXcd(2, 2) << 0.0, std::complex<double>(0, -1),
-      std::complex<double>(0, 1), 0.0).finished();
+  const Eigen::MatrixXcd y =
+      (Eigen::MatrixXcd(2, 2) << 0.0, std::complex<double>(0, -1), std::complex<double>(0, 1), 0.0).finished();
   const Eigen::MatrixXcd z = (Eigen::MatrixXcd(2, 2) << 1.0, 0.0, 0.0, -1.0).finished();
   const Eigen::MatrixXcd axis = (x + 2.0 * y + 3.0 * z) / std::sqrt(14.0);
   for (const double strength : {0.0, 1e-8, 1e-5, 1e-3, 0.2}) {
@@ -1097,7 +1034,9 @@ TEST_F(ChannelCalculationsTest, WorstCaseInfidelityKnownChannelsAndWeakNoise) {
       const Eigen::Index dimension = Eigen::Index{1} << qubits;
       const Eigen::MatrixXcd identity = Eigen::MatrixXcd::Identity(dimension, dimension);
       Eigen::MatrixXcd generator = axis;
-      if (qubits == 2) generator = Eigen::kroneckerProduct(axis, x).eval();
+      if (qubits == 2) {
+        generator = Eigen::kroneckerProduct(axis, x).eval();
+      }
       const std::vector<Eigen::MatrixXcd> rotation = {
           std::sqrt(1.0 - strength) * identity + std::complex<double>(0.0, std::sqrt(strength)) * generator};
       const double tolerance = std::max(2e-12, strength * 1e-8);
@@ -1111,7 +1050,9 @@ TEST_F(ChannelCalculationsTest, WorstCaseInfidelityKnownChannelsAndWeakNoise) {
       EXPECT_NEAR(calculated, expected, tolerance);
       EXPECT_NEAR(CalculateChannelInfidelity(ComputePauliTransferMatrix(extended)), calculated, tolerance);
       std::reverse(extended.begin(), extended.end());
-      for (auto& op : extended) op *= std::complex<double>(0.0, 1.0);
+      for (auto& op : extended) {
+        op *= std::complex<double>(0.0, 1.0);
+      }
       EXPECT_NEAR(CalculateChannelInfidelity(extended), calculated, tolerance);
     }
   }
@@ -1122,15 +1063,18 @@ TEST_F(ChannelCalculationsTest, WorstCaseInfidelityKnownChannelsAndWeakNoise) {
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, WorstCaseInfidelityRejectsInvalidInputs) {
   EXPECT_THROW(CalculateChannelInfidelity(std::vector<Eigen::MatrixXcd>{}), std::invalid_argument);
-  EXPECT_THROW(CalculateChannelInfidelity(std::vector<Eigen::MatrixXcd>{Eigen::MatrixXcd(0, 0)}), std::invalid_argument);
-  EXPECT_THROW(CalculateChannelInfidelity(std::vector<Eigen::MatrixXcd>{Eigen::MatrixXcd::Zero(2, 3)}), std::invalid_argument);
+  EXPECT_THROW(
+      CalculateChannelInfidelity(std::vector<Eigen::MatrixXcd>{Eigen::MatrixXcd(0, 0)}), std::invalid_argument);
+  EXPECT_THROW(
+      CalculateChannelInfidelity(std::vector<Eigen::MatrixXcd>{Eigen::MatrixXcd::Zero(2, 3)}), std::invalid_argument);
   auto invalid = identityKraus;
   invalid.push_back(Eigen::MatrixXcd::Identity(4, 4));
   EXPECT_THROW(CalculateChannelInfidelity(invalid), std::invalid_argument);
   invalid = identityKraus;
   invalid.front()(0, 0) = std::numeric_limits<double>::quiet_NaN();
   EXPECT_THROW(CalculateChannelInfidelity(invalid), std::invalid_argument);
-  std::vector<double> wrongAngles(1), unused;
+  std::vector<double> wrongAngles(1);
+  std::vector<double> unused;
   EXPECT_THROW(ObjectiveChannelFidelityKraus(wrongAngles, unused, &identityKraus), std::invalid_argument);
 }
 
@@ -1165,16 +1109,18 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionTracePreservationTolerance) {
   const double infidelity = CalculateChannelInfidelity(target);
   for (int solver = 0; solver < 3; ++solver) {
     const auto decompose = [&](const Eigen::MatrixXd& ptm) {
-      if (solver == 0)
+      if (solver == 0) {
         return CalculateChannelDistribution(ptm, infidelity, basis);
-      if (solver == 1)
+      }
+      if (solver == 1) {
         return CalculateSparseChannelDistribution(ptm, infidelity, basis);
+      }
       return CalculateSparseApproximateChannelDistribution(ptm, infidelity, 0.0, basis);
     };
     for (Eigen::Index column = 0; column < target.cols(); ++column) {
       for (const double sign : {-1.0, 1.0}) {
-        SCOPED_TRACE("solver=" + std::to_string(solver) + " column=" + std::to_string(column) +
-                     " sign=" + std::to_string(sign));
+        SCOPED_TRACE(
+            "solver=" + std::to_string(solver) + " column=" + std::to_string(column) + " sign=" + std::to_string(sign));
         Eigen::MatrixXd perturbed = target;
         perturbed(0, column) += sign * 5e-11;
         std::unordered_map<std::string, double> distribution;
@@ -1215,7 +1161,6 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionCalculations) {
     return out;
   };
 
-  // Test with identity channel
   auto identityPTM = ComputePauliTransferMatrix(identityKraus);
   auto distribution = CalculateChannelDistribution(identityPTM, 0.0);
 
@@ -1228,12 +1173,10 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionCalculations) {
       identityPTM, ReconstructPtmFromDistribution(identityPTM, distribution, stabilizerPTMs1Q), 1e-8))
       << "Reconstructed PTM from stabilizer distribution should match identity channel PTM";
 
-  // Test with depolarizing channel
   auto depolarizingPTM = ComputePauliTransferMatrix(depolarizingKraus);
   auto depolarizingInfidelity = CalculateChannelInfidelity(depolarizingPTM);
   auto depolarizingDistribution = CalculateChannelDistribution(depolarizingPTM, depolarizingInfidelity);
 
-  // Check that distribution sums to 1
   double sum = 0.0;
   for (const auto& [operation, weight] : depolarizingDistribution) {
     sum += weight;
@@ -1245,10 +1188,8 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionCalculations) {
       1e-8))
       << "Reconstructed PTM from stabilizer distribution should match depolarizing channel PTM";
 
-  // Test sampling distribution calculation
   auto samplingDistribution = CalculateSamplingDistribution(depolarizingDistribution);
 
-  // Check that sampling distribution sums to 1
   sum = 0.0;
   for (const auto& [operation, weight] : samplingDistribution) {
     sum += weight;
@@ -1261,7 +1202,6 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionCalculations) {
   auto amplitudeDamping2QubitDistribution =
       CalculateChannelDistribution(amplitudeDamping2QubitPTM, amplitudeDamping2QubitInfidelity);
 
-  // Check that distribution sums to 1
   sum = 0.0;
   for (const auto& [operation, weight] : amplitudeDamping2QubitDistribution) {
     sum += weight;
@@ -1646,7 +1586,6 @@ TEST_F(ChannelCalculationsTest, SparseChannelDistributionUsesRelativeNegativityB
 /// for various input ranges and edge cases.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, NumericalStability) {
-  // Test with very small noise values
   double smallP = 1e-10;
   std::vector<Eigen::MatrixXcd> smallNoiseKraus = {
       std::sqrt(1 - 3 * smallP / 4) * I,
@@ -1657,13 +1596,11 @@ TEST_F(ChannelCalculationsTest, NumericalStability) {
   auto smallNoisePTM = ComputePauliTransferMatrix(smallNoiseKraus);
   EXPECT_TRUE(smallNoisePTM.allFinite()) << "PTM should be finite for small noise values";
 
-  // Test channel infidelity for very small depolarizing noise
   auto smallDepolarizingInfidelity = CalculateChannelInfidelity(smallNoisePTM);
   EXPECT_GE(smallDepolarizingInfidelity, 0.0) << "Infidelity should be non-negative for small noise";
   EXPECT_LE(smallDepolarizingInfidelity, 1.0) << "Infidelity should be at most 1 for small noise";
   EXPECT_NEAR(smallDepolarizingInfidelity, 0.0, 1e-6) << "Infidelity should be very small for very small noise";
 
-  // Test quasi-distribution normalization for very small noise
   auto smallNoiseDistribution = CalculateChannelDistribution(smallNoisePTM, smallP);
   double smallNoiseSum = 0.0;
   for (const auto& [operation, weight] : smallNoiseDistribution) {
@@ -1671,7 +1608,6 @@ TEST_F(ChannelCalculationsTest, NumericalStability) {
   }
   EXPECT_NEAR(smallNoiseSum, 1.0, 1e-10) << "Sampling distribution should sum to 1 for very small noise";
 
-  // Test amplitude damping with very small gamma
   double smallGamma = 1e-10;
   std::vector<Eigen::MatrixXcd> smallAmplitudeDampingKraus = {
       (Eigen::MatrixXcd(2, 2) << 1, 0, 0, std::sqrt(1 - smallGamma)).finished(),
@@ -1680,14 +1616,12 @@ TEST_F(ChannelCalculationsTest, NumericalStability) {
   auto smallAmplitudeDampingPTM = ComputePauliTransferMatrix(smallAmplitudeDampingKraus);
   EXPECT_TRUE(smallAmplitudeDampingPTM.allFinite()) << "PTM should be finite for small amplitude damping";
 
-  // Test channel infidelity for very small amplitude damping
   auto smallAmplitudeDampingInfidelity = CalculateChannelInfidelity(smallAmplitudeDampingPTM);
   EXPECT_GE(smallAmplitudeDampingInfidelity, 0.0) << "Infidelity should be non-negative for small amplitude damping";
   EXPECT_LE(smallAmplitudeDampingInfidelity, 1.0) << "Infidelity should be at most 1 for small amplitude damping";
   EXPECT_NEAR(smallAmplitudeDampingInfidelity, 0.0, 1e-6)
       << "Infidelity should be very small for very small amplitude damping";
 
-  // Test quasi-distribution normalization for very small amplitude damping
   auto smallAmplitudeDampingDistribution = CalculateChannelDistribution(smallAmplitudeDampingPTM, smallGamma);
   double smallAmplitudeDampingSum = 0.0;
   for (const auto& [operation, weight] : smallAmplitudeDampingDistribution) {
@@ -1696,7 +1630,6 @@ TEST_F(ChannelCalculationsTest, NumericalStability) {
   EXPECT_NEAR(smallAmplitudeDampingSum, 1.0, 1e-10)
       << "Sampling distribution should sum to 1 for very small amplitude damping";
 
-  // Test with very large noise values
   double largeP = 0.99;
   std::vector<Eigen::MatrixXcd> largeNoiseKraus = {
       std::sqrt(1 - 3 * largeP / 4) * I,
@@ -1707,13 +1640,11 @@ TEST_F(ChannelCalculationsTest, NumericalStability) {
   auto largeNoisePTM = ComputePauliTransferMatrix(largeNoiseKraus);
   EXPECT_TRUE(largeNoisePTM.allFinite()) << "PTM should be finite for large noise values";
 
-  // Test channel infidelity for large noise
   auto largeNoiseInfidelity = CalculateChannelInfidelity(largeNoisePTM);
   EXPECT_GE(largeNoiseInfidelity, 0.0) << "Infidelity should be non-negative for large noise";
   EXPECT_LE(largeNoiseInfidelity, 1.0) << "Infidelity should be at most 1 for large noise";
   EXPECT_GT(largeNoiseInfidelity, 0.4) << "Infidelity should be significant for large noise";
 
-  // Test quasi-distribution normalization for large noise
   auto largeNoiseDistribution = CalculateChannelDistribution(largeNoisePTM, largeP);
   double largeNoiseSum = 0.0;
   for (const auto& [operation, weight] : largeNoiseDistribution) {
@@ -1721,7 +1652,6 @@ TEST_F(ChannelCalculationsTest, NumericalStability) {
   }
   EXPECT_NEAR(largeNoiseSum, 1.0, 1e-10) << "Sampling distribution should sum to 1 for large noise";
 
-  // Test channel conversion sequence with small noise
   auto smallNoiseChoi = ConstructChoiFromPTM(smallNoisePTM);
   auto reconstructedSmallNoiseKraus = ConstructKrausFromChoi(smallNoiseChoi);
   auto reconstructedSmallNoisePTM = ComputePauliTransferMatrix(reconstructedSmallNoiseKraus);
@@ -1729,7 +1659,6 @@ TEST_F(ChannelCalculationsTest, NumericalStability) {
   EXPECT_TRUE(MatricesApproximatelyEqual(smallNoisePTM, reconstructedSmallNoisePTM, 1e-8))
       << "Channel conversion should be stable for small noise values";
 
-  // Test channel conversion sequence with small amplitude damping
   auto smallAmplitudeDampingChoi = ConstructChoiFromPTM(smallAmplitudeDampingPTM);
   auto reconstructedSmallAmplitudeDampingKraus = ConstructKrausFromChoi(smallAmplitudeDampingChoi);
   auto reconstructedSmallAmplitudeDampingPTM = ComputePauliTransferMatrix(reconstructedSmallAmplitudeDampingKraus);
@@ -1737,7 +1666,6 @@ TEST_F(ChannelCalculationsTest, NumericalStability) {
   EXPECT_TRUE(MatricesApproximatelyEqual(smallAmplitudeDampingPTM, reconstructedSmallAmplitudeDampingPTM, 1e-8))
       << "Channel conversion should be stable for small amplitude damping";
 
-  // Test extreme edge case: extremely small noise (near machine precision)
   double extremeSmallP = 1e-15;
   std::vector<Eigen::MatrixXcd> extremeSmallNoiseKraus = {
       std::sqrt(1 - 3 * extremeSmallP / 4) * I,
@@ -1748,7 +1676,6 @@ TEST_F(ChannelCalculationsTest, NumericalStability) {
   auto extremeSmallNoisePTM = ComputePauliTransferMatrix(extremeSmallNoiseKraus);
   EXPECT_TRUE(extremeSmallNoisePTM.allFinite()) << "PTM should be finite for extremely small noise values";
 
-  // Test that extremely small noise gives near-zero infidelity
   auto extremeSmallNoiseInfidelity = CalculateChannelInfidelity(extremeSmallNoisePTM);
   EXPECT_GE(extremeSmallNoiseInfidelity, 0.0) << "Infidelity should be non-negative for extremely small noise";
   EXPECT_LE(extremeSmallNoiseInfidelity, 1e-10) << "Infidelity should be extremely small for extremely small noise";
@@ -1777,21 +1704,18 @@ TEST_F(ChannelCalculationsTest, StabilizerCircuitLayoutConstructionSizes) {
 /// order cannot pass through a coincidental commutation or global phase.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, TwoQubitCliffordMatricesFollowCircuitExecutionOrder) {
-    const auto& twoQubitCliffords = GetTwoQubitCliffordOperators();
-    const std::string label = "HW|HCNOTI|W";
-    ASSERT_TRUE(twoQubitCliffords.contains(label));
+  const auto& twoQubitCliffords = GetTwoQubitCliffordOperators();
+  const std::string label = "HW|HCNOTI|W";
+  ASSERT_TRUE(twoQubitCliffords.contains(label));
 
-    const Eigen::MatrixXcd beforeCnot =
-        Eigen::kroneckerProduct(S, H).eval();
-    const Eigen::MatrixXcd afterCnot =
-        Eigen::kroneckerProduct(I, W).eval();
-    const Eigen::MatrixXcd expectedOperator =
-        afterCnot * CNOT_01 * beforeCnot;
+  const Eigen::MatrixXcd beforeCnot = Eigen::kroneckerProduct(S, H).eval();
+  const Eigen::MatrixXcd afterCnot = Eigen::kroneckerProduct(I, W).eval();
+  const Eigen::MatrixXcd expectedOperator = afterCnot * CNOT_01 * beforeCnot;
 
-    EXPECT_TRUE(MatricesApproximatelyEqual(
-        ComputePauliTransferMatrix({twoQubitCliffords.at(label)}),
-        ComputePauliTransferMatrix({expectedOperator}),
-        1e-10));
+  EXPECT_TRUE(MatricesApproximatelyEqual(
+      ComputePauliTransferMatrix({twoQubitCliffords.at(label)}),
+      ComputePauliTransferMatrix({expectedOperator}),
+      1e-10));
 }
 
 ////////////////////////////////////////////////////////////
@@ -1846,11 +1770,9 @@ TEST_F(ChannelCalculationsTest, SerializedFaultOperationLabelsCoverStabilizerCir
 /// layouts have expected instruction keys and qubit coordinates where applicable.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, GetStabilizerChannelCircuitLayoutsBasics) {
-  // Single-qubit basic Clifford op: X
   {
     const CircuitLayout& layout = GetStabilizerChannelCircuitLayouts(1).at("X");
     ASSERT_FALSE(layout.empty());
-    // Expect an instruction cycle containing key "X" acting on qubit {0}
     bool found = false;
     for (const auto& instr : layout) {
       if (instr.find("X") != instr.end()) {
@@ -1896,7 +1818,7 @@ TEST_F(ChannelCalculationsTest, GetStabilizerChannelCircuitLayoutsBasics) {
         const auto& qubits = instr.at("RX");
         ASSERT_FALSE(qubits.empty());
         EXPECT_EQ(qubits.front().size(), 1);
-        EXPECT_EQ(qubits.front()[0], 1);  // applied to second qubit
+        EXPECT_EQ(qubits.front()[0], 1);
         found = true;
         break;
       }
@@ -1914,7 +1836,7 @@ TEST_F(ChannelCalculationsTest, GetStabilizerChannelCircuitLayoutsBasics) {
         const auto& qubits = instr.at("RZ");
         ASSERT_FALSE(qubits.empty());
         EXPECT_EQ(qubits.front().size(), 1);
-        EXPECT_EQ(qubits.front()[0], 0);  // applied to first qubit
+        EXPECT_EQ(qubits.front()[0], 0);
         found = true;
         break;
       }
@@ -1922,7 +1844,6 @@ TEST_F(ChannelCalculationsTest, GetStabilizerChannelCircuitLayoutsBasics) {
     EXPECT_TRUE(found) << "Expected to find RZ on qubit 0 for RZI";
   }
 
-  // Invalid numQubits should throw
   EXPECT_THROW({ (void)GetStabilizerChannelCircuitLayouts(3); }, std::invalid_argument);
 }
 
@@ -1967,20 +1888,16 @@ TEST_F(ChannelCalculationsTest, GetGhzCircuitLayoutStructure) {
 /// family may contain linearly dependent elements.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, CheckChannelsFormBasis) {
-  // Test with empty basis
   std::unordered_map<std::string, Eigen::MatrixXd> emptyBasis;
   EXPECT_FALSE(CheckChannelsFormBasis(emptyBasis)) << "Empty basis should not form a basis";
 
-  // Test with single-qubit stabilizer channels (should form a basis)
   const auto& singleQubitStabilizerPTMs = GetSingleQubitStabilizerChannelPTMs();
   EXPECT_TRUE(CheckChannelsFormBasis(singleQubitStabilizerPTMs))
       << "Single-qubit stabilizer channels should form a basis";
 
-  // Test with two-qubit stabilizer channels (should form a basis)
   const auto& twoQubitStabilizerPTMs = GetTwoQubitStabilizerChannelPTMs();
   EXPECT_TRUE(CheckChannelsFormBasis(twoQubitStabilizerPTMs)) << "Two-qubit stabilizer channels should form a basis";
 
-  // Test with insufficient channels (subset of stabilizer channels)
   std::unordered_map<std::string, Eigen::MatrixXd> insufficientBasis;
   auto it = singleQubitStabilizerPTMs.begin();
   for (std::size_t i = 0; i < 3 && it != singleQubitStabilizerPTMs.end(); ++i, ++it) {
@@ -1998,7 +1915,6 @@ TEST_F(ChannelCalculationsTest, CheckChannelsFormBasis) {
   duplicateBasis["Z"] = singleQubitStabilizerPTMs.at("Z");
   EXPECT_FALSE(CheckChannelsFormBasis(duplicateBasis)) << "Duplicate channels should not form a basis";
 
-  // Test with mismatched dimensions (should throw)
   std::unordered_map<std::string, Eigen::MatrixXd> mismatchedBasis;
   mismatchedBasis["single"] = singleQubitStabilizerPTMs.at("I");
   mismatchedBasis["double"] = twoQubitStabilizerPTMs.at("I");
@@ -2006,16 +1922,13 @@ TEST_F(ChannelCalculationsTest, CheckChannelsFormBasis) {
       { CheckChannelsFormBasis(mismatchedBasis); }, std::invalid_argument)
       << "Mismatched dimensions should throw exception";
 
-  // Test with non-power-of-2 dimension (should throw)
   std::unordered_map<std::string, Eigen::MatrixXd> invalidBasis;
   invalidBasis["invalid"] = Eigen::MatrixXd::Random(3, 3);
   EXPECT_THROW(
       { CheckChannelsFormBasis(invalidBasis); }, std::invalid_argument)
       << "Non-power-of-2 dimension should throw exception";
 
-  // Test with non-trace-preserving channels (should throw)
   std::unordered_map<std::string, Eigen::MatrixXd> nonTPBasis;
-  // Create a non-TP channel by modifying the first row
   Eigen::MatrixXd nonTPChannel = singleQubitStabilizerPTMs.at("I");
   nonTPChannel(0, 0) = 0.5;  // This makes it non-TP
   nonTPBasis["nonTP"] = nonTPChannel;
@@ -2077,7 +1990,6 @@ TEST_F(ChannelCalculationsTest, CheckChannelsSpanChannel) {
   mixed["four"] = Eigen::MatrixXd::Zero(4, 4);
   EXPECT_THROW({ (void)CheckChannelsSpanChannel(zero2, mixed, tol); }, std::invalid_argument);
 
-  // Non-square channel PTM.
   Eigen::MatrixXd wide(2, 3);
   wide.setZero();
   EXPECT_THROW({ (void)CheckChannelsSpanChannel(wide, diag, tol); }, std::invalid_argument);
@@ -2451,41 +2363,28 @@ TEST_F(ChannelCalculationsTest, SparseApproximateChannelDistributionTwoQubit) {
   }
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Symmetric two-qubit approximation ties retain deterministic support across nearby targets.
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, SymmetricTwoQubitApproximationSupportIsStableAcrossRoundoffTies) {
-    const auto& stabilizerPTMs2Q = GetStabilizerChannelPTMs(2);
-    const std::tuple<double, double, std::size_t> noiseRange{
-        1e-3,
-        1e-2,
-        3};
-    Channel channel("AmplitudeDamping", noiseRange);
+  const auto& stabilizerPTMs2Q = GetStabilizerChannelPTMs(2);
+  const std::tuple<double, double, std::size_t> noiseRange{1e-3, 1e-2, 3};
+  Channel channel("AmplitudeDamping", noiseRange);
 
-    for (const double targetInfidelity : {
-             1e-3,
-             1.0001e-3,
-             1.0003e-3}) {
-        SCOPED_TRACE(ToScientificString(targetInfidelity));
-        const Eigen::MatrixXd targetPTM =
-            channel().GetPauliTransferMatrix(
-                targetInfidelity,
-                2);
-        const auto approximation =
-            CalculateSparseApproximateChannelDistribution(
-                targetPTM,
-                targetInfidelity,
-                0.1,
-                stabilizerPTMs2Q);
+  for (const double targetInfidelity : {1e-3, 1.0001e-3, 1.0003e-3}) {
+    SCOPED_TRACE(ToScientificString(targetInfidelity));
+    const Eigen::MatrixXd targetPTM = channel().GetPauliTransferMatrix(targetInfidelity, 2);
+    const auto approximation =
+        CalculateSparseApproximateChannelDistribution(targetPTM, targetInfidelity, 0.1, stabilizerPTMs2Q);
 
-        ASSERT_EQ(approximation.size(), 2u);
-        EXPECT_TRUE(approximation.contains("I"));
-        EXPECT_TRUE(approximation.contains("RIZ"));
-        EXPECT_FALSE(approximation.contains("RZI"));
-    }
+    ASSERT_EQ(approximation.size(), 2u);
+    EXPECT_TRUE(approximation.contains("I"));
+    EXPECT_TRUE(approximation.contains("RIZ"));
+    EXPECT_FALSE(approximation.contains("RZI"));
+  }
 }
 
-///////////////////////////////////////////
+////////////////////////////////////////////////////////////
 /// @brief Approximate non-stabilizer reconstructions have positive-semidefinite Choi matrices.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, ApproximateNonstabilizerReconstructionsAreCptp) {
@@ -2715,8 +2614,9 @@ TEST_F(ChannelCalculationsTest, RestrictedTensorDampingContinuesAcrossWeakNoiseG
 TEST_F(ChannelCalculationsTest, ReferenceFitCoversTargetUnionWithZeroTargetCoefficients) {
   const auto& allBasis = GetStabilizerChannelPTMs(1);
   std::unordered_map<std::string, Eigen::MatrixXd> basis;
-  for (const auto& label : {"I", "RX", "R_X", "RY", "R_Y"})
+  for (const auto& label : {"I", "RX", "R_X", "RY", "R_Y"}) {
     basis.emplace(label, allBasis.at(label));
+  }
   const double gamma = 0.01;
   const std::unordered_map<std::string, double> first{
       {"I", 1.0 - gamma}, {"RX", gamma / 2}, {"R_X", gamma / 2}, {"RY", 0.0}, {"R_Y", 0.0}};
@@ -2727,13 +2627,15 @@ TEST_F(ChannelCalculationsTest, ReferenceFitCoversTargetUnionWithZeroTargetCoeff
   const auto reference = CalculateRestrictedReferenceChannelDistribution(target, first, {first, second}, 0.0, basis);
   EXPECT_TRUE(target.isApprox(ReconstructDistributionPTM(reference, basis, 4), 1e-12));
   EXPECT_NEAR(CalculateDistributionProxyNegativity(reference), 0.0, 1e-12);
-  for (const auto& label : {"RX", "R_X", "RY", "R_Y"})
+  for (const auto& label : {"RX", "R_X", "RY", "R_Y"}) {
     EXPECT_NEAR(reference.at(label), gamma / 4, 1e-10);
+  }
   const auto continued =
       ChannelCalculationsStabilizeRestrictedDistributionByContinuation(target, first, reference, basis);
   EXPECT_TRUE(target.isApprox(ReconstructDistributionPTM(continued, basis, 4), 1e-12));
-  for (const auto& label : {"RX", "R_X", "RY", "R_Y"})
+  for (const auto& label : {"RX", "R_X", "RY", "R_Y"}) {
     EXPECT_NEAR(continued.at(label), gamma / 4, 1e-10);
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -2778,8 +2680,9 @@ TEST_F(ChannelCalculationsTest, StableExactRegionsIncludeRequestedLowerStrength)
     const auto target = channel().GetPauliTransferMatrix(infidelity, 1);
     const auto distribution = channel().GetQuasiDistribution(infidelity, 1);
     EXPECT_EQ(distribution.size(), reference.size());
-    for (const auto& [label, weight] : distribution)
+    for (const auto& [label, weight] : distribution) {
       EXPECT_TRUE(reference.contains(label));
+    }
     const auto reconstructed = ReconstructDistributionPTM(distribution, GetStabilizerChannelPTMs(1), 4);
     EXPECT_LE((reconstructed - target).norm() / (target - Eigen::MatrixXd::Identity(4, 4)).norm(), 1e-7);
   }
@@ -2791,8 +2694,9 @@ TEST_F(ChannelCalculationsTest, StableExactRegionsIncludeRequestedLowerStrength)
 TEST_F(ChannelCalculationsTest, WeakResidualProjectionPreservesPhysicalComponents) {
   const auto& fullBasis = GetStabilizerChannelPTMs(1);
   std::unordered_map<std::string, Eigen::MatrixXd> basis;
-  for (const auto& label : {"I", "RZ", "Z"})
+  for (const auto& label : {"I", "RZ", "Z"}) {
     basis.emplace(label, fullBasis.at(label));
+  }
   const Eigen::MatrixXd target = (1.0 - 7.5e-11) * basis.at("I") + 1e-10 * basis.at("RZ") - 2.5e-11 * basis.at("Z");
   Eigen::MatrixXd rounded = target;
   rounded(1, 1) += 2.0 * std::numeric_limits<double>::epsilon();
@@ -2809,8 +2713,9 @@ TEST_F(ChannelCalculationsTest, WeakResidualProjectionPreservesPhysicalComponent
 TEST_F(ChannelCalculationsTest, SamplingEnvelopeTiePreservesAvailableReferenceLabels) {
   const auto& allBasis = GetStabilizerChannelPTMs(1);
   std::unordered_map<std::string, Eigen::MatrixXd> basis;
-  for (const auto& label : {"I", "X", "RX", "R_X", "RY", "R_Y"})
+  for (const auto& label : {"I", "X", "RX", "R_X", "RY", "R_Y"}) {
     basis.emplace(label, allBasis.at(label));
+  }
   const double gamma = 0.01;
   const std::unordered_map<std::string, double> reference{
       {"I", 1.0 - gamma},
@@ -2830,8 +2735,9 @@ TEST_F(ChannelCalculationsTest, SamplingEnvelopeTiePreservesAvailableReferenceLa
   double maximumRatio = 0.0;
   double probabilityDistance = 0.0;
   for (const auto& [label, coefficient] : reference) {
-    if (label == "I")
+    if (label == "I") {
       continue;
+    }
     EXPECT_GT(continued.at(label), 0.0);
     maximumRatio = std::max(maximumRatio, continued.at(label) / coefficient);
     probabilityDistance += std::abs(continued.at(label) - coefficient) / gamma;
@@ -2862,8 +2768,9 @@ TEST_F(ChannelCalculationsTest, SamplingEnvelopeFitCanAdjustGammaWithinPhysicalB
       ChannelCalculationsStabilizeRestrictedDistributionByContinuation(target, minimum, reference, basis);
   EXPECT_TRUE(target.isApprox(ReconstructDistributionPTM(continued, basis, 4), 1e-12));
   EXPECT_NEAR(CalculateDistributionProxyNegativity(continued), 0.0, 1e-12);
-  for (const auto& [label, coefficient] : reference)
+  for (const auto& [label, coefficient] : reference) {
     EXPECT_NEAR(continued.at(label), coefficient, 1e-9);
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -2882,9 +2789,11 @@ TEST_F(ChannelCalculationsTest, NearbyRandomUnitarySharesActiveReferenceSupport)
   const auto reference = channel().GetQuasiDistribution(referenceInfidelity, 2);
   const auto Magnitude = [](const auto& distribution) {
     double total = 0.0;
-    for (const auto& [label, weight] : distribution)
-      if (label != "I")
+    for (const auto& [label, weight] : distribution) {
+      if (label != "I") {
         total += std::abs(weight);
+      }
+    }
     return total;
   };
   const double referenceMagnitude = Magnitude(reference);
@@ -2895,8 +2804,9 @@ TEST_F(ChannelCalculationsTest, NearbyRandomUnitarySharesActiveReferenceSupport)
     ASSERT_GT(targetMagnitude, 0.0);
     double envelope = 1.0;
     for (const auto& [label, weight] : target) {
-      if (label == "I" || weight == 0.0)
+      if (label == "I" || weight == 0.0) {
         continue;
+      }
       ASSERT_TRUE(reference.contains(label));
       ASSERT_GT(std::abs(reference.at(label)), 0.0) << label;
       envelope = std::max(envelope, std::abs(weight / reference.at(label)) * referenceMagnitude / targetMagnitude);

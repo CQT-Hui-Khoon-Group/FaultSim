@@ -14,8 +14,8 @@
 #include <Simulation/Circuit/Random.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
-#include <Simulation/Simulator/StateVector.hpp>
 #include <Simulation/Simulator/FrameFactoredStateVector.hpp>
+#include <Simulation/Simulator/StateVector.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -35,10 +35,7 @@
 ////////////////////////////////////////////////////////////
 class TestFactoredPerformanceProbe : public FrameFactoredStateVector {
   public:
-    ////////////////////////////////////////////////////////////
-    /// @brief Inherits register and RNG construction.
-    /// @copydetails FrameFactoredStateVector::FrameFactoredStateVector
-    ////////////////////////////////////////////////////////////
+    // Inherited constructors; their contracts are documented in FrameFactoredStateVector.
     using FrameFactoredStateVector::FrameFactoredStateVector;
 
     ////////////////////////////////////////////////////////////
@@ -87,12 +84,14 @@ TEST(FrameFactoredPerformance, DenseActiveKernelsAndClones) {
   const Eigen::MatrixXcd rotation = std::cos(0.17) * I + std::complex<double>(0, -std::sin(0.17)) * Y;
   const auto expansion = ExpandKrausOperators({rotation}, 1);
   TestFactoredPerformanceProbe simulator(12, std::mt19937(7));
-  for (std::uint64_t q = 0; q < 12; ++q)
+  for (std::uint64_t q = 0; q < 12; ++q) {
     simulator.ApplyChannel(expansion, {q});
+  }
   ASSERT_EQ(simulator.GetNumActiveQubits(), 12U);
   const auto start = std::chrono::steady_clock::now();
-  for (unsigned step = 0; step < 4000; ++step)
+  for (unsigned step = 0; step < 4000; ++step) {
     simulator.ApplyChannel(expansion, {step % 12});
+  }
   const double kernels = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   const auto cloneStart = std::chrono::steady_clock::now();
   for (unsigned repeat = 0; repeat < 1000; ++repeat) {
@@ -120,8 +119,9 @@ TEST(FrameFactoredPerformance, GeneralTwoQubitChannelPlans) {
   const auto initial = ExpandKrausOperators({rotation}, 1);
   for (const unsigned width : {8U, 14U}) {
     TestFactoredPerformanceProbe simulator(width, std::mt19937(83));
-    for (unsigned q = 0; q < width; ++q)
+    for (unsigned q = 0; q < width; ++q) {
       simulator.ApplyChannel(initial, {q});
+    }
     const auto start = std::chrono::steady_clock::now();
     simulator.ApplyChannel(expansion, {0, width - 1});
     const auto warm = std::chrono::steady_clock::now();

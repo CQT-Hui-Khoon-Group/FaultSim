@@ -223,7 +223,6 @@ std::vector<std::string> SplitStringEveryDelimiter(const std::string& str, char 
 
   for (char c : str) {
     if (c == delimiter) {
-      // Trim whitespace from current substring
       current.erase(0, current.find_first_not_of(" \t\n\r\f\v"));
       current.erase(current.find_last_not_of(" \t\n\r\f\v") + 1);
       result.push_back(current);
@@ -233,7 +232,6 @@ std::vector<std::string> SplitStringEveryDelimiter(const std::string& str, char 
     }
   }
 
-  // Handle the last substring
   current.erase(0, current.find_first_not_of(" \t\n\r\f\v"));
   current.erase(current.find_last_not_of(" \t\n\r\f\v") + 1);
   result.push_back(current);
@@ -245,18 +243,15 @@ std::tuple<std::string, std::string> SplitStringFirstDelimiter(const std::string
   std::size_t pos = str.find(delimiter);
 
   if (pos == std::string::npos) {
-    // No delimiter found, return original string as left part and empty string as right part
     std::string trimmed = str;
     trimmed.erase(0, trimmed.find_first_not_of(" \t\n\r\f\v"));
     trimmed.erase(trimmed.find_last_not_of(" \t\n\r\f\v") + 1);
     return {trimmed, ""};
   }
 
-  // Split at first occurrence
   std::string left = str.substr(0, pos);
   std::string right = str.substr(pos + 1);
 
-  // Trim whitespace from both parts
   left.erase(0, left.find_first_not_of(" \t\n\r\f\v"));
   left.erase(left.find_last_not_of(" \t\n\r\f\v") + 1);
 

@@ -21,6 +21,17 @@
 #include <set>
 #include <stdexcept>
 
+void EncodingBase::SetMaximumAttemptsPerTrial(std::size_t attempts) {
+  if (attempts == 0) {
+    throw std::invalid_argument("EncodingBase: MaxAttemptsPerTrial must be positive.");
+  }
+  maximumAttemptsPerTrial = attempts;
+}
+
+std::size_t EncodingBase::GetMaximumAttemptsPerTrial() {
+  return maximumAttemptsPerTrial;
+}
+
 std::uint64_t EncodingBase::GenerateTrialSeed() {
   std::random_device entropy;
   std::seed_seq seed{entropy(), entropy(), entropy(), entropy()};
@@ -44,16 +55,18 @@ void EncodingBase::SaveReplaySetup(const std::filesystem::path& directory) const
         saved.at("configurations").get<decltype(circuitConfigurations)>() != circuitConfigurations ||
         saved.at("encodedCircuit").get<decltype(encodedCircuit)>() != encodedCircuit ||
         saved.at("noisyInitialization") != noisyInitalization || saved.at("noisyObservables") != noisyObservables ||
-        saved.at("declaredWidth") != replayDeclaredWidth.value_or(0))
+        saved.at("declaredWidth") != replayDeclaredWidth.value_or(0)) {
       throw std::runtime_error("Cannot append trials with a different replay setup: " + file.string());
+    }
     return;
   }
   std::filesystem::create_directories(directory);
   SaveReplayChecks(directory);
   std::ofstream output(file);
   output << setup.dump() << '\n';
-  if (!output)
+  if (!output) {
     throw std::runtime_error("Cannot save replay setup: " + file.string());
+  }
 }
 
 void EncodingBase::LoadReplaySetup(
@@ -61,8 +74,9 @@ void EncodingBase::LoadReplaySetup(
     Noise& noise,
     const std::string& simulatorIdentifier) {
   std::ifstream input(directory / "setup.json");
-  if (!input)
+  if (!input) {
     throw std::runtime_error("Missing saved replay setup: " + directory.string());
+  }
   const auto setup = nlohmann::json::parse(input);
   const auto layout = setup.at("circuit").get<CircuitLayout>();
   const auto contexts = setup.at("configurations").get<decltype(circuitConfigurations)>();
@@ -76,8 +90,9 @@ void EncodingBase::LoadReplaySetup(
       setup.at("noisyObservables").get<bool>(),
       simulatorIdentifier,
       width ? std::optional<std::uint64_t>(width) : std::nullopt);
-  if (setup.at("encodedCircuit").get<decltype(encodedCircuit)>() != encodedCircuit)
+  if (setup.at("encodedCircuit").get<decltype(encodedCircuit)>() != encodedCircuit) {
     throw std::runtime_error("Saved replay circuit does not match this implementation.");
+  }
 }
 
 CircuitExecutionTrace EncodingBase::ReplayTrial(
@@ -227,7 +242,7 @@ EncodingBase::EncodingBase(const std::string& encodingIdentifier, const std::str
 
 void EncodingBase::Initialize(
     const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initializationObservableConfigs,
+    const CircuitConfigurationMap& initializationObservableConfigs,
     Noise& noise,
     bool noisyLogicalInitialization,
     bool noisyLogicalObservables,
@@ -323,21 +338,26 @@ void EncodingBase::PrepareEncodedCircuits(const std::string& simulatorIdentifier
       continue;
     }
     Simulator fresh;
-    if (noisyInitalization)
+    if (noisyInitalization) {
       fresh = Simulator(simulatorIdentifier, encodedQubitCount);
+    }
     Simulator& templateState = (noisyInitalization ? fresh : encodedIdealInitalizationStates.at(initialization));
     templateState().RegisterQubits(registrationOrder);
     auto prepared = std::make_shared<PreparedEncodingCircuits>();
-    if (noisyInitalization)
+    if (noisyInitalization) {
       prepared->coordinates = registrationOrder;
+    }
     prepared->batches.reserve(encodedCircuit.size());
-    for (const auto& batch : encodedCircuit)
+    for (const auto& batch : encodedCircuit) {
       prepared->batches.push_back(templateState().PrepareCircuit(batch));
-    for (const auto* layout : auxiliary)
+    }
+    for (const auto* layout : auxiliary) {
       prepared->auxiliary.push_back(templateState().PrepareCircuit(*layout));
+    }
     preparedEncodedCircuits.emplace(initialization, prepared);
-    if (noisyInitalization)
+    if (noisyInitalization) {
       noisyPrepared = prepared;
+    }
   }
 }
 
@@ -460,8 +480,7 @@ std::uint64_t EncodingBase::GetEncodedQubitCount() const {
   return encodedQubitCount;
 }
 
-const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& EncodingBase::GetCircuitConfigurations()
-    const {
+const CircuitConfigurationMap& EncodingBase::GetCircuitConfigurations() const {
   return circuitConfigurations;
 }
 
@@ -483,7 +502,7 @@ bool EncodingBase::HasNoisyObservables() const {
 double EncodingBase::ComputeSampleFidelity(
     const PauliEigenstate& initialization,
     const std::vector<QubitCoordinates>& qubitsToCheck,
-    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRegister) const {
+    const QubitOutcomes& measurementRegister) const {
   double trialSample = 1.0;
   for (const QubitCoordinates& logicalQubit : qubitsToCheck) {
     const auto outcomeIt = measurementRegister.find(logicalQubit);
@@ -510,7 +529,7 @@ double EncodingBase::ComputeSampleFidelity(
 
 double EncodingBase::ComputeSampleObservableExpectation(
     const PauliOperator& observable,
-    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRegister) const {
+    const QubitOutcomes& measurementRegister) const {
   int product = 1;
   for (const auto& [logicalQubit, letter] : observable.second) {
     (void)(letter);

@@ -13,8 +13,8 @@
 #include "AmplitudeDamping.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <charconv>
+#include <cmath>
 #include <sstream>
 
 AmplitudeDamping::AmplitudeDamping(
@@ -136,8 +136,9 @@ std::string AmplitudeDamping::ParseAndFormatChannelArgs(const std::string& encod
 std::string AmplitudeDamping::FormatRate(double value) {
   char buffer[64];
   const auto result = std::to_chars(std::begin(buffer), std::end(buffer), value);
-  if (result.ec != std::errc{})
+  if (result.ec != std::errc{}) {
     throw std::runtime_error("AmplitudeDamping::FormatRate: cannot format rate.");
+  }
   return std::string(buffer, result.ptr);
 }
 

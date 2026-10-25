@@ -13,15 +13,15 @@
 #include "Channel.hpp"
 
 #include "AmplitudeDamping.hpp"
-#include "JointComposition.hpp"
 #include "Depolarizing.hpp"
-#include "ScaledComposition.hpp"
+#include "JointComposition.hpp"
 #include "Mixture.hpp"
 #include "Nonunitary.hpp"
 #include "NonunitaryWithDilutedUnitaryKraus.hpp"
 #include "NonunitaryWithFixedRatios.hpp"
 #include "NonunitaryWithUnitaryKraus.hpp"
 #include "PauliTwirling.hpp"
+#include "ScaledComposition.hpp"
 #include "StochasticStabilizer.hpp"
 #include "Unitary.hpp"
 

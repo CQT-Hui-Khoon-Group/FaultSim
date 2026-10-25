@@ -13,8 +13,9 @@
 #ifndef ENCODING_HPP
 #define ENCODING_HPP
 
-#include <array>
 #include <Simulation/Numerics/FidelityFitting.hpp>
+
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -58,7 +59,6 @@ inline const std::array<std::string, 6> ENCODING_SUBMODULES = {
 ////////////////////////////////////////////////////////////
 class Encoding {
   public:
-
     ////////////////////////////////////////////////////////////
     /// @brief Gets the encoding's configured-estimator fidelity model and paired uncertainty.
     ///
@@ -68,8 +68,30 @@ class Encoding {
     /// @param request Constituent estimator observations and structural fit metadata.
     /// @return Owned predictor and cross-k paired uncertainty draws.
     ////////////////////////////////////////////////////////////
-    static FidelityPredictor GetFidelityPredictor(
-        const std::string& encodingScheme, const FidelityFitRequest& request);
+    static FidelityPredictor GetFidelityPredictor(const std::string& encodingScheme, const FidelityFitRequest& request);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether the encoding's fidelity model is the bounded stretched model.
+    ///
+    /// Such encodings receive unclipped NIS stratum means and projected P(k) fit weights; those without
+    /// rejection fit strata pooled across strengths. True for None, CliNR, RepetitionCode, SteaneCode and
+    /// RotatedSurfaceCode.
+    ///
+    /// @param encodingScheme Concrete encoding identifier.
+    /// @return True when GetFidelityPredictor dispatches to GetBoundedStretchedFidelityPredictor.
+    ////////////////////////////////////////////////////////////
+    static bool UsesBoundedStretchedModel(const std::string& encodingScheme);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether rejecting collation projects with the signed accepted mass E[w*1_A | K=k].
+    ///
+    /// True for CliNR. FourTwoTwo keeps the proposal law P(k)P(A|k), which predicts its logical
+    /// fidelity better with its protected model.
+    ///
+    /// @param encodingScheme Concrete encoding identifier.
+    /// @return True when collation uses the signed accepted-mass projection.
+    ////////////////////////////////////////////////////////////
+    static bool UsesSignedAcceptanceProjection(const std::string& encodingScheme);
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs an Encoding object with the specified encoding scheme.
@@ -138,6 +160,17 @@ class Encoding {
     static bool CheckRejectionSupport(const std::string& encodingScheme);
 
     ////////////////////////////////////////////////////////////
+    /// @brief Fidelity the encoding's fault-count model approaches at large fault counts.
+    ///
+    /// Matches each GetFidelityPredictor(): 0 for circuit readouts (None, CliNR), whose outputs decay to
+    /// zero fidelity, and 1/2 for memories, whose fully randomized readout has fidelity 1/2.
+    ///
+    /// @param encodingScheme Encoding identifier.
+    /// @return Large-fault fidelity L.
+    ////////////////////////////////////////////////////////////
+    static double GetLargeFaultFidelity(const std::string& encodingScheme);
+
+    ////////////////////////////////////////////////////////////
     /// @brief Fits the encoding-owned acceptance model for one concrete constituent.
     ///
     /// Non-rejecting encodings return one. The predictor is fitted during collation;
@@ -194,7 +227,7 @@ class Encoding {
     /// @return Pair of formatted attribute name and extracted encoding information when implemented.
     /// @throws std::invalid_argument For every currently registered encoding type.
     ////////////////////////////////////////////////////////////
-    static std::pair<std::string, std::unordered_map<std::string, std::unordered_map<std::string, double>>> GetRelevantEncodingInfo(
+    static SweepFactorInfo GetRelevantEncodingInfo(
         const std::vector<std::string>& encodingSchemes,
         const std::string& encodingAttribute);
 

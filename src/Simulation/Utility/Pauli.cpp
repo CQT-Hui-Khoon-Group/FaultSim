@@ -17,24 +17,33 @@
 
 PauliOperator MultiplyPauliOperators(const PauliOperator& pauli1, const PauliOperator& pauli2) {
   auto MultiplySinglePauli = [](char a, char b) -> std::pair<char, int> {
-    if (a == b)
+    if (a == b) {
       return {'I', 0};
-    if (a == 'X' && b == 'Y')
+    }
+    if (a == 'X' && b == 'Y') {
       return {'Z', 1};  // +i
-    if (a == 'Y' && b == 'X')
+    }
+    if (a == 'Y' && b == 'X') {
       return {'Z', 3};  // -i
-    if (a == 'Y' && b == 'Z')
+    }
+    if (a == 'Y' && b == 'Z') {
       return {'X', 1};  // +i
-    if (a == 'Z' && b == 'Y')
+    }
+    if (a == 'Z' && b == 'Y') {
       return {'X', 3};  // -i
-    if (a == 'Z' && b == 'X')
+    }
+    if (a == 'Z' && b == 'X') {
       return {'Y', 1};  // +i
-    if (a == 'X' && b == 'Z')
+    }
+    if (a == 'X' && b == 'Z') {
       return {'Y', 3};  // -i
-    if (a == 'I')
+    }
+    if (a == 'I') {
       return {b, 0};  // +1
-    if (b == 'I')
+    }
+    if (b == 'I') {
       return {a, 0};  // +1
+    }
     throw std::runtime_error("Invalid Pauli character");
   };
 

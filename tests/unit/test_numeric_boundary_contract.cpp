@@ -10,12 +10,13 @@
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Noise/Channel/Unitary.hpp>
-#include <Simulation/Utility/Serialization.hpp>
-#include <Simulation/Utility/Numeric.hpp>
 #include <Simulation/Utility/DataIO.hpp>
+#include <Simulation/Utility/Numeric.hpp>
 #include <Simulation/Utility/Paths.hpp>
-#include <gtest/gtest.h>
+#include <Simulation/Utility/Serialization.hpp>
+
 #include <fstream>
+#include <gtest/gtest.h>
 #include <limits>
 #include <sstream>
 #include <test_paths.hpp>
@@ -25,12 +26,17 @@
 ////////////////////////////////////////////////////////////
 TEST(ChannelNumericContract, UnitaryRejectsNonfiniteTargetMetrics) {
   Unitary channel("Z", {0.0, 0.1, 2});
-  for (const double target : {std::numeric_limits<double>::quiet_NaN(),
-                              std::numeric_limits<double>::infinity(),
-                              -std::numeric_limits<double>::infinity()}) {
+  for (const double target :
+       {std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity()}) {
     SCOPED_TRACE(target);
-    EXPECT_THROW(static_cast<ChannelBase&>(channel).ResolveChannelInfidelity(target, 1, "ChannelInfidelity(WRST)"), std::invalid_argument);
-    EXPECT_THROW(static_cast<ChannelBase&>(channel).ResolveChannelInfidelity(target, 1, "ChannelInfidelity(AVG)"), std::invalid_argument);
+    EXPECT_THROW(
+        static_cast<ChannelBase&>(channel).ResolveChannelInfidelity(target, 1, "ChannelInfidelity(WRST)"),
+        std::invalid_argument);
+    EXPECT_THROW(
+        static_cast<ChannelBase&>(channel).ResolveChannelInfidelity(target, 1, "ChannelInfidelity(AVG)"),
+        std::invalid_argument);
   }
 }
 

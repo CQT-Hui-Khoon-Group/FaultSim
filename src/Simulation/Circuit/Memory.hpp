@@ -143,11 +143,13 @@ class Memory : public CircuitBase {
     ///   - "AVG": Uniformly averages across all components.
     ///
     /// Restricts the inputs to their exactly shared x-values before combining them.
-    /// Column 1 is logical infidelity. Supplied joint covariance propagates through
-    /// fixed selected weights; absent covariance uses a Cauchy-Schwarz variance bound.
-    /// CI-only inputs use their
-    /// half-width to infer variance; output intervals are symmetric normal intervals
-    /// clipped to [0,1]. Uncertainty in selecting the worst-case state is not included.
+    /// Column 1 is logical infidelity. When every weighted component has draws at an x-value, the
+    /// aggregate's variance and interval come from combining those draws draw by draw with the same
+    /// weights (interval = draw quantiles, with the aggregate mean kept inside). Otherwise supplied joint
+    /// covariance propagates through the fixed weights, and absent covariance uses a Cauchy-Schwarz
+    /// variance bound; those intervals are symmetric normal intervals clipped to [0,1], and CI-only
+    /// inputs use their half-width to infer variance. Uncertainty in selecting the worst-case state is
+    /// not included.
     ///
     /// @param circuitArgs Argument string indicating composite behavior ("WRST", "AVG").
     /// @param componentResults A map from circuit config strings to matrices
@@ -156,6 +158,7 @@ class Memory : public CircuitBase {
     ///        use -1 for absent columns.
     /// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct CIs.
     /// @param componentCovariances Optional covariance of component estimates at each x-value.
+    /// @param componentDraws Optional resampled component estimates (logical infidelity) at each x-value.
     /// @return A single aggregated result matrix.
     /// @throws std::runtime_error If optimization fails for worst-case weighting.
     ////////////////////////////////////////////////////////////
@@ -164,7 +167,8 @@ class Memory : public CircuitBase {
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
         std::tuple<int, int, int> uncertaintyColumns = std::tuple<int, int, int>{-1, -1, -1},
         double confidenceLevel = 95.0,
-        const ComponentCovariances* componentCovariances = nullptr);
+        const ComponentCovariances* componentCovariances = nullptr,
+        const ComponentDraws* componentDraws = nullptr);
 
     ////////////////////////////////////////////////////////////
     /// @brief Selects the physical metric point used to define the Memory(WRST) state.

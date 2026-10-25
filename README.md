@@ -137,8 +137,11 @@ Workflow stages skip unsupported encoding–decoder pairs; simulation warns abou
 CliNR parent identifiers use `CliNR(overhead)` or `CliNR(overhead|a:b)`. Before simulation, each parent is resolved into reusable concrete `CliNR(t|i)` components, where `t` is the subcircuit count and `i` identifies a selected stabilizer set. CliNR reports correction through the `Native` decoder identifier and may retain rejected fault configurations for rejection-sampling statistics.
 
 CliNR and FourTwoTwo test each sampled fault configuration on every requested initialization.
-Complete passes continue until each initialization has accepted at least once. All acceptances
-and rejections are retained; `proposal_groups.jsonl` sidecars record their shared-proposal membership by seed.
+Complete passes continue until each initialization has accepted at least once, or until
+`MaxAttemptsPerTrial` (default 100) fault configurations were tried; initializations still unaccepted
+then contribute only their rejections. Accepted / attempted counts estimate `P(A|k)` for any limit, so
+the limit bounds the work and memory of one run, not the estimate. All acceptances and rejections are
+retained; `proposal_groups.jsonl` sidecars record their shared-proposal membership by seed.
 
 #### Logical Clifford compilation
 
@@ -504,6 +507,9 @@ UseRejectionSampling = True
 # Adaptively sample fault counts and model the intervening values.
 InterpolateFaultCounts = True
 
+# CliNR/FourTwoTwo: fault configurations one run may try before its unaccepted initializations stop.
+MaxAttemptsPerTrial = 100
+
 # True requires MinFaultCount and MaxFaultCount, e.g. 1 and 50.
 UseFaultCountRange = False
 
@@ -744,16 +750,37 @@ distributions. Products are loaded once per view; fits proven identical across s
 share one stored source and one context-scoped in-memory table. Plotting selects the
 visible interval and its neighbors without reopening the product. The complete curve
 remains stored. Missing products or changed confidence levels require collation.
-For rejecting CliNR constituents, collation fits proposal acceptance as
-`c + (1-c) exp(-(k/scale)^shape)`, with `c` in `[0,1]`, positive scale,
+For rejecting constituents (CliNR and FourTwoTwo), collation fits proposal acceptance as
+`c + (1-c) exp(-(k/scale)^shape)`, with `c` in `[1e-12,1]` fitted on a log scale, positive scale,
 and shape in `[0.1,5]`. Zero-fault acceptance is one. Accepted/attempted
-counts determine a deterministic multistart likelihood fit; the same model applies
-to all channels and subcircuit counts. All-accepted or all-rejected observations
+counts determine a deterministic multistart likelihood fit whose starting floors run from the smallest
+observed rate to half the pooled rate: acceptance can fall by orders of magnitude over a few faults, and
+a floor started above that tail traps the fit. The same model applies to all channels and subcircuit counts. All-accepted or all-rejected observations
 use constant limiting predictors for positive fault counts. The floor is fitted,
 not fixed to `2^-R`.
 Sparse observations may not identify the floor, and nonmonotone reset-channel tails
 are an acknowledged model limitation. No acceptance-model uncertainty is propagated;
 logical-fidelity fit uncertainty remains unchanged.
+
+Every run carries a weight `w` and a sample fidelity `f`; `1_A` indicates acceptance. Stochastic
+stabilizer noise gives `w = 1`; non-stabilizer channels such as amplitude damping and coherent
+rotations give signed, non-unit `w`. Rejecting encodings (CliNR, FourTwoTwo) condition the
+projection on the signed accepted mass `E[w*1_A | K=k] = P(A|k) E[w | A, K=k]`, not on the
+acceptance probability `P(A|k)` alone; the two agree when `w = 1`. Collation projects the fitted
+conditional fidelity `F(k) = E[w*1_A*f | K=k] / E[w*1_A | K=k]` with
+`P(k|A) = P(k) E[w*1_A | K=k] / sum_j P(j) E[w*1_A | K=j]`, giving
+`sum_k P(k) E[w*1_A*f | K=k] / sum_k P(k) E[w*1_A | K=k]`. The denormalized mean accepted weight
+`E[w | A, K=k]` is taken from strata whose signed weight sum is resolved: with stored weights
+bounded by one, `|sum w|` must exceed the two-sided normal half-width
+`z*sqrt(N - (sum w)^2/N)` over `N` accepted trials. Other fault counts reuse the nearest
+resolved stratum below them, or one below the first; holding the last value through the
+unsampled tail is a boundary convention. With `w = 1` this leaves `P(A|k)` and the previous
+projection unchanged. `P(A|k)` remains the acceptance diagnostic and the FourTwoTwo objective
+weight. Signed `P(k|A)` entries can be negative and are retained; a nonpositive total signed
+mass is an error. IS and RIS strata average `w*f` over accepted trials and therefore estimate
+`E[w*1_A*f | K=k] / P(A|k)`; they equal `F(k)` only when `w = 1`, so NIS is the consistent
+estimator for rejecting strata under non-stabilizer noise.
+
 `FourTwoTwoCode(r)` maps each circuit wire to one six-qubit block: four data qubits
 plus two reusable ancillas. The first internal logical qubit stores the input;
 the second is a gauge/spectator and is excluded from logical fidelity. This is
@@ -783,15 +810,11 @@ Existing replicated-block raw trials are scientifically incompatible with this
 data-plus-gauge definition: keep them separate and simulate new data. Regenerate
 affected derived encoding/decoder artifacts; no legacy-format conversion is supplied.
 
-FourTwoTwo acceptance uses PCHIP interpolation through the measured
-accepted/attempted fractions, anchored at `P(A|0)=1`. It preserves local rises,
-falls and plateaus without overshooting adjacent observations; it does not impose
-a monotone decay or a universal floor. Zero-attempt strata are omitted. At least
-one positive-fault observation with positive attempts is required. Beyond the last
-sampled fault count the predictor holds that observation constant, a boundary
-convention; it does not establish a physical plateau. Sample the probability-relevant
-range adequately before relying on this extension; sparse data cannot establish
-unsampled tail behavior. No acceptance-model uncertainty is propagated.
+FourTwoTwo acceptance uses the same fitted model. On measured FourTwoTwo strata it predicts held-out
+fault counts better than interpolating the measured rates, and past the last sampled fault count it
+follows the fitted decay and floor instead of holding the last rate. Zero-attempt strata are omitted.
+At least one positive-fault observation with positive attempts is required. No acceptance-model
+uncertainty is propagated.
 Rejection-enabled fault-count views also write `*_AcceptanceProbability` figures
 with separate `P(k)` and predicted `P(A|k)` bar panels and sampled acceptance points.
 Collation persists their full-support tables; visualization reads those tables.
@@ -1316,36 +1339,81 @@ Input freshness uses paths, sizes and modification times;
 same-size edits preserving timestamps are not detected. Resource-directory paths
 are included in the settings, but resource-file contents are not snapshotted.
 
-Numerical fidelity models, logistic derivatives and constraints, bootstrap scheduling,
-and bounded parameter sampling are declared in `Numerics/FidelityFitting.hpp` and
-implemented in its corresponding source file (templates remain in the header).
+Numerical fidelity models and their parameter sampling are declared in
+`Numerics/FidelityFitting.hpp` and implemented in its corresponding source file.
 `ExperimentHelpers` owns trial persistence, estimator accumulation and adaptive-stratum
 helpers; moving the numerical implementation does not change its fitting policies.
 
-Steane, surface, and repetition logistic fault-count fits retain a measured right endpoint when its confidence-interval half-width
-meets either the absolute or relative precision criterion set by
-`ConvergenceThreshold`. An unresolved observed endpoint instead uses **0.5** as a fixed assumed anchor.
-An endpoint with nonconstant accepted trials whose signed importance weights sum exactly to zero
-also uses the **0.5** anchor: its normalized estimate is undefined.
-If all retained expectations are identical, their common value is used instead.
-Collation records this decision and omits that undefined observation from the exact-data
-table; raw trial data are retained. No neighbouring-point rule or near-zero threshold is used.
-A genuinely missing endpoint observation remains an error; an anchor cannot be inferred from missing data.
-The assumed anchor's uncertainty is not propagated.
-A resolved endpoint with nonzero variance is propagated through bootstrap refits.
-None and CliNR instead fit `Fideal * exp(-(k/tau)^beta)`, with positive tau and beta,
-to the configured estimator means and variances. This zero-asymptote model is an
-explicit approximation motivated by unweighted trajectory diagnostics; it does not
-replace the configured estimator by those diagnostic averages. Real endpoint rows
-retain their estimator uncertainty, but no synthetic 0.5 row is added to this model.
-Both parameters are fitted, and a genuine two-dimensional information/covariance
-calculation feeds the same bounded-Gaussian sampler used by the logistic model.
-Numerically the fit uses `a = -beta*log(tau)` and `beta`, evaluating
-`Fideal * exp(-exp(a + beta*log(k)))` for positive k. This equivalent form avoids
-an unbounded scale search on nearly flat observations; uncertainty is computed in
-these same fit coordinates. Empty evaluation grids retain the nominal-only path
-used by adaptive mass checks, without generating unused uncertainty draws.
-Draw indices remain paired across k when projecting through fault probabilities.
+**Bounded stretched model (None, CliNR, Repetition, Steane, Surface).** These encodings fit
+`F(k) = F0` for `k <= m`, else `L + (F0-L)*exp(-((k-m)/lambda)^beta)`, held in `[0,1]`, with `L = 0.5`
+for memories and `L = 0` for None/CliNR (`GetBoundedStretchedFidelityPredictor`). It is the procedure
+validated against direct FrameFactoredStateVector/StateVector simulations:
+
+- `m = max(ceil((t_eff+1)/alpha - 0.05) - 1, m_exact)` and `t_eff = max(t, m_exact)`, where `m_exact`
+  is the largest `k` whose strata `1..k` each have at least 256 runs with every accepted value at `F0`.
+  Without a stratum beyond `m`, the stated `t` is kept and exact strata stay at `F0`.
+- Unitary-like scaling (`m > t_eff >= 1`): `beta` in `[t_eff+1, t_eff+2]` and peak slope at most
+  `1/(kappa*m)`, with `kappa = 6` for diagonal (Z-only) fault maps and `12` otherwise. The fit uses
+  the cap rate `lambda = kappa*m*h(beta)` unless a free rate lowers the chi-square of the fitted rows
+  by more than 3.84 (likelihood ratio, 95%), i.e. unless the data resolve a slower decay. Its draws average the
+  cap's scale over `kappa/2` to `2*kappa`, and the reported value is their median: the nominal fit sits at the
+  assumed cap. The model check below does not replace it, because its signed strata beyond `m` cancel and stay
+  unresolved, and the cap is the structure validated against direct simulation. Other fits allow any
+  `beta >= 0.1`: circuits whose locations differ in how much damage a fault does decay more slowly than
+  exponentially (`beta < 1`).
+- When every measured stratum, including the fully faulted one (`k = N`), is exactly `F0`, the curve is `F0` at
+  every `k`: a non-increasing `F(k)` admits no other curve.
+- Protected strata `k <= m` (guaranteed correctable faults, the shift the weak-noise exponent implies, and the
+  exact prefix) are `F0` exactly, with zero variance, in the curve and in every draw.
+- Objective: `P(k)/sum P` weighted squared residuals over `max(variance, 1/n_k^2)` for `k > m`, with
+  unclipped (signed) means and a `1e-4` ridge on the free parameters.
+- Model check (fits that are not unitary-like):
+  1. Each measured stratum `k > m` stands for the P(k) mass of the fault counts nearest to it (ties to the lower
+     stratum), so a stratum outside the strength's P(k) support, such as the `k = N` endpoint, stands for almost none.
+  2. A stratum disagrees with the fitted curve when it misses it by more than `z` of its standard errors (`z` the
+     two-sided quantile at the confidence level, with the tail probability divided over the tested strata).
+  3. The curve is contradicted when the disagreements, weighted by the mass each stratum stands for, move the
+     logical fidelity by more than the confidence quantile times its standard error from the measured strata. A
+     disagreement that cannot change the prediction does not count.
+
+  A contradicted curve comes from the strata instead: `F0` on the protected range, the closest non-increasing
+  values to the strata (clipped to `[0, F0]`, least squares weighted by each stratum's mass over its variance),
+  joined by a monotone cubic and held beyond the last. Its draws resample the strata within their errors and refit
+  them non-increasing; strata between two sampled counts take one shared value between those two (beyond the last,
+  between the last and the model tail `L`, or the last when `L` is not below it), so every draw is monotone.
+  Collation prints `<estimator>: measured strata contradict the bounded fault-count model for <circuit> at
+  <strengths>; those points use the measured strata with the band the data allow.`
+- Strata pooled across strengths (memories and other encodings without rejection, not FourTwoTwo): `F(k)` is the
+  same at every strength for stochastic noise and changes little for signed noise, so
+  1. each sampled data set counts once: strengths that reuse one data set keep its lowest-variance estimate per
+     `k`, and independent data sets are pooled by inverse variance;
+  2. one curve is fitted to the pooled strata, each weighted by the `P(k)` mass summed over every strength, and is
+     used at every strength, so each draw is one curve shared by all strengths and the band is consistent from one
+     strength to the next. An assumed endpoint leaves the pool when `L > 0`.
+- Uncertainty: 200 parameter draws from the fit's likelihood restricted to the parameter bounds, times the Jeffreys
+  prior `sqrt(det I)` from the fit's Fisher information `I`. The reported value is the nominal fit (the draws' median
+  for unitary-like fits); bands are the quantiles of those draws, projected through P(k) and widened only to contain
+  the reported value. The prior gives no weight to parameters the strata cannot tell apart (decays so
+  slow that every fitted stratum stays at `F0`), so a band shows what the data constrain rather than how much of the
+  allowed range is unconstrained. The draws come from a grid over every region within `exp(-20)` of the maximum plus a grid of the
+  best fit +/- 8 standard deviations (from the likelihood curvature), so a sharp peak is resolved around the fit.
+  Every draw is monotone in `k`. Where the data do not constrain a parameter, its draws spread over its allowed
+  range. Composite memory bands (`Memory(AVG)`, `Memory(WRST)`)
+  combine the component draws draw by draw (stored as line 3 of each `<estimator>_Point.txt`). Draws are seeded
+  from the fit inputs, so components with identical strata (memory states simulated from the same fault samples,
+  such as +X and -X) get identical draws and count as one measurement in the composite band.
+- `alpha` is the structural weak-noise exponent: the log-log slope of E[K] against channel infidelity,
+  computed once per collation from fault distributions at 1e-7, 1e-6 and 1e-5.
+- Endpoints: an assumed (undefined) endpoint is represented by the tail, with no synthetic row;
+  measured endpoint rows are kept with their variances.
+- CliNR projects with the signed accepted mass `P(k)E[w 1_A|K=k]`; FourTwoTwo keeps its protected model
+  and proposal acceptance law (below).
+
+An endpoint whose nonconstant accepted trials have signed importance weights summing exactly to zero has an
+undefined normalized estimate. Unless every retained expectation is identical (then that common value is used),
+collation treats it as assumed: the tail in the bounded model, 0.5 in the protected model. It records this decision
+and omits the undefined observation from the exact-data table; raw trial data are retained. No neighbouring-point
+rule or near-zero threshold is used, and the assumed value's uncertainty is not propagated.
 
 FourTwoTwo instead uses a two-parameter **protected robust decay**. Its audited
 restart gadget protects one circuit fault conditional on acceptance (`t=1`); the
@@ -1364,14 +1432,15 @@ The full circuit location count defines `Kmax`, never the largest sampled stratu
 Raw distributions supply density and scaling before acceptance conditioning. A
 single-strength fit estimates otherwise unknown scaling from that strength and a
 ten-times weaker raw distribution. No extra simulation is performed. Zero density
-is ideal. Each strength has its own fit; projection still uses the original `P(k|A)`.
+is ideal. Each strength has its own fit; projection still uses the signed-mass `P(k|A)`.
 A selected, resolved endpoint **equal to zero** gives `L=0`; otherwise `L=0.5`
 (bounded by `Fideal` for nonstandard observables). An undefined or missing endpoint
 does not establish zero. The asymptote is never inserted as a synthetic observation.
 In particular, a sparse endpoint at one does not declare the entire curve invariant.
 
 The shared objective is `sum w*5*log(1+z^2/4)` with standardized estimator residual
-`z` and `w=0.1+0.9*P(k|A)/mean_observed(P(k|A))`. Without supplied positive
+`z` and `w=0.1+0.9*Q(k)/mean_observed(Q(k))`, where `Q(k)` is the nonnegative
+proposal-acceptance law `P(k)P(A|k)/sum P(k)P(A|k)`. Without supplied positive
 objective weights it uses uniform influence. Finite estimator means outside
 `[0,1]` remain observations; zero empirical variance remains zero in saved data,
 using only the existing `FitVarianceFloor=1e-10` inside the objective. No minimum
@@ -1394,7 +1463,7 @@ infidelity above 0.5; coherent and mixed-noise reference discrepancies can remai
 Other encoding policies are unchanged. Re-collate derived fits after changing
 this model; no raw-data format or cache version is introduced.
 
-Collation parallelizes bootstrap fits and uncertainty-curve evaluation independently
+Collation parallelizes uncertainty-curve evaluation independently
 of `Parallel`, which controls only simulation workers. Visualization also always uses
 parallel execution for independent rendering jobs; neither stage has a serial toggle.
 
@@ -1404,29 +1473,14 @@ match. Avoid modifying these files externally while a run is using them.
 `CurveFitting = None` disables the additional
 physical-metric curve fit. Fault-count modeling during collation is unchanged.
 Fits are constructed separately for constituent circuits before average or worst-case
-aggregation. Parameter-dependent conditional fidelities retain separate fits at each
-physical-metric value; only the fault-probability scaling metadata is shared.
+aggregation. Bounded-model encodings without rejection share one `F(k)` curve across
+physical-metric values (strata pooled across strengths, above); CliNR and FourTwoTwo
+keep a separate fit at each physical-metric value.
 
-Let `t` be the noise-aware correctable fault count, `q = t+1` the decoder-supported logical
-suppression order, and `alpha` the weighted log-log slope of expected fault count
-against channel infidelity. Scaling uses weights `exp(-E[k])` to emphasize the
-low-fault regime. When `q - alpha*(t+1) > 1e-3`, and the asymptotes differ,
-set `m = max(t+1, ceil(q/alpha))` and constrain the existing logistic shape:
-
-- `m-1-t <= B <= m-t-0.001`;
-- `q+0.9 <= G <= q+1`;
-- `C >= 6*(m-1)*h(G)`, where
-  `h(G) = (G+1)^2/(4*G) * ((G-1)/(G+1))^((G-1)/G)`.
-
-The onset bound keeps integer fault counts below `m` ideal. The coupled scale
-bound limits the maximum transition slope, allowing a broader transition as more
-fault counts are protected. These are shared calibrated bounds, not
-channel-specific tuning or a guarantee of accuracy for every noise model.
-The fit still minimizes error against its own sampled constituent data.
-Without supported distance/scaling metadata or a suppression deficit, the
-ordinary fit is retained. Nominal fits, bootstrap refits, and covariance samples
-use the same bounds and the existing normalized endpoint-excess limit of `1e-3`.
-Invalid distributions and infeasible constrained fits are rejected explicitly.
+Let `t` be the noise-aware correctable fault count and `alpha` the weighted log-log slope of expected fault count
+against channel infidelity, with weights `exp(-E[k])` to emphasize the low-fault regime. Bounded-model encodings
+evaluate `alpha` once at weak noise (above); FourTwoTwo uses the local slope at 0.5, 1 and 2 times each reference
+strength (`Experiment::GetCollationFaultProbabilityScalingExponent`).
 
 Here `t = floor((d-1)/2)` uses the smallest relevant error-sector distance of a
 distance-preserving decoder. X/Z identify error components;
@@ -1434,11 +1488,32 @@ Y activates both. Independent single-wire Clifford suffixes can certify a narrow
 sector from active localized channel support across the complete configured target grid.
 Entangling, correlated, reset, or otherwise unsupported paths retain both sectors.
 No small-probability cutoff or absence of observed detector flips establishes a guarantee.
-`QuickSimulation` controls whether ideal strata are executed; these fit bounds remain unchanged.
+The guarantee holds only for circuits that are fault tolerant for the noise localization. Steane memories under
+`CircuitLevel` noise, for example, fail on 0.3-1.3% of single faults (the syndrome extraction is not fault tolerant),
+while under `GateLevel` noise every single fault is corrected. So strata `1 <= k <= t` are always sampled, with
+`QuickSimulation` too. When a sampled stratum `k <= t` has any trial off the ideal value, the circuit still corrects
+most faults up to `t` but fails on a fraction of them, so the fit:
+1. keeps the measured `F(1..t)` (strata below the first failing one stay exact at `F0`), drawn within their standard
+   errors and kept non-increasing;
+2. fits the decay beyond `t` in the code's usual shape, starting from the measured `F(t)` instead of `F0`, with its
+   draws rescaled to each draw of `F(t)`.
+
+Collation then prints `<estimator>: sampled strata at k = <k> have logical failures for <circuit>, so the
+code-distance guarantee holds only below k = <k> (the circuit is not fault tolerant for this noise); those strata
+are fitted as data.` An exact stratum converges in its first batch.
 Reference-range planning retains the conservative code distance because it has no selected
 decoder guarantee.
 
 Adaptive interpolation retains its endpoint, doubling, bisection, and plateau search.
+For rejecting encodings (CliNR, FourTwoTwo) the upper endpoint is not the fully faulted circuit, which
+almost never passes the checks and carries negligible mass. The search stops at the smallest `K` with
+`sum_{k>K} P(k) max|w|_k <= ConvergenceThreshold * P(0)` at every target the reference covers. Since
+`P(A|0) = 1` and `P(A|k) <= 1`, this bounds the accepted share of the unsampled strata; the fits model
+them. The search anchors on the model's large-fault fidelity (0 for circuits, 1/2 for memories) as an
+assumed endpoint. A stratum whose attempts were all rejected measures `P(A|k)` only: it stops sampling
+once the two-sided Clopper-Pearson bound `U = 1 - (alpha/2)^(1/n)` on its acceptance gives
+`P(k) U <= ConvergenceThreshold * M` at every target, with `M = P(0) + sum_j P(j) s_j/n_j` over
+the other measured strata, and it has no `F(k|A)` row in fits or plots.
 Normal stops require four distinct observed strata beyond the structural ideal prefix;
 zero empirical variance counts, and an actually sampled endpoint counts once. Synthetic
 ideal points do not count; replacing a sampled endpoint by the 0.5 assumption does not
@@ -1456,34 +1531,16 @@ absolute mean/complement. Within a stratum, two consecutive
 strongly noise-limited estimates with worsening variance stop as stalled without reaching
 precision convergence. Improving uncertainty remains eligible for more batches.
 
-Collation keeps empirical zero variances unchanged, but uses a common variance floor
-of `1e-10` for observed-row objective and information weights. Assumed endpoints
-contribute no empirical information. Weak shape-information directions receive a
-`1e-12` relative precision floor after diagonal scaling, yielding broad finite
-covariance, retaining null directions and supporting rank-deficient inputs.
-This regularization adds a numerical assumption without supplying new observations.
-The nominal logistic solver compares steepness starts of one and two using the same weighted
-objective, avoiding a collapsed-transition local minimum induced by precise plateau rows.
+Collation keeps empirical zero variances unchanged. Inside the objectives the protected model floors variances at
+`FitVarianceFloor = 1e-10` and the bounded model at `1/n_k^2`; assumed endpoints contribute no empirical
+information.
 
 When every retained trial has the same expectation, NIS uses that constant with zero
 empirical variance even when signed weights cancel. Empty or mixed samples do not qualify;
-nonconstant zero-weight endpoints use the 0.5 policy for logistic fits. None/CliNR
-instead retain their zero-tail model without adding a synthetic endpoint observation.
+nonconstant zero-weight endpoints are treated as assumed endpoints (above).
 Statistics store retained expectation minima and maxima as well as the eight moment/count
 fields. Regenerate derived statistics and import results from saved raw trials after a
 layout change; old statistics formats are not supported.
-
-Covariance uncertainty uses a joint Gaussian restricted to the existing physical bounds.
-Coordinate-wise truncated-normal sampling preserves covariance coupling and the width/tail
-constraints. Box-only cases use covariance-aligned coordinates with exactly transformed
-intervals. Coupled constraints use reversible ordered conditional updates interspersed
-with ordinary Gibbs draws. Four chains undergo warm-up, split-chain agreement, effective-size, and
-99%-tail stability checks before returning 2,000 aligned parameter draws. Sampling work
-is bounded; invalid information or failed sampling diagnostics raises an error for the affected
-nonconstant curve; zero-width uncertainty bands are rejected. Resolved-endpoint
-bootstrap refits and the fixed 0.5 uncertain-endpoint policy remain unchanged.
-Fitted bands are conditional on that endpoint policy; they do not include uncertainty
-or model bias in the assumed value of 0.5.
 
 Fault-outcome caches store an explicit synthetic-event flag for decoder-only boundary
 events. Boundary classification uses this flag without thresholding small probabilities, so

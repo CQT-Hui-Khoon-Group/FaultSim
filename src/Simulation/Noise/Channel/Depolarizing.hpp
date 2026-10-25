@@ -103,7 +103,8 @@ class Depolarizing : public ChannelBase {
     /// @param numQubits Channel arity.
     /// @return Total nonidentity Pauli probability; unequal ratios use the base solver.
     ////////////////////////////////////////////////////////////
-    double ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits) const override;
+    double ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits)
+        const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Uses the equality of AVG and WRST for balanced depolarizing noise.
@@ -113,7 +114,8 @@ class Depolarizing : public ChannelBase {
     /// @param physicalMetric Metric identifier; other cases use the base implementation.
     /// @return Canonical WRST infidelity, caching the strength for the balanced AVG case.
     ////////////////////////////////////////////////////////////
-    double ResolveChannelInfidelity(double noiseParameter, std::size_t numQubits, const std::string& physicalMetric) const override;
+    double ResolveChannelInfidelity(double noiseParameter, std::size_t numQubits, const std::string& physicalMetric)
+        const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a copy of the current Depolarizing object.

@@ -59,7 +59,7 @@ void FaultSimulation(
 
   auto noiseParameters = experiment.GetNoiseParameters();
   for (const auto& noiseParameter : noiseParameters) {
-    auto faultCounts = experiment.GetRelevantFaultCounts(noiseParameter);
+    auto faultCounts = experiment.GetRelevantFaultCounts(noiseParameter, convergenceThreshold);
 
     ProgressBar progressBar(faultCounts.size(), batchSize);
     do {

@@ -38,8 +38,9 @@ static Eigen::MatrixXd UniformTestPtm(DecoderFaultModelMode mode, int arity, boo
   const int dimension = 1 << (2 * arity);
   Eigen::MatrixXd result = Eigen::MatrixXd::Zero(dimension, dimension);
   const auto& matrices = GetStabilizerChannelPTMs(arity);
-  for (const auto& [label, probability] : DecoderUniformEndpoint(mode, arity, full))
+  for (const auto& [label, probability] : DecoderUniformEndpoint(mode, arity, full)) {
     result += probability * matrices.at(label);
+  }
   return result;
 }
 
@@ -128,8 +129,9 @@ static DecoderFaultCalibration BellProbeCalibration(int arity, const CircuitLoca
   const auto paulis = GetOrderedPauliBasis(arity);
   const auto& matrices = GetStabilizerChannelPTMs(arity);
   std::vector<Eigen::MatrixXcd> projectors;
-  for (const auto& [label, pauli] : paulis)
+  for (const auto& [label, pauli] : paulis) {
     projectors.push_back(ConstructChoiFromPTM(ComputePauliTransferMatrix({pauli})));
+  }
   for (const auto& [label, prior] : DecoderUniformEndpoint(result.mode, arity, full)) {
     FaultEvent event;
     event.circuitLocation = location;
@@ -137,17 +139,21 @@ static DecoderFaultCalibration BellProbeCalibration(int arity, const CircuitLoca
     const auto choi = ConstructChoiFromPTM(matrices.at(label));
     for (std::size_t index = 0; index < projectors.size(); ++index) {
       const double probability = (choi * projectors[index]).trace().real();
-      if (probability < 1e-14)
+      if (probability < 1e-14) {
         continue;
+      }
       FaultOutcome outcome;
       outcome.probability = probability;
       outcome.branchId = index;
       // One bit is logical-only; the others are a jointly measured detector signature.
-      if (index & 1)
+      if (index & 1) {
         outcome.observables[QubitCoordinates{0}] = {'X'};
-      for (int bit = 1; bit < 2 * arity; ++bit)
-        if (index & (1U << bit))
+      }
+      for (int bit = 1; bit < 2 * arity; ++bit) {
+        if (index & (1U << bit)) {
           outcome.detectors.push_back(Detector{{QubitCoordinates{static_cast<std::uint16_t>(bit)}, {0}}});
+        }
+      }
       event.outcomes.push_back(std::move(outcome));
     }
     result.events.push_back(std::move(event));
@@ -194,7 +200,8 @@ TEST(DecoderFaultModel, BellDetectorGraphEquivalence) {
       mass += first.probability;
     }
     EXPECT_NEAR(mass, 1.0, 2e-12);
-    MWPM original(full, noise), reduced(compact, noise);
+    MWPM original(full, noise);
+    MWPM reduced(compact, noise);
     const int dimension = 1 << arity;
     const auto endpoint = UniformTestPtm(DecoderFaultModelMode::uniformGeneral, arity, false);
     const double endpointInfidelity = (dimension * dimension - endpoint.trace()) / (dimension * (dimension + 1.0));
@@ -204,10 +211,13 @@ TEST(DecoderFaultModel, BellDetectorGraphEquivalence) {
       reduced.RefreshDecoderWeights(noise);
       for (std::size_t pattern = 0; pattern < (1U << (2 * arity - 1)); ++pattern) {
         std::vector<Detector> defects;
-        for (int bit = 1; bit < 2 * arity; ++bit)
-          if (pattern & (1U << (bit - 1)))
+        for (int bit = 1; bit < 2 * arity; ++bit) {
+          if (pattern & (1U << (bit - 1))) {
             defects.push_back(Detector{{QubitCoordinates{static_cast<std::uint16_t>(bit)}, {0}}});
-        DecoderDiagnostic left, right;
+          }
+        }
+        DecoderDiagnostic left;
+        DecoderDiagnostic right;
         EXPECT_EQ(original.DecodeWithDiagnostics(defects, left), reduced.DecodeWithDiagnostics(defects, right));
         EXPECT_EQ(original.Decode(defects), reduced.Decode(defects));
         EXPECT_EQ(reduced.Clone()->Decode(defects), reduced.Decode(defects));
@@ -231,12 +241,17 @@ TEST(DecoderFaultModel, BellDetectorGraphEquivalence) {
       // Marginalize logical parity so the detector's two alternatives merge above probability 1/2.
       auto marginalFull = full;
       auto marginalCompact = compact;
-      for (auto* calibration : {&marginalFull, &marginalCompact})
-        for (auto& event : calibration->events)
-          for (auto& outcome : event.outcomes)
+      for (auto* calibration : {&marginalFull, &marginalCompact}) {
+        for (auto& event : calibration->events) {
+          for (auto& outcome : event.outcomes) {
             outcome.observables.clear();
-      MWPM first(marginalFull, noise), second(marginalCompact, noise);
-      DecoderDiagnostic left, right;
+          }
+        }
+      }
+      MWPM first(marginalFull, noise);
+      MWPM second(marginalCompact, noise);
+      DecoderDiagnostic left;
+      DecoderDiagnostic right;
       EXPECT_EQ(first.DecodeWithDiagnostics({}, left), second.DecodeWithDiagnostics({}, right));
       EXPECT_EQ(first.Decode({}), second.Decode({}));
       ASSERT_EQ(left.edges.size(), 1);
@@ -323,7 +338,8 @@ TEST(DecoderFaultModel, HeterogeneousLocalMetrics) {
         FaultEvent event;
         event.circuitLocation = location;
         event.faultOperationType = label;
-        FaultOutcome clean, error;
+        FaultOutcome clean;
+        FaultOutcome error;
         clean.probability = (label == "I" ? 1.0 : .75);
         error.probability = (label == "I" ? 0.0 : .25);
         error.branchId = 1;
@@ -379,9 +395,9 @@ TEST(DecoderFaultModel, SixStateLazyContextsAndCrossReadout) {
 ////////////////////////////////////////////////////////////
 TEST(DecoderFaultModel, EncodedLiteralCatalogueEquivalence) {
   for (int arity : {1, 2}) {
-    for (auto placement : {NoisePlacement::before, NoisePlacement::after})
-      for (char axis : {'X', 'Y', 'Z'})
-        for (bool positive : {false, true})
+    for (auto placement : {NoisePlacement::before, NoisePlacement::after}) {
+      for (char axis : {'X', 'Y', 'Z'}) {
+        for (bool positive : {false, true}) {
           for (char measured : {axis, axis == 'X' ? 'Y' : 'X'}) {
             SCOPED_TRACE(
                 std::to_string(arity) + NoisePlacementToString(placement) + axis + (positive ? "+" : "-") + measured);
@@ -427,8 +443,9 @@ TEST(DecoderFaultModel, EncodedLiteralCatalogueEquivalence) {
               event.outcomes =
                   correction.ComputeFaultConfigurationOutcomes(configuration, noise, initialization, observable);
               full.events.push_back(event);
-              if (compact.contains(label))
+              if (compact.contains(label)) {
                 reduced.events.push_back(event);
+              }
             }
             const auto first = CanonicalizeDecoderFaults(full, noise);
             const auto second = CanonicalizeDecoderFaults(reduced, noise);
@@ -439,6 +456,9 @@ TEST(DecoderFaultModel, EncodedLiteralCatalogueEquivalence) {
               EXPECT_NEAR(first.front().outcomes[i].probability, second.front().outcomes[i].probability, 2e-11);
             }
           }
+        }
+      }
+    }
   }
 }
 

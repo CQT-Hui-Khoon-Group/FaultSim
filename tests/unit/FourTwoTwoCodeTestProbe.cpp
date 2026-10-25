@@ -10,12 +10,11 @@
 
 #include <Simulation/Simulator/Simulator.hpp>
 
-FourTwoTwoCodeTestProbe::FourTwoTwoCodeTestProbe(
-    const std::string& simulatorIdentifier)
-    : FourTwoTwoCode({}, simulatorIdentifier) {}
+FourTwoTwoCodeTestProbe::FourTwoTwoCodeTestProbe(const std::string& simulatorIdentifier)
+    : FourTwoTwoCode({}, simulatorIdentifier) {
+}
 
-void FourTwoTwoCodeTestProbe::ForceRejectedAttempts(
-    const std::size_t rejectedAttempts) {
+void FourTwoTwoCodeTestProbe::ForceRejectedAttempts(const std::size_t rejectedAttempts) {
   remainingRejectedAttempts = rejectedAttempts;
   finalizeAttemptCallCount = 0;
 }
@@ -37,7 +36,8 @@ void FourTwoTwoCodeTestProbe::SetRejectionsForInitialization(const PauliEigensta
   rejectionOverrides[initialization] = count;
 }
 
-const std::vector<SampledFaultConfiguration>& FourTwoTwoCodeTestProbe::GetAttemptFaults(const PauliEigenstate& initialization) const {
+const std::vector<SampledFaultConfiguration>& FourTwoTwoCodeTestProbe::GetAttemptFaults(
+    const PauliEigenstate& initialization) const {
   return attemptFaults.at(initialization);
 }
 

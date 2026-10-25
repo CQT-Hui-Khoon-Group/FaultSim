@@ -158,7 +158,7 @@ TEST(ScaledComposition, SequenceValidationAndCacheIdentity) {
 /// @brief Compare absolute and relative localized evolution with an explicitly ordered PTM product.
 ////////////////////////////////////////////////////////////
 TEST(ScaledComposition, AbsoluteAndRelativeDensityEvolution) {
-  for (bool relative : {false, true})
+  for (bool relative : {false, true}) {
     for (bool reversed : {false, true}) {
       Noise noise(
           TestScaledCompositionFile(
@@ -172,16 +172,19 @@ TEST(ScaledComposition, AbsoluteAndRelativeDensityEvolution) {
       noise.localization().UpdateNoiseParameter(0.001, 0);
       std::vector<std::pair<Channel, double>> children = {
           {Channel("AmplitudeDamping", {0.001, 0.01, 2}), 0.0005}, {Channel("Unitary(X)", {0.001, 0.01, 2}), 0.001}};
-      if (reversed)
+      if (reversed) {
         std::reverse(children.begin(), children.end());
+      }
       const auto ptm = ScaledComposition::ComposePTM(children, 1);
       Simulator actual("DensityMatrix", 1, std::mt19937(21));
       actual().RegisterQubits({{0}});
       actual().Evolve(layout, {}, noise);
-      for (int i = 1; i <= 3; ++i)
+      for (int i = 1; i <= 3; ++i) {
         EXPECT_NEAR(
             actual().PeekPauliExpectation({false, {{{0}, std::string("IXYZ")[i]}}}), ptm(i, 0) + ptm(i, 1), 1e-8);
+      }
     }
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -275,8 +278,9 @@ TEST(ScaledComposition, BoundsRepeatedChildrenAndWrappers) {
         "-1|Depolarizing|1|Depolarizing",
         "0|Depolarizing|0|Depolarizing",
         "nan|Depolarizing|1|Depolarizing",
-        "inf|Depolarizing|1|Depolarizing"})
+        "inf|Depolarizing|1|Depolarizing"}) {
     EXPECT_THROW(Channel("ScaledComposition(" + std::string(args) + ")", {0.001, 0.01, 2}), std::invalid_argument);
+  }
   EXPECT_EQ(
       Channel::ConstructChannelIdentifier("ScaledComposition(1|Unitary(X)|2|Unitary(Z)|1|Unitary(X))"),
       "ScaledComposition(1|Unitary(X)|2|Unitary(Z)|1|Unitary(X))");
@@ -307,11 +311,12 @@ TEST(ScaledComposition, UnitaryBackendsMatchSequentialPTM) {
     Simulator simulator(backend, 1, std::mt19937(123));
     simulator().RegisterQubits({{0}});
     simulator().Evolve(layout, {}, noise);
-    for (int i = 1; i <= 3; ++i)
+    for (int i = 1; i <= 3; ++i) {
       EXPECT_NEAR(
           simulator().PeekPauliExpectation({false, {{{0}, std::string("IXYZ")[i]}}}),
           expected(i, 0) + expected(i, 1),
           1e-8);
+    }
   }
 }
 

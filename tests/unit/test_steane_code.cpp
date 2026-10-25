@@ -59,7 +59,7 @@ static void TestSteaneCodeInitializeSteaneEncoding(
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   circuitLayouts[circuitIdentifier] = body;
 
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
+  CircuitConfigurationMap initObs;
   initObs[PauliEigenstate{{{0}, {'Z', true}}}] = {{PauliOperator{false, {}}, circuitIdentifier}};
 
   std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
@@ -161,7 +161,7 @@ class TestSteaneCodeSteaneBodyOnlyDecodeAccessor : public SteaneCode {
     /// @param observable Signed logical Pauli observable.
     /// @return Logical-coordinate-to-measurement-sign map.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> RunBodyOnlyNativeDecode(
+    QubitOutcomes RunBodyOnlyNativeDecode(
         Noise& noise,
         Decoding& decoding,
         const PauliEigenstate& initialization,
@@ -373,8 +373,7 @@ TEST_F(SteaneCodeTest, IdealObservableCircuitsAppendMeasurementsOnlyForEmptyObse
   const PauliOperator zObservable{false, {{{0}, 'Z'}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {circuitId, TestSteaneCodeBuildSingleQubitIdentityBody()}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
-      {initialization, {{emptyObservable, circuitId}, {zObservable, circuitId}}}};
+  const CircuitConfigurationMap initObs = {{initialization, {{emptyObservable, circuitId}, {zObservable, circuitId}}}};
 
   Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
   TestSteaneCodeSteaneExactObservableAccessor steane("1|1", "StabilizerState");
@@ -402,8 +401,7 @@ TEST_F(SteaneCodeTest, EmptyIdealObservableCorrectsResidualSinglePauliBeforePeek
   const PauliOperator emptyObservable{false, {}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {circuitId, TestSteaneCodeBuildSingleQubitIdentityBody()}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
-      {initialization, {{emptyObservable, circuitId}}}};
+  const CircuitConfigurationMap initObs = {{initialization, {{emptyObservable, circuitId}}}};
 
   Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
   TestSteaneCodeSteaneExactObservableAccessor steane("1|1", "StabilizerState");
@@ -424,8 +422,7 @@ TEST_F(SteaneCodeTest, NonemptyIdealObservableCorrectsResidualSinglePauliBeforeP
   const PauliOperator zObservable{false, {{{0}, 'Z'}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {circuitId, TestSteaneCodeBuildSingleQubitIdentityBody()}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
-      {initialization, {{zObservable, circuitId}}}};
+  const CircuitConfigurationMap initObs = {{initialization, {{zObservable, circuitId}}}};
 
   Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
   TestSteaneCodeSteaneExactObservableAccessor steane("1|1", "StabilizerState");
@@ -462,8 +459,7 @@ TEST_F(SteaneCodeTest, NoisyObservablePathStillRecordsDestructiveMeasurements) {
   const PauliOperator zObservable{false, {{{0}, 'Z'}}};
   const CircuitLayout noisyReadoutCircuit = {{{"I", {{0}}}}, {{"MZ", {{0}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, noisyReadoutCircuit}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
-      {initialization, {{zObservable, circuitId}}}};
+  const CircuitConfigurationMap initObs = {{initialization, {{zObservable, circuitId}}}};
 
   Noise noise("Depolarizing[CodeCapacity]", TEST_NOISE_RANGE);
   TestSteaneCodeSteaneExactObservableAccessor steane("1|1", "StabilizerState");
@@ -481,8 +477,7 @@ TEST_F(SteaneCodeTest, NativeMeasuredBodyDecodeToleratesMissingInitializationMea
   const PauliOperator observable{false, {}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {circuitId, TestSteaneCodeBuildSingleQubitIdentityBody()}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs = {
-      {initialization, {{observable, circuitId}}}};
+  const CircuitConfigurationMap initObs = {{initialization, {{observable, circuitId}}}};
 
   Noise noise("Depolarizing[Phenomenological]", TEST_NOISE_RANGE);
   TestSteaneCodeSteaneBodyOnlyDecodeAccessor steane("1|1", "StabilizerState");

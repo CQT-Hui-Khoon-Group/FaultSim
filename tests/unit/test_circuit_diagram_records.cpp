@@ -33,9 +33,11 @@ TEST(DiagramQuotaTest, TotalBudgetAndExhaustion) {
   EXPECT_EQ(quotas, (std::vector<std::array<std::size_t, 2>>{{2, 1}, {0, 0}, {1, 3}}));
   const auto bounded = SelectDiagramQuotas({{100, 50}, {1, 2}}, 10, rng);
   std::array<std::size_t, 2> total{};
-  for (const auto& quota : bounded)
-    for (std::size_t source = 0; source < 2; ++source)
+  for (const auto& quota : bounded) {
+    for (std::size_t source = 0; source < 2; ++source) {
       total[source] += quota[source];
+    }
+  }
   EXPECT_EQ(total, (std::array<std::size_t, 2>{10, 10}));
   EXPECT_LE(bounded[1][0], 1U);
   EXPECT_LE(bounded[1][1], 2U);
@@ -117,9 +119,9 @@ class DiagramRecordsTest : public testing::Test {
         for (std::size_t i = 0; i < size; ++i, ++seed) {
           SampledFaultConfiguration faults;
           faults[seed].second = {{static_cast<std::size_t>(seed)}, {7}};
-          if (rejected)
+          if (rejected) {
             attempts.push_back({faults, seed});
-          else {
+          } else {
             TrialData trial{};
             trial.randomSeed = seed;
             trial.trialWeight = 2;
@@ -128,10 +130,11 @@ class DiagramRecordsTest : public testing::Test {
             trials.push_back(trial);
           }
         }
-        if (rejected)
+        if (rejected) {
           WriteCompressedRejectedConfigurationBatch(output, attempts);
-        else
+        } else {
           WriteCompressedTrialDataBatch(output, trials);
+        }
       }
     }
 
@@ -188,8 +191,9 @@ TEST_F(DiagramRecordsTest, WriterIndexCoversAppendsForBothRecordKinds) {
     const auto records = Select(100, rejected);
     ASSERT_EQ(records.size(), 20U);
     EXPECT_EQ(std::filesystem::last_write_time(index), indexTime);
-    for (std::size_t i = 0; i < records.size(); ++i)
+    for (std::size_t i = 0; i < records.size(); ++i) {
       EXPECT_EQ(records[i].randomSeed, i);
+    }
   }
 }
 
@@ -197,13 +201,17 @@ TEST_F(DiagramRecordsTest, WriterIndexCoversAppendsForBothRecordKinds) {
 /// @brief Compares selective decoding with full frame decoding for both record kinds.
 ////////////////////////////////////////////////////////////
 TEST_F(DiagramRecordsTest, SelectedUnpackingMatchesFullAcceptedAndRejectedFrames) {
-  const std::vector<std::size_t> selected{0, 7, 19}, none, duplicate{1, 1}, outside{20};
+  const std::vector<std::size_t> selected{0, 7, 19};
+  const std::vector<std::size_t> none;
+  const std::vector<std::size_t> duplicate{1, 1};
+  const std::vector<std::size_t> outside{20};
   for (const bool rejected : {false, true}) {
     Write({20}, rejected);
     std::ifstream input(file, std::ios::binary);
     std::size_t count = 0;
     if (rejected) {
-      std::vector<RejectedTrialData> full, subset;
+      std::vector<RejectedTrialData> full;
+      std::vector<RejectedTrialData> subset;
       ASSERT_TRUE(ReadCompressedRejectedConfigurationBatch(input, full));
       input.clear();
       input.seekg(0);
@@ -218,7 +226,8 @@ TEST_F(DiagramRecordsTest, SelectedUnpackingMatchesFullAcceptedAndRejectedFrames
       input.seekg(0);
       EXPECT_THROW(ReadCompressedRejectedConfigurationBatch(input, subset, &duplicate), std::invalid_argument);
     } else {
-      std::vector<TrialData> full, subset;
+      std::vector<TrialData> full;
+      std::vector<TrialData> subset;
       ASSERT_TRUE(ReadCompressedTrialDataBatch(input, full));
       input.clear();
       input.seekg(0);
@@ -258,10 +267,11 @@ TEST_F(DiagramRecordsTest, SkippedRecordsStillRejectMalformedFaultsAndTrailingBy
     ASSERT_EQ(ZSTD_decompress(payload.data(), payload.size(), compressed.data(), compressed.size()), payload.size());
     for (const bool trailing : {false, true}) {
       auto bad = payload;
-      if (trailing)
+      if (trailing) {
         bad.push_back(0);
-      else
+      } else {
         bad.back() = static_cast<char>(0x80);  // Unterminated label varint in the skipped record.
+      }
       std::vector<char> encoded(ZSTD_compressBound(bad.size()));
       const auto length = ZSTD_compress(encoded.data(), encoded.size(), bad.data(), bad.size(), 1);
       ASSERT_FALSE(ZSTD_isError(length));
@@ -305,8 +315,9 @@ TEST_F(DiagramRecordsTest, UnequalFrameSizesDoNotBiasRecordSelection) {
 TEST_F(DiagramRecordsTest, RejectedRecordsAndConcurrentReadersRetainReplayData) {
   Write({2, 7}, true);
   std::vector<std::future<std::vector<TrialData>>> jobs;
-  for (int i = 0; i < 8; ++i)
+  for (int i = 0; i < 8; ++i) {
     jobs.push_back(std::async(std::launch::async, [&] { return Select(9, true); }));
+  }
   for (auto& job : jobs) {
     const auto records = job.get();
     ASSERT_EQ(records.size(), 9U);

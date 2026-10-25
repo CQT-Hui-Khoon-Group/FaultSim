@@ -20,11 +20,9 @@
 /// @brief Test Encoding identifier construction and errors
 ////////////////////////////////////////////////////////////
 TEST(EncodingUtils, ConstructIdentifierAndErrors) {
-  // Known encodings
   EXPECT_NO_THROW({ (void)Encoding::ConstructEncodingIdentifier("None"); });
   EXPECT_NO_THROW({ (void)Encoding::ConstructEncodingIdentifier("CliNR(1.0)"); });
 
-  // Unknown encoding should throw
   EXPECT_THROW({ (void)Encoding::ConstructEncodingIdentifier("Unknown(1)"); }, std::invalid_argument);
 }
 
@@ -72,17 +70,14 @@ TEST(EncodingUtils, CopyAndOperatorAccess) {
   // Construct a concrete encoding to allow operator() access
   Encoding encA("None");
 
-  // Copy construct and assign
   Encoding encB(encA);
   Encoding encC("None");
   encC = encA;
 
-  // operator() access works for both
   EXPECT_NO_THROW({ (void)encA(); });
   EXPECT_NO_THROW({ (void)encB(); });
   EXPECT_NO_THROW({ (void)encC(); });
 
-  // const operator() access
   const Encoding encConst("None");
   EXPECT_NO_THROW({ (void)encConst(); });
 }

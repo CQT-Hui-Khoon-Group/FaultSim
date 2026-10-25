@@ -418,6 +418,9 @@ Configurator::Configurator(int argc, char** argv) {
   if (minimumRejectionAcceptance <= 0.0 || minimumRejectionAcceptance > 1.0) {
     throw std::invalid_argument("Configurator: CodeSim MinimumRejectionAcceptance must be in (0, 1].");
   }
+  std::string maxAttemptsPerTrialText = std::to_string(maxAttemptsPerTrial);
+  inipp::get_value(ini.sections[SECTION_CODE_SIM], "MaxAttemptsPerTrial", maxAttemptsPerTrialText);
+  maxAttemptsPerTrial = ParsePositiveSize(maxAttemptsPerTrialText, "Configurator CodeSim MaxAttemptsPerTrial");
   temp = "true";
   inipp::get_value(ini.sections[SECTION_CODE_SIM], "InterpolateFaultCounts", temp);
   interpolateFaultCounts = stringToBool(temp);

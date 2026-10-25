@@ -117,7 +117,8 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param simulatorIdentifier Quantum simulator backend for trial evolution.
     /// @return Accepted trial vectors, rejected attempts and shared-proposal membership.
     ////////////////////////////////////////////////////////////
-    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState") override;
+    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState")
+        override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Decodes syndrome defects and builds per-decoder logical measurement registers.
@@ -128,7 +129,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param initialization Preparation axes for fidelity readout; omitted entries mean +Z.
     /// @return Map from decoder identifier to logical-qubit outcome signs (+1 / -1).
     ////////////////////////////////////////////////////////////
-    virtual std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> DecodeLogicalRegisters(
+    virtual std::unordered_map<std::string, QubitOutcomes> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
         const PauliOperator& observable,
@@ -280,7 +281,9 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @brief Whether this encoding supplies exact symbolic detector/readout expressions.
     /// @return False by default; other encodings retain conditioned-branch calibration.
     ////////////////////////////////////////////////////////////
-    virtual bool UsesSymbolicFaultCalibration() const { return false; }
+    virtual bool UsesSymbolicFaultCalibration() const {
+      return false;
+    }
 
     ////////////////////////////////////////////////////////////
     /// @brief Supplies joint parity expressions after a single symbolic faulty execution.
@@ -292,7 +295,10 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @return Correlated detector/logical expressions; never independent marginal probabilities.
     ////////////////////////////////////////////////////////////
     virtual std::vector<std::pair<FaultOutcome, AffineBit>> ExtractSymbolicFaultParities(
-        const Simulator& state, const PauliEigenstate& initialization, const FaultOutcome& reference) const;
+        const Simulator& state,
+        const PauliEigenstate& initialization,
+        const FaultOutcome& reference) const;
+
     ////////////////////////////////////////////////////////////
     /// @brief Evolves one attempt while conditioning designated acceptance checks.
     ///
@@ -403,10 +409,9 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param referenceInitialization Preparation used to set expected logical eigenvalues.
     /// @return Logical coordinates to Pauli letters when a flip occurred; empty if none.
     ////////////////////////////////////////////////////////////
-    virtual std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ExtractObservableFlips(
+    virtual QubitPauliCorrections ExtractObservableFlips(
         const Simulator& state,
         const PauliEigenstate& referenceInitialization) const = 0;
-
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a StabilizerState calibration reference without replacing execution states.
@@ -429,7 +434,8 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @return Backend-compatible batches, or null when preparation uses the layout path.
     ////////////////////////////////////////////////////////////
     std::shared_ptr<const PreparedEncodingCircuits> PrepareFaultCalibrationCircuits(
-        const Simulator& referenceState, const PauliEigenstate& initialization) const;
+        const Simulator& referenceState,
+        const PauliEigenstate& initialization) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Generates fault outcomes by enumerating literal calibration branches.
@@ -627,7 +633,7 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     /// @param observable Logical readout; empty denotes fidelity.
     /// @return Logical correction/parity tags in each decoder's convention, keyed by decoder.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>> DecodeReadoutContext(
+    std::unordered_map<std::string, QubitPauliCorrections> DecodeReadoutContext(
         Decoding& decoding,
         const std::vector<Detector>& defects,
         const PauliEigenstate& initialization,
@@ -927,5 +933,16 @@ std::string BuildMWPMTopologyCacheContextKey(
     const PauliEigenstate& initialization,
     const PauliOperator& observable,
     DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
+
+////////////////////////////////////////////////////////////
+/// @brief Enumerates distinct outputs of fair affine measurement bits without enumerating all input assignments.
+///
+/// Binary column elimination removes invisible and dependent decisions. The remaining
+/// rank determines the number of distinct joint outcomes, each with equal probability.
+///
+/// @param parities Output identities paired with their correlated negative-outcome bits.
+/// @return Exact joint outcomes with deterministic configuration-local branch IDs.
+////////////////////////////////////////////////////////////
+std::vector<FaultOutcome> ExpandSymbolicFaultParities(const std::vector<std::pair<FaultOutcome, AffineBit>>& parities);
 
 #endif  // ERROR_CORRECTION_CODE_BASE_HPP

@@ -350,16 +350,15 @@ std::int8_t SteaneCode::MeasureSyndromeParitySign(const Simulator& state, const 
     throw std::runtime_error("SteaneCode::MeasureSyndromeParitySign: measurement register is empty");
   }
 
-  const auto ReadParityFromRound =
-      [&record](const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRound) {
-        std::int8_t paritySign = 1;
-        for (const QubitCoordinates& ancillaryQubit : record.ancillaryQubits) {
-          const std::int8_t measurementSign =
-              ((measurementRound.at(ancillaryQubit) < 0) ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1));
-          paritySign = static_cast<std::int8_t>(paritySign * measurementSign);
-        }
-        return paritySign;
-      };
+  const auto ReadParityFromRound = [&record](const QubitOutcomes& measurementRound) {
+    std::int8_t paritySign = 1;
+    for (const QubitCoordinates& ancillaryQubit : record.ancillaryQubits) {
+      const std::int8_t measurementSign =
+          ((measurementRound.at(ancillaryQubit) < 0) ? static_cast<std::int8_t>(-1) : static_cast<std::int8_t>(1));
+      paritySign = static_cast<std::int8_t>(paritySign * measurementSign);
+    }
+    return paritySign;
+  };
 
   if (record.roundIndex == STEANE_INIT_SYNDROME_ROUND_INDEX) {
     if (record.simulatorMeasurementCycle > 0) {
@@ -417,7 +416,7 @@ std::int8_t SteaneCode::MeasureSyndromeParitySign(const Simulator& state, const 
 }
 
 bool SteaneCode::SyndromeRecordMatchesMeasurementRound(
-    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRound,
+    const QubitOutcomes& measurementRound,
     const SteaneSyndromeMeasurementRecord& record) const {
   for (const QubitCoordinates& ancillaryQubit : record.ancillaryQubits) {
     if (!measurementRound.contains(ancillaryQubit)) {
@@ -428,7 +427,7 @@ bool SteaneCode::SyndromeRecordMatchesMeasurementRound(
 }
 
 bool SteaneCode::SyndromeRecordHasReadableMeasurementCycle(
-    const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>>& measurementRegister,
+    const std::map<std::uint64_t, QubitOutcomes>& measurementRegister,
     const SteaneSyndromeMeasurementRecord& record) const {
   if (record.simulatorMeasurementCycle == 0) {
     return false;
@@ -566,12 +565,10 @@ const std::string& SteaneCode::GetTransversalSingleQubitOperation(const std::str
   // Equivalent to conjugating the physical Clifford matrix entrywise. Keep
   // compound labels intact so a one-location Clifford remains one location.
   static const std::unordered_map<std::string, std::string> physicalOperations = {
-      {"I", "I"}, {"X", "X"}, {"Y", "Y"}, {"Z", "Z"},
-      {"H", "H"}, {"HX", "HX"}, {"HY", "HY"}, {"HZ", "HZ"},
-      {"S", "St"}, {"St", "S"}, {"SqrtX", "SqrtXt"}, {"SqrtXt", "SqrtX"},
-      {"V", "VX"}, {"VX", "V"}, {"VY", "VZ"}, {"VZ", "VY"},
-      {"W", "WZ"}, {"WX", "WY"}, {"WY", "WX"}, {"WZ", "W"},
-      {"HV", "HVX"}, {"HVX", "HV"}, {"HVY", "HVZ"}, {"HVZ", "HVY"},
+      {"I", "I"},    {"X", "X"},     {"Y", "Y"},     {"Z", "Z"},    {"H", "H"},          {"HX", "HX"},
+      {"HY", "HY"},  {"HZ", "HZ"},   {"S", "St"},    {"St", "S"},   {"SqrtX", "SqrtXt"}, {"SqrtXt", "SqrtX"},
+      {"V", "VX"},   {"VX", "V"},    {"VY", "VZ"},   {"VZ", "VY"},  {"W", "WZ"},         {"WX", "WY"},
+      {"WY", "WX"},  {"WZ", "W"},    {"HV", "HVX"},  {"HVX", "HV"}, {"HVY", "HVZ"},      {"HVZ", "HVY"},
       {"HW", "HWZ"}, {"HWX", "HWY"}, {"HWY", "HWX"}, {"HWZ", "HW"}};
   const auto it = physicalOperations.find(logicalOperation);
   if (it == physicalOperations.end()) {
@@ -580,7 +577,8 @@ const std::string& SteaneCode::GetTransversalSingleQubitOperation(const std::str
   return it->second;
 }
 
-CircuitLayout SteaneCode::EncodeSingleQubitOperation(const std::string& logicalOperation, std::size_t logicalQubitID) const {
+CircuitLayout SteaneCode::EncodeSingleQubitOperation(const std::string& logicalOperation, std::size_t logicalQubitID)
+    const {
   CircuitLayout singleQubitOperationCircuit(1);
   singleQubitOperationCircuit[0][GetTransversalSingleQubitOperation(logicalOperation)] = GetDataQubits(logicalQubitID);
   return singleQubitOperationCircuit;
@@ -624,8 +622,9 @@ CircuitLayout SteaneCode::EncodeIdealLogicalCircuit(const CircuitLayout& logical
   for (const InstructionCycle& logicalInstructionCycle : logicalCircuitLayout) {
     CircuitLayout encodedCycle;
     for (const auto& [logicalOperation, logicalOperationQubits] : logicalInstructionCycle) {
-      if (logicalOperation == "I")
+      if (logicalOperation == "I") {
         continue;
+      }
       if (logicalOperation.empty() || logicalOperation[0] == 'M' || logicalOperation[0] == 'R') {
         throw std::invalid_argument("SteaneCode::EncodeIdealLogicalCircuit: expected only Clifford body operations");
       }
@@ -649,7 +648,9 @@ CircuitLayout SteaneCode::EncodeIdealLogicalCircuit(const CircuitLayout& logical
         for (const QubitCoordinates& logicalQubit : logicalOperationQubits) {
           const std::size_t blockId = logicalQubitID.at(logicalQubit);
           const auto dataQubits = GetDataQubits(blockId);
-          if (encodedCycle.empty()) encodedCycle.emplace_back();
+          if (encodedCycle.empty()) {
+            encodedCycle.emplace_back();
+          }
           auto& targets = encodedCycle[0][GetTransversalSingleQubitOperation(logicalOperation)];
           targets.insert(targets.end(), dataQubits.begin(), dataQubits.end());
         }
@@ -1125,7 +1126,7 @@ void SteaneCode::EncodeCircuit(Noise& noise) {
   nextBodySyndromeMeasurementOrdinal = 0;
   const CircuitLayout& logicalCircuitRef = logicalCircuit;
   std::vector<std::vector<CircuitLayout>> encodedCircuitLocal;
-  std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> encodedQubits;
+  QubitSet encodedQubits;
 
   std::size_t logicalCycleIndex = (noisyInitalization ? 0 : 1);
   for (const InstructionCycle& logicalInstructionCycle : logicalCircuitRef) {
@@ -1240,14 +1241,16 @@ CircuitDiagramDescription SteaneCode::DescribeCircuit(
     const double height = 4.0 * std::sqrt(3.0);
     const std::array<std::pair<double, double>, 7> vertices = {
         {{0, height}, {-4, 0}, {4, 0}, {0, height / 3}, {0, 0}, {2, height / 2}, {-2, height / 2}}};
-    for (std::size_t i = 0; i < data.size(); ++i)
+    for (std::size_t i = 0; i < data.size(); ++i) {
       description.positions[data[i]] = {block * 10.0 + vertices[i].first, vertices[i].second};
+    }
     const auto ancillas = GetAncillaryQubits(block);
     for (const auto& face :
          std::array<std::array<std::size_t, 4>, 3>{{{{0, 5, 3, 6}}, {{1, 4, 3, 6}}, {{2, 5, 3, 4}}}}) {
       CircuitTopologyRegion region;
-      for (const auto i : face)
+      for (const auto i : face) {
         region.boundary.push_back(data[i]);
+      }
       region.ancillas = ancillas;
       description.topologyRegions.push_back(std::move(region));
     }
@@ -1270,15 +1273,18 @@ void SteaneCode::CompleteCircuitTrace(CircuitExecutionTrace& trace) const {
   for (auto& [decoder, diagnostic] : trace.decoders) {
     if (decoder == NATIVE_DECODER_IDENTIFIER) {
       std::vector<Detector> fired;
-      for (const auto index : diagnostic.flips)
+      for (const auto index : diagnostic.flips) {
         fired.push_back(diagnostic.detectors.at(index));
+      }
       diagnostic.detectors.clear();
       diagnostic.flips.clear();
       for (const auto& record : syndromeMeasurementRecords) {
-        if (record.roundIndex < 0)
+        if (record.roundIndex < 0) {
           continue;
-        if (std::find(fired.begin(), fired.end(), record.detectorIdentity) != fired.end())
+        }
+        if (std::find(fired.begin(), fired.end(), record.detectorIdentity) != fired.end()) {
           diagnostic.flips.push_back(diagnostic.detectors.size());
+        }
         diagnostic.detectors.push_back(record.detectorIdentity);
       }
     }
@@ -1303,9 +1309,10 @@ void SteaneCode::CompleteCircuitTrace(CircuitExecutionTrace& trace) const {
                                previous.checkIndex == record.checkIndex &&
                                previous.simulatorMeasurementCycle < record.simulatorMeasurementCycle;
                          })));
-          for (const auto index : STEANE_CHECK_DATA_INDICES[record.checkIndex])
+          for (const auto index : STEANE_CHECK_DATA_INDICES[record.checkIndex]) {
             diagnostic.spatialSupports[row].push_back(
                 {static_cast<std::uint16_t>(index), static_cast<std::uint16_t>(record.logicalBlockId)});
+          }
         }
       }
     }
@@ -1320,30 +1327,37 @@ void SteaneCode::CompleteCircuitTrace(CircuitExecutionTrace& trace) const {
            std::find(diagnostic.flips.begin(), diagnostic.flips.end(), row) == diagnostic.flips.end());
       bool hasBoundary = false;
       for (const auto& edge : diagnostic.edges) {
-        if (edge.first != row && edge.second != row)
+        if (edge.first != row && edge.second != row) {
           continue;
+        }
         hasBoundary = true;
-        if (!edge.syntheticBoundary || edge.selected || edge.second)
+        if (!edge.syntheticBoundary || edge.selected || edge.second) {
           reference = false;
+        }
       }
-      if (reference && hasBoundary)
+      if (reference && hasBoundary) {
         continue;
+      }
       remap[row] = retained++;
     }
     if (retained != diagnostic.detectors.size()) {
       std::erase_if(diagnostic.edges, [&](auto& edge) {
-        if (remap[edge.first] >= retained || (edge.second && remap[*edge.second] >= retained))
+        if (remap[edge.first] >= retained || (edge.second && remap[*edge.second] >= retained)) {
           return true;
+        }
         edge.first = remap[edge.first];
-        if (edge.second)
+        if (edge.second) {
           edge.second = remap[*edge.second];
+        }
         return false;
       });
-      for (auto& row : diagnostic.flips)
+      for (auto& row : diagnostic.flips) {
         row = remap[row];
+      }
       for (std::size_t row = 0; row < remap.size(); ++row) {
-        if (remap[row] >= retained || remap[row] == row)
+        if (remap[row] >= retained || remap[row] == row) {
           continue;
+        }
         diagnostic.detectors[remap[row]] = std::move(diagnostic.detectors[row]);
         diagnostic.executionCycles[remap[row]] = diagnostic.executionCycles[row];
         diagnostic.syndromeRounds[remap[row]] = diagnostic.syndromeRounds[row];
@@ -1585,8 +1599,9 @@ PauliOperator SteaneCode::PauliOperatorFromSteanePauliString(
 }
 
 PauliOperator SteaneCode::EncodeObservable(const PauliOperator& observable) const {
-  if (activeFaultOutcomeReadout != nullptr)
+  if (activeFaultOutcomeReadout != nullptr) {
     return BuildReadoutObservable(observable);
+  }
   SteaneCode& mutableSelf = const_cast<SteaneCode&>(*this);
   mutableSelf.logicalBlockFrameX = logicalBlockBodyFrameX;
   mutableSelf.logicalBlockFrameZ = logicalBlockBodyFrameZ;
@@ -1869,7 +1884,7 @@ std::int8_t SteaneCode::ReadLogicalMeasurementOutcomeWithSyndromeBitCorrections(
     const std::size_t logicalBlockId,
     const char axis,
     const bool applyHammingCorrection,
-    const std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>& syndromeCorrections) const {
+    const QubitPauliCorrections& syndromeCorrections) const {
   std::array<int, 7> measurementBits = ReadDataMeasurementBits(state, logicalBlockId);
   const std::uint16_t blockId = CheckedIntegerCast<std::uint16_t>(
       logicalBlockId, "SteaneCode::ReadLogicalMeasurementOutcomeWithSyndromeBitCorrections logical block id");
@@ -1902,14 +1917,15 @@ std::int8_t SteaneCode::ReadLogicalMeasurementOutcomeWithSyndromeBitCorrections(
   return logicalSign;
 }
 
-std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> SteaneCode::ExtractObservableFlips(
+QubitPauliCorrections SteaneCode::ExtractObservableFlips(
     const Simulator& state,
     const PauliEigenstate& referenceInitialization) const {
-  std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> observableFlips;
+  QubitPauliCorrections observableFlips;
   for (const QubitCoordinates& logicalQubit : logicalQubits) {
     if (activeFaultOutcomeReadout != nullptr && !activeFaultOutcomeReadout->second.second.empty() &&
-        !activeFaultOutcomeReadout->second.second.contains(logicalQubit))
+        !activeFaultOutcomeReadout->second.second.contains(logicalQubit)) {
       continue;
+    }
     char axis = 'Z';
     bool plusEigen = true;
     const auto initIt = referenceInitialization.find(logicalQubit);
@@ -1966,10 +1982,10 @@ std::pair<bool, std::size_t> FindSteaneDataIndexForSyndromeSigns(const std::arra
   return FindSteaneDataIndexForSyndromeBits(syndromeBits);
 }
 
-std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ApplySteaneNativeCorrectionFromSyndromeMaps(
+QubitPauliCorrections ApplySteaneNativeCorrectionFromSyndromeMaps(
     const std::unordered_map<std::size_t, std::array<std::int8_t, 3>>& xSyndromesByBlock,
     const std::unordered_map<std::size_t, std::array<std::int8_t, 3>>& zSyndromesByBlock) {
-  std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> logicalFlips;
+  QubitPauliCorrections logicalFlips;
 
   std::unordered_set<std::size_t> logicalBlockIds;
   for (const auto& [logicalBlockId, _] : xSyndromesByBlock) {
@@ -2004,10 +2020,9 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
   return logicalFlips;
 }
 
-std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> SteaneCode::DecodeSyndromeDefects(
-    const std::vector<Detector>& defects,
-    const Simulator& state) const {
-  std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> logicalFlips;
+QubitPauliCorrections SteaneCode::DecodeSyndromeDefects(const std::vector<Detector>& defects, const Simulator& state)
+    const {
+  QubitPauliCorrections logicalFlips;
   if (defects.empty()) {
     return logicalFlips;
   }
@@ -2061,8 +2076,7 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
   return ApplySteaneNativeCorrectionFromSyndromeMaps(xSyndromesByBlock, zSyndromesByBlock);
 }
 
-std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> SteaneCode::DecodeFromMeasuredBodySyndromes(
-    const Simulator& state) const {
+QubitPauliCorrections SteaneCode::DecodeFromMeasuredBodySyndromes(const Simulator& state) const {
   const_cast<SteaneCode*>(this)->bodySyndromeCycleBindingComplete = false;
   EnsureBodySyndromeMeasurementCyclesBound(state);
 
@@ -2131,9 +2145,7 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
   return ApplySteaneNativeCorrectionFromSyndromeMaps(xSyndromesByBlock, zSyndromesByBlock);
 }
 
-std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> SteaneCode::Decode(
-    const std::vector<Detector>& defects,
-    const Simulator& state) const {
+QubitPauliCorrections SteaneCode::Decode(const std::vector<Detector>& defects, const Simulator& state) const {
   if (phenomenologicalAbsoluteSyndromeDetectors) {
     return DecodeFromMeasuredBodySyndromes(state);
   }
@@ -2201,7 +2213,7 @@ std::array<std::int8_t, 6> SteaneCode::ReadIdealInitializationSyndromeParitySign
   return syndromeParitySigns;
 }
 
-std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> SteaneCode::DecodeLogicalRegisters(
+std::unordered_map<std::string, QubitOutcomes> SteaneCode::DecodeLogicalRegisters(
     Decoding& decoding,
     const Simulator& state,
     const PauliOperator& observable,
@@ -2210,12 +2222,11 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t
   auto nativeCorrections = Decode(defects, state);
   decoding.RecordNativeDiagnostic(defects, nativeCorrections);
 
-  // Native corrections live on physical data qubits at the end of the body.
-  // Fidelity readout first undoes that body, so transport its correction too.
   if (observable.second.empty() && !noisyObservables && !nativeCorrections.empty()) {
     CircuitLayout body = logicalCircuit;
-    if (noisyInitalization && !body.empty())
+    if (noisyInitalization && !body.empty()) {
       body.erase(body.begin());
+    }
     PauliOperator correction{false, {}};
     for (const auto& [qubit, letters] : nativeCorrections) {
       for (const char letter : letters) {
@@ -2227,33 +2238,35 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t
             .front();
     nativeCorrections.clear();
     for (const auto& [qubit, letter] : transported.second) {
-      if (letter == 'X' || letter == 'Y')
+      if (letter == 'X' || letter == 'Y') {
         nativeCorrections[qubit].push_back('X');
-      if (letter == 'Z' || letter == 'Y')
+      }
+      if (letter == 'Z' || letter == 'Y') {
         nativeCorrections[qubit].push_back('Z');
+      }
     }
   }
 
   auto corrections = DecodeReadoutContext(decoding, defects, initialization, observable);
   corrections[NATIVE_DECODER_IDENTIFIER] = std::move(nativeCorrections);
-  std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> result;
+  std::unordered_map<std::string, QubitOutcomes> result;
   for (const auto& [decoder, flips] : corrections) {
     for (const auto& logicalQubit : logicalQubits) {
-      if (!observable.second.empty() && !observable.second.contains(logicalQubit))
+      if (!observable.second.empty() && !observable.second.contains(logicalQubit)) {
         continue;
+      }
       const auto block = logicalQubitID.at(logicalQubit);
       char axis = 'Z';
-      if (observable.second.contains(logicalQubit))
+      if (observable.second.contains(logicalQubit)) {
         axis = observable.second.at(logicalQubit);
-      else if (initialization.contains(logicalQubit))
+      } else if (initialization.contains(logicalQubit)) {
         axis = initialization.at(logicalQubit).first;
-      else if (destructiveReadoutBasisByBlock.contains(block))
+      } else if (destructiveReadoutBasisByBlock.contains(block)) {
         axis = destructiveReadoutBasisByBlock.at(block);
+      }
 
       std::int8_t sign;
       if (decoder == NATIVE_DECODER_IDENTIFIER) {
-        // The phenomenological Y convention already includes terminal recovery.
-        // All other native paths correct raw bits before residual Hamming recovery.
         if (phenomenologicalAbsoluteSyndromeDetectors && axis == 'Y') {
           sign = ReadLogicalMeasurementOutcome(state, block, axis, true);
         } else {
@@ -2265,8 +2278,9 @@ std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t
         sign = ReadLogicalMeasurementOutcome(state, block, axis, true);
         if (const auto it = flips.find(logicalQubit); it != flips.end()) {
           for (const char letter : it->second) {
-            if (letter != 'I' && letter != axis)
+            if (letter != 'I' && letter != axis) {
               sign = static_cast<std::int8_t>(-sign);
+            }
           }
         }
       }
@@ -2325,11 +2339,13 @@ std::unordered_map<std::string, double> SteaneCode::DecodeObservableExpectations
     double expectation = recoveredExpectation;
     for (const auto& [qubit, letters] : predictions.at(decoderIdentifier)) {
       const auto axis = observable.second.find(qubit);
-      if (axis == observable.second.end())
+      if (axis == observable.second.end()) {
         continue;
+      }
       for (const char letter : letters) {
-        if (letter != 'I' && letter != axis->second)
+        if (letter != 'I' && letter != axis->second) {
           expectation = -expectation;
+        }
       }
     }
     expectationsByDecoder[decoderIdentifier] = expectation;
@@ -2340,24 +2356,28 @@ std::unordered_map<std::string, double> SteaneCode::DecodeObservableExpectations
 void SteaneCode::ResolveFaultOutcomeLogicalMeasurements(Simulator& state, const PauliEigenstate& initialization) const {
   if (!noisyObservables && activeFaultOutcomeReadout != nullptr && !activeFaultOutcomeReadout->second.second.empty()) {
     for (const auto& logicalQubit : logicalQubits) {
-      if (!activeFaultOutcomeReadout->second.second.contains(logicalQubit))
+      if (!activeFaultOutcomeReadout->second.second.contains(logicalQubit)) {
         continue;
+      }
       const auto block = logicalQubitID.at(logicalQubit);
-      std::array<std::int8_t, 3> xSigns{}, zSigns{};
+      std::array<std::int8_t, 3> xSigns{};
+      std::array<std::int8_t, 3> zSigns{};
       for (std::size_t check = 0; check < STEANE_CHECK_COUNT; ++check) {
         for (const bool xCheck : {false, true}) {
           const auto pauli = PauliOperatorFromSteanePauliString(
               xCheck ? SteanePauliString::SteaneXCheck(check) : SteanePauliString::SteaneZCheck(check), block);
           ResolveFaultOutcomePauliMeasurement(state, pauli);
           const double expectation = PeekSignedPauliExpectation(state, pauli);
-          if (!std::isfinite(expectation) || std::abs(std::abs(expectation) - 1.0) > 1e-6)
+          if (!std::isfinite(expectation) || std::abs(std::abs(expectation) - 1.0) > 1e-6) {
             throw std::runtime_error("Steane terminal calibration syndrome was not resolved");
+          }
           (xCheck ? xSigns : zSigns)[check] = ((expectation < 0.0) ? -1 : 1);
         }
       }
       const auto correction = BuildTerminalRecoveryCorrectionPauli(block, xSigns, zSigns);
-      for (const auto& [qubit, letter] : correction.second)
+      for (const auto& [qubit, letter] : correction.second) {
         state().Evolve(CircuitLayout{{{std::string(1, letter), {qubit}}}});
+      }
     }
   }
   ErrorCorrectionCodeBase::ResolveFaultOutcomeLogicalMeasurements(state, initialization);
@@ -2368,19 +2388,19 @@ void SteaneCode::RecordTerminalRecoveryDiagnostic(
     const Simulator& bodyState,
     const Simulator& readoutState) const {
   auto* diagnostic = decoding.NativeDiagnosticOutput();
-  if (!diagnostic)
+  if (!diagnostic) {
     return;
+  }
   decoding.RecordNativeDiagnostic(ExtractDetectorFlips(bodyState), {});
-  // Three commuting checks per family: a Walsh transform of their eight product
-  // expectations gives the exact syndrome marginal without collapsing the state.
   for (std::size_t block = 0; block < logicalQubits.size(); ++block) {
     for (const auto family : {DetectorFamily::XCheck, DetectorFamily::ZCheck}) {
       std::array<double, 8> moments{};
       for (unsigned subset = 0; subset < 8; ++subset) {
         PauliOperator product{false, {}};
         for (unsigned check = 0; check < 3; ++check) {
-          if (!(subset & (1U << check)))
+          if (!(subset & (1U << check))) {
             continue;
+          }
           product = MultiplyPauliOperators(
               product,
               PauliOperatorFromSteanePauliString(
@@ -2394,12 +2414,14 @@ void SteaneCode::RecordTerminalRecoveryDiagnostic(
         double probability = 0;
         for (unsigned subset = 0; subset < 8; ++subset) {
           unsigned parity = 0;
-          for (unsigned bits = subset & mask; bits; bits >>= 1)
+          for (unsigned bits = subset & mask; bits; bits >>= 1) {
             parity ^= bits & 1U;
+          }
           probability += (parity ? -1 : 1) * moments[subset] / 8;
         }
-        if (probability <= STEANE_EXACT_EXPECTATION_TOLERANCE)
+        if (probability <= STEANE_EXACT_EXPECTATION_TOLERANCE) {
           continue;
+        }
         const auto signs = SteaneSyndromeSignsFromMask(mask);
         const std::array<std::int8_t, 3> positive{1, 1, 1};
         diagnostic->recoveryBranches.push_back(
@@ -2584,8 +2606,9 @@ bool SteaneCode::UsesReadoutParityFaultModel() const {
   return true;
 }
 
-FidelityPredictor SteaneCode::GetFidelityPredictor(
-    const std::string& args, const FidelityFitRequest& request) {
+FidelityPredictor SteaneCode::GetFidelityPredictor(const std::string& args, const FidelityFitRequest& request) {
   (void)args;
-  return GetLogisticFidelityPredictor(request);
+  FidelityFitRequest bounded = request;
+  bounded.tailFidelity = 0.5;
+  return GetBoundedStretchedFidelityPredictor(bounded);
 }

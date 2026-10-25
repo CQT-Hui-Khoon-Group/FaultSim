@@ -61,6 +61,14 @@ inline constexpr double VARIANCE_GIVE_UP_CEILING = 1e-4;
 inline constexpr double ANCHOR_MEAN_MATCH_TOLERANCE = 1e-3;
 
 ////////////////////////////////////////////////////////////
+/// @brief Experiment::ModelData() results: logical estimator statistics, parameter CIs and fit series.
+////////////////////////////////////////////////////////////
+using ModelDataResult = std::tuple<
+    std::map<std::int64_t, EstimatorStats>,
+    std::vector<std::tuple<double, double>>,
+    std::vector<std::vector<double>>>;
+
+////////////////////////////////////////////////////////////
 /// @class Experiment
 /// @brief Represents a configured fault-simulation experiment.
 ///
@@ -162,6 +170,29 @@ class Experiment {
     std::vector<std::pair<std::size_t, double>> GetFaultDistribution(double noiseParameter) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Structural fault-probability scaling exponent alpha, with E[K] proportional to p^alpha at weak noise.
+    ///
+    /// The log-log slope of the expected fault count against the physical metric, from fault distributions at
+    /// 1e-7, 1e-6 and 1e-5. Unitary rotations give about 1/2 and stochastic channels about 1.
+    ///
+    /// @return Weak-noise scaling exponent.
+    ////////////////////////////////////////////////////////////
+    double GetWeakNoiseFaultProbabilityScalingExponent() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Fault-probability scaling exponent alpha used to collate one reference noise parameter.
+    ///
+    /// Bounded-model encodings use the weak-noise exponent (GetWeakNoiseFaultProbabilityScalingExponent()); other
+    /// encodings use the local slope from fault distributions at 0.5, 1 and 2 times the reference, skipping a
+    /// multiplier whose strength is unavailable.
+    ///
+    /// @param referenceNoiseParameter Reference noise parameter being collated.
+    /// @return Scaling exponent alpha.
+    /// @throws std::exception If the fault distribution at the reference itself cannot be built.
+    ////////////////////////////////////////////////////////////
+    double GetCollationFaultProbabilityScalingExponent(double referenceNoiseParameter) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Updates the noise parameter and fault count for the experiment.
     ///
     /// This function updates both the noise parameter and fault count in the circuit object,
@@ -195,12 +226,30 @@ class Experiment {
     ///   @c confidenceLevel / 100, taking the union required by assigned output targets
     ///   when rejection sampling uses an off-grid reference.
     /// - Interpolate mode: @c {kLow, kHigh}; @c kLow starts at the first non-ideal
-    ///   fault count and is clamped by @c UseFaultCountRange when enabled.
+    ///   fault count and is clamped by @c UseFaultCountRange when enabled. @c kHigh is
+    ///   GetAdaptiveHighFaultCount().
     ///
     /// @param noiseParameter Reference noise parameter for localization / @c P(k).
+    /// @param convergenceThreshold Tail tolerance for a rejecting encoding's @c kHigh; zero keeps
+    ///        the fully faulted endpoint.
     /// @return Sorted set of fault counts to run.
     ////////////////////////////////////////////////////////////
-    std::set<std::size_t> GetRelevantFaultCounts(double noiseParameter) const;
+    std::set<std::size_t> GetRelevantFaultCounts(double noiseParameter, double convergenceThreshold = 0.0) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Interpolate-mode upper fault count for a reference noise parameter.
+    ///
+    /// All fault locations (or @c MaxFaultCount), except for a rejecting encoding with a positive
+    /// tail tolerance @c tau: its fully faulted end almost never accepts and carries negligible mass, so
+    /// the search stops at the smallest @c K with
+    /// @c sum_{k>K} P(k) max|W|_k <= tau P(0) at every target the reference covers. Because
+    /// @c P(A|0) = 1 and @c P(A|k) <= 1, this bounds the accepted share of the unsampled strata by
+    /// @c tau; the fits model those strata. Without zero-fault mass the fully faulted end is kept.
+    ///
+    /// @param noiseParameter Reference noise parameter.
+    /// @return Upper search fault count, at least @c adaptiveLowK.
+    ////////////////////////////////////////////////////////////
+    std::size_t GetAdaptiveHighFaultCount(double noiseParameter) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Finds stored trial strata under this experiment's data directory.
@@ -274,19 +323,14 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Fits the encoding-selected model to configured-estimator fault-count observations.
     ///
-    /// None/CliNR use a zero-tail stretched exponential with scale tau and exponent beta.
-    /// Steane/surface retain the logistic curve described below. The left asymptote is
-    /// the circuit ideal for @p circuitConfig. The logistic right asymptote is selected
-    /// from endpoint precision; unresolved observed anchors use a fixed 0.5.
-    /// For logistic fits, when distance and fault-probability scaling imply a suppression-order deficit,
-    /// shared bounds restrict the onset and steepness and couple the minimum scale to
-    /// steepness. Fits remain constituent-specific, including parameter-dependent channels.
-    /// Bounds and endpoint constraints are checked after optimization and applied to
-    /// bootstrap fits and accepted covariance samples.
-    /// The constrained optimizer uses analytic shape derivatives of the objective and constraints,
-    /// with the inactive-side derivative at the logistic transition boundary.
+    /// None, CliNR, repetition, Steane and surface codes use the bounded stretched model
+    /// (GetBoundedStretchedFidelityPredictor()); FourTwoTwo uses its protected robust decay. The left
+    /// asymptote is the circuit ideal for @p circuitConfig. Fits remain constituent-specific,
+    /// including parameter-dependent channels.
     /// Curve samples retain their common sample index across fault counts during projection.
     /// Fitted-grid percentile selection operates on copies so it does not reorder those samples.
+    /// Reported values are the nominal fit, or the draws' median when the predictor reports it (coherent bounded fits).
+    /// Bands are the draws' quantiles, widened only to contain the reported value; no other width is added.
     /// Acceptance-conditioned probabilities are fixed point estimates. Only logical-fidelity
     /// fit uncertainty is propagated; acceptance-model uncertainty is excluded.
     ///
@@ -302,50 +346,43 @@ class Experiment {
     ///        @p faultData key is used.
     /// @param projectedFaultDistributions Physical-metric values paired with complete fault-count
     ///        distributions used to construct logical estimates. Their scaling also supplies
-    ///        metadata for shared shape bounds when no explicit exponent is provided.
+    ///        metadata for shared shape bounds when no explicit exponent is provided; only then
+    ///        must they be nonnegative and normalized. Rejecting collation supplies the exponent
+    ///        and projects with signed-accepted-mass weights, which may be negative.
     /// @param convergenceThreshold Absolute and relative endpoint CI half-width threshold.
     ///        Zero accepts only zero-width intervals. Defaults to 0.01.
     /// @param faultScalingExponent Optional shared exponent alpha in E[K] ~ r^alpha.
     ///        When omitted, estimated from projectedFaultDistributions; zero means unknown.
     ///        This metadata never shares observations across constituents or physical strengths.
     /// @param assumeEndpoint Indication that collation verified endpoint trials whose signed
-    ///        weights sum to zero. Requires an explicit endpoint and fixes its anchor at 0.5
-    ///        without treating that assumption as a measured observation.
+    ///        weights sum to zero. Requires an explicit endpoint; the assumed value is never
+    ///        treated as a measured observation.
     /// @param meanFaultProbability Optional unconditional E[K]/Kmax for protected fitting.
     ///        If absent, FourTwoTwo derives it from the single target's raw distribution
     ///        (or the active reference in adaptive checks), never from P(k|A).
+    /// @param stratumSamples Accepted trials and constant trial expectation (if every accepted
+    ///        trial agreed) per fault count. The bounded stretched model uses them for its exact
+    ///        prefix, guarantee check and 1/n^2 variance floor. Other models ignore them.
+    /// @param logicalDraws When non-null, receives the projected logical fidelity of every draw, in draw
+    ///        order, per physical-metric key (only for keys with more than one draw).
+    /// @param measuredStrataPoints When non-null, receives the physical-metric keys whose curve came from the measured
+    ///        strata because they contradicted the fault-count model (FidelityPredictor::measuredStrataFallback).
+    /// @param guaranteeFailsAt When non-null, lowered to the first fault count within the code-distance guarantee
+    ///        whose sampled stratum had a logical failure (FidelityPredictor::guaranteeFailsAt), if any.
     ///
     /// @return
     ///     - Logical estimator statistics keyed by quantized physical-metric value. Each value
-    ///       contains the nominal fidelity, sample variance, and potentially asymmetric bounds
-    ///       from available fitted-curve samples. With no uncertainty
-    ///       source available, variance is zero and bounds equal the nominal mean.
-    ///     - Parameter CIs: @c {B,C,G} for Steane/surface logistic fits, or @c {a,beta}
-    ///       for None/CliNR stretched exponentials, each as @c {value, half-width} from the fit covariance
-    ///       or the empirical parameter variances of endpoint bootstrap refits. Here
-    ///       @c a = -beta*log(tau); its interval is expressed in log-rate coordinates.
+    ///       contains the reported fidelity, the draws' sample variance, and potentially asymmetric
+    ///       quantile bounds. With no uncertainty source available, variance is zero and bounds
+    ///       equal the nominal mean.
+    ///     - Parameter CIs: @c {log(lambda), log(beta)} for the bounded stretched model, each as
+    ///       @c {value, half-width} from the draws' quantiles.
     ///     - Fit series: @c {k, mean, variance, lower, upper} for @c *_Data_Fit.txt (empty if
-    ///       @p faultCounts is empty). Bands come from constrained samples of fitted curves;
-    ///       the variance column is reconstructed from the
-    ///       exported CI half-width so downstream component aggregation can combine bands.
-    ///       Resolved logistic endpoints retain their measured means and variances. When
-    ///       endpoint variance is positive, uncertainty uses parametric bootstrap refits of the observed rows,
-    ///       with sampled fidelities restricted to [0,1] and nominal reliability held fixed.
-    ///       Bootstrap inputs are generated serially and fitted in bounded batches with the
-    ///       parallel execution policy. Solver contexts are private; successes are retained in attempt
-    ///       order, with the same sample count and stopping rule as serial execution.
-    ///       Logistic unresolved observed endpoints use a fixed 0.5 anchor. Its uncertainty and
-    ///       possible model bias are not included in the fitted bands.
-    ///       Nonconstant accepted endpoints with zero signed weight sum use the same anchor when
-    ///       collation supplies assumeEndpoint. A missing explicit endpoint otherwise never
-    ///       borrows a smaller-k observation. None/CliNR use a zero-tail stretched
-    ///       exponential and never insert that synthetic anchor. All models fit the
-    ///       configured estimator observations; the input data are not modified.
-    ///       Observed-row objective and information weights share a numerical variance floor.
-    ///       Scaled information is regularized in weak directions independently of the
-    ///       adaptive observed-stratum minimum. Covariance draws use joint constrained
-    ///       sampling with chain/effective-size/tail diagnostics. Failed information or
-    ///       sampling checks raise an error, never an artificial zero-width curve band.
+    ///       @p faultCounts is empty). Bands come from the predictor's paired draws; the variance
+    ///       column is reconstructed from the exported CI half-width so downstream component
+    ///       aggregation can combine bands. A missing explicit endpoint never borrows a smaller-k
+    ///       observation. All models fit the configured estimator observations; the input data are
+    ///       not modified.
     ///       FourTwoTwo instead uses a protected robust decay with the unconditional density,
     ///       a supported-zero or assumed-0.5 asymptote, and bounded two-dimensional
     ///       likelihood/penalty quadrature. Its parameter order is log(lambda), beta;
@@ -353,13 +390,11 @@ class Experiment {
     ///       covariance or endpoint bootstrap intervals. No synthetic endpoint row is added.
     ///       Joint parameter samples retain the same index across all evaluated fault counts.
     ///
-    /// @throws std::runtime_error If bounded optimization fails, scaling metadata are invalid,
-    ///        shape information or constrained-sampling diagnostics fail, or insufficient
-    ///        valid endpoint bootstrap refits are available. Also thrown when
-    ///        assumeEndpoint has no explicit endpoint, a selected endpoint has no observation
+    /// @throws std::runtime_error If optimization fails or scaling metadata are invalid. Also thrown
+    ///        when assumeEndpoint has no explicit endpoint, or a selected endpoint has no observation
     ///        or verified assumption.
     ////////////////////////////////////////////////////////////
-    std::tuple<std::map<std::int64_t, EstimatorStats>, std::vector<std::tuple<double, double>>, std::vector<std::vector<double>>> ModelData(
+    ModelDataResult ModelData(
         const std::map<std::size_t, std::tuple<double, double>>& faultData,
         double confidenceLevel,
         const std::string& circuitConfig,
@@ -372,7 +407,11 @@ class Experiment {
         double convergenceThreshold = 0.01,
         std::optional<double> faultScalingExponent = std::nullopt,
         bool assumeEndpoint = false,
-        std::optional<double> meanFaultProbability = std::nullopt) const;
+        std::optional<double> meanFaultProbability = std::nullopt,
+        const std::map<std::size_t, std::pair<double, std::optional<double>>>& stratumSamples = {},
+        std::map<std::int64_t, std::vector<double>>* logicalDraws = nullptr,
+        std::set<std::int64_t>* measuredStrataPoints = nullptr,
+        std::optional<std::size_t>* guaranteeFailsAt = nullptr) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns fault counts that still need simulation for the active noise parameter.
@@ -658,18 +697,18 @@ class Experiment {
     /// @return Guaranteed count, or no value when metadata or decoder support is absent.
     ////////////////////////////////////////////////////////////
     std::optional<std::size_t> GetCorrectableFaultCount(
-        const std::string& decoderIdentifier, const std::string& circuitIdentifier) const;
+        const std::string& decoderIdentifier,
+        const std::string& circuitIdentifier) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Gets the first stratum needing execution across configured constituents and decoders.
     ///
-    /// QuickSimulation may skip a guaranteed ideal prefix. Disabling it retains
-    /// stochastic execution without changing the physical fitting assumptions.
+    /// Always 1: strata within the code-distance guarantee are sampled, in quick simulation too, because the
+    /// guarantee holds only for fault-tolerant circuits. The fit holds them ideal only when every trial was ideal.
     ///
     /// @return Minimum positive sampled fault count; explicit zero handling is separate.
     ////////////////////////////////////////////////////////////
     std::size_t GetMinimumSampledFaultCount() const;
-
 
     ////////////////////////////////////////////////////////////
     /// @brief Records interpolate-mode endpoint shape after a max-@c k probe commits.
@@ -695,6 +734,8 @@ class Experiment {
     ///
     /// Looks up @c adaptiveHighK in @p faultData and retains its measured mean and variance
     /// when the precision criterion passes; otherwise records 0.5 as a fixed assumed endpoint.
+    /// A rejecting encoding whose @c adaptiveHighK stops below the fully faulted end instead anchors
+    /// at its model's large-fault fidelity, assumed (Encoding::GetLargeFaultFidelity()).
     /// The selected anchor is retained in @p curveState; an absent endpoint is not invented.
     ///
     /// @param faultData Converged mean/variance values keyed by fault count.
@@ -708,6 +749,38 @@ class Experiment {
         AdaptiveCurveState& curveState,
         double confidenceLevel,
         double convergenceThreshold) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether a stratum without accepted trials carries negligible accepted mass.
+    ///
+    /// Zero accepted in @p attempts gives the two-sided Clopper-Pearson bound
+    /// @c U = 1 - (alpha/2)^(1/attempts) on @c P(A|k). The stratum is negligible when, at every target the
+    /// reference covers, @c P(k) U <= tau M, where @c M = P(0) + sum_j P(j) s_j/n_j over the other measured
+    /// strata. If no accepted mass is measured, @c U <= tau is required instead.
+    ///
+    /// @param decoder Decoder identifier.
+    /// @param circuitConfig Circuit configuration.
+    /// @param faultCount Stratum fault count.
+    /// @param attempts Attempts made at the stratum (all rejected).
+    /// @param confidenceLevel Two-sided confidence level in percent.
+    /// @param convergenceThreshold Tolerance @c tau.
+    /// @return True when the stratum needs no further sampling.
+    ////////////////////////////////////////////////////////////
+    bool AcceptanceOnlyStratumIsNegligible(
+        const std::string& decoder,
+        const std::string& circuitConfig,
+        std::size_t faultCount,
+        double attempts,
+        double confidenceLevel,
+        double convergenceThreshold) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Gets the output targets a reference noise parameter covers.
+    ///
+    /// @param noiseParameter Reference noise parameter.
+    /// @return Assigned output targets, or the reference itself if none are assigned.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> GetCoveredTargets(double noiseParameter) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Writes current @c batchStatistics into @c convergedFaultCountResults.
@@ -780,7 +853,8 @@ class Experiment {
         std::string,
         std::unordered_map<
             std::string,
-            std::unordered_map<std::string, std::map<std::size_t, std::tuple<double, double>>>>> convergedFaultCountResults;
+            std::unordered_map<std::string, std::map<std::size_t, std::tuple<double, double>>>>>
+        convergedFaultCountResults;
 
     ////////////////////////////////////////////////////////////
     /// @brief Raw trial data collected in the most recent Run() batch.
@@ -799,7 +873,8 @@ class Experiment {
     /// decoder-specific result. Run() fills this alongside @c batchData, and Export() persists and
     /// clears it.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<RejectedTrialData>>> batchRejectedConfigurations;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<RejectedTrialData>>>
+        batchRejectedConfigurations;
 
     ////////////////////////////////////////////////////////////
     /// @brief Ordered proposal/context seeds for each completed run in the current batch.
@@ -865,7 +940,29 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     std::unordered_map<
         std::string,
-        std::unordered_map<std::string, std::unordered_map<std::string, AdaptiveCurveState>>> adaptiveCurveStates;
+        std::unordered_map<std::string, std::unordered_map<std::string, AdaptiveCurveState>>>
+        adaptiveCurveStates;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Accepted and attempted counts per measured stratum of a rejecting encoding.
+    ///
+    /// Keyed as [decoder][circuitConfig][faultCount]. Cleared when the noise parameter changes.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<std::string, std::unordered_map<std::string, std::map<std::size_t, std::pair<double, double>>>>
+        stratumAcceptanceCounts;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Converged strata with attempts but no accepted trial, keyed as [decoder][circuitConfig].
+    ///
+    /// They measure @c P(A|k) only; AdaptiveSamples() treats them as sampled. Cleared when the noise
+    /// parameter changes.
+    ////////////////////////////////////////////////////////////
+    std::unordered_map<std::string, std::unordered_map<std::string, std::set<std::size_t>>> acceptanceOnlyFaultCounts;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Tail tolerance for GetAdaptiveHighFaultCount(), set by GetRelevantFaultCounts().
+    ////////////////////////////////////////////////////////////
+    mutable double adaptiveTailTolerance = 0.0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Interpolate-mode low search endpoint (initially @c 1).

@@ -48,24 +48,16 @@
 #include <tuple>
 #include <unordered_map>
 
-////////////////////////////////////////////////////////////
-/// @brief Reuses decoder selections supported by every concrete component of a plot target.
-///
-/// @param cfg Configuration providing requested decoders and the physical-metric range.
-/// @param encoding Encoding identifier, possibly a composite parent.
-/// @param circuit Circuit identifier, possibly a composite parent.
-/// @param backend Simulator identifier used to construct capability probes.
-/// @param selections Selection cache owned by the current visualization invocation.
-/// @return Supported requested entries, without warning output.
-////////////////////////////////////////////////////////////
-static const std::vector<std::string>& GetVisualizationDecoders(
+const std::vector<std::string>& GetVisualizationDecoders(
     const Configurator& cfg,
     const std::string& encoding,
     const std::string& circuit,
     const std::string& backend,
     std::map<std::tuple<std::string, std::string, std::string>, std::vector<std::string>>& selections) {
   const auto key = std::make_tuple(encoding, circuit, backend);
-  if (const auto found = selections.find(key); found != selections.end()) return found->second;
+  if (const auto found = selections.find(key); found != selections.end()) {
+    return found->second;
+  }
   auto decoders = cfg.decoders;
   for (const auto& component : Circuit::GetComponentCircuitConfigurations(circuit)) {
     for (const auto& concrete : Encoding::GetComponentEncodingSchemes(
@@ -325,7 +317,8 @@ void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::s
   std::size_t emptyMetricConversionTerms = 0;
   std::vector<std::string> renderCommands;
   std::set<std::filesystem::path> clearedDirectories;
-  double dataReadSeconds = 0, dataWriteSeconds = 0;
+  double dataReadSeconds = 0;
+  double dataWriteSeconds = 0;
 
   auto RenderChannelInfidelityPlot = [&](const std::string& targetCircuitConfig,
                                          const std::string& decoder,
@@ -487,9 +480,11 @@ void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::s
       if (std::filesystem::exists(source)) {
         auto points = ReadData(source);
         if (points.size() >= 2 && points[0].size() == points[1].size()) {
-          if (!plotInfidelity)
-            for (auto& value : points[1])
+          if (!plotInfidelity) {
+            for (auto& value : points[1]) {
               value = 1.0 - value;
+            }
+          }
           if (requestedPhysicalMetric != cfg.physicalMetric) {
             Circuit conversionCircuit(
                 targetCircuitConfig,
@@ -502,9 +497,10 @@ void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::s
                 cfg.quickSimulation,
                 cfg.noisePlacement,
                 cfg.decompositionApproximationTolerance);
-            for (auto& value : points[0])
+            for (auto& value : points[0]) {
               value = ConvertChannelPhysicalMetricValue(
                   conversionCircuit().noise, value, cfg.physicalMetric, requestedPhysicalMetric);
+            }
           }
           markerFile = imageFilename.parent_path() / (estimator + "_MetricMarkers.txt");
           WriteData(markerFile, {points[0], points[1]});
@@ -529,8 +525,9 @@ void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::s
           "",
           color,
           -1);
-      if (singleton)
+      if (singleton) {
         combinedPlotCommandConfig.dataSeriesStyles[combinedPlotCommandConfig.dataFileInfo.size() - 1] = "yerrorbars";
+      }
       std::string monoPlotLabel = MakeMonoSubtitle(
           !monoCircuit, targetCircuitConfig, !monoDecoder, decoder, !monoNoise, noise, !monoEncoding, encoding);
       if (!monoSimulator) {
@@ -567,9 +564,11 @@ void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::s
         for (const auto& encoding : cfg.encodings) {
           for (std::size_t simulatorIndex = 0; simulatorIndex < cfg.simulators.size(); ++simulatorIndex) {
             const auto& simulatorIdentifier = cfg.simulators[simulatorIndex];
-            const auto& decoders = GetVisualizationDecoders(
-                cfg, encoding, circuitConfig, simulatorIdentifier, decoderSelections);
-            if (std::find(decoders.begin(), decoders.end(), decoder) == decoders.end()) continue;
+            const auto& decoders =
+                GetVisualizationDecoders(cfg, encoding, circuitConfig, simulatorIdentifier, decoderSelections);
+            if (std::find(decoders.begin(), decoders.end(), decoder) == decoders.end()) {
+              continue;
+            }
             const std::vector<std::string> estimatorSeries =
                 ((simulatorIdentifier == "StabilizerState") ? cfg.estimators : std::vector<std::string>{""});
             for (std::size_t estimatorIndex = 0; estimatorIndex < estimatorSeries.size(); ++estimatorIndex) {
@@ -644,11 +643,12 @@ void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::s
   }
   const auto renderStart = std::chrono::steady_clock::now();
   ExecuteGnuplotCommands(renderCommands);
-  if (!Quiet())
+  if (!Quiet()) {
     std::cout << "ChannelInfidelity: phase seconds: preparation="
               << std::chrono::duration<double>(renderStart - phaseStart).count()
               << " rendering=" << std::chrono::duration<double>(std::chrono::steady_clock::now() - renderStart).count()
               << " data-read=" << dataReadSeconds << " data-write=" << dataWriteSeconds << '\n';
+  }
   progressBar.EndTask(visualizationProgressLabel);
   ReportSkippedPlotData();
 }
@@ -1285,7 +1285,6 @@ void VisualizeStratifiedTrialWeight(
   std::filesystem::create_directories(outputDir);
   std::filesystem::create_directories(dataDir);
 
-  // Create combined plot
   std::filesystem::path combinedImageFilename =
       outputDir / ("Combined_StratifiedTrialWeight_" + GetTimestamp() + "." + plotExtension);
   PlotCommandConfig combinedPlotConfig;
@@ -1294,9 +1293,9 @@ void VisualizeStratifiedTrialWeight(
   combinedPlotConfig.imageFilename = combinedImageFilename.string();
   combinedPlotConfig.independentVariable = "Fault Count k";
   combinedPlotConfig.dependentVariable = "Trial Weight w_k";
-  combinedPlotConfig.xLogScale = false;  // Linear x-axis
-  combinedPlotConfig.yLogScale = true;  // Log y-axis
-  combinedPlotConfig.xLabelFormat = "%.0f";  // Compact integer format for x-axis
+  combinedPlotConfig.xLogScale = false;
+  combinedPlotConfig.yLogScale = true;
+  combinedPlotConfig.xLabelFormat = "%.0f";
 
   ProgressBar progressBar(seriesCount + 1);
 
@@ -1502,8 +1501,8 @@ void VisualizeRejectionRanges(const Configurator& cfg, const std::string& physic
         }
 
         try {
-          const auto& decoders = GetVisualizationDecoders(
-              cfg, encodingScheme, circuitConfig, backend, decoderSelections);
+          const auto& decoders =
+              GetVisualizationDecoders(cfg, encodingScheme, circuitConfig, backend, decoderSelections);
           if (decoders.empty()) {
             progressBar.EndTask();
             continue;
@@ -1965,14 +1964,17 @@ void VisualizeSweepFactorCurves(
   for (const auto& [sweepType, components] : relevantSweepFactorInfo) {
     (void)components;
     const auto& outer = ((sweepFactorRoot == "Circuit") ? cfg.encodings : cfg.circuitConfigs);
-    for (const auto& factor : outer)
-      for (const auto& noise : cfg.noises)
-        for (const auto& simulator : cfg.simulators)
+    for (const auto& factor : outer) {
+      for (const auto& noise : cfg.noises) {
+        for (const auto& simulator : cfg.simulators) {
           styles.Register(
               (sweepFactorRoot == "Circuit") ? sweepType : factor,
               noise,
               (sweepFactorRoot == "Circuit") ? factor : sweepType,
               simulator);
+        }
+      }
+    }
   }
   if (sweepFactorRoot == "Circuit") {
     numConfigs /= cfg.circuitConfigs.size();
@@ -2040,7 +2042,8 @@ void VisualizeSweepFactorCurves(
     double combinedYMax = -std::numeric_limits<double>::max();
     double combinedYMin = std::numeric_limits<double>::max();
 
-    std::string encodingIdentifier, circuitIdentifier;
+    std::string encodingIdentifier;
+    std::string circuitIdentifier;
 
     std::vector<std::string> outermostFactors;
     if (sweepFactorRoot == "Circuit") {
@@ -2065,15 +2068,19 @@ void VisualizeSweepFactorCurves(
 
           for (const auto& [sweepFactorType, componentSweepFactor] : relevantSweepFactorInfo) {
             for (const auto& simulator : cfg.simulators) {
-              const bool supported = std::any_of(
-                  componentSweepFactor.begin(), componentSweepFactor.end(), [&](const auto& entry) {
+              const bool supported =
+                  std::any_of(componentSweepFactor.begin(), componentSweepFactor.end(), [&](const auto& entry) {
                     const auto& decoders = GetVisualizationDecoders(
-                        cfg, sweepFactorRoot == "Encoding" ? entry.first : outermostFactor,
+                        cfg,
+                        sweepFactorRoot == "Encoding" ? entry.first : outermostFactor,
                         sweepFactorRoot == "Circuit" ? entry.first : outermostFactor,
-                        simulator, decoderSelections);
+                        simulator,
+                        decoderSelections);
                     return std::find(decoders.begin(), decoders.end(), decoder) != decoders.end();
                   });
-              if (!supported) continue;
+              if (!supported) {
+                continue;
+              }
               const std::vector<std::string> estimatorSeries =
                   ((simulator == "StabilizerState") ? cfg.estimators : std::vector<std::string>{""});
               for (const auto& estimator : estimatorSeries) {
@@ -2102,7 +2109,10 @@ void VisualizeSweepFactorCurves(
                 double yMin = std::numeric_limits<double>::max();
                 double yMax = -std::numeric_limits<double>::max();
 
-                std::vector<double> x, y, yLowerCI, yUpperCI;
+                std::vector<double> x;
+                std::vector<double> y;
+                std::vector<double> yLowerCI;
+                std::vector<double> yUpperCI;
                 std::map<std::int64_t, std::unordered_map<std::string, std::vector<std::vector<double>>>>
                     componentResultsBySweepValue;
                 for (const auto& [sweepFactorSubtype, component] : componentSweepFactor) {
@@ -2116,9 +2126,11 @@ void VisualizeSweepFactorCurves(
                       ((sweepFactorRoot == "Circuit") ? sweepFactorSubtype : outermostFactor);
                   const std::string& encodingScheme =
                       ((sweepFactorRoot == "Encoding") ? sweepFactorSubtype : outermostFactor);
-                  const auto& decoders = GetVisualizationDecoders(
-                      cfg, encodingScheme, circuitConfig, simulator, decoderSelections);
-                  if (std::find(decoders.begin(), decoders.end(), decoder) == decoders.end()) continue;
+                  const auto& decoders =
+                      GetVisualizationDecoders(cfg, encodingScheme, circuitConfig, simulator, decoderSelections);
+                  if (std::find(decoders.begin(), decoders.end(), decoder) == decoders.end()) {
+                    continue;
+                  }
                   xMin = std::min(xMin, component);
                   xMax = std::max(xMax, component);
 
@@ -2325,7 +2337,8 @@ std::string BuildGnuplotCommand(const PlotCommandConfig& cfg, bool withBoxes) {
   // Reserve separate space for dense comparison legends to preserve the plot's horizontal area.
   if (bottomLegend && (cfg.plotExtension == "png" || cfg.plotExtension == "svg")) {
     std::istringstream dimensions(cfg.plotSize);
-    double width = 0, height = 0;
+    double width = 0;
+    double height = 0;
     char comma = 0;
     if ((dimensions >> width >> comma >> height) && comma == ',' && width > 100 && height > 100) {
       double fontSize = 20;
@@ -2563,7 +2576,8 @@ void ExecuteGnuplotCommands(const std::vector<std::string>& commands) {
     try {
       const auto start = std::chrono::steady_clock::now();
       RenderScratch scratch;
-      std::map<std::string, std::filesystem::path> inputs, outputs;
+      std::map<std::string, std::filesystem::path> inputs;
+      std::map<std::string, std::filesystem::path> outputs;
       // Only rewrite the two path forms emitted by BuildGnuplotCommand. The
       // retained command and tabular artifacts always refer to final paths.
       const std::regex paths("(set output )?'([^']+)'( using |\\n)");
@@ -2573,19 +2587,22 @@ void ExecuteGnuplotCommands(const std::vector<std::string>& commands) {
       for (std::sregex_iterator it(command.begin(), command.end(), paths), end; it != end; ++it) {
         const auto& match = *it;
         const bool output = match[1].matched;
-        if (!output && match[3] != " using ")
+        if (!output && match[3] != " using ") {
           continue;
+        }
         const std::string path = match[2];
-        if (!output && !std::filesystem::is_regular_file(path))
+        if (!output && !std::filesystem::is_regular_file(path)) {
           continue;
+        }
         auto& mapping = (output ? outputs : inputs);
         auto found = mapping.find(path);
         if (found == mapping.end()) {
           const auto local = scratch.directory /
               ((output ? "plot-" : "data-") + std::to_string(mapping.size()) +
                std::filesystem::path(path).extension().string());
-          if (!output)
+          if (!output) {
             std::filesystem::copy_file(path, local);
+          }
           found = mapping.emplace(path, local).first;
         }
         const auto begin = static_cast<std::size_t>(match.position(2));
@@ -2597,8 +2614,9 @@ void ExecuteGnuplotCommands(const std::vector<std::string>& commands) {
       const auto prepared = std::chrono::steady_clock::now();
       ExecuteGnuplotCommand(staged);
       const auto rendered = std::chrono::steady_clock::now();
-      for (const auto& [target, local] : outputs)
+      for (const auto& [target, local] : outputs) {
         RenderScratch::Publish(local, target);
+      }
       phases[index] = {
           std::chrono::duration<double>(prepared - start).count(),
           std::chrono::duration<double>(rendered - prepared).count(),
@@ -2609,16 +2627,20 @@ void ExecuteGnuplotCommands(const std::vector<std::string>& commands) {
   };
   std::for_each(std::execution::par, indices.begin(), indices.end(), execute);
   for (const auto& failure : failures) {
-    if (failure)
+    if (failure) {
       std::rethrow_exception(failure);
+    }
   }
   std::array<double, 3> sums{};
-  for (const auto& phase : phases)
-    for (std::size_t i = 0; i < sums.size(); ++i)
+  for (const auto& phase : phases) {
+    for (std::size_t i = 0; i < sums.size(); ++i) {
       sums[i] += phase[i];
-  if (!Quiet())
+    }
+  }
+  if (!Quiet()) {
     std::osyncstream(std::cout) << "Plot sessions: count=" << commands.size() << " worker seconds: staging=" << sums[0]
                                 << " renderer=" << sums[1] << " publication=" << sums[2] << '\n';
+  }
 }
 
 std::string CanonicalChannelPhysicalMetric(const std::string& attribute, const std::string& context) {
@@ -2724,189 +2746,220 @@ double ConvertChannelPhysicalMetricValue(
 void VisualizeFaultCountInternal(const Configurator& cfg, const std::string& sweepFactorAttribute) {
   const std::string backend = "StabilizerState";
   std::map<std::tuple<std::string, std::string, std::string>, std::vector<std::string>> decoderSelections;
-  if (cfg.estimators.empty())
+  if (cfg.estimators.empty()) {
     throw std::invalid_argument("FaultCount requires an estimator.");
+  }
   const auto start = std::chrono::steady_clock::now();
   const auto input = RESULTS_PATH / "CollatedData";
   const auto output = RESULTS_PATH / "Visualizations" / "FaultCount";
   const auto parameters = GenerateRange(cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution);
   auto styles = BuildMetricSeriesStyles(cfg);
   // Fault-count figures also publish concrete encodings behind requested overhead groups.
-  for (const auto& circuit : cfg.circuitConfigs)
-    for (const auto& component : Circuit::GetComponentCircuitConfigurations(circuit))
-      for (const auto& requestedEncoding : cfg.encodings)
+  for (const auto& circuit : cfg.circuitConfigs) {
+    for (const auto& component : Circuit::GetComponentCircuitConfigurations(circuit)) {
+      for (const auto& requestedEncoding : cfg.encodings) {
         for (const auto& encoding : Encoding::GetComponentEncodingSchemes(
-                 requestedEncoding, component, {cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution}))
-          for (const auto& noise : cfg.noises)
+                 requestedEncoding, component, {cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution})) {
+          for (const auto& noise : cfg.noises) {
             styles.Register(component, noise, encoding, "StabilizerState");
+          }
+        }
+      }
+    }
+  }
   const auto coverage = std::clamp(cfg.confidenceLevel / 100.0, 1e-12, 1.0);
-  double rendering = 0, loading = 0;
+  double rendering = 0;
+  double loading = 0;
   std::size_t plots = 0;
   std::set<std::filesystem::path> renderedContexts;
-  for (const auto& circuit : cfg.circuitConfigs)
-    for (const auto& requestedEncoding : cfg.encodings)
-      for (const auto& noise : cfg.noises)
+  for (const auto& circuit : cfg.circuitConfigs) {
+    for (const auto& requestedEncoding : cfg.encodings) {
+      for (const auto& noise : cfg.noises) {
         for (const auto& decoder : cfg.decoders) {
           auto components = Circuit::GetComponentCircuitConfigurations(circuit);
           std::set<std::string> encodingTargets{requestedEncoding};
-          for (const auto& component : components)
+          for (const auto& component : components) {
             for (const auto& leaf : Encoding::GetComponentEncodingSchemes(
-                     requestedEncoding, component,
-                     {cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution}))
+                     requestedEncoding, component, {cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution})) {
               encodingTargets.insert(leaf);
+            }
+          }
           for (const auto& encoding : encodingTargets) {
-          const auto& decoders = GetVisualizationDecoders(
-              cfg, encoding, circuit, backend, decoderSelections);
-          if (std::find(decoders.begin(), decoders.end(), decoder) == decoders.end()) continue;
-          auto targets = components;
-          const bool composite = (components.size() > 1);
-          if (composite)
-            targets.push_back(circuit);
-          const auto context = [&](const std::string& target) {
-            return Experiment::GetExperimentPath(
-                target,
-                encoding,
-                noise,
-                cfg.physicalMetric,
-                "StabilizerState",
-                decoder,
-                cfg.noisePlacement,
-                     cfg.decompositionApproximationTolerance);
-          };
-          std::erase_if(targets, [&](const std::string& target) {
-            return !renderedContexts.insert(context(target)).second;
-          });
-          FaultCountFitCache fitCache;
-          // Rounded parameter directories cannot be prepared concurrently with one another.
-          std::size_t next = 0;
-          while (next < parameters.size()) {
-            const auto first = next;
-            std::set<std::string> directories;
-            while (next < parameters.size() && directories.insert(ToScientificString(parameters[next])).second)
-              ++next;
-            std::vector<std::size_t> indices(next - first);
-            std::iota(indices.begin(), indices.end(), 0);
-            std::vector<std::vector<std::string>> commands(indices.size());
-            std::vector<std::exception_ptr> failures(indices.size());
-            std::vector<double> reads(indices.size());
-            std::for_each(std::execution::par, indices.begin(), indices.end(), [&](std::size_t i) {
-              try {
-                const double parameter = parameters[first + i];
-                const auto strength = ToScientificString(parameter);
-                std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>
-                    exact, fit;
-                std::map<std::string, FaultCountData> metadata;
-                const auto loadStart = std::chrono::steady_clock::now();
-                for (const auto& target : targets) {
-                  for (const auto& estimator : cfg.estimators) {
-                    const auto file = input / context(target) / strength / (estimator + "_FaultCount.bin");
-                    if (!std::filesystem::exists(file)) {
-                      bool leaf = false;
-                      if (!composite || target != circuit) {
-                        const auto leafEncodings = Encoding::GetComponentEncodingSchemes(
-                            requestedEncoding, target, {parameter, parameter, 1});
-                        leaf = std::find(leafEncodings.begin(), leafEncodings.end(), encoding) != leafEncodings.end();
+            const auto& decoders = GetVisualizationDecoders(cfg, encoding, circuit, backend, decoderSelections);
+            if (std::find(decoders.begin(), decoders.end(), decoder) == decoders.end()) {
+              continue;
+            }
+            auto targets = components;
+            const bool composite = (components.size() > 1);
+            if (composite) {
+              targets.push_back(circuit);
+            }
+            const auto context = [&](const std::string& target) {
+              return Experiment::GetExperimentPath(
+                  target,
+                  encoding,
+                  noise,
+                  cfg.physicalMetric,
+                  "StabilizerState",
+                  decoder,
+                  cfg.noisePlacement,
+                  cfg.decompositionApproximationTolerance);
+            };
+            std::erase_if(
+                targets, [&](const std::string& target) { return !renderedContexts.insert(context(target)).second; });
+            FaultCountFitCache fitCache;
+            // Rounded parameter directories cannot be prepared concurrently with one another.
+            std::size_t next = 0;
+            while (next < parameters.size()) {
+              const auto first = next;
+              std::set<std::string> directories;
+              while (next < parameters.size() && directories.insert(ToScientificString(parameters[next])).second) {
+                ++next;
+              }
+              std::vector<std::size_t> indices(next - first);
+              std::iota(indices.begin(), indices.end(), 0);
+              std::vector<std::vector<std::string>> commands(indices.size());
+              std::vector<std::exception_ptr> failures(indices.size());
+              std::vector<double> reads(indices.size());
+              std::for_each(std::execution::par, indices.begin(), indices.end(), [&](std::size_t i) {
+                try {
+                  const double parameter = parameters[first + i];
+                  const auto strength = ToScientificString(parameter);
+                  std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>
+                      exact, fit;
+                  std::map<std::string, FaultCountData> metadata;
+                  const auto loadStart = std::chrono::steady_clock::now();
+                  for (const auto& target : targets) {
+                    for (const auto& estimator : cfg.estimators) {
+                      const auto file = input / context(target) / strength / (estimator + "_FaultCount.bin");
+                      if (!std::filesystem::exists(file)) {
+                        bool leaf = false;
+                        if (!composite || target != circuit) {
+                          const auto leafEncodings = Encoding::GetComponentEncodingSchemes(
+                              requestedEncoding, target, {parameter, parameter, 1});
+                          leaf = std::find(leafEncodings.begin(), leafEncodings.end(), encoding) != leafEncodings.end();
+                        }
+                        if (leaf && !std::filesystem::exists(file.parent_path())) {
+                          continue;
+                        }
+                        if (leaf) {
+                          throw std::runtime_error("Missing constituent fault-count product: " + file.string());
+                        }
+                        // Remove only named derived figures for an unavailable aggregate.
+                        // Raw records and valid constituent products are never touched.
+                        const auto directory = output / context(target) / strength;
+                        const auto prefix = composite && target == circuit ? "Combined" : SanitizeFilenameToken(target);
+                        for (const auto* suffix :
+                             {"_FaultCountExpectation", "_FaultCountVariance", "_AcceptanceProbability"}) {
+                          std::filesystem::remove(directory / (prefix + suffix + "." + cfg.plotExtension));
+                          std::filesystem::remove(directory / (prefix + suffix + ".gnuplot"));
+                        }
+                        continue;
                       }
-                      if (leaf)
-                        throw std::runtime_error("Missing constituent fault-count product: " + file.string());
-                      // Remove only named derived figures for an unavailable aggregate.
-                      // Raw records and valid constituent products are never touched.
-                      const auto directory = output / context(target) / strength;
-                      const auto prefix = composite && target == circuit ? "Combined" : SanitizeFilenameToken(target);
-                      for (const auto* suffix : {"_FaultCountExpectation", "_FaultCountVariance", "_AcceptanceProbability"}) {
-                        std::filesystem::remove(directory / (prefix + suffix + "." + cfg.plotExtension));
-                        std::filesystem::remove(directory / (prefix + suffix + ".gnuplot"));
+                      auto data = ReadFaultCountData(file, cfg.confidenceLevel, std::nullopt, true, &fitCache);
+                      if (data.exact[0].empty()) {
+                        continue;  // Explicitly unavailable aggregate grid.
                       }
+                      exact[estimator][target] = std::move(data.exact);
+                      fit[estimator][target] = std::move(data.fit);
+                      metadata.try_emplace(target, std::move(data));
+                    }
+                  }
+                  reads[i] = std::chrono::duration<double>(std::chrono::steady_clock::now() - loadStart).count();
+                  for (const auto& target : targets) {
+                    if (!metadata.contains(target)) {
                       continue;
                     }
-                    auto data = ReadFaultCountData(file, cfg.confidenceLevel, std::nullopt, true, &fitCache);
-                    if (data.exact[0].empty())
-                      continue;  // Explicitly unavailable aggregate grid.
-                    exact[estimator][target] = std::move(data.exact);
-                    fit[estimator][target] = std::move(data.fit);
-                    metadata.try_emplace(target, std::move(data));
+                    const bool combined = (composite && target == circuit);
+                    const auto directory = output / context(target) / strength;
+                    const auto safe = SanitizeFilenameToken(target);
+                    const auto probabilityFile =
+                        directory / (combined ? "FaultProbability_Data.txt" : safe + "_FaultProbability_Data.txt");
+                    const auto& data = metadata.at(target);
+                    WriteData(probabilityFile, data.probability);
+                    const auto acceptanceCommand = PrepareAcceptanceProbabilityPlot(
+                        cfg,
+                        data,
+                        directory,
+                        combined ? "Combined_AcceptanceProbability" : safe + "_AcceptanceProbability",
+                        target + " | " + encoding + " | " + decoder + "\n" + noise + " | " + cfg.physicalMetric + ": " +
+                            strength);
+                    if (!acceptanceCommand.empty()) {
+                      commands[i].push_back(acceptanceCommand);
+                    }
+                    auto prepared = PrepareFaultCountPlotsForTarget(
+                        cfg,
+                        target,
+                        encoding,
+                        noise,
+                        decoder,
+                        directory,
+                        combined ? "Combined_FaultCountExpectation" : safe + "_FaultCountExpectation",
+                        combined ? "Combined_FaultCountVariance" : safe + "_FaultCountVariance",
+                        data.probability,
+                        probabilityFile,
+                        exact,
+                        fit,
+                        combined ? components : std::vector<std::string>{target},
+                        cfg.estimators.front(),
+                        parameter,
+                        coverage,
+                        sweepFactorAttribute,
+                        1e-12,
+                        data.conditional ? "P(k|A)" : "P(k)",
+                        &styles);
+                    commands[i].insert(
+                        commands[i].end(),
+                        std::make_move_iterator(prepared.begin()),
+                        std::make_move_iterator(prepared.end()));
                   }
+                } catch (...) {
+                  failures[i] = std::current_exception();
                 }
-                reads[i] = std::chrono::duration<double>(std::chrono::steady_clock::now() - loadStart).count();
-                for (const auto& target : targets) {
-                  if (!metadata.contains(target))
-                    continue;
-                  const bool combined = (composite && target == circuit);
-                  const auto directory = output / context(target) / strength;
-                  const auto safe = SanitizeFilenameToken(target);
-                  const auto probabilityFile =
-                      directory / (combined ? "FaultProbability_Data.txt" : safe + "_FaultProbability_Data.txt");
-                  const auto& data = metadata.at(target);
-                  WriteData(probabilityFile, data.probability);
-                  const auto acceptanceCommand = PrepareAcceptanceProbabilityPlot(
-                      cfg, data, directory, combined ? "Combined_AcceptanceProbability" : safe + "_AcceptanceProbability",
-                      target + " | " + encoding + " | " + decoder + "\n" + noise + " | " + cfg.physicalMetric +
-                          ": " + strength);
-                  if (!acceptanceCommand.empty())
-                    commands[i].push_back(acceptanceCommand);
-                  auto prepared = PrepareFaultCountPlotsForTarget(
-                      cfg,
-                      target,
-                      encoding,
-                      noise,
-                      decoder,
-                      directory,
-                      combined ? "Combined_FaultCountExpectation" : safe + "_FaultCountExpectation",
-                      combined ? "Combined_FaultCountVariance" : safe + "_FaultCountVariance",
-                      data.probability,
-                      probabilityFile,
-                      exact,
-                      fit,
-                      combined ? components : std::vector<std::string>{target},
-                      cfg.estimators.front(),
-                      parameter,
-                      coverage,
-                      sweepFactorAttribute,
-                      1e-12,
-                      data.conditional ? "P(k|A)" : "P(k)",
-                      &styles);
-                  commands[i].insert(
-                      commands[i].end(),
-                      std::make_move_iterator(prepared.begin()),
-                      std::make_move_iterator(prepared.end()));
+              });
+              for (const auto& failure : failures) {
+                if (failure) {
+                  std::rethrow_exception(failure);
                 }
-              } catch (...) {
-                failures[i] = std::current_exception();
               }
-            });
-            for (const auto& failure : failures)
-              if (failure)
-                std::rethrow_exception(failure);
-            loading += std::accumulate(reads.begin(), reads.end(), 0.0);
-            std::vector<std::string> sessions;
-            for (const auto& group : commands) {
-              plots += group.size();
-              if (commands.size() >= std::max(1u, std::thread::hardware_concurrency())) {
-                std::string session;
-                for (const auto& command : group)
-                  session += command;
-                if (!session.empty())
-                  sessions.push_back(std::move(session));
-              } else
-                sessions.insert(sessions.end(), group.begin(), group.end());
+              loading += std::accumulate(reads.begin(), reads.end(), 0.0);
+              std::vector<std::string> sessions;
+              for (const auto& group : commands) {
+                plots += group.size();
+                if (commands.size() >= std::max(1u, std::thread::hardware_concurrency())) {
+                  std::string session;
+                  for (const auto& command : group) {
+                    session += command;
+                  }
+                  if (!session.empty()) {
+                    sessions.push_back(std::move(session));
+                  }
+                } else {
+                  sessions.insert(sessions.end(), group.begin(), group.end());
+                }
+              }
+              const auto renderStart = std::chrono::steady_clock::now();
+              if (!Quiet()) {
+                std::cout << "FaultCount: rendering "
+                          << std::accumulate(
+                                 commands.begin(),
+                                 commands.end(),
+                                 std::size_t{0},
+                                 [](std::size_t n, const auto& group) { return n + group.size(); })
+                          << " plots in " << sessions.size() << " sessions" << std::endl;
+              }
+              ExecuteGnuplotCommands(sessions);
+              rendering += std::chrono::duration<double>(std::chrono::steady_clock::now() - renderStart).count();
             }
-            const auto renderStart = std::chrono::steady_clock::now();
-            if (!Quiet())
-              std::cout << "FaultCount: rendering "
-                        << std::accumulate(
-                               commands.begin(),
-                               commands.end(),
-                               std::size_t{0},
-                               [](std::size_t n, const auto& group) { return n + group.size(); })
-                        << " plots in " << sessions.size() << " sessions" << std::endl;
-            ExecuteGnuplotCommands(sessions);
-            rendering += std::chrono::duration<double>(std::chrono::steady_clock::now() - renderStart).count();
           }
         }
-          }
+      }
+    }
+  }
   const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-  if (!Quiet())
+  if (!Quiet()) {
     std::cout << "FaultCount: elapsed=" << elapsed << " s; distribution contexts=0; plots=" << plots
               << "; wall seconds: setup=0 probabilities=0 preparation=" << elapsed - rendering
               << " rendering=" << rendering << "; worker seconds: collated-and-counts=" << loading << std::endl;
+  }
 }

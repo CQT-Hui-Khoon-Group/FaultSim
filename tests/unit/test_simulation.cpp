@@ -81,11 +81,9 @@ class SimulationTest : public ::testing::Test {
     /// @brief Initialize the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      // Create temporary test directory
       testDir = std::filesystem::temp_directory_path() / "FaultSimSimulationTest";
       std::filesystem::create_directories(testDir);
 
-      // Create test configuration files
       CreateTestConfigs();
     }
 
@@ -93,7 +91,6 @@ class SimulationTest : public ::testing::Test {
     /// @brief Remove the temporary fixture directory.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      // Clean up test directory
       std::filesystem::remove_all(testDir);
     }
 
@@ -101,19 +98,16 @@ class SimulationTest : public ::testing::Test {
     /// @brief Write example identifier text files; these are not parsed as runnable INI configurations.
     ////////////////////////////////////////////////////////////
     void CreateTestConfigs() {
-      // Create test circuit config
       std::filesystem::path circuitConfigPath = testDir / "test_circuit_config.txt";
       std::ofstream circuitFile(circuitConfigPath);
       circuitFile << "Memory(+X)\n";
       circuitFile.close();
 
-      // Create test encoding config
       std::filesystem::path encodingConfigPath = testDir / "test_encoding_config.txt";
       std::ofstream encodingFile(encodingConfigPath);
       encodingFile << "RotatedSurfaceCode(qubits=5,depth=10)\n";
       encodingFile.close();
 
-      // Create test noise config
       std::filesystem::path noiseConfigPath = testDir / "test_noise_config.txt";
       std::ofstream noiseFile(noiseConfigPath);
       noiseFile << "Depolarizing(X:1|Y:1|Z:1)\n";
@@ -130,7 +124,6 @@ class SimulationTest : public ::testing::Test {
 /// @brief Check example parameters, generic identifier splitting, and Noise construction without running Simulation.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulationTest, ExampleIdentifiersParseAndNoiseConstructs) {
-  // Test valid parameters for the Simulation function
   std::string circuitName = "Memory(+X)";
   std::string encodingScheme = "RotatedSurfaceCode(qubits=5,depth=10)";
   std::string noiseScheme = "Depolarizing(X:1|Y:1|Z:1)";
@@ -144,7 +137,6 @@ TEST_F(SimulationTest, ExampleIdentifiersParseAndNoiseConstructs) {
   (void)parallel;
   (void)quickSimulation;
 
-  // Validate all parameters before calling Simulation
   EXPECT_FALSE(circuitName.empty());
   EXPECT_FALSE(encodingScheme.empty());
   EXPECT_FALSE(noiseScheme.empty());
@@ -155,7 +147,6 @@ TEST_F(SimulationTest, ExampleIdentifiersParseAndNoiseConstructs) {
   EXPECT_GT(confidenceLevel, 0.0);
   EXPECT_LE(confidenceLevel, 100.0);
 
-  // Test parameter parsing functionality
   auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitName);
   EXPECT_EQ(circuitType, "Memory");
   EXPECT_FALSE(circuitArgs.empty());
@@ -168,12 +159,10 @@ TEST_F(SimulationTest, ExampleIdentifiersParseAndNoiseConstructs) {
   EXPECT_EQ(noiseType, "Depolarizing");
   EXPECT_EQ(noiseArgs, "X:1|Y:1|Z:1");
 
-  // Test that we can create basic components that Simulation would use
   Noise noise(noiseScheme, noiseRange);
   std::string noiseId = noise.GetNoiseIdentifier();
   EXPECT_FALSE(noiseId.empty());
 
-  // Test parameter validation without creating Circuit objects
   EXPECT_FALSE(circuitType.empty());
   EXPECT_FALSE(encodingType.empty());
   EXPECT_FALSE(noiseType.empty());
@@ -191,20 +180,17 @@ TEST_F(SimulationTest, ExampleExperimentIdentifiersSplitIntoComponents) {
   bool quickSimulation = false;
   (void)quickSimulation;
 
-  // Test parameter validation without creating Experiment objects
   EXPECT_FALSE(circuitName.empty());
   EXPECT_FALSE(noiseScheme.empty());
   EXPECT_FALSE(encodingScheme.empty());
   EXPECT_FALSE(decoderNames.empty());
 
-  // Test that the parameters are valid
   auto [min, max, resolution] = noiseRange;
   EXPECT_GE(min, 0.0);
   EXPECT_LE(max, 1.0);
   EXPECT_GT(resolution, 0);
   EXPECT_LE(min, max);
 
-  // Test parameter parsing
   auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitName);
   EXPECT_FALSE(circuitType.empty());
 
@@ -222,7 +208,6 @@ TEST_F(SimulationTest, NoiseSchemesConstructWithExpectedIdentifiers) {
   std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
   (void)noiseRange;
 
-  // Test various noise schemes
   std::vector<std::string> noiseSchemes = {
       "Depolarizing(X:1|Y:1|Z:1)",
       "AmplitudeDamping",
@@ -235,12 +220,10 @@ TEST_F(SimulationTest, NoiseSchemesConstructWithExpectedIdentifiers) {
     std::string identifier = noise.GetNoiseIdentifier();
     EXPECT_FALSE(identifier.empty());
 
-    // Test that identifier contains the expected noise type
     auto [noiseType, noiseArgs] = ParseParameterizedIdentifier(scheme);
     EXPECT_TRUE(identifier.find(noiseType) != std::string::npos);
   }
 
-  // Test noise range validation
   std::vector<std::tuple<double, double, std::size_t>> testRanges = {
       {0.001, 0.01, 5}, {0.01, 0.1, 10}, {0.1, 1.0, 20}, {0.0, 1.0, 100}};
 
@@ -266,7 +249,6 @@ TEST_F(SimulationTest, ExampleMemoryIdentifiersExposeStateArguments) {
   std::vector<std::string> decoderNames = {"MWPM"};
   std::string encodingScheme = "RotatedSurfaceCode(qubits=5,depth=10)";
 
-  // Test various circuit types
   std::vector<std::string> circuitConfigs = {"Memory(+X)", "Memory(-Y)", "Memory(+Z)"};
 
   std::vector<std::string> noiseTypes = {"Depolarizing", "AmplitudeDamping", "Unitary(Z)"};
@@ -274,13 +256,11 @@ TEST_F(SimulationTest, ExampleMemoryIdentifiersExposeStateArguments) {
   for (const auto& circuitConfig : circuitConfigs) {
     for (const auto& noiseType : noiseTypes) {
       (void)noiseType;
-      // Test parameter validation without creating Circuit objects
       auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
       EXPECT_FALSE(circuitType.empty());
 
       if (circuitType == "Memory") {
         EXPECT_FALSE(circuitArgs.empty());
-        // Test valid Pauli eigenstates
         EXPECT_TRUE(
             circuitArgs == "+X" || circuitArgs == "-X" || circuitArgs == "+Y" || circuitArgs == "-Y" ||
             circuitArgs == "+Z" || circuitArgs == "-Z");
@@ -288,12 +268,10 @@ TEST_F(SimulationTest, ExampleMemoryIdentifiersExposeStateArguments) {
     }
   }
 
-  // Test invalid circuit configurations
   std::vector<std::string> invalidConfigs = {"InvalidCircuit", "Memory(InvalidState)", "Random(Invalid)"};
 
   for (const auto& invalidConfig : invalidConfigs) {
     auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(invalidConfig);
-    // Test that invalid configs are detected during parsing
     if (circuitType == "Memory" && circuitArgs.find("Invalid") != std::string::npos) {
       EXPECT_TRUE(true);  // Invalid state detected
     } else if (circuitType == "Random" && circuitArgs.find("Invalid") != std::string::npos) {
@@ -306,7 +284,6 @@ TEST_F(SimulationTest, ExampleMemoryIdentifiersExposeStateArguments) {
 /// @brief Check generic type/argument splitting for example circuit, encoding, and noise strings.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulationTest, ExampleComponentIdentifiersExposeArguments) {
-  // Test circuit parameter parsing
   std::vector<std::string> testCircuits = {"Memory(+X)", "Memory(-Y)", "Memory(+Z)", "Random(Unitary|2|1)"};
 
   for (const auto& circuit : testCircuits) {
@@ -315,14 +292,12 @@ TEST_F(SimulationTest, ExampleComponentIdentifiersExposeArguments) {
 
     if (type == "Memory") {
       EXPECT_FALSE(args.empty());
-      // Test valid Pauli eigenstates
       EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
     } else if (type == "Random") {
       EXPECT_FALSE(args.empty());
     }
   }
 
-  // Test encoding scheme parsing
   std::vector<std::string> testEncodings = {
       "RotatedSurfaceCode(qubits=5,depth=10)", "RotatedSurfaceCode(qubits=3,depth=5)", "SteaneCode", "None"};
 
@@ -337,7 +312,6 @@ TEST_F(SimulationTest, ExampleComponentIdentifiersExposeArguments) {
     }
   }
 
-  // Test noise scheme parsing
   std::vector<std::string> testNoiseSchemes = {
       "Depolarizing(X:1|Y:1|Z:1)",
       "AmplitudeDamping",
@@ -364,10 +338,10 @@ TEST_F(SimulationTest, ExampleComponentIdentifiersExposeArguments) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check arithmetic means and example batch/threshold literals; no confidence intervals or convergence are computed.
+/// @brief Check arithmetic means and example batch/threshold literals; no confidence intervals or convergence are
+/// computed.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulationTest, ArithmeticMeansStayBoundedForExampleDatasets) {
-  // Test confidence interval calculations with various data sets
   std::vector<std::vector<double>> testDataSets = {
       {1.0, 2.0, 3.0, 4.0, 5.0},
       {0.1, 0.2, 0.3, 0.4, 0.5},
@@ -378,15 +352,13 @@ TEST_F(SimulationTest, ArithmeticMeansStayBoundedForExampleDatasets) {
 
   for (const auto& data : testDataSets) {
     for (const auto& confidence : confidenceLevels) {
-      (void)confidence;  // Suppress unused variable warning
+      (void)confidence;
       // Only the mean is evaluated; the confidence level is unused.
       double mean = Mean(data);
 
-      // Basic validation
       EXPECT_GE(mean, 0.0);
       EXPECT_TRUE(std::isfinite(mean));
 
-      // Test that mean is within reasonable bounds
       double minVal = *std::min_element(data.begin(), data.end());
       double maxVal = *std::max_element(data.begin(), data.end());
       EXPECT_GE(mean, minVal);
@@ -394,20 +366,17 @@ TEST_F(SimulationTest, ArithmeticMeansStayBoundedForExampleDatasets) {
     }
   }
 
-  // Test batch size validation
   std::vector<std::size_t> validBatchSizes = {2, 10, 100, 1000, 10000};  // Start with 2 to avoid variance issues
 
   for (std::size_t batchSize : validBatchSizes) {
     EXPECT_GT(batchSize, 1U);  // Variance requires at least 2 data points
 
-    // Test that batch size works with statistical functions
     std::vector<double> batchData(batchSize, 1.0);
     double mean = Mean(batchData);
 
     EXPECT_DOUBLE_EQ(mean, 1.0);
   }
 
-  // Test convergence threshold validation
   std::vector<double> validThresholds = {1e-9, 1e-6, 1e-3, 0.01, 0.1, 1.0};
 
   for (double threshold : validThresholds) {
@@ -418,7 +387,6 @@ TEST_F(SimulationTest, ArithmeticMeansStayBoundedForExampleDatasets) {
     std::vector<double> testData = {1.0, 2.0, 3.0, 4.0, 5.0};
     // Only the mean is evaluated here.
     double mean = Mean(testData);
-    // Test that mean is within reasonable bounds
     double minVal = *std::min_element(testData.begin(), testData.end());
     double maxVal = *std::max_element(testData.begin(), testData.end());
     EXPECT_GE(mean, minVal);
@@ -430,35 +398,29 @@ TEST_F(SimulationTest, ArithmeticMeansStayBoundedForExampleDatasets) {
 /// @brief Check decoder identifier splitting and uniqueness of example lists without executing decoding.
 ////////////////////////////////////////////////////////////
 TEST_F(SimulationTest, DecoderIdentifiersParseWithoutArguments) {
-  // Test valid decoder names
   std::vector<std::string> validDecoders = {"MWPM", "Native"};
 
   for (const auto& decoder : validDecoders) {
     EXPECT_FALSE(decoder.empty());
 
-    // Test that we can parse each decoder name
     auto [type, args] = ParseParameterizedIdentifier(decoder);
     EXPECT_EQ(type, decoder);
     EXPECT_TRUE(args.empty());
   }
 
-  // Test decoder combinations
   std::vector<std::vector<std::string>> decoderCombinations = {{"MWPM"}, {"MWPM", "Native"}, {"Native", "MWPM"}};
 
   for (const auto& combination : decoderCombinations) {
     EXPECT_FALSE(combination.empty());
 
-    // Test that each decoder in the combination is valid
     for (const auto& decoder : combination) {
       EXPECT_FALSE(decoder.empty());
 
-      // Test that we can parse each decoder name
       auto [type, args] = ParseParameterizedIdentifier(decoder);
       EXPECT_EQ(type, decoder);
       EXPECT_TRUE(args.empty());
     }
 
-    // Test that combinations are unique
     std::set<std::string> uniqueDecoders(combination.begin(), combination.end());
     EXPECT_EQ(uniqueDecoders.size(), combination.size());
   }

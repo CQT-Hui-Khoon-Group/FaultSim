@@ -34,11 +34,11 @@
 #include <random>
 #include <set>
 #include <sstream>
-#include <stim/util_top/has_flow.h>
-#include <stim/util_top/circuit_vs_tableau.h>
-#include <stim/util_top/stabilizers_to_tableau.h>
 #include <stim/search/graphlike/algo.h>
 #include <stim/simulators/error_analyzer.h>
+#include <stim/util_top/circuit_vs_tableau.h>
+#include <stim/util_top/has_flow.h>
+#include <stim/util_top/stabilizers_to_tableau.h>
 #include <test_paths.hpp>
 #include <unordered_map>
 #include <unordered_set>
@@ -59,7 +59,7 @@ TEST(RotatedSurfaceSurgery, YTransitionValidatesDistance) {
 /// readout must terminate the volume even without a terminal physical M gate.
 ////////////////////////////////////////////////////////////
 TEST(RotatedSurfaceSpacetime, IdealMemoryBoundaries) {
-  for (char axis : {'X', 'Y', 'Z'})
+  for (char axis : {'X', 'Y', 'Z'}) {
     for (bool positive : {false, true}) {
       SCOPED_TRACE(std::string(positive ? "+" : "-") + axis);
       const PauliEigenstate initial{{{0}, {axis, positive}}};
@@ -88,43 +88,51 @@ TEST(RotatedSurfaceSpacetime, IdealMemoryBoundaries) {
       EXPECT_EQ(first.noisePlacementIdentifier, noise.GetNoisePlacementIdentifier());
       EXPECT_TRUE(first.cachedPreparation);
       EXPECT_TRUE(first.idealReadout);
-      std::size_t caps = 0, idealSides = 0;
+      std::size_t caps = 0;
+      std::size_t idealSides = 0;
       double last = 0;
       for (const auto& face : first.spacetimeDefects) {
         caps += face.temporal;
         idealSides += face.ideal && !face.temporal;
         if (face.temporal) {
           EXPECT_TRUE(face.ideal);
-          if (axis == 'Y')
+          if (axis == 'Y') {
             EXPECT_TRUE(face.type == 'X' || face.type == 'Z');
-          else
+          } else {
             EXPECT_EQ(face.type, axis == 'X' ? 'Z' : 'X');
+          }
           if (face.label.starts_with("Preparation")) {
             EXPECT_NE(face.label.find(std::string(positive ? "+" : "-") + axis), std::string::npos);
           }
         }
-        for (const auto& p : face.vertices)
+        for (const auto& p : face.vertices) {
           last = std::max(last, p[2]);
+        }
       }
       EXPECT_EQ(caps, axis == 'Y' ? 4U : 2U);
       EXPECT_GT(idealSides, 0U);
       double depth = first.preparation.size() + first.readout.size();
-      for (const auto& batch : first.batches)
+      for (const auto& batch : first.batches) {
         depth += MaxDepth(batch);
+      }
       EXPECT_EQ(last, depth);
       // Endpoint wrapping closes all corner lines without branches, including
       // the two diagonal pairings of ideal Y preparation/observation.
       std::map<std::array<double, 3>, std::set<std::array<double, 3>>> graph;
-      for (const auto& face : first.spacetimeDefects)
-        if (face.type == 'Y' && !face.temporal)
+      for (const auto& face : first.spacetimeDefects) {
+        if (face.type == 'Y' && !face.temporal) {
           for (std::size_t i = 1; i < face.vertices.size(); ++i) {
             graph[face.vertices[i - 1]].insert(face.vertices[i]);
             graph[face.vertices[i]].insert(face.vertices[i - 1]);
           }
+        }
+      }
       ASSERT_FALSE(graph.empty());
-      for (const auto& [point, neighbors] : graph)
+      for (const auto& [point, neighbors] : graph) {
         EXPECT_EQ(neighbors.size(), 2U);
+      }
     }
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -144,35 +152,42 @@ TEST(RotatedSurfaceSpacetime, HadamardHasFourContinuousCornerPaths) {
     const auto description = encoding().DescribeCircuit("H", noise, "StabilizerState");
     using Point = std::array<double, 3>;
     std::map<Point, std::set<Point>> graph;
-    for (const auto& face : description.spacetimeDefects)
-      if (face.type == 'Y' && !face.temporal && !face.ideal)
+    for (const auto& face : description.spacetimeDefects) {
+      if (face.type == 'Y' && !face.temporal && !face.ideal) {
         for (std::size_t i = 1; i < face.vertices.size(); ++i) {
           graph[face.vertices[i - 1]].insert(face.vertices[i]);
           graph[face.vertices[i]].insert(face.vertices[i - 1]);
         }
+      }
+    }
     const double start = description.preparation.size();
     double end = start;
-    for (const auto& batch : description.batches)
+    for (const auto& batch : description.batches) {
       end += MaxDepth(batch);
+    }
     std::set<Point> visited;
     std::size_t components = 0;
     for (const auto& [point, neighbors] : graph) {
-      if (visited.contains(point))
+      if (visited.contains(point)) {
         continue;
+      }
       ++components;
       std::vector<Point> pending{point};
-      std::size_t initialEnds = 0, finalEnds = 0;
+      std::size_t initialEnds = 0;
+      std::size_t finalEnds = 0;
       while (!pending.empty()) {
         const auto p = pending.back();
         pending.pop_back();
-        if (!visited.insert(p).second)
+        if (!visited.insert(p).second) {
           continue;
+        }
         const auto& adjacent = graph.at(p);
         if (adjacent.size() == 1) {
           initialEnds += p[2] == start;
           finalEnds += p[2] == end;
-        } else
+        } else {
           EXPECT_EQ(adjacent.size(), 2U);
+        }
         pending.insert(pending.end(), adjacent.begin(), adjacent.end());
       }
       EXPECT_EQ(initialEnds, 1U);
@@ -217,7 +232,7 @@ TEST(RotatedSurfaceSpacetime, NoisyMemoryBoundaries) {
 /// @brief Y consumption closes both diagonal pairings and has a solid mixed-basis cap.
 ////////////////////////////////////////////////////////////
 TEST(RotatedSurfaceSpacetime, YReadoutTopologyClosesWithoutBranchesOrCapHoles) {
-  for (const int distance : {3, 5, 7})
+  for (const int distance : {3, 5, 7}) {
     for (const bool noisy : {false, true}) {
       SCOPED_TRACE(std::to_string(distance) + (noisy ? " noisy Y" : " S"));
       Noise noise("Depolarizing[CircuitLevel(0)]", {.001, .001, 1});
@@ -235,11 +250,12 @@ TEST(RotatedSurfaceSpacetime, YReadoutTopologyClosesWithoutBranchesOrCapHoles) {
       std::map<Point, std::set<Point>> graph;
       std::map<double, double> capArea;
       for (const auto& f : d.spacetimeDefects) {
-        if (f.type == 'Y' && !f.temporal)
+        if (f.type == 'Y' && !f.temporal) {
           for (std::size_t i = 1; i < f.vertices.size(); ++i) {
             graph[f.vertices[i - 1]].insert(f.vertices[i]);
             graph[f.vertices[i]].insert(f.vertices[i - 1]);
           }
+        }
         if (f.label == "Mixed-basis Y readout") {
           ASSERT_EQ(f.vertices.size(), 3U);
           const auto& a = f.vertices[0];
@@ -249,12 +265,15 @@ TEST(RotatedSurfaceSpacetime, YReadoutTopologyClosesWithoutBranchesOrCapHoles) {
         }
       }
       ASSERT_FALSE(graph.empty());
-      for (const auto& [p, neighbors] : graph)
+      for (const auto& [p, neighbors] : graph) {
         EXPECT_EQ(neighbors.size(), 2U);
+      }
       ASSERT_FALSE(capArea.empty());
-      for (const auto& [time, area] : capArea)
+      for (const auto& [time, area] : capArea) {
         EXPECT_DOUBLE_EQ(area, distance * distance);
+      }
     }
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -273,7 +292,7 @@ TEST(RotatedSurfaceSpacetime, PartialAndJointObservation) {
     noise.localization().ConstructNoiseMap(encoding, noise);
     const auto d = encoding().DescribeCircuit("Bell", noise, "StabilizerState");
     std::size_t outputs = 0;
-    for (const auto& face : d.spacetimeDefects)
+    for (const auto& face : d.spacetimeDefects) {
       if (face.temporal && face.ideal && !face.label.starts_with("Preparation")) {
         ++outputs;
         if (observable.second.empty()) {
@@ -282,6 +301,7 @@ TEST(RotatedSurfaceSpacetime, PartialAndJointObservation) {
           EXPECT_TRUE(face.label.starts_with("Joint Pauli observation factor"));
         }
       }
+    }
     EXPECT_EQ(outputs, observable.second.size() == 1 ? 1U : 2U);
   }
 }
@@ -289,7 +309,8 @@ TEST(RotatedSurfaceSpacetime, PartialAndJointObservation) {
 ////////////////////////////////////////////////////////////
 /// @brief Spacetime descriptions retain finalized physical timing without changing the circuit.
 ///
-/// Derives geometry from compiled H/S and a two-block Clifford schedule. Boundaries, temporal caps and primitive-owned domain walls are all
+/// Derives geometry from compiled H/S and a two-block Clifford schedule. Boundaries, temporal caps and primitive-owned
+/// domain walls are all
 /// required. Repeated description requests must leave every physical layer intact.
 ////////////////////////////////////////////////////////////
 TEST(RotatedSurfaceSurgery, CompiledSpacetimeUsesPhysicalTiming) {
@@ -300,7 +321,8 @@ TEST(RotatedSurfaceSurgery, CompiledSpacetimeUsesPhysicalTiming) {
         bell ? CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}} : CircuitLayout{{{operation, {{0}}}}};
     const auto stages = RotatedSurfaceCode::BuildCliffordSurgery(
         3, logical, bell ? std::vector<QubitCoordinates>{{0}, {1}} : std::vector<QubitCoordinates>{{0}});
-    std::size_t depth = 0, serialDepth = 0;
+    std::size_t depth = 0;
+    std::size_t serialDepth = 0;
     std::vector<CircuitLayout> before;
     for (const auto& stage : stages) {
       depth += stage.circuit.size();
@@ -309,7 +331,7 @@ TEST(RotatedSurfaceSurgery, CompiledSpacetimeUsesPhysicalTiming) {
     }
     EXPECT_GE(serialDepth, depth);
     if (!bell) {
-      EXPECT_EQ(serialDepth, depth); // A single logical input has no idle resource patch.
+      EXPECT_EQ(serialDepth, depth);  // A single logical input has no idle resource patch.
     }
     const auto defects = RotatedSurfaceCode::DescribeSurgerySpacetime(stages, {});
     ASSERT_FALSE(defects.empty());
@@ -332,25 +354,29 @@ TEST(RotatedSurfaceSurgery, CompiledSpacetimeUsesPhysicalTiming) {
     EXPECT_EQ(last, depth);
     if (operation == "S") {
       EXPECT_TRUE(std::any_of(defects.begin(), defects.end(), [&](const auto& face) {
-        return face.temporal && std::all_of(face.vertices.begin(), face.vertices.end(),
-            [&](const auto& p) { return p[2] == depth; });
-      })); // The consumed Y branch remains present through its final readout layer.
+        return face.temporal &&
+            std::all_of(face.vertices.begin(), face.vertices.end(), [&](const auto& p) { return p[2] == depth; });
+      }));  // The consumed Y branch remains present through its final readout layer.
     }
     if (operation == "H") {
       std::size_t firstSwap = 0;
       for (const auto& stage : stages) {
-        if (stage.label == "H: physical return swap") break;
+        if (stage.label == "H: physical return swap") {
+          break;
+        }
         firstSwap += stage.circuit.size();
       }
       for (const auto& face : defects) {
         if (face.temporal) {
-          for (const auto& p : face.vertices)
-            EXPECT_LT(p[2], firstSwap); // SWAP destinations are not new logical preparations.
+          for (const auto& p : face.vertices) {
+            EXPECT_LT(p[2], firstSwap);  // SWAP destinations are not new logical preparations.
+          }
         }
       }
     }
-    for (std::size_t stage = 0; stage < stages.size(); ++stage)
+    for (std::size_t stage = 0; stage < stages.size(); ++stage) {
       EXPECT_EQ(stages[stage].circuit, before[stage]);
+    }
   }
 }
 
@@ -363,9 +389,13 @@ TEST(RotatedSurfaceSpacetime, MovingCornersAndTransferredSites) {
     const auto first = RotatedSurfaceCode::DescribeSurgerySpacetime({stages.front()}, {});
     for (const auto point : std::array<std::array<double, 2>, 2>{{{d * 1.0, .5}, {d - .5, 0.0}}}) {
       EXPECT_TRUE(std::any_of(first.begin(), first.end(), [&](const auto& face) {
-        if (face.temporal || face.type != 'X')
+        if (face.temporal || face.type != 'X') {
           return false;
-        double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+        }
+        double minX = 1e9;
+        double maxX = -1e9;
+        double minY = 1e9;
+        double maxY = -1e9;
         for (const auto& p : face.vertices) {
           minX = std::min(minX, p[0]);
           maxX = std::max(maxX, p[0]);
@@ -375,37 +405,44 @@ TEST(RotatedSurfaceSpacetime, MovingCornersAndTransferredSites) {
         return point[0] >= minX && point[0] <= maxX && point[1] >= minY && point[1] <= maxY;
       }));
     }
-    for (std::size_t i = 1; i < stages.size(); ++i)
+    for (std::size_t i = 1; i < stages.size(); ++i) {
       if (stages[i].label == "H: physical return swap") {
         const auto faces = RotatedSurfaceCode::DescribeSurgerySpacetime({stages[i]}, {stages[i - 1]});
-        std::array<double, 2> lo{1e9, 1e9}, hi{-1e9, -1e9};
-        for (const auto* stage : {&stages[i - 1], &stages[i]})
-          for (const auto& q : stage->data)
+        std::array<double, 2> lo{1e9, 1e9};
+        std::array<double, 2> hi{-1e9, -1e9};
+        for (const auto* stage : {&stages[i - 1], &stages[i]}) {
+          for (const auto& q : stage->data) {
             for (std::size_t j = 0; j < 2; ++j) {
               lo[j] = std::min(lo[j], (q[j] - 1.) / 2);
               hi[j] = std::max(hi[j], (q[j] + 1.) / 2);
             }
-        std::size_t slopes = 0, twists = 0;
+          }
+        }
+        std::size_t slopes = 0;
+        std::size_t twists = 0;
         for (const auto& face : faces) {
           EXPECT_FALSE(face.temporal);
           if (face.label == "Physical transfer") {
-            if (face.type == 'Y')
+            if (face.type == 'Y') {
               ++twists;
-            else
+            } else {
               ++slopes;
+            }
             EXPECT_EQ(face.vertices.front()[2], 0);
             EXPECT_EQ(face.vertices.back()[2], 4);
             EXPECT_NE(face.vertices.front()[1], face.vertices.back()[1]);
           }
-          for (const auto& p : face.vertices)
+          for (const auto& p : face.vertices) {
             for (std::size_t j = 0; j < 2; ++j) {
               EXPECT_GE(p[j], lo[j]);
               EXPECT_LE(p[j], hi[j]);
             }
+          }
         }
         EXPECT_EQ(slopes, 4U);
         EXPECT_EQ(twists, 4U);
       }
+    }
   }
 }
 
@@ -416,8 +453,9 @@ TEST(RotatedSurfaceSpacetime, PrefixReadoutClosesVolume) {
   const auto stages = RotatedSurfaceCode::BuildHadamardSurgery(3);
   const auto faces = RotatedSurfaceCode::DescribeSurgerySpacetime(stages, {});
   for (const auto& cap : faces) {
-    if (!cap.temporal || cap.vertices.size() != 4 || cap.vertices.front()[2] == 0)
+    if (!cap.temporal || cap.vertices.size() != 4 || cap.vertices.front()[2] == 0) {
       continue;
+    }
     // Every cap corner must meet a spatial wall at that exact cycle. This
     // catches the floating top faces visible in a rotated native model.
     for (const auto& corner : cap.vertices) {
@@ -426,10 +464,13 @@ TEST(RotatedSurfaceSpacetime, PrefixReadoutClosesVolume) {
               faces.begin(),
               faces.end(),
               [&](const auto& wall) {
-                if (wall.temporal || (wall.type != 'X' && wall.type != 'Z') || wall.vertices.size() != 4)
+                if (wall.temporal || (wall.type != 'X' && wall.type != 'Z') || wall.vertices.size() != 4) {
                   return false;
+                }
                 for (std::size_t k = 1; k < 3; ++k) {
-                  std::array<double, 3> u{}, v{}, w{};
+                  std::array<double, 3> u{};
+                  std::array<double, 3> v{};
+                  std::array<double, 3> w{};
                   for (std::size_t j = 0; j < 3; ++j) {
                     u[j] = wall.vertices[k][j] - wall.vertices[0][j];
                     v[j] = wall.vertices[k + 1][j] - wall.vertices[0][j];
@@ -438,14 +479,18 @@ TEST(RotatedSurfaceSpacetime, PrefixReadoutClosesVolume) {
                   const auto dot = [](const auto& a, const auto& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
                   const double uu = dot(u, u), uv = dot(u, v), vv = dot(v, v), uw = dot(u, w), vw = dot(v, w);
                   const double denominator = uu * vv - uv * uv;
-                  if (denominator <= 1e-12)
+                  if (denominator <= 1e-12) {
                     continue;
-                  const double a = (vv * uw - uv * vw) / denominator, b = (uu * vw - uv * uw) / denominator;
+                  }
+                  const double a = (vv * uw - uv * vw) / denominator;
+                  const double b = (uu * vw - uv * uw) / denominator;
                   double residual = 0;
-                  for (std::size_t j = 0; j < 3; ++j)
+                  for (std::size_t j = 0; j < 3; ++j) {
                     residual += std::pow(w[j] - a * u[j] - b * v[j], 2);
-                  if (a >= -1e-10 && b >= -1e-10 && a + b <= 1 + 1e-10 && residual < 1e-18)
+                  }
+                  if (a >= -1e-10 && b >= -1e-10 && a + b <= 1 + 1e-10 && residual < 1e-18) {
                     return true;
+                  }
                 }
                 return false;
               }))
@@ -472,9 +517,11 @@ TEST(RotatedSurfaceSurgery, HadamardStagesPreserveLocalGeometry) {
     EXPECT_EQ(stages[distance - 1].data.size(), 2 * distance * distance - 1);
     EXPECT_EQ(stages[2 * distance - 1].data.size(), 2 * distance * distance);
     std::set<QubitCoordinates> expected;
-    for (std::uint16_t x = 1; x < 2 * distance; x += 2)
-      for (std::uint16_t y = 2 * distance + 1; y < 4 * distance; y += 2)
+    for (std::uint16_t x = 1; x < 2 * distance; x += 2) {
+      for (std::uint16_t y = 2 * distance + 1; y < 4 * distance; y += 2) {
         expected.insert({x, y});
+      }
+    }
     EXPECT_EQ((std::set<QubitCoordinates>(stages.back().data.begin(), stages.back().data.end())), expected);
     std::map<QubitCoordinates, std::set<QubitCoordinates>> neighbors;
     for (const auto& stage : stages) {
@@ -489,8 +536,9 @@ TEST(RotatedSurfaceSurgery, HadamardStagesPreserveLocalGeometry) {
       for (const auto& layer : stage.circuit) {
         std::set<QubitCoordinates> occupied;
         for (const auto& [operation, targets] : layer) {
-          for (const auto& target : targets)
+          for (const auto& target : targets) {
             ASSERT_TRUE(occupied.insert(target).second) << stage.label << ' ' << operation;
+          }
           if (TWO_QUBIT_OPERATIONS.contains(operation)) {
             ASSERT_EQ(operation, "CNOT");
             ASSERT_EQ(targets.size() % 2, 0);
@@ -506,8 +554,9 @@ TEST(RotatedSurfaceSurgery, HadamardStagesPreserveLocalGeometry) {
         }
       }
     }
-    for (const auto& [site, adjacent] : neighbors)
+    for (const auto& [site, adjacent] : neighbors) {
       EXPECT_LE(adjacent.size(), 4);
+    }
   }
 }
 
@@ -526,16 +575,15 @@ TEST(RotatedSurfaceSurgery, CompactCompilerRetainsOnlyRequiredWorkspace) {
       SCOPED_TRACE(d);
       SCOPED_TRACE(name);
       const bool two = name == "Bell" || name == "S-CX-St";
-      const CircuitLayout logical = name == "Bell"
-          ? CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}}
-          : name == "S-CX-St"
-              ? CircuitLayout{{{"S", {{0}}}}, {{"CNOT", {{1}, {0}}}}, {{"St", {{1}}}}}
-              : CircuitLayout{{{name, {{0}}}}};
-      const auto stages = RotatedSurfaceCode::BuildCliffordSurgery(d, logical,
-          two ? std::vector<QubitCoordinates>{{0}, {1}} : std::vector<QubitCoordinates>{{0}});
+      const CircuitLayout logical = name == "Bell" ? CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}}
+          : name == "S-CX-St" ? CircuitLayout{{{"S", {{0}}}}, {{"CNOT", {{1}, {0}}}}, {{"St", {{1}}}}}
+                              : CircuitLayout{{{name, {{0}}}}};
+      const auto stages = RotatedSurfaceCode::BuildCliffordSurgery(
+          d, logical, two ? std::vector<QubitCoordinates>{{0}, {1}} : std::vector<QubitCoordinates>{{0}});
       EXPECT_EQ(stages.back().data.size(), (two ? 2 : 1) * d * d);
       EXPECT_EQ(stages.back().checks.size(), (two ? 2 : 1) * (d * d - 1));
-      std::size_t cnots = 0, idle = 0;
+      std::size_t cnots = 0;
+      std::size_t idle = 0;
       std::map<QubitCoordinates, std::set<QubitCoordinates>> neighbors;
       for (const auto& stage : stages) {
         cnots += stage.label == "CNOT: prepare X ancilla";
@@ -547,9 +595,12 @@ TEST(RotatedSurfaceSurgery, CompactCompilerRetainsOnlyRequiredWorkspace) {
         for (const auto& layer : stage.circuit) {
           std::set<QubitCoordinates> occupied;
           for (const auto& [gate, targets] : layer) {
-            for (const auto& q : targets)
+            for (const auto& q : targets) {
               ASSERT_TRUE(occupied.insert(q).second) << stage.label << ' ' << gate;
-            if (!TWO_QUBIT_OPERATIONS.contains(gate)) continue;
+            }
+            if (!TWO_QUBIT_OPERATIONS.contains(gate)) {
+              continue;
+            }
             ASSERT_EQ(targets.size() % 2, 0);
             for (std::size_t i = 0; i < targets.size(); i += 2) {
               const auto& a = targets[i];
@@ -566,8 +617,9 @@ TEST(RotatedSurfaceSurgery, CompactCompilerRetainsOnlyRequiredWorkspace) {
       if (!two) {
         EXPECT_EQ(idle, 0);
       }
-      for (const auto& [q, adjacent] : neighbors)
+      for (const auto& [q, adjacent] : neighbors) {
         EXPECT_LE(adjacent.size(), 4);
+      }
       if (name == "S") {
         EXPECT_EQ(stages.size(), d + d / 2 + 3);
       }
@@ -593,24 +645,33 @@ TEST(RotatedSurfaceSurgery, CliffordStagesPreserveSignedLogicalAction) {
       SCOPED_TRACE(logicalOperation);
       CircuitLayout physical;
       const auto stages = cnot ? RotatedSurfaceCode::BuildCnotSurgery(distance)
-                               : phase ? RotatedSurfaceCode::BuildPhaseSurgery(distance)
-                                       : RotatedSurfaceCode::BuildHadamardSurgery(distance);
-      for (const auto& stage : stages)
+          : phase              ? RotatedSurfaceCode::BuildPhaseSurgery(distance)
+                               : RotatedSurfaceCode::BuildHadamardSurgery(distance);
+      for (const auto& stage : stages) {
         physical.insert(physical.end(), stage.circuit.begin(), stage.circuit.end());
+      }
       std::map<QubitCoordinates, std::size_t> indices;
-      for (const auto& layer : physical)
-        for (const auto& [operation, targets] : layer)
-          for (const auto& target : targets)
+      for (const auto& layer : physical) {
+        for (const auto& [operation, targets] : layer) {
+          for (const auto& target : targets) {
             indices.try_emplace(target, indices.size());
+          }
+        }
+      }
       std::map<std::pair<std::uint64_t, QubitCoordinates>, std::int32_t> measured;
       std::ostringstream text;
       for (std::size_t cycle = 0; cycle < physical.size(); ++cycle) {
         for (const auto& [operation, targets] : physical[cycle]) {
-          text << (operation == "CNOT" ? "CX" : operation == "SqrtXt" ? "SQRT_X_DAG" : operation == "SqrtX" ? "SQRT_X" : operation);
+          text
+              << (operation == "CNOT"         ? "CX"
+                      : operation == "SqrtXt" ? "SQRT_X_DAG"
+                      : operation == "SqrtX"  ? "SQRT_X"
+                                              : operation);
           for (const auto& target : targets) {
             text << ' ' << indices.at(target);
-            if (operation[0] == 'M')
+            if (operation[0] == 'M') {
               measured.emplace(std::pair{cycle, target}, measured.size());
+            }
           }
           text << '\n';
         }
@@ -631,14 +692,17 @@ TEST(RotatedSurfaceSurgery, CliffordStagesPreserveSignedLogicalAction) {
             const auto& source = generator < 2 ? control : target;
             input.second[source] = axis;
             output.second[source] = axis;
-            if (cnot && generator == 0)
+            if (cnot && generator == 0) {
               output.second[target] = axis;
-            if (cnot && generator == 3)
+            }
+            if (cnot && generator == 3) {
               output.second[control] = axis;
+            }
             if (phase && axis == 'X') {
               output.second[{1, 1}] = 'Y';
-              if (i > 1)
+              if (i > 1) {
                 output.second[{1, i}] = 'Z';
+              }
             }
             continue;
           }
@@ -661,8 +725,9 @@ TEST(RotatedSurfaceSurgery, CliffordStagesPreserveSignedLogicalAction) {
         }
         start.sign = resolved.negative;
         std::vector<std::int32_t> parity;
-        for (const auto& record : resolved.measurements)
+        for (const auto& record : resolved.measurements) {
           parity.push_back(measured.at(record));
+        }
         flows.push_back({start, end, parity});
       }
       EXPECT_EQ(
@@ -693,15 +758,18 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
   for (const std::string operation : {"H", "S", "CNOT", "RY"}) {
     SCOPED_TRACE(operation);
     const auto stages = operation == "H" ? RotatedSurfaceCode::BuildHadamardSurgery(3)
-        : operation == "S" ? RotatedSurfaceCode::BuildPhaseSurgery(3)
-        : operation == "RY" ? RotatedSurfaceCode::BuildYPreparationSurgery(3)
-                           : RotatedSurfaceCode::BuildCnotSurgery(3);
+        : operation == "S"               ? RotatedSurfaceCode::BuildPhaseSurgery(3)
+        : operation == "RY"              ? RotatedSurfaceCode::BuildYPreparationSurgery(3)
+                                         : RotatedSurfaceCode::BuildCnotSurgery(3);
     std::vector<PauliOperator> initial;
     for (const auto& check : stages.back().checks) {
       PauliOperator pauli{false, {}};
-      for (const auto& site : check.support)
+      for (const auto& site : check.support) {
         pauli.second[site] = check.pauliType;
-      if (operation != "RY") initial.push_back(std::move(pauli));
+      }
+      if (operation != "RY") {
+        initial.push_back(std::move(pauli));
+      }
     }
     const auto model = RotatedSurfaceCode::BuildSurgeryDetectorModel(stages, initial);
     ASSERT_FALSE(model.detectors.empty());
@@ -710,10 +778,13 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
     CircuitLayout physical;
     for (const auto& stage : stages) {
       physical.insert(physical.end(), stage.circuit.begin(), stage.circuit.end());
-      for (const auto& layer : stage.circuit)
-        for (const auto& [name, targets] : layer)
-          for (const auto& site : targets)
+      for (const auto& layer : stage.circuit) {
+        for (const auto& [name, targets] : layer) {
+          for (const auto& site : targets) {
             indices.try_emplace(site, indices.size());
+          }
+        }
+      }
     }
     auto convert = [&](const PauliOperator& pauli) {
       stim::PauliString<width> value(indices.size());
@@ -725,15 +796,18 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
       return value;
     };
     std::vector<stim::PauliString<width>> checks;
-    for (const auto& pauli : initial)
+    for (const auto& pauli : initial) {
       checks.push_back(convert(pauli));
+    }
     std::ostringstream text;
     text << "R";
-    for (std::size_t i = 0; i < indices.size(); ++i)
+    for (std::size_t i = 0; i < indices.size(); ++i) {
       text << ' ' << i;
+    }
     text << '\n';
-    if (!checks.empty())
+    if (!checks.empty()) {
       text << stim::tableau_to_circuit(stim::stabilizers_to_tableau(checks, false, true, false), "elimination");
+    }
     text << '\n';
     std::map<std::pair<std::uint64_t, QubitCoordinates>, std::int32_t> records;
     for (std::size_t cycle = 0; cycle < physical.size(); ++cycle) {
@@ -741,8 +815,9 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
         text << (name == "CNOT" ? "CX" : name == "SqrtXt" ? "SQRT_X_DAG" : name == "SqrtX" ? "SQRT_X" : name);
         for (const auto& site : targets) {
           text << ' ' << indices.at(site);
-          if (name[0] == 'M')
+          if (name[0] == 'M') {
             records.emplace(std::pair{cycle, site}, records.size());
+          }
         }
         text << '\n';
       }
@@ -752,20 +827,25 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
       stim::PauliString<width> input(indices.size());
       input.sign = parity.negative;
       std::vector<std::int32_t> measured;
-      for (const auto& record : parity.measurements)
+      for (const auto& record : parity.measurements) {
         measured.push_back(records.at(record));
+      }
       flows.push_back({input, convert(output), measured});
     };
-    for (const auto& detector : model.detectors)
+    for (const auto& detector : model.detectors) {
       append({false, {}}, detector);
-    for (const auto& [pauli, parity] : model.outputChecks)
+    }
+    for (const auto& [pauli, parity] : model.outputChecks) {
       append(pauli, parity);
+    }
     const stim::Circuit circuit(text.str());
-    EXPECT_EQ(stim::check_if_circuit_has_unsigned_stabilizer_flows<width>(circuit, flows),
-              std::vector<bool>(flows.size(), true));
+    EXPECT_EQ(
+        stim::check_if_circuit_has_unsigned_stabilizer_flows<width>(circuit, flows),
+        std::vector<bool>(flows.size(), true));
     std::mt19937_64 rng(913);
-    EXPECT_EQ(stim::sample_if_circuit_has_stabilizer_flows<width>(256, rng, circuit, flows),
-              std::vector<bool>(flows.size(), true));
+    EXPECT_EQ(
+        stim::sample_if_circuit_has_stabilizer_flows<width>(256, rng, circuit, flows),
+        std::vector<bool>(flows.size(), true));
 
     for (std::size_t generator = 0; generator < (operation == "CNOT" ? 4U : operation == "RY" ? 1U : 2U); ++generator) {
       const char axis = generator % 2 == 0 ? 'X' : 'Z';
@@ -773,12 +853,17 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
       PauliOperator input{false, {}}, output{false, {}};
       for (std::uint16_t i = 1; i < 6; i += 2) {
         if (operation == "H") {
-          input.second[axis == 'X' ? QubitCoordinates{i, 7} : QubitCoordinates{5, static_cast<std::uint16_t>(6 + i)}] = axis;
-          output.second[axis == 'X' ? QubitCoordinates{5, static_cast<std::uint16_t>(6 + i)} : QubitCoordinates{i, 7}] = axis == 'X' ? 'Z' : 'X';
+          input.second[axis == 'X' ? QubitCoordinates{i, 7} : QubitCoordinates{5, static_cast<std::uint16_t>(6 + i)}] =
+              axis;
+          output.second[axis == 'X' ? QubitCoordinates{5, static_cast<std::uint16_t>(6 + i)} : QubitCoordinates{i, 7}] =
+              axis == 'X' ? 'Z' : 'X';
         } else {
           const std::uint16_t offset = generator >= 2 ? 8 : 0;
-          input.second[axis == 'X' ? QubitCoordinates{static_cast<std::uint16_t>(i + offset), static_cast<std::uint16_t>(1 + offset)}
-                                   : QubitCoordinates{static_cast<std::uint16_t>(1 + offset), static_cast<std::uint16_t>(i + offset)}] = axis;
+          input.second
+              [axis == 'X'
+                   ? QubitCoordinates{static_cast<std::uint16_t>(i + offset), static_cast<std::uint16_t>(1 + offset)}
+                   : QubitCoordinates{static_cast<std::uint16_t>(1 + offset), static_cast<std::uint16_t>(i + offset)}] =
+              axis;
           output = input;
         }
       }
@@ -786,54 +871,71 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
         output.second[{1, 1}] = 'Y';
         output.second[{1, 3}] = output.second[{1, 5}] = 'Z';
       }
-      if (operation == "CNOT" && generator == 0)
-        for (std::uint16_t i = 1; i < 6; i += 2)
+      if (operation == "CNOT" && generator == 0) {
+        for (std::uint16_t i = 1; i < 6; i += 2) {
           output.second[{static_cast<std::uint16_t>(8 + i), 9}] = 'X';
-      if (operation == "CNOT" && generator == 3)
-        for (std::uint16_t i = 1; i < 6; i += 2)
+        }
+      }
+      if (operation == "CNOT" && generator == 3) {
+        for (std::uint16_t i = 1; i < 6; i += 2) {
           output.second[{1, i}] = 'Z';
+        }
+      }
       if (operation == "RY") {
         input = {false, {}};
         output = {false, {{{1, 1}, 'Y'}, {{3, 1}, 'Z'}, {{5, 1}, 'Z'}, {{1, 3}, 'X'}, {{1, 5}, 'X'}}};
       }
       const auto logical = RotatedSurfaceCode::GetSurgeryMeasurementParity(physical, input, output);
       auto preparedChecks = checks;
-      if (!input.second.empty()) preparedChecks.push_back(convert(input));
+      if (!input.second.empty()) {
+        preparedChecks.push_back(convert(input));
+      }
       std::ostringstream noisy;
-      if (!preparedChecks.empty())
-        noisy << stim::tableau_to_circuit(stim::stabilizers_to_tableau(preparedChecks, false, true, false), "elimination") << '\n';
+      if (!preparedChecks.empty()) {
+        noisy << stim::tableau_to_circuit(
+                     stim::stabilizers_to_tableau(preparedChecks, false, true, false), "elimination")
+              << '\n';
+      }
       for (const auto& layer : physical) {
         std::set<QubitCoordinates> idle;
-        for (const auto& [site, index] : indices)
+        for (const auto& [site, index] : indices) {
           idle.insert(site);
+        }
         for (const auto& [name, targets] : layer) {
           const auto noiseName = TWO_QUBIT_OPERATIONS.contains(name) ? "DEPOLARIZE2(0.001)" : "DEPOLARIZE1(0.001)";
           const auto emit = [&](const std::string& gate) {
             noisy << gate;
-            for (const auto& site : targets)
+            for (const auto& site : targets) {
               noisy << ' ' << indices.at(site);
+            }
             noisy << '\n';
           };
-          if (name[0] == 'M')
+          if (name[0] == 'M') {
             emit(noiseName);
+          }
           emit(name == "CNOT" ? "CX" : name == "SqrtXt" ? "SQRT_X_DAG" : name == "SqrtX" ? "SQRT_X" : name);
-          if (name[0] != 'M')
+          if (name[0] != 'M') {
             emit(noiseName);
-          for (const auto& site : targets)
+          }
+          for (const auto& site : targets) {
             idle.erase(site);
+          }
         }
         if (!idle.empty()) {
           noisy << "DEPOLARIZE1(0.001)";
-          for (const auto& site : idle)
+          for (const auto& site : idle) {
             noisy << ' ' << indices.at(site);
+          }
           noisy << '\n';
         }
         noisy << "TICK\n";
       }
       std::size_t measuredCount = records.size();
       const auto emitParity = [&](const RotatedMeasurementParity& parity) {
-        for (const auto& term : parity.measurements)
-          noisy << " rec[" << static_cast<std::int64_t>(records.at(term)) - static_cast<std::int64_t>(measuredCount) << ']';
+        for (const auto& term : parity.measurements) {
+          noisy << " rec[" << static_cast<std::int64_t>(records.at(term)) - static_cast<std::int64_t>(measuredCount)
+                << ']';
+        }
       };
       const auto measure = [&](const PauliOperator& pauli) {
         noisy << "MPP ";
@@ -870,10 +972,11 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
         std::vector<std::uint64_t> detectors;
         bool logicalFlip = false;
         for (const auto target : error.target_data) {
-          if (target.is_relative_detector_id())
+          if (target.is_relative_detector_id()) {
             detectors.push_back(target.data);
-          else if (target.is_observable_id())
+          } else if (target.is_observable_id()) {
             logicalFlip = !logicalFlip;
+          }
         }
         std::sort(detectors.begin(), detectors.end());
         const auto [found, inserted] = signatures.emplace(detectors, logicalFlip);
@@ -902,10 +1005,12 @@ TEST(RotatedSurfaceSurgery, CnotStagesPreserveLocalGeometry) {
       for (const auto& layer : stage.circuit) {
         std::set<QubitCoordinates> occupied;
         for (const auto& [operation, targets] : layer) {
-          for (const auto& target : targets)
+          for (const auto& target : targets) {
             EXPECT_TRUE(occupied.insert(target).second) << stage.label << ' ' << operation;
-          if (!TWO_QUBIT_OPERATIONS.contains(operation))
+          }
+          if (!TWO_QUBIT_OPERATIONS.contains(operation)) {
             continue;
+          }
           ASSERT_EQ(operation, "CNOT");
           ASSERT_EQ(targets.size() % 2, 0);
           for (std::size_t i = 0; i < targets.size(); i += 2) {
@@ -919,8 +1024,9 @@ TEST(RotatedSurfaceSurgery, CnotStagesPreserveLocalGeometry) {
         }
       }
     }
-    for (const auto& [site, adjacent] : neighbors)
+    for (const auto& [site, adjacent] : neighbors) {
       EXPECT_LE(adjacent.size(), 4);
+    }
   }
 }
 
@@ -950,7 +1056,8 @@ TEST(RotatedSurfaceSurgery, SurgeryParityResolvesSignsWithoutPostselection) {
   EXPECT_TRUE(untouched.measurements.empty());
   EXPECT_THROW(RotatedSurfaceCode::GetSurgeryMeasurementParity({{{"MZ", {{0}}}}}, x, identity), std::invalid_argument);
   EXPECT_THROW(RotatedSurfaceCode::GetSurgeryMeasurementParity({{{"RZ", {{0}}}}}, x, x), std::invalid_argument);
-  EXPECT_THROW(RotatedSurfaceCode::GetSurgeryMeasurementParity({{{"H", {{0}}}, {"S", {{0}}}}}, x, z), std::invalid_argument);
+  EXPECT_THROW(
+      RotatedSurfaceCode::GetSurgeryMeasurementParity({{{"H", {{0}}}, {"S", {{0}}}}}, x, z), std::invalid_argument);
   EXPECT_THROW(RotatedSurfaceCode::GetSurgeryMeasurementParity({{{"CNOT", {{0}}}}}, x, z), std::invalid_argument);
 }
 
@@ -987,8 +1094,9 @@ TEST(RotatedSurfaceSurgery, YTransitionUsesOnlyNearestNeighbors) {
       }
     }
     EXPECT_EQ(sites.size(), 2 * distance * distance + distance - 2);
-    for (const auto& [site, adjacent] : neighbors)
+    for (const auto& [site, adjacent] : neighbors) {
       EXPECT_LE(adjacent.size(), 4);
+    }
   }
 }
 
@@ -1013,14 +1121,18 @@ TEST(RotatedSurfaceSurgery, YTransitionPreservesSignedLogicalParity) {
         ASSERT_EQ(stages.size(), distance / 2 + 2);
         EXPECT_TRUE(stages.back().data.empty());
         EXPECT_TRUE(stages.back().checks.empty());
-        for (const auto& stage : stages)
+        for (const auto& stage : stages) {
           physical.insert(physical.end(), stage.circuit.begin(), stage.circuit.end());
+        }
       }
       std::map<QubitCoordinates, std::size_t> indices;
-      for (const auto& layer : physical)
-        for (const auto& [operation, targets] : layer)
-          for (const auto& target : targets)
+      for (const auto& layer : physical) {
+        for (const auto& [operation, targets] : layer) {
+          for (const auto& target : targets) {
             indices.try_emplace(target, indices.size());
+          }
+        }
+      }
       std::ostringstream text;
       std::vector<std::int32_t> parity;
       std::map<std::pair<std::uint64_t, QubitCoordinates>, std::int32_t> measurementIndices;
@@ -1033,8 +1145,9 @@ TEST(RotatedSurfaceSurgery, YTransitionPreservesSignedLogicalParity) {
             text << ' ' << indices.at(target);
             if (operation[0] == 'M') {
               measurementIndices.emplace(std::pair{cycle, target}, measurement);
-              if (cycle == 7 && (operation == "MX" || operation == "MY"))
+              if (cycle == 7 && (operation == "MX" || operation == "MY")) {
                 parity.push_back(measurement);
+              }
               ++measurement;
             }
           }
@@ -1091,7 +1204,7 @@ TEST(RotatedSurfaceSurgery, DirectYPreparationIsLocalAndPreparesY) {
     EXPECT_EQ(stages.back().data.size(), distance * distance);
     EXPECT_EQ(stages.back().checks.size(), distance * distance - 1);
     CircuitLayout physical;
-    for (const auto& stage : stages)
+    for (const auto& stage : stages) {
       for (const auto& layer : stage.circuit) {
         std::set<QubitCoordinates> occupied;
         for (const auto& [operation, sites] : layer) {
@@ -1100,14 +1213,16 @@ TEST(RotatedSurfaceSurgery, DirectYPreparationIsLocalAndPreparesY) {
             EXPECT_LE(q[0], 2 * distance);
             EXPECT_LE(q[1], 2 * distance);
           }
-          if (TWO_QUBIT_OPERATIONS.contains(operation))
+          if (TWO_QUBIT_OPERATIONS.contains(operation)) {
             for (std::size_t i = 0; i < sites.size(); i += 2) {
               EXPECT_EQ(std::abs(int(sites[i][0]) - sites[i + 1][0]), 1);
               EXPECT_EQ(std::abs(int(sites[i][1]) - sites[i + 1][1]), 1);
             }
+          }
         }
         physical.push_back(layer);
       }
+    }
     EXPECT_EQ(physical.size(), 8 + 6 * (distance / 2 + 1));
     PauliOperator y{false, {{{1, 1}, 'Y'}}}, x{false, {}}, z{false, {}};
     for (std::uint16_t i = 1; i < 2 * distance; i += 2) {
@@ -1163,7 +1278,7 @@ static void InitializeRotatedEncoding(
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   circuitLayouts[circuitId] = body;
 
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initObs;
+  CircuitConfigurationMap initObs;
   initObs[initialization] = {{observable, circuitId}};
 
   encoding().Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
@@ -1211,14 +1326,16 @@ class RotatedValidationAccessor : public RotatedSurfaceCode {
     using RotatedSurfaceCode::CombineMemoryProbeOutcomes;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Execute explicit faults from ideal initialization, optionally condition random branches, and decode with MWPM.
+    /// @brief Execute explicit faults from ideal initialization, optionally condition random branches, and decode with
+    /// MWPM.
     ///
     /// @param decoding Decoder collection used by the fixture.
     /// @param initialization Logical preparation map.
     /// @param observable Signed logical Pauli observable.
     /// @param faultConfiguration Sampled pre/post fault locations and operation-label indices.
     /// @param simulatorIdentifier Simulator backend identifier.
-    /// @param conditionedMeasurementOutcomes Optional random-branch decisions: false selects +1 and true selects -1; empty uses ordinary sampling.
+    /// @param conditionedMeasurementOutcomes Optional random-branch decisions: false selects +1 and true selects -1;
+    ///        empty uses ordinary sampling.
     /// @return Unit-weight trial containing the injected configuration and corrected projector expectation.
     ////////////////////////////////////////////////////////////
     TrialData RunConfiguredTrial(
@@ -1437,7 +1554,7 @@ static void InitializeRotatedExperiment(
     RotatedValidationAccessor& rotatedAccessor,
     Noise& noise,
     const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initializationObservableConfigs,
+    const CircuitConfigurationMap& initializationObservableConfigs,
     const std::string& simulatorIdentifier) {
   encoding().Initialize(circuitLayouts, initializationObservableConfigs, noise, false, false, simulatorIdentifier);
   rotatedAccessor.Initialize(circuitLayouts, initializationObservableConfigs, noise, false, false, simulatorIdentifier);
@@ -1743,7 +1860,7 @@ static void ToggleRotatedTestDetector(
 /// @param pauliLetter Pauli axis to toggle.
 ////////////////////////////////////////////////////////////
 static void ToggleRotatedLogicalFlip(
-    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>& logicalFlips,
+    QubitPauliCorrections& logicalFlips,
     const QubitCoordinates& logicalQubit,
     const char pauliLetter) {
   auto& letters = logicalFlips[logicalQubit];
@@ -1767,7 +1884,7 @@ static void ToggleRotatedLogicalFlip(
 ////////////////////////////////////////////////////////////
 static void ToggleRotatedFaultOutcome(
     std::unordered_map<std::string, Detector>& activeDetectors,
-    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>& logicalFlips,
+    QubitPauliCorrections& logicalFlips,
     const FaultOutcome& outcome) {
   for (const Detector& detector : outcome.detectors) {
     ToggleRotatedTestDetector(activeDetectors, detector);
@@ -1788,7 +1905,7 @@ static void ToggleRotatedFaultOutcome(
 /// @return True when the accumulated logical flip anticommutes.
 ////////////////////////////////////////////////////////////
 static bool RotatedLogicalFlipsAnticommuteWithAxis(
-    const std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>& logicalFlips,
+    const QubitPauliCorrections& logicalFlips,
     const QubitCoordinates& logicalQubit,
     const char axis) {
   const auto flipsIt = logicalFlips.find(logicalQubit);
@@ -1857,7 +1974,7 @@ static double SampleRotatedKMaxMeanExpectationFromFaultEvents(
 
   for (std::size_t sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
     std::unordered_map<std::string, Detector> activeDetectors;
-    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> rawLogicalFlips;
+    QubitPauliCorrections rawLogicalFlips;
     for (std::size_t scheduleIndex = 0; scheduleIndex < schedule.size(); ++scheduleIndex) {
       const auto& [location, channelIndex] = schedule[scheduleIndex];
       const std::string locationKey = RotatedLocationKey(location);
@@ -2029,7 +2146,7 @@ static RotatedCircuitLevelProjectionFaultOutcomeSnapshot BuildRotatedCircuitLeve
   const std::vector<std::string> memoryComponents = Memory::GetComponentCircuitConfigurations(MEMORY_WRST);
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs;
+  CircuitConfigurationMap initializationObservableConfigs;
   for (const std::string& circuitId : memoryComponents) {
     const std::string eigenstate = MemoryEigenstateFromCircuitId(circuitId);
     const PauliEigenstate initialization = BuildRotatedMemoryInitialization(eigenstate);
@@ -2168,7 +2285,7 @@ static SampledFaultConfiguration BuildIdleDataFaultConfiguration(
     const char observableAxis,
     const std::size_t distance) {
   SampledFaultConfiguration faultConfiguration;
-  std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> selectedQubits;
+  QubitSet selectedQubits;
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
   for (std::size_t siteIndex = 0; siteIndex < schedule.size(); ++siteIndex) {
     if (selectedQubits.size() >= targetFaultCount) {
@@ -2309,8 +2426,7 @@ TEST_F(RotatedSurfaceCodeTest, ExplicitPairOutcomesMatchPauliCompositionAndPrese
   RotatedValidationAccessor accessor("3", "StabilizerState");
   Noise noise("Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1});
   const std::unordered_map<std::string, CircuitLayout> circuits{{"PairTest", BuildRotatedMemoryBody()}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> contexts{
-      {initialization, {{observable, "PairTest"}}}};
+  const CircuitConfigurationMap contexts{{initialization, {{observable, "PairTest"}}}};
   InitializeRotatedExperiment(encoding, accessor, noise, circuits, contexts, "StabilizerState");
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
   ASSERT_GE(schedule.size(), 2U);
@@ -2352,18 +2468,21 @@ TEST_F(RotatedSurfaceCodeTest, ExplicitPairOutcomesMatchPauliCompositionAndPrese
     std::set<std::string> signature;
     for (const auto& detector : outcome.detectors) {
       const auto key = "D" + FaultOutcomeDetectorKey(detector);
-      if (!signature.erase(key))
+      if (!signature.erase(key)) {
         signature.insert(key);
+      }
     }
     for (const auto& [qubit, letters] : outcome.observables) {
       for (const auto letter : letters) {
         std::ostringstream key;
         key << 'L';
-        for (const auto coordinate : qubit)
+        for (const auto coordinate : qubit) {
           key << coordinate << ',';
+        }
         key << letter;
-        if (!signature.erase(key.str()))
+        if (!signature.erase(key.str())) {
           signature.insert(key.str());
+        }
       }
     }
     return signature;
@@ -2372,21 +2491,25 @@ TEST_F(RotatedSurfaceCodeTest, ExplicitPairOutcomesMatchPauliCompositionAndPrese
   for (const auto& a : firstOutcomes) {
     for (const auto& b : secondOutcomes) {
       auto signature = Signature(a);
-      for (const auto& key : Signature(b))
-        if (!signature.erase(key))
+      for (const auto& key : Signature(b)) {
+        if (!signature.erase(key)) {
           signature.insert(key);
+        }
+      }
       predicted[signature] += a.probability * b.probability;
     }
   }
   std::map<std::set<std::string>, double> observed;
-  for (const auto& outcome : pairOutcomes)
+  for (const auto& outcome : pairOutcomes) {
     observed[Signature(outcome)] += outcome.probability;
+  }
   EXPECT_EQ(observed, predicted);
   accessor.InstallForeignReference(initialization);
   const auto repeated = accessor.ComputeFaultConfigurationOutcomes(pair, noise, initialization, observable);
   std::map<std::set<std::string>, double> repeatedDistribution;
-  for (const auto& outcome : repeated)
+  for (const auto& outcome : repeated) {
     repeatedDistribution[Signature(outcome)] += outcome.probability;
+  }
   EXPECT_EQ(observed, repeatedDistribution);
   EXPECT_TRUE(accessor.HasForeignReference(initialization));
   auto invalid = first;
@@ -2405,8 +2528,7 @@ TEST_F(RotatedSurfaceCodeTest, ExplicitCliffordOutcomesResolveRandomLogicalReado
   RotatedValidationAccessor accessor("3", "StabilizerState");
   Noise noise("Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1});
   const std::unordered_map<std::string, CircuitLayout> circuits{{"Memory(+X)", {{{"I", {{0, 0}}}}}}};
-  const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> contexts{
-      {initialization, {{observable, "Memory(+X)"}}}};
+  const CircuitConfigurationMap contexts{{initialization, {{observable, "Memory(+X)"}}}};
   InitializeRotatedExperiment(encoding, accessor, noise, circuits, contexts, "StabilizerState");
   const std::set<std::string> locations{"9|I|(0,2,0,0,)", "8|I|(0,1,0,0,)", "7|MZ|(1,1,0,1,)", "4|I|(0,0,0,0,)"};
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
@@ -2414,8 +2536,9 @@ TEST_F(RotatedSurfaceCodeTest, ExplicitCliffordOutcomesResolveRandomLogicalReado
   std::size_t inserted = 0;
   for (std::size_t site = 0; site < schedule.size(); ++site) {
     const auto& location = schedule[site].first;
-    if (!locations.contains(FaultOutcomeLocationKey(location)))
+    if (!locations.contains(FaultOutcomeLocationKey(location))) {
       continue;
+    }
     auto& cycle = faults[location.cycleIndex];
     auto& slot =
         ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) ? cycle.first
@@ -2426,23 +2549,28 @@ TEST_F(RotatedSurfaceCodeTest, ExplicitCliffordOutcomesResolveRandomLogicalReado
   }
   ASSERT_EQ(inserted, 4U);
   const auto outcomes = accessor.ComputeFaultConfigurationOutcomes(faults, noise, initialization, observable);
-  double total = 0, logicalFlipProbability = 0;
+  double total = 0;
+  double logicalFlipProbability = 0;
   std::map<std::set<std::string>, std::array<double, 2>> conditionalSigns;
   for (const auto& outcome : outcomes) {
     bool flip = false;
     for (const auto& [qubit, letters] : outcome.observables) {
       EXPECT_EQ(qubit, (QubitCoordinates{0, 0}));
-      for (const char letter : letters)
-        if (letter == 'Z' || letter == 'Y')
+      for (const char letter : letters) {
+        if (letter == 'Z' || letter == 'Y') {
           flip = (!flip);
+        }
+      }
     }
     std::set<std::string> detectors;
-    for (const auto& detector : outcome.detectors)
+    for (const auto& detector : outcome.detectors) {
       detectors.insert(FaultOutcomeDetectorKey(detector));
+    }
     conditionalSigns[detectors][flip] += outcome.probability;
     total += outcome.probability;
-    if (flip)
+    if (flip) {
       logicalFlipProbability += outcome.probability;
+    }
   }
   EXPECT_DOUBLE_EQ(total, 1.0);
   EXPECT_DOUBLE_EQ(logicalFlipProbability, 0.5);
@@ -2466,24 +2594,25 @@ TEST_F(RotatedSurfaceCodeTest, ExplicitCliffordPairRetainsMeasuredNoFlipBranch) 
   for (const char axis : {'X', 'Y', 'Z'}) {
     SCOPED_TRACE(axis);
     PauliEigenstate initialization;
-    if (axis != 'Z')
+    if (axis != 'Z') {
       initialization[{0, 0}] = {axis, true};
+    }
     const PauliOperator observable{false, {{{0, 0}, axis}}};
     const std::string identifier = "Memory(+" + std::string(1, axis) + ")";
     Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
     RotatedValidationAccessor accessor("3", "StabilizerState");
     Noise noise("Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1});
     const std::unordered_map<std::string, CircuitLayout> circuits{{identifier, {{{"I", {{0, 0}}}}}}};
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> contexts{
-        {initialization, {{observable, identifier}}}};
+    const CircuitConfigurationMap contexts{{initialization, {{observable, identifier}}}};
     InitializeRotatedExperiment(encoding, accessor, noise, circuits, contexts, "StabilizerState");
     SampledFaultConfiguration faults;
     const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
     std::size_t inserted = 0;
     for (std::size_t site = 0; site < schedule.size(); ++site) {
       const auto& location = schedule[site].first;
-      if (!locations.contains(FaultOutcomeLocationKey(location)))
+      if (!locations.contains(FaultOutcomeLocationKey(location))) {
         continue;
+      }
       auto& cycle = faults[location.cycleIndex];
       auto& slot =
           ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) ? cycle.first
@@ -2493,24 +2622,31 @@ TEST_F(RotatedSurfaceCodeTest, ExplicitCliffordPairRetainsMeasuredNoFlipBranch) 
       ++inserted;
     }
     ASSERT_EQ(inserted, 2U);
-    double total = 0.0, matchingMass = 0.0, flippedMass = 0.0;
+    double total = 0.0;
+    double matchingMass = 0.0;
+    double flippedMass = 0.0;
     for (const auto& outcome : accessor.ComputeFaultConfigurationOutcomes(faults, noise, initialization, observable)) {
       total += outcome.probability;
       std::set<std::string> detectors;
-      for (const auto& detector : outcome.detectors)
+      for (const auto& detector : outcome.detectors) {
         detectors.insert(FaultOutcomeDetectorKey(detector));
-      if (detectors != targetDetectors)
+      }
+      if (detectors != targetDetectors) {
         continue;
+      }
       matchingMass += outcome.probability;
       bool flipped = false;
       for (const auto& [qubit, letters] : outcome.observables) {
         EXPECT_EQ(qubit, (QubitCoordinates{0, 0}));
-        for (const auto letter : letters)
-          if (letter != axis && letter != 'I')
+        for (const auto letter : letters) {
+          if (letter != axis && letter != 'I') {
             flipped = (!flipped);
+          }
+        }
       }
-      if (flipped)
+      if (flipped) {
         flippedMass += outcome.probability;
+      }
     }
     EXPECT_DOUBLE_EQ(total, 1.0);
     EXPECT_DOUBLE_EQ(matchingMass, 1.0 / 16.0);
@@ -2545,8 +2681,15 @@ TEST_F(RotatedSurfaceCodeTest, DecoderSupportRejectsNative) {
   for (const std::vector<std::string>& decoders :
        {std::vector<std::string>{"Native"}, {"MWPM", "Native"}, {"Native", "MWPM"}}) {
     EXPECT_THROW(
-        Memory("Memory(+Z)", "Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE,
-               DEFAULT_PHYSICAL_METRIC, "RotatedSurfaceCode(3)", decoders, "StabilizerState", true),
+        Memory(
+            "Memory(+Z)",
+            "Depolarizing[CodeCapacity]",
+            ROTATED_TEST_NOISE_RANGE,
+            DEFAULT_PHYSICAL_METRIC,
+            "RotatedSurfaceCode(3)",
+            decoders,
+            "StabilizerState",
+            true),
         std::invalid_argument);
   }
   for (const std::string scheme : {"None", "SteaneCode(1|3)", "FourTwoTwoCode(1)"}) {
@@ -2571,12 +2714,15 @@ TEST_F(RotatedSurfaceCodeTest, CodeCapacityMemoryRetainsOneRoundAndDataNoise) {
     const auto& data = AsRotatedSurfaceCode(encoding).GetPatchGeometry(0).dataQubits;
     for (const auto& [location, channel] : noise.localization().GetEncodedLocalizedSchedule()) {
       EXPECT_EQ(location.cycleIndex, 0U);
-      for (const auto& q : location.qubits)
+      for (const auto& q : location.qubits) {
         EXPECT_NE(std::find(data.begin(), data.end(), q), data.end());
+      }
     }
     const auto description = encoding().DescribeCircuit("RotatedCircuit", noise, "StabilizerState");
-    EXPECT_TRUE(std::any_of(description.spacetimeDefects.begin(), description.spacetimeDefects.end(),
-        [](const auto& face) { return !face.ideal && !face.temporal && (face.type == 'X' || face.type == 'Z'); }));
+    EXPECT_TRUE(
+        std::any_of(description.spacetimeDefects.begin(), description.spacetimeDefects.end(), [](const auto& face) {
+          return !face.ideal && !face.temporal && (face.type == 'X' || face.type == 'Z');
+        }));
   }
 }
 
@@ -2585,8 +2731,8 @@ TEST_F(RotatedSurfaceCodeTest, CodeCapacityMemoryRetainsOneRoundAndDataNoise) {
 /// Ideal Pauli readout independently checks preparation; noisy readout checks the full pipeline.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, DirectNoisyYPreparationPreservesLogicalSigns) {
-  for (const bool negative : {false, true})
-    for (const std::string operation : {"I", "H", "CNOT"})
+  for (const bool negative : {false, true}) {
+    for (const std::string operation : {"I", "H", "CNOT"}) {
       for (const bool noisyReadout : {false, true}) {
         SCOPED_TRACE(operation + (negative ? " -Y" : " +Y") + (noisyReadout ? " noisy" : " ideal"));
         Noise noise("Depolarizing[CircuitLevel(0)]", {0, 0, 1});
@@ -2602,9 +2748,12 @@ TEST_F(RotatedSurfaceCodeTest, DirectNoisyYPreparationPreservesLogicalSigns) {
         }
         if (noisyReadout) {
           body.push_back({{"MY", {{0}}}});
-          if (operation == "CNOT") body.back()["MX"] = {{1}};
+          if (operation == "CNOT") {
+            body.back()["MX"] = {{1}};
+          }
         }
-        encoding().Initialize({{"test", body}}, {{initial, {{observable, "test"}}}}, noise, true, noisyReadout, "StabilizerState");
+        encoding().Initialize(
+            {{"test", body}}, {{initial, {{observable, "test"}}}}, noise, true, noisyReadout, "StabilizerState");
         noise.localization().Initialize(encoding, noise);
         noise.localization().ConstructNoiseMap(encoding, noise);
         const auto description = encoding().DescribeCircuit("test", noise, "StabilizerState");
@@ -2613,9 +2762,12 @@ TEST_F(RotatedSurfaceCodeTest, DirectNoisyYPreparationPreservesLogicalSigns) {
         Decoding decoding({"Native"});
         for (int sample = 0; sample < 16; ++sample) {
           const auto results = encoding().Run(noise, decoding);
-          EXPECT_NEAR(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("test").at(0).trialExpectation, 1.0, 1e-12);
+          EXPECT_NEAR(
+              results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("test").at(0).trialExpectation, 1.0, 1e-12);
         }
       }
+    }
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -2632,19 +2784,24 @@ TEST_F(RotatedSurfaceCodeTest, ParallelYPreparationsRemainIndependent) {
   noise.localization().ConstructNoiseMap(encoding, noise);
   const auto description = encoding().DescribeCircuit("test", noise, "StabilizerState");
   std::size_t caps = 0;
-  for (const auto& face : description.spacetimeDefects)
+  for (const auto& face : description.spacetimeDefects) {
     if (face.label == "Mixed-basis Y preparation") {
       ++caps;
-      for (const auto& a : face.vertices)
+      for (const auto& a : face.vertices) {
         for (const auto& b : face.vertices) {
           EXPECT_LE(std::abs(a[0] - b[0]), 3.0);
           EXPECT_LE(std::abs(a[1] - b[1]), 3.0);
         }
+      }
     }
+  }
   EXPECT_EQ(caps, 4U);
   Decoding decoding({"Native"});
-  for (int sample = 0; sample < 16; ++sample)
-    EXPECT_DOUBLE_EQ(encoding().Run(noise, decoding).acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("test").at(0).trialExpectation, 1.0);
+  for (int sample = 0; sample < 16; ++sample) {
+    EXPECT_DOUBLE_EQ(
+        encoding().Run(noise, decoding).acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("test").at(0).trialExpectation,
+        1.0);
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -2661,8 +2818,17 @@ TEST_F(RotatedSurfaceCodeTest, DirectYMemoryStateVectorAgrees) {
     noise.localization().Initialize(encoding, noise);
     noise.localization().ConstructNoiseMap(encoding, noise);
     Decoding decoding({"Native"});
-    for (int sample = 0; sample < 4; ++sample)
-      EXPECT_NEAR(encoding().Run(noise, decoding, "StateVector").acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("test").at(0).trialExpectation, 1.0, 1e-10);
+    for (int sample = 0; sample < 4; ++sample) {
+      EXPECT_NEAR(
+          encoding()
+              .Run(noise, decoding, "StateVector")
+              .acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
+              .at("test")
+              .at(0)
+              .trialExpectation,
+          1.0,
+          1e-10);
+    }
   }
 }
 
@@ -2806,8 +2972,7 @@ TEST_F(RotatedSurfaceCodeTest, StateVectorIdealInitializationSucceeds) {
   const PauliOperator observable{false, {}};
   std::unordered_map<std::string, CircuitLayout> circuitLayouts{
       {"StateVectorInitialization", BuildRotatedMemoryBody()}};
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservables{
-      {initialization, {{observable, "StateVectorInitialization"}}}};
+  CircuitConfigurationMap initializationObservables{{initialization, {{observable, "StateVectorInitialization"}}}};
 
   EXPECT_NO_THROW(encoding().Initialize(circuitLayouts, initializationObservables, noise, false, false, "StateVector"));
 }
@@ -3028,7 +3193,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmMemoryCorrectsSampledIdleDataFaul
   for (const std::size_t distance : {std::size_t{3}, std::size_t{5}, std::size_t{7}}) {
     const std::size_t maxCorrectableFaultCount = (distance - 1) / 2;
     std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs;
+    CircuitConfigurationMap initializationObservableConfigs;
     for (const std::string& circuitId : memoryComponents) {
       const std::string eigenstate = MemoryEigenstateFromCircuitId(circuitId);
       const PauliEigenstate initialization = BuildRotatedMemoryInitialization(eigenstate);
@@ -3090,7 +3255,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmAverageMemoryCorrectsSampledIdleD
   for (const std::size_t distance : {std::size_t{3}, std::size_t{5}, std::size_t{7}}) {
     const std::size_t maxCorrectableFaultCount = (distance - 1) / 2;
     std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs;
+    CircuitConfigurationMap initializationObservableConfigs;
     for (const std::string& circuitId : memoryComponents) {
       const std::string eigenstate = MemoryEigenstateFromCircuitId(circuitId);
       const PauliEigenstate initialization = BuildRotatedMemoryInitialization(eigenstate);
@@ -3142,7 +3307,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmCorrectsAllEnumeratedSingleFaultO
   ASSERT_EQ(memoryComponents.size(), 6U);
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs;
+  CircuitConfigurationMap initializationObservableConfigs;
   for (const std::string& circuitId : memoryComponents) {
     const std::string eigenstate = MemoryEigenstateFromCircuitId(circuitId);
     const PauliEigenstate initialization = BuildRotatedMemoryInitialization(eigenstate);
@@ -3256,8 +3421,9 @@ TEST_F(RotatedSurfaceCodeTest, MemoryProbeJoinUsesDetectorPatternsAndPreservesPr
   }
   EXPECT_NO_THROW(RotatedValidationAccessor::CombineMemoryProbeOutcomes({z}, {x}, {z}, {}));
   std::reverse(x.outcomes.begin(), x.outcomes.end());
-  for (auto& outcome : x.outcomes)
+  for (auto& outcome : x.outcomes) {
     outcome.branchId += 100;
+  }
   const auto reordered =
       RotatedValidationAccessor::CombineMemoryProbeOutcomes({primary}, {x}, {z}, {{qubit, {'Y', true}}});
   EXPECT_EQ(reordered[0].outcomes[0].observables, result[0].outcomes[0].observables);
@@ -3343,8 +3509,9 @@ TEST_F(RotatedSurfaceCodeTest, LiteralWZProbeLabelsAgreeAcrossMemoryAxes) {
     ASSERT_EQ(literal.size(), combined.size());
     std::size_t checked = 0;
     for (std::size_t i = 0; i < literal.size(); ++i) {
-      if (literal[i].faultOperationType != "WZ")
+      if (literal[i].faultOperationType != "WZ") {
         continue;
+      }
       ASSERT_EQ(literal[i].outcomes.size(), combined[i].outcomes.size());
       for (std::size_t j = 0; j < literal[i].outcomes.size(); ++j) {
         const auto& raw = literal[i].outcomes[j];
@@ -3362,7 +3529,8 @@ TEST_F(RotatedSurfaceCodeTest, LiteralWZProbeLabelsAgreeAcrossMemoryAxes) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief MWPM corrects every positive singleton branch of the eight reference channels and a full-support Clifford/reset mixture.
+/// @brief MWPM corrects every positive singleton branch of the eight reference channels and a full-support
+/// Clifford/reset mixture.
 ///
 /// The 29-label mixture assigns positive probability to every registered nonidentity
 /// one-qubit stabilizer operation. All six memory preparations are checked.
@@ -3371,7 +3539,7 @@ TEST_F(RotatedSurfaceCodeTest, LiteralStochasticPriorsCorrectEverySingleFaultAtD
   const ScopedRotatedResourcesRoot resourcesRoot(GetTestResourcesPath() / "LiteralStochasticDecoderTest");
   const auto memoryComponents = Memory::GetComponentCircuitConfigurations(MEMORY_AVG);
   std::unordered_map<std::string, CircuitLayout> circuits;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> contexts;
+  CircuitConfigurationMap contexts;
   for (const auto& circuitId : memoryComponents) {
     const auto eigenstate = MemoryEigenstateFromCircuitId(circuitId);
     circuits[circuitId] = {{{"I", {{0, 0}}}}};
@@ -3400,8 +3568,9 @@ TEST_F(RotatedSurfaceCodeTest, LiteralStochasticPriorsCorrectEverySingleFaultAtD
         const double infidelity = physicalChannel().ResolveChannelInfidelity(metric, 1, noise.GetPhysicalMetric());
         for (const auto& [label, probability] :
              physicalChannel().GetSamplingDistribution(infidelity, 1, noise.GetDecompositionApproximationTolerance())) {
-          if (label != "I" && probability > 0.0)
+          if (label != "I" && probability > 0.0) {
             activeLabels[RotatedLocationKey(location)].insert(label);
+          }
         }
       }
       if (n == 29) {
@@ -3420,14 +3589,17 @@ TEST_F(RotatedSurfaceCodeTest, LiteralStochasticPriorsCorrectEverySingleFaultAtD
         std::size_t checked = 0;
         std::string firstFailure;
         for (const auto& event : events) {
-          if (!activeLabels[RotatedLocationKey(event.circuitLocation)].contains(event.faultOperationType))
+          if (!activeLabels[RotatedLocationKey(event.circuitLocation)].contains(event.faultOperationType)) {
             continue;
+          }
           for (const auto& outcome : event.outcomes) {
-            if (outcome.probability <= 0.0)
+            if (outcome.probability <= 0.0) {
               continue;
+            }
             std::set<std::string> pattern;
-            for (const auto& detector : outcome.detectors)
+            for (const auto& detector : outcome.detectors) {
               pattern.insert(FaultOutcomeDetectorKey(detector));
+            }
             auto [prediction, inserted] = predictionsBySyndrome.try_emplace(pattern);
             if (inserted) {
               const auto decoded = decoding.DecodeWithContext(accessor, noise, circuitId, outcome.detectors);
@@ -3439,12 +3611,14 @@ TEST_F(RotatedSurfaceCodeTest, LiteralStochasticPriorsCorrectEverySingleFaultAtD
             }
             const bool actual = RotatedLogicalFlipsAnticommuteWithAxis(outcome.observables, {0, 0}, axis);
             for (const auto& [decoder, predicted] : prediction->second) {
-              if (actual == predicted)
+              if (actual == predicted) {
                 continue;
+              }
               ++failures[decoder];
-              if (firstFailure.empty())
+              if (firstFailure.empty()) {
                 firstFailure = decoder + ": " + event.faultOperationType + " at " +
                     RotatedLocationKey(event.circuitLocation) + " branch=" + std::to_string(outcome.branchId);
+              }
             }
             ++checked;
           }
@@ -3482,7 +3656,7 @@ static void ValidateCircuitLevelMwpmCorrectsSampledStabilizerFaultsThroughT(cons
   SCOPED_TRACE(::testing::Message() << "distance=" << distance);
   const std::size_t correctableFaultCount = (distance - 1U) / 2U;
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-  std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs;
+  CircuitConfigurationMap initializationObservableConfigs;
   for (const std::string& circuitId : memoryComponents) {
     const std::string eigenstate = MemoryEigenstateFromCircuitId(circuitId);
     const PauliEigenstate initialization = BuildRotatedMemoryInitialization(eigenstate);
@@ -3584,7 +3758,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmSingletonXorKMaxSamplesAreNonIdea
 
   for (const std::size_t distance : {std::size_t{3}, std::size_t{5}, std::size_t{7}}) {
     std::unordered_map<std::string, CircuitLayout> circuitLayouts;
-    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> initializationObservableConfigs;
+    CircuitConfigurationMap initializationObservableConfigs;
     for (const std::string& circuitId : memoryComponents) {
       const std::string eigenstate = MemoryEigenstateFromCircuitId(circuitId);
       const PauliEigenstate initialization = BuildRotatedMemoryInitialization(eigenstate);
@@ -3703,7 +3877,6 @@ TEST_F(RotatedSurfaceCodeTest, CnotCreatesBellStabilizerExpectation) {
   ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("BellXX"));
   EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("BellXX").at(0).trialExpectation, 1.0);
 }
-
 
 ////////////////////////////////////////////////////////////
 /// @brief Verify circuit level memory wrs generates fault outcomes for plus x.

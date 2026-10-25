@@ -228,7 +228,8 @@ class StabilizerState : public SimulatorBase {
     /// @param faultConfiguration Sampled pre- and post-cycle faults.
     /// @param noise Schedule resolving sampled faults.
     ////////////////////////////////////////////////////////////
-    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise) override;
+    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise)
+        override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Evolve the quantum state according to backend-wide simulator interface.
@@ -282,7 +283,8 @@ class StabilizerState : public SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Apply the Controlled NOT (CNOT) gate to the specified control and target qubits in the state.
     ///
-    /// @param controlTargets Vector containing control/target indices in pairs; every two entries are treated as a control-target pair.
+    /// @param controlTargets Vector containing control/target indices in pairs; every two entries are treated as a
+    ///        control-target pair.
     ////////////////////////////////////////////////////////////
     void CNOT(const std::vector<std::uint64_t>& controlTargets) override;
 
@@ -545,7 +547,8 @@ class StabilizerState : public SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Adds additional qubits to the Stim tableau state.
     ///
-    /// This method is used to add additional qubits to the state. It expands the tableau and adds the new qubits to the state.
+    /// This method is used to add additional qubits to the state. It expands the tableau and adds the new qubits to the
+    /// state.
     ///
     /// @param additionalQubits Number of additional qubits to add.
     ////////////////////////////////////////////////////////////

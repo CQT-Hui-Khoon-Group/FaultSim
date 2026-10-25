@@ -13,9 +13,9 @@
 #include "Simulator.hpp"
 
 #include <Simulation/Simulator/DensityMatrix.hpp>
+#include <Simulation/Simulator/FrameFactoredStateVector.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Simulator/StateVector.hpp>
-#include <Simulation/Simulator/FrameFactoredStateVector.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
 #include <stdexcept>

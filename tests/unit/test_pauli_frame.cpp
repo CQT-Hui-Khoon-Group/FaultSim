@@ -34,12 +34,15 @@
 static char TestPauliFrameGetPauliAt(const PauliFrame& frame, const QubitCoordinates& qubit) {
   bool x = frame.GetXBit(qubit);
   bool z = frame.GetZBit(qubit);
-  if (x && z)
+  if (x && z) {
     return 'Y';
-  if (x)
+  }
+  if (x) {
     return 'X';
-  if (z)
+  }
+  if (z) {
     return 'Z';
+  }
   return 'I';
 }
 
@@ -99,7 +102,6 @@ TEST(PauliFrame, CoordinateMappingAndGrowth) {
 
   f.ToggleX({{0}});
 
-  // Conjugate Pauli Frame through X to coordinate {0} and verify letter
   EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'X');
   InstructionCycle ic1{{"X", {{0}}}};
   f.ApplyInstructionCycle(ic1);
@@ -134,11 +136,9 @@ TEST(PauliFrame, CoordinateMappingAndGrowth) {
 TEST(PauliFrame, SingleQubitOpsBasic) {
   PauliFrame f(1);
 
-  // Toggle X bit
   f.ToggleX({{0}});
   EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'X') << "Apply X\n";
 
-  // Toggle Z bit
   f.ToggleZ({{0}});
   EXPECT_EQ(TestPauliFrameGetPauliAt(f, QubitCoordinates{0}), 'Y') << "Apply Z\n";  // XZ = Y
 
@@ -184,7 +184,6 @@ TEST(PauliFrame, SingleQubitInversePairs) {
       PauliFrame f(1);
       TestPauliFrameSetPauli(f, 0, seed);
 
-      // Build instruction cycles to use ApplyOperation path with coordinates
       InstructionCycle ic1{{op, {{0}}}};
       InstructionCycle ic2{{inv, {{0}}}};
       f.ApplyInstructionCycle(ic1);
@@ -316,8 +315,12 @@ TEST(RevisedFixes, ToggleYMultipliesEveryExistingPauli) {
   for (const char initial : {'I', 'X', 'Y', 'Z'}) {
     SCOPED_TRACE(initial);
     PauliFrame frame(1);
-    if (initial == 'X' || initial == 'Y') frame.ToggleX({{0}});
-    if (initial == 'Z' || initial == 'Y') frame.ToggleZ({{0}});
+    if (initial == 'X' || initial == 'Y') {
+      frame.ToggleX({{0}});
+    }
+    if (initial == 'Z' || initial == 'Y') {
+      frame.ToggleZ({{0}});
+    }
     const bool x = frame.GetXBit(QubitCoordinates{0});
     const bool z = frame.GetZBit(QubitCoordinates{0});
     frame.ToggleY({{0}});

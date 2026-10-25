@@ -36,7 +36,6 @@ class VisualizationTest : public ::testing::Test {
     /// @brief Initialize the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      // Create temporary test directory
       testDir = std::filesystem::temp_directory_path() / "FaultSimVisualizationTest";
       std::filesystem::create_directories(testDir);
     }
@@ -45,7 +44,6 @@ class VisualizationTest : public ::testing::Test {
     /// @brief Remove the temporary directory and generated artifacts.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      // Clean up test directory
       std::filesystem::remove_all(testDir);
     }
 
@@ -66,7 +64,9 @@ TEST_F(VisualizationTest, ConcurrentPublicationDoesNotSharePartialFiles) {
       RenderScratch::PublishBytes(std::string(65536, static_cast<char>('A' + index)), target);
     }));
   }
-  for (auto& writer : writers) EXPECT_NO_THROW(writer.get());
+  for (auto& writer : writers) {
+    EXPECT_NO_THROW(writer.get());
+  }
   std::ifstream input(target, std::ios::binary);
   const std::string contents((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
   ASSERT_EQ(contents.size(), 65536U);
@@ -164,8 +164,9 @@ TEST_F(VisualizationTest, WriteDataPreservesPrecisionAcrossBufferFlushes) {
         line,
         ToScientificString(columns[0][row], std::numeric_limits<double>::max_digits10) + '\t' +
             ToScientificString(columns[1][row], std::numeric_limits<double>::max_digits10));
-    for (std::size_t col = 0; col < columns.size(); ++col)
+    for (std::size_t col = 0; col < columns.size(); ++col) {
       EXPECT_EQ(std::bit_cast<std::uint64_t>(actual[col][row]), std::bit_cast<std::uint64_t>(columns[col][row]));
+    }
   }
   EXPECT_FALSE(std::getline(input, line));
   EXPECT_THROW(WriteData(file, {{1, 2}, {3}}), std::runtime_error);
@@ -187,15 +188,15 @@ TEST_F(VisualizationTest, PlotExtensions) {
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, Colors) {
   EXPECT_EQ(COLORS.size(), 9);
-  EXPECT_EQ(COLORS[0], "#FF0000");  // Red
-  EXPECT_EQ(COLORS[1], "#0000FF");  // Blue
-  EXPECT_EQ(COLORS[2], "#FFA500");  // Orange
-  EXPECT_EQ(COLORS[3], "#FF00FF");  // Magenta
-  EXPECT_EQ(COLORS[4], "#00FFFF");  // Cyan
-  EXPECT_EQ(COLORS[5], "#00FFA5");  // Green-Cyan
-  EXPECT_EQ(COLORS[6], "#A500FF");  // Purple
-  EXPECT_EQ(COLORS[7], "#00FF00");  // Green
-  EXPECT_EQ(COLORS[8], "#00A5FF");  // Blue-Green
+  EXPECT_EQ(COLORS[0], "#FF0000");
+  EXPECT_EQ(COLORS[1], "#0000FF");
+  EXPECT_EQ(COLORS[2], "#FFA500");
+  EXPECT_EQ(COLORS[3], "#FF00FF");
+  EXPECT_EQ(COLORS[4], "#00FFFF");
+  EXPECT_EQ(COLORS[5], "#00FFA5");
+  EXPECT_EQ(COLORS[6], "#A500FF");
+  EXPECT_EQ(COLORS[7], "#00FF00");
+  EXPECT_EQ(COLORS[8], "#00A5FF");
 }
 
 ////////////////////////////////////////////////////////////
@@ -237,10 +238,10 @@ TEST_F(VisualizationTest, PlotCommandConfigDefaultValues) {
   EXPECT_FALSE(config.y2LogScale);
   EXPECT_EQ(config.barFillPattern, 6);
   // Unspecified range defaults must not compare equal to zero.
-  EXPECT_FALSE(config.xMin == 0.0);  // Should not be 0
-  EXPECT_FALSE(config.xMax == 0.0);  // Should not be 0
-  EXPECT_FALSE(config.yMin == 0.0);  // Should not be 0
-  EXPECT_FALSE(config.yMax == 0.0);  // Should not be 0
+  EXPECT_FALSE(config.xMin == 0.0);
+  EXPECT_FALSE(config.xMax == 0.0);
+  EXPECT_FALSE(config.yMin == 0.0);
+  EXPECT_FALSE(config.yMax == 0.0);
   EXPECT_TRUE(config.dataFileInfo.empty());
 }
 
@@ -308,7 +309,6 @@ TEST_F(VisualizationTest, PlotCommandConfigDataFileInfo) {
   PlotCommandConfig config;
   config.darkMode = TEST_PLOT_DARK_MODE;
 
-  // Add data file info
   config.dataFileInfo.push_back({"data1.txt", "1:2", "Series 1", "#FF0000", -1});
   config.dataFileInfo.push_back({"data2.txt", "1:3", "Series 2", "#0000FF", 2});
 
@@ -334,19 +334,19 @@ TEST_F(VisualizationTest, PlotCommandConfigDataFileInfo) {
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, HEXtoRGBBasic) {
   auto rgb = HEXtoRGB("#FF0000");
-  EXPECT_EQ(std::get<0>(rgb), 255);  // R
-  EXPECT_EQ(std::get<1>(rgb), 0);  // G
-  EXPECT_EQ(std::get<2>(rgb), 0);  // B
+  EXPECT_EQ(std::get<0>(rgb), 255);
+  EXPECT_EQ(std::get<1>(rgb), 0);
+  EXPECT_EQ(std::get<2>(rgb), 0);
 
   rgb = HEXtoRGB("#00FF00");
-  EXPECT_EQ(std::get<0>(rgb), 0);  // R
-  EXPECT_EQ(std::get<1>(rgb), 255);  // G
-  EXPECT_EQ(std::get<2>(rgb), 0);  // B
+  EXPECT_EQ(std::get<0>(rgb), 0);
+  EXPECT_EQ(std::get<1>(rgb), 255);
+  EXPECT_EQ(std::get<2>(rgb), 0);
 
   rgb = HEXtoRGB("#0000FF");
-  EXPECT_EQ(std::get<0>(rgb), 0);  // R
-  EXPECT_EQ(std::get<1>(rgb), 0);  // G
-  EXPECT_EQ(std::get<2>(rgb), 255);  // B
+  EXPECT_EQ(std::get<0>(rgb), 0);
+  EXPECT_EQ(std::get<1>(rgb), 0);
+  EXPECT_EQ(std::get<2>(rgb), 255);
 }
 
 ////////////////////////////////////////////////////////////
@@ -354,14 +354,14 @@ TEST_F(VisualizationTest, HEXtoRGBBasic) {
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, HEXtoRGBMixed) {
   auto rgb = HEXtoRGB("#FFAA00");
-  EXPECT_EQ(std::get<0>(rgb), 255);  // R
-  EXPECT_EQ(std::get<1>(rgb), 170);  // G
-  EXPECT_EQ(std::get<2>(rgb), 0);  // B
+  EXPECT_EQ(std::get<0>(rgb), 255);
+  EXPECT_EQ(std::get<1>(rgb), 170);
+  EXPECT_EQ(std::get<2>(rgb), 0);
 
   rgb = HEXtoRGB("#00FFFF");
-  EXPECT_EQ(std::get<0>(rgb), 0);  // R
-  EXPECT_EQ(std::get<1>(rgb), 255);  // G
-  EXPECT_EQ(std::get<2>(rgb), 255);  // B
+  EXPECT_EQ(std::get<0>(rgb), 0);
+  EXPECT_EQ(std::get<1>(rgb), 255);
+  EXPECT_EQ(std::get<2>(rgb), 255);
 }
 
 ////////////////////////////////////////////////////////////
@@ -369,14 +369,14 @@ TEST_F(VisualizationTest, HEXtoRGBMixed) {
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, HEXtoRGBEdgeCases) {
   auto rgb = HEXtoRGB("#000000");
-  EXPECT_EQ(std::get<0>(rgb), 0);  // R
-  EXPECT_EQ(std::get<1>(rgb), 0);  // G
-  EXPECT_EQ(std::get<2>(rgb), 0);  // B
+  EXPECT_EQ(std::get<0>(rgb), 0);
+  EXPECT_EQ(std::get<1>(rgb), 0);
+  EXPECT_EQ(std::get<2>(rgb), 0);
 
   rgb = HEXtoRGB("#FFFFFF");
-  EXPECT_EQ(std::get<0>(rgb), 255);  // R
-  EXPECT_EQ(std::get<1>(rgb), 255);  // G
-  EXPECT_EQ(std::get<2>(rgb), 255);  // B
+  EXPECT_EQ(std::get<0>(rgb), 255);
+  EXPECT_EQ(std::get<1>(rgb), 255);
+  EXPECT_EQ(std::get<2>(rgb), 255);
 }
 
 ////////////////////////////////////////////////////////////
@@ -426,115 +426,114 @@ TEST_F(VisualizationTest, RGBtoHEXEdgeCases) {
 /// @brief RGBtoHSV function
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHSVBasic) {
-  auto hsv = RGBtoHSV({255, 0, 0});  // Red
-  EXPECT_DOUBLE_EQ(std::get<0>(hsv), 0.0);  // Hue
-  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 1.0);  // Saturation
-  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 1.0);  // Value
+  auto hsv = RGBtoHSV({255, 0, 0});
+  EXPECT_DOUBLE_EQ(std::get<0>(hsv), 0.0);
+  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 1.0);
+  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 1.0);
 
-  hsv = RGBtoHSV({0, 255, 0});  // Green
-  EXPECT_DOUBLE_EQ(std::get<0>(hsv), 120.0);  // Hue
-  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 1.0);  // Saturation
-  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 1.0);  // Value
+  hsv = RGBtoHSV({0, 255, 0});
+  EXPECT_DOUBLE_EQ(std::get<0>(hsv), 120.0);
+  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 1.0);
+  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 1.0);
 
-  hsv = RGBtoHSV({0, 0, 255});  // Blue
-  EXPECT_DOUBLE_EQ(std::get<0>(hsv), 240.0);  // Hue
-  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 1.0);  // Saturation
-  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 1.0);  // Value
+  hsv = RGBtoHSV({0, 0, 255});
+  EXPECT_DOUBLE_EQ(std::get<0>(hsv), 240.0);
+  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 1.0);
+  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 1.0);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief RGBtoHSV mixed color values
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHSVMixed) {
-  auto hsv = RGBtoHSV({255, 255, 0});  // Yellow
-  EXPECT_DOUBLE_EQ(std::get<0>(hsv), 60.0);  // Hue
-  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 1.0);  // Saturation
-  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 1.0);  // Value
+  auto hsv = RGBtoHSV({255, 255, 0});
+  EXPECT_DOUBLE_EQ(std::get<0>(hsv), 60.0);
+  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 1.0);
+  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 1.0);
 
-  hsv = RGBtoHSV({255, 0, 255});  // Magenta
-  EXPECT_DOUBLE_EQ(std::get<0>(hsv), 300.0);  // Hue
-  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 1.0);  // Saturation
-  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 1.0);  // Value
+  hsv = RGBtoHSV({255, 0, 255});
+  EXPECT_DOUBLE_EQ(std::get<0>(hsv), 300.0);
+  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 1.0);
+  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 1.0);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief RGBtoHSV edge cases
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHSVEdgeCases) {
-  auto hsv = RGBtoHSV({0, 0, 0});  // Black
+  auto hsv = RGBtoHSV({0, 0, 0});
   EXPECT_DOUBLE_EQ(std::get<0>(hsv), 0.0);  // Hue (undefined, but should be 0)
-  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 0.0);  // Saturation
-  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 0.0);  // Value
+  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 0.0);
+  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 0.0);
 
-  hsv = RGBtoHSV({255, 255, 255});  // White
+  hsv = RGBtoHSV({255, 255, 255});
   EXPECT_DOUBLE_EQ(std::get<0>(hsv), 0.0);  // Hue (undefined, but should be 0)
-  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 0.0);  // Saturation
-  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 1.0);  // Value
+  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 0.0);
+  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 1.0);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief HSVtoRGB function
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, HSVtoRGBBasic) {
-  auto rgb = HSVtoRGB({0.0, 1.0, 1.0});  // Red
-  EXPECT_EQ(std::get<0>(rgb), 255);  // R
-  EXPECT_EQ(std::get<1>(rgb), 0);  // G
-  EXPECT_EQ(std::get<2>(rgb), 0);  // B
+  auto rgb = HSVtoRGB({0.0, 1.0, 1.0});
+  EXPECT_EQ(std::get<0>(rgb), 255);
+  EXPECT_EQ(std::get<1>(rgb), 0);
+  EXPECT_EQ(std::get<2>(rgb), 0);
 
-  rgb = HSVtoRGB({120.0, 1.0, 1.0});  // Green
-  EXPECT_EQ(std::get<0>(rgb), 0);  // R
-  EXPECT_EQ(std::get<1>(rgb), 255);  // G
-  EXPECT_EQ(std::get<2>(rgb), 0);  // B
+  rgb = HSVtoRGB({120.0, 1.0, 1.0});
+  EXPECT_EQ(std::get<0>(rgb), 0);
+  EXPECT_EQ(std::get<1>(rgb), 255);
+  EXPECT_EQ(std::get<2>(rgb), 0);
 
-  rgb = HSVtoRGB({240.0, 1.0, 1.0});  // Blue
-  EXPECT_EQ(std::get<0>(rgb), 0);  // R
-  EXPECT_EQ(std::get<1>(rgb), 0);  // G
-  EXPECT_EQ(std::get<2>(rgb), 255);  // B
+  rgb = HSVtoRGB({240.0, 1.0, 1.0});
+  EXPECT_EQ(std::get<0>(rgb), 0);
+  EXPECT_EQ(std::get<1>(rgb), 0);
+  EXPECT_EQ(std::get<2>(rgb), 255);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief HSVtoRGB mixed color values
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, HSVtoRGBMixed) {
-  auto rgb = HSVtoRGB({60.0, 1.0, 1.0});  // Yellow
-  EXPECT_EQ(std::get<0>(rgb), 255);  // R
-  EXPECT_EQ(std::get<1>(rgb), 255);  // G
-  EXPECT_EQ(std::get<2>(rgb), 0);  // B
+  auto rgb = HSVtoRGB({60.0, 1.0, 1.0});
+  EXPECT_EQ(std::get<0>(rgb), 255);
+  EXPECT_EQ(std::get<1>(rgb), 255);
+  EXPECT_EQ(std::get<2>(rgb), 0);
 
-  rgb = HSVtoRGB({300.0, 1.0, 1.0});  // Magenta
-  EXPECT_EQ(std::get<0>(rgb), 255);  // R
-  EXPECT_EQ(std::get<1>(rgb), 0);  // G
-  EXPECT_EQ(std::get<2>(rgb), 255);  // B
+  rgb = HSVtoRGB({300.0, 1.0, 1.0});
+  EXPECT_EQ(std::get<0>(rgb), 255);
+  EXPECT_EQ(std::get<1>(rgb), 0);
+  EXPECT_EQ(std::get<2>(rgb), 255);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief HSVtoRGB edge cases
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, HSVtoRGBEdgeCases) {
-  auto rgb = HSVtoRGB({0.0, 0.0, 0.0});  // Black
-  EXPECT_EQ(std::get<0>(rgb), 0);  // R
-  EXPECT_EQ(std::get<1>(rgb), 0);  // G
-  EXPECT_EQ(std::get<2>(rgb), 0);  // B
+  auto rgb = HSVtoRGB({0.0, 0.0, 0.0});
+  EXPECT_EQ(std::get<0>(rgb), 0);
+  EXPECT_EQ(std::get<1>(rgb), 0);
+  EXPECT_EQ(std::get<2>(rgb), 0);
 
-  rgb = HSVtoRGB({0.0, 0.0, 1.0});  // White
-  EXPECT_EQ(std::get<0>(rgb), 255);  // R
-  EXPECT_EQ(std::get<1>(rgb), 255);  // G
-  EXPECT_EQ(std::get<2>(rgb), 255);  // B
+  rgb = HSVtoRGB({0.0, 0.0, 1.0});
+  EXPECT_EQ(std::get<0>(rgb), 255);
+  EXPECT_EQ(std::get<1>(rgb), 255);
+  EXPECT_EQ(std::get<2>(rgb), 255);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief GetColorShades function
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, GetColorShades) {
-  std::string baseColor = "#FF0000";  // Red
+  std::string baseColor = "#FF0000";
   auto shades = GetColorShades(baseColor, 5);
 
   EXPECT_EQ(shades.size(), 5);
   // GetColorShades creates: 2 light shades, 1 base color, 2 dark shades
   // So the base color should be at index 2 (middle)
-  EXPECT_EQ(shades[2], baseColor);  // Base color should be in the middle
+  EXPECT_EQ(shades[2], baseColor);
 
-  // All shades should be valid hex colors
   for (const auto& shade : shades) {
     EXPECT_EQ(shade.length(), 7);  // #RRGGBB format
     EXPECT_EQ(shade[0], '#');
@@ -547,16 +546,20 @@ TEST_F(VisualizationTest, GetColorShades) {
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, MetricStylesSeparateVisualDimensions) {
   MetricSeriesStyles styles(true);
-  for (const auto& circuit : {"Memory(AVG)", "Memory(+Z)"})
-    for (const auto& noise : {"Depolarizing", "AmplitudeDamping"})
+  for (const auto& circuit : {"Memory(AVG)", "Memory(+Z)"}) {
+    for (const auto& noise : {"Depolarizing", "AmplitudeDamping"}) {
       for (const auto& encoding :
            {"RotatedSurfaceCode(3)",
             "RotatedSurfaceCode(5)",
             "RotatedSurfaceCode(7)",
             "SteaneCode(1|3)",
-            "SteaneCode(2|3)"})
-        for (const auto& backend : {"StabilizerState", "DensityMatrix", "StateVector"})
+            "SteaneCode(2|3)"}) {
+        for (const auto& backend : {"StabilizerState", "DensityMatrix", "StateVector"}) {
           styles.Register(circuit, noise, encoding, backend);
+        }
+      }
+    }
+  }
   const auto get =
       [&](const std::string& encoding, const std::string& decoder, const std::string& estimator, bool dark) {
         return styles.Get("Memory(AVG)", "Depolarizing", encoding, "StabilizerState", decoder, estimator, dark);
@@ -606,14 +609,16 @@ TEST_F(VisualizationTest, MetricStylesSeparateVisualDimensions) {
   EXPECT_EQ(
       get("RotatedSurfaceCode(3)", "MWPM", "NIS", true).dashType,
       styles.Get("Memory(AVG)", "Depolarizing", "RotatedSurfaceCode(3)", "DensityMatrix", "MWPM", "", true).dashType);
-  const auto stateVector = styles.Get(
-      "Memory(AVG)", "Depolarizing", "RotatedSurfaceCode(3)", "StateVector", "MWPM", "", true);
+  const auto stateVector =
+      styles.Get("Memory(AVG)", "Depolarizing", "RotatedSurfaceCode(3)", "StateVector", "MWPM", "", true);
   EXPECT_NE(stateVector.color, original);
-  EXPECT_NE(stateVector.color,
+  EXPECT_NE(
+      stateVector.color,
       styles.Get("Memory(AVG)", "Depolarizing", "RotatedSurfaceCode(3)", "DensityMatrix", "MWPM", "", true).color);
   EXPECT_EQ(stateVector.dashType, get("RotatedSurfaceCode(3)", "MWPM", "NIS", true).dashType);
   EXPECT_EQ(get("SteaneCode(1|3)", "Native", "NIS", true).color, get("SteaneCode(2|3)", "Native", "NIS", true).color);
-  EXPECT_NE(get("SteaneCode(1|3)", "Native", "NIS", true).pointType, get("SteaneCode(2|3)", "Native", "NIS", true).pointType);
+  EXPECT_NE(
+      get("SteaneCode(1|3)", "Native", "NIS", true).pointType, get("SteaneCode(2|3)", "Native", "NIS", true).pointType);
   EXPECT_EQ(
       get("RotatedSurfaceCode(3)", "MWPM", "NIS", true).pointType - 1,
       styles.Get("Memory(AVG)", "Depolarizing", "RotatedSurfaceCode(3)", "DensityMatrix", "MWPM", "", true).pointType);
@@ -623,15 +628,21 @@ TEST_F(VisualizationTest, MetricStylesSeparateVisualDimensions) {
 /// @brief Noise colors and encoding shapes remain independent of localization and registration order.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, MetricStylesShareNoiseAndEncodingIdentity) {
-  MetricSeriesStyles forward, reverse;
+  MetricSeriesStyles forward;
+  MetricSeriesStyles reverse;
   const std::vector<std::string> encodings{"None", "CliNR(2|1:10)", "CliNR(4|1:10)"};
-  const std::vector<std::string> noises{"AmplitudeDamping[CircuitLevel(0)]", "AmplitudeDamping[CircuitLevel(1)]", "Unitary(Z)[CircuitLevel(0)]"};
-  for (const auto& encoding : encodings)
-    for (const auto& noise : noises)
+  const std::vector<std::string> noises{
+      "AmplitudeDamping[CircuitLevel(0)]", "AmplitudeDamping[CircuitLevel(1)]", "Unitary(Z)[CircuitLevel(0)]"};
+  for (const auto& encoding : encodings) {
+    for (const auto& noise : noises) {
       forward.Register("C", noise, encoding, "StabilizerState");
-  for (auto encoding = encodings.rbegin(); encoding != encodings.rend(); ++encoding)
-    for (auto noise = noises.rbegin(); noise != noises.rend(); ++noise)
+    }
+  }
+  for (auto encoding = encodings.rbegin(); encoding != encodings.rend(); ++encoding) {
+    for (auto noise = noises.rbegin(); noise != noises.rend(); ++noise) {
       reverse.Register("C", *noise, *encoding, "StabilizerState");
+    }
+  }
   std::set<int> markers;
   std::set<int> patterns;
   std::set<std::string> colors;
@@ -661,7 +672,8 @@ TEST_F(VisualizationTest, MetricStylesShareNoiseAndEncodingIdentity) {
 /// @brief Palette extensions do not repeat after nine channels or depend on registration order.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, MetricStylesExtendPaletteAndIsolateThemes) {
-  MetricSeriesStyles forward, reverse;
+  MetricSeriesStyles forward;
+  MetricSeriesStyles reverse;
   for (int i = 0; i < 30; ++i) {
     forward.Register("Circuit", "Noise" + std::to_string(i), "None", "StabilizerState");
     reverse.Register("Circuit", "Noise" + std::to_string(29 - i), "None", "StabilizerState");
@@ -689,7 +701,8 @@ TEST_F(VisualizationTest, MetricStylesExtendPaletteAndIsolateThemes) {
 /// @brief Single-decoder plots default to solid lines without changing color or markers.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, MetricStylesDefaultToSolid) {
-  MetricSeriesStyles single, comparison(true);
+  MetricSeriesStyles single;
+  MetricSeriesStyles comparison(true);
   single.Register("C", "N", "RotatedSurfaceCode(3)", "S");
   comparison.Register("C", "N", "RotatedSurfaceCode(3)", "S");
   for (const auto& decoder : {"Native", "MWPM"}) {
@@ -744,7 +757,7 @@ TEST_F(VisualizationTest, MetricMarkerOverridesRender) {
 /// @brief GetColorShades single shade
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, GetColorShadesSingle) {
-  std::string baseColor = "#00FF00";  // Green
+  std::string baseColor = "#00FF00";
   auto shades = GetColorShades(baseColor, 1);
 
   EXPECT_EQ(shades.size(), 1);
@@ -755,7 +768,7 @@ TEST_F(VisualizationTest, GetColorShadesSingle) {
 /// @brief GetColorShades multiple shades
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, GetColorShadesMany) {
-  std::string baseColor = "#0000FF";  // Blue
+  std::string baseColor = "#0000FF";
   auto shades = GetColorShades(baseColor, 10);
 
   EXPECT_EQ(shades.size(), 10);
@@ -763,7 +776,6 @@ TEST_F(VisualizationTest, GetColorShadesMany) {
   // So the base color should be at index 4 (middle)
   EXPECT_EQ(shades[4], baseColor);
 
-  // All shades should be different from each other
   std::unordered_set<std::string> uniqueShades(shades.begin(), shades.end());
   EXPECT_EQ(uniqueShades.size(), 10);
 }
@@ -812,7 +824,6 @@ TEST_F(VisualizationTest, TimestampHasCalendarAndMicrosecondFormat) {
   // Format should be: MM-DD-YYYY-HH-MM-SS-XXXXXX (where XXXXXX is microseconds)
   EXPECT_EQ(timestamp1.length(), 26);  // 2-2-4-2-2-2-6 + 6 hyphens = 26
 
-  // Check format
   EXPECT_EQ(timestamp1[2], '-');
   EXPECT_EQ(timestamp1[5], '-');
   EXPECT_EQ(timestamp1[10], '-');
@@ -841,8 +852,9 @@ TEST_F(VisualizationTest, HeadingWrapAdaptsToAvailableWidth) {
   const auto heading = FormatGnuplotHeading("Logical Infidelity vs Channel Infidelity\n" + metadata);
   EXPECT_NE(heading.find("\\n"), std::string::npos);
   EXPECT_EQ(std::count(heading.begin(), heading.end(), '\\'), 2);
-  for (const auto& field : {"Encoding:", "Decoder:", "Noise:", "Circuit:", "Simulator:", "After", "NIS"})
+  for (const auto& field : {"Encoding:", "Decoder:", "Noise:", "Circuit:", "Simulator:", "After", "NIS"}) {
     EXPECT_NE(heading.find(field), std::string::npos);
+  }
   const auto narrow = FormatGnuplotHeading(metadata, "800,600", "Arial,32");
   const auto largeFont = FormatGnuplotHeading(metadata, "3240,1440", "Arial,80");
   EXPECT_GT(std::count(narrow.begin(), narrow.end(), '\\'), 1);
@@ -899,7 +911,6 @@ TEST_F(VisualizationTest, BuildGnuplotCommandBasic) {
 
   std::string command = BuildGnuplotCommand(config);
 
-  // Should contain basic gnuplot commands
   EXPECT_TRUE(command.find("set terminal") != std::string::npos);
   EXPECT_TRUE(command.find("set output") != std::string::npos);
   EXPECT_TRUE(command.find("set xlabel") != std::string::npos);
@@ -920,8 +931,9 @@ TEST_F(VisualizationTest, DenseLegendPreservesPlotArea) {
   EXPECT_NE(dense.find("size 3240,2188"), std::string::npos);
   EXPECT_NE(dense.find("set key outside bottom center horizontal columns 2"), std::string::npos);
   EXPECT_NE(dense.find("set lmargin at screen 0.08\nset rmargin at screen 0.92"), std::string::npos);
-  for (auto& series : config.dataFileInfo)
+  for (auto& series : config.dataFileInfo) {
     std::get<2>(series).clear();
+  }
   std::get<2>(config.dataFileInfo.front()) = "Estimate";
   const auto small = BuildGnuplotCommand(config);
   EXPECT_NE(small.find("size 3240,1440"), std::string::npos);
@@ -1180,7 +1192,6 @@ TEST_F(VisualizationTest, BuildGnuplotCommandWithBoxes) {
 
   std::string command = BuildGnuplotCommand(config, true);
 
-  // Should contain box plotting
   EXPECT_TRUE(command.find("with boxes") != std::string::npos);
 }
 
@@ -1197,7 +1208,6 @@ TEST_F(VisualizationTest, BuildGnuplotCommandMultipleSeries) {
 
   std::string command = BuildGnuplotCommand(config);
 
-  // Should contain both data files
   EXPECT_TRUE(command.find("data1.txt") != std::string::npos);
   EXPECT_TRUE(command.find("data2.txt") != std::string::npos);
 }
@@ -1338,8 +1348,9 @@ TEST_F(VisualizationTest, SharedGnuplotSessionsPreserveStandaloneOutputs) {
     sessions[index / 4] += command;
   }
   // Deliberately dirty each session before its first plot.
-  for (auto& session : sessions)
+  for (auto& session : sessions) {
     session = "set label 99 'MUST NOT LEAK' at screen 0.5,0.5\nset lmargin 30\n" + session;
+  }
   ASSERT_NO_THROW(ExecuteGnuplotCommands(sessions));
   for (int index = 0; index < 8; ++index) {
     std::ifstream image(testDir / ("session_" + std::to_string(index) + ".png"), std::ios::binary);
@@ -1363,8 +1374,9 @@ TEST_F(VisualizationTest, RenderQueuePreservesSequentialOutputs) {
     if (parallel) {
       ASSERT_NO_THROW(ExecuteGnuplotCommands(commands));
     } else {
-      for (const auto& command : commands)
+      for (const auto& command : commands) {
         ASSERT_NO_THROW(ExecuteGnuplotCommand(command));
+      }
     }
   }
   for (int index = 0; index < 8; ++index) {
@@ -1504,8 +1516,9 @@ TEST_F(VisualizationTest, PlotRangeAndScratchPreservePixels) {
   cfg.dataSeriesStyles[0] = "filledcurves";
   ExecuteGnuplotCommand(BuildGnuplotCommand(cfg));
   cfg.imageFilename = (testDir / "cropped.png").string();
-  for (auto& term : cfg.dataFileInfo)
+  for (auto& term : cfg.dataFileInfo) {
     std::get<0>(term) = trimmed.string();
+  }
   ExecuteGnuplotCommands({BuildGnuplotCommand(cfg)});
   const auto read = [](const auto& path) {
     std::ifstream input(path, std::ios::binary);
@@ -1519,7 +1532,6 @@ TEST_F(VisualizationTest, PlotRangeAndScratchPreservePixels) {
 /// @brief color conversion round-trip
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, ColorConversionRoundTrip) {
-  // Test RGB -> HEX -> RGB round trip
   std::tuple<int, int, int> original{123, 45, 67};
   std::string hex = RGBtoHEX(original);
   auto converted = HEXtoRGB(hex);
@@ -1538,7 +1550,6 @@ TEST_F(VisualizationTest, HSVConversionRoundTrip) {
   auto hsv = RGBtoHSV(original);
   auto converted = HSVtoRGB(hsv);
 
-  // Allow for small rounding differences
   EXPECT_NEAR(std::get<0>(converted), std::get<0>(original), 1);
   EXPECT_NEAR(std::get<1>(converted), std::get<1>(original), 1);
   EXPECT_NEAR(std::get<2>(converted), std::get<2>(original), 1);
@@ -1548,14 +1559,13 @@ TEST_F(VisualizationTest, HSVConversionRoundTrip) {
 /// @brief edge cases for color functions
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, ColorEdgeCases) {
-  // Test with edge case RGB values
   auto hsv = RGBtoHSV({0, 0, 0});
-  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 0.0);  // Saturation should be 0 for black
-  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 0.0);  // Value should be 0 for black
+  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 0.0);
+  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 0.0);
 
   hsv = RGBtoHSV({255, 255, 255});
-  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 0.0);  // Saturation should be 0 for white
-  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 1.0);  // Value should be 1 for white
+  EXPECT_DOUBLE_EQ(std::get<1>(hsv), 0.0);
+  EXPECT_DOUBLE_EQ(std::get<2>(hsv), 1.0);
 }
 
 ////////////////////////////////////////////////////////////
@@ -1831,10 +1841,11 @@ TEST_F(VisualizationTest, DarkAndLightPlotsRenderWithoutThemeLeakage) {
       EXPECT_NE(command.find("with lines lw 2 lc rgb '#FF0000'"), std::string::npos);
       EXPECT_NE(command.find("with boxes"), std::string::npos);
       if (dark) {
-        if (firstDark.empty())
+        if (firstDark.empty()) {
           firstDark = command;
-        else
+        } else {
           EXPECT_EQ(command, firstDark);
+        }
       }
       {
         std::ofstream script(config.imageFilename + ".gnuplot");

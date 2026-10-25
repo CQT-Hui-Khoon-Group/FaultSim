@@ -10,8 +10,8 @@
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Configurator/Configurator.hpp>
-#include <Simulation/Experiment/ExperimentHelpers.hpp>
 #include <Simulation/Experiment/Experiment.hpp>
+#include <Simulation/Experiment/ExperimentHelpers.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
@@ -95,7 +95,6 @@ class MainTest : public ::testing::Test {
     /// @brief Initialize the shared runtime paths before the test suite.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      // Create temporary test directory
       testDir = std::filesystem::temp_directory_path() / "FaultSimMainTest";
       std::filesystem::remove_all(testDir);
       std::filesystem::create_directories(testDir);
@@ -105,7 +104,6 @@ class MainTest : public ::testing::Test {
     /// @brief Remove the fixture directory and its contents.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      // Clean up test directory
       std::filesystem::remove_all(testDir);
     }
 
@@ -206,7 +204,9 @@ class MainTest : public ::testing::Test {
       input.close();
       for (const auto& [from, to] : replacements) {
         const auto position = contents.find(from);
-        if (position == std::string::npos) throw std::logic_error("Missing configuration entry: " + from);
+        if (position == std::string::npos) {
+          throw std::logic_error("Missing configuration entry: " + from);
+        }
         contents.replace(position, from.size(), to);
       }
       std::ofstream output(path);
@@ -286,11 +286,12 @@ TEST_F(MainTest, ValidSimulationExitsWithSuccess) {
 ////////////////////////////////////////////////////////////
 TEST_F(MainTest, UnsupportedDecodersSkipAndContinueAcrossBackends) {
   const auto config = WriteExecutionConfig("filtered.ini", true, false, true);
-  ReplaceConfigEntries(config, {
-      {"Encodings = None", "Encodings = RotatedSurfaceCode(3), None"},
-      {"CircuitLayouts = Memory(+X)", "CircuitLayouts = Memory(+X), Memory(+Z)"},
-      {"Simulators = StabilizerState", "Simulators = StabilizerState, StateVector"},
-      {"ConvergenceThreshold = 0", "ConvergenceThreshold = 1"}});
+  ReplaceConfigEntries(
+      config,
+      {{"Encodings = None", "Encodings = RotatedSurfaceCode(3), None"},
+       {"CircuitLayouts = Memory(+X)", "CircuitLayouts = Memory(+X), Memory(+Z)"},
+       {"Simulators = StabilizerState", "Simulators = StabilizerState, StateVector"},
+       {"ConvergenceThreshold = 0", "ConvergenceThreshold = 1"}});
   ASSERT_EQ(RunFaultSim(config), EXIT_SUCCESS);
   const auto log = ReadRunLog();
   const std::string warning = "WARNING: RotatedSurfaceCode(3) does not support: NATIVE\n";
@@ -301,12 +302,15 @@ TEST_F(MainTest, UnsupportedDecodersSkipAndContinueAcrossBackends) {
   EXPECT_EQ(log.find(warning, second + warning.size()), std::string::npos);
   EXPECT_EQ(log.find("EXCEPTION:"), std::string::npos);
   for (const auto& backend : {"StabilizerState", "StateVector"}) {
-    const auto path = testDir / "Data" / Experiment::GetExperimentPath(
-        "Memory(+Z)", "None", "Depolarizing[GateLevel(0)]", "ChannelInfidelity(WRST)", backend, "NATIVE");
+    const auto path =
+        testDir / "Data" /
+        Experiment::GetExperimentPath(
+            "Memory(+Z)", "None", "Depolarizing[GateLevel(0)]", "ChannelInfidelity(WRST)", backend, "NATIVE");
     EXPECT_TRUE(std::filesystem::is_directory(path)) << path;
   }
-  for (const auto& entry : std::filesystem::recursive_directory_iterator(testDir / "Data"))
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(testDir / "Data")) {
     EXPECT_EQ(entry.path().string().find("RotatedSurfaceCode"), std::string::npos);
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -314,17 +318,23 @@ TEST_F(MainTest, UnsupportedDecodersSkipAndContinueAcrossBackends) {
 ////////////////////////////////////////////////////////////
 TEST_F(MainTest, MixedDecoderListRunsSupportedSurfaceSelection) {
   const auto config = WriteExecutionConfig("mixed.ini", true, true, true);
-  ReplaceConfigEntries(config, {
-      {"Encodings = None", "Encodings = RotatedSurfaceCode(3)"},
-      {"Decoders = NATIVE", "Decoders = Native, MWPM"},
-      {"Collate = False", "Collate = True"},
-      {"SweepFactors = ChannelStrength", "SweepFactors = ChannelInfidelity, FaultCount, CircuitDiagrams(1)"}});
+  ReplaceConfigEntries(
+      config,
+      {{"Encodings = None", "Encodings = RotatedSurfaceCode(3)"},
+       {"Decoders = NATIVE", "Decoders = Native, MWPM"},
+       {"Collate = False", "Collate = True"},
+       {"SweepFactors = ChannelStrength", "SweepFactors = ChannelInfidelity, FaultCount, CircuitDiagrams(1)"}});
   ASSERT_EQ(RunFaultSim(config), EXIT_SUCCESS);
   const auto log = ReadRunLog();
   EXPECT_NE(log.find("does not support: Native\nContinuing with: MWPM\n"), std::string::npos);
-  const auto path = testDir / "Data" / Experiment::GetExperimentPath(
-      "Memory(+X)", "RotatedSurfaceCode(3)", "Depolarizing[GateLevel(0)]", "ChannelInfidelity(WRST)",
-      "StabilizerState", "MWPM");
+  const auto path = testDir / "Data" /
+      Experiment::GetExperimentPath(
+                        "Memory(+X)",
+                        "RotatedSurfaceCode(3)",
+                        "Depolarizing[GateLevel(0)]",
+                        "ChannelInfidelity(WRST)",
+                        "StabilizerState",
+                        "MWPM");
   EXPECT_TRUE(std::filesystem::is_directory(path));
   EXPECT_EQ(log.find("EXCEPTION:"), std::string::npos);
   EXPECT_EQ(log.find("ERROR:"), std::string::npos);
@@ -332,8 +342,12 @@ TEST_F(MainTest, MixedDecoderListRunsSupportedSurfaceSelection) {
   std::size_t models = 0;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(testDir / "Results")) {
     EXPECT_EQ(entry.path().string().find("/NATIVE/"), std::string::npos);
-    if (entry.path().extension() == ".png") ++figures;
-    if (entry.path().extension() == ".usda") ++models;
+    if (entry.path().extension() == ".png") {
+      ++figures;
+    }
+    if (entry.path().extension() == ".usda") {
+      ++models;
+    }
   }
   EXPECT_GT(figures, 0U);
   EXPECT_GT(models, 0U);
@@ -345,10 +359,11 @@ TEST_F(MainTest, MixedDecoderListRunsSupportedSurfaceSelection) {
 TEST_F(MainTest, UnsupportedSelectionsSkipAllWorkflowStages) {
   for (const bool simulate : {false, true}) {
     const auto config = WriteExecutionConfig("skipped.ini", simulate, true, true);
-    ReplaceConfigEntries(config, {
-        {"Encodings = None", "Encodings = RotatedSurfaceCode(3)"},
-        {"Collate = False", "Collate = True"},
-        {"SweepFactors = ChannelStrength", "SweepFactors = ChannelInfidelity, FaultCount, CircuitDiagrams(1)"}});
+    ReplaceConfigEntries(
+        config,
+        {{"Encodings = None", "Encodings = RotatedSurfaceCode(3)"},
+         {"Collate = False", "Collate = True"},
+         {"SweepFactors = ChannelStrength", "SweepFactors = ChannelInfidelity, FaultCount, CircuitDiagrams(1)"}});
     const int status = RunFaultSim(config);
     ASSERT_EQ(status, EXIT_SUCCESS) << ReadRunLog();
     const auto log = ReadRunLog();
@@ -356,8 +371,9 @@ TEST_F(MainTest, UnsupportedSelectionsSkipAllWorkflowStages) {
     EXPECT_EQ(log.find("EXCEPTION:"), std::string::npos);
     EXPECT_EQ(log.find("WARNING:") != std::string::npos, simulate);
     if (std::filesystem::exists(testDir / "Results")) {
-      for (const auto& entry : std::filesystem::recursive_directory_iterator(testDir / "Results"))
+      for (const auto& entry : std::filesystem::recursive_directory_iterator(testDir / "Results")) {
         EXPECT_FALSE(entry.is_regular_file()) << entry.path();
+      }
     }
   }
 }
@@ -367,9 +383,10 @@ TEST_F(MainTest, UnsupportedSelectionsSkipAllWorkflowStages) {
 ////////////////////////////////////////////////////////////
 TEST_F(MainTest, SupportedDecoderDoesNotSuppressCircuitErrors) {
   const auto config = WriteExecutionConfig("bad_circuit.ini", true, false, true);
-  ReplaceConfigEntries(config, {
-      {"Encodings = None", "Encodings = RepetitionCode(Z|3)"},
-      {"CircuitLayouts = Memory(+X)", "CircuitLayouts = BellPair(Phi+)"}});
+  ReplaceConfigEntries(
+      config,
+      {{"Encodings = None", "Encodings = RepetitionCode(Z|3)"},
+       {"CircuitLayouts = Memory(+X)", "CircuitLayouts = BellPair(Phi+)"}});
   EXPECT_EQ(RunFaultSim(config), EXIT_FAILURE);
   EXPECT_NE(ReadRunLog().find("EXCEPTION:"), std::string::npos);
 }
@@ -443,22 +460,20 @@ TEST_F(MainTest, ValidVisualizationExitsWithSuccess) {
 /// @brief Check example parameter literals and generic identifier splitting without invoking Main.
 ////////////////////////////////////////////////////////////
 TEST_F(MainTest, ExampleIdentifiersSplitIntoTypeAndArguments) {
-  // Test valid parameters for the main function
   std::string circuitName = "Memory(+X)";
   std::string encodingScheme = "RotatedSurfaceCode(qubits=5,depth=10)";
   std::string noiseScheme = "Depolarizing(X:1|Y:1|Z:1)";
   std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
-  (void)noiseRange;  // Suppress unused variable warning
+  (void)noiseRange;
   std::vector<std::string> decoderNames = {"MWPM", "Native"};
   int batchSize = 1000;
   double convergenceThreshold = 0.001;
   double confidenceLevel = 95.0;
   bool parallel = false;
-  (void)parallel;  // Suppress unused variable warning
+  (void)parallel;
   bool quickSimulation = false;
-  (void)quickSimulation;  // Suppress unused variable warning
+  (void)quickSimulation;
 
-  // Validate all parameters
   EXPECT_FALSE(circuitName.empty());
   EXPECT_FALSE(encodingScheme.empty());
   EXPECT_FALSE(noiseScheme.empty());
@@ -469,7 +484,6 @@ TEST_F(MainTest, ExampleIdentifiersSplitIntoTypeAndArguments) {
   EXPECT_GT(confidenceLevel, 0.0);
   EXPECT_LE(confidenceLevel, 100.0);
 
-  // Test parameter parsing
   auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitName);
   EXPECT_EQ(circuitType, "Memory");
   EXPECT_FALSE(circuitArgs.empty());
@@ -487,7 +501,6 @@ TEST_F(MainTest, ExampleIdentifiersSplitIntoTypeAndArguments) {
 /// @brief Check finite nonnegative weighted and unweighted means for example datasets.
 ////////////////////////////////////////////////////////////
 TEST_F(MainTest, WeightedAndUnweightedMeansAreFinite) {
-  // Test with various data sets
   std::vector<std::vector<double>> testDataSets = {
       {1.0, 2.0, 3.0, 4.0, 5.0},
       {0.1, 0.2, 0.3, 0.4, 0.5},
@@ -500,13 +513,11 @@ TEST_F(MainTest, WeightedAndUnweightedMeansAreFinite) {
   for (const auto& data : testDataSets) {
     for (const auto& weights : testWeights) {
       if (data.size() == weights.size()) {
-        // Test basic statistics using available functions
         double mean = Mean(data);
 
         EXPECT_GE(mean, 0.0);
         EXPECT_TRUE(std::isfinite(mean));
 
-        // Test weighted statistics using available functions
         double weightedMean = Mean(data, weights);
 
         EXPECT_GE(weightedMean, 0.0);
@@ -520,7 +531,6 @@ TEST_F(MainTest, WeightedAndUnweightedMeansAreFinite) {
 /// @brief Check that means lie within the input range; confidence levels are not used.
 ////////////////////////////////////////////////////////////
 TEST_F(MainTest, ArithmeticMeansStayWithinInputBounds) {
-  // Test with various data sets and confidence levels
   std::vector<std::vector<double>> testDataSets = {
       {1.0, 2.0, 3.0, 4.0, 5.0},
       {0.1, 0.2, 0.3, 0.4, 0.5},
@@ -531,15 +541,12 @@ TEST_F(MainTest, ArithmeticMeansStayWithinInputBounds) {
 
   for (const auto& data : testDataSets) {
     for (const auto& confidence : confidenceLevels) {
-      (void)confidence;  // Suppress unused variable warning
-      // This test exercises the Mean estimator.
+      (void)confidence;
       double mean = Mean(data);
 
-      // Basic validation
       EXPECT_GE(mean, 0.0);
       EXPECT_TRUE(std::isfinite(mean));
 
-      // Test that mean is within reasonable bounds
       double minVal = *std::min_element(data.begin(), data.end());
       double maxVal = *std::max_element(data.begin(), data.end());
       EXPECT_GE(mean, minVal);
@@ -552,7 +559,6 @@ TEST_F(MainTest, ArithmeticMeansStayWithinInputBounds) {
 /// @brief Split example identifiers across parameter combinations without constructing components.
 ////////////////////////////////////////////////////////////
 TEST_F(MainTest, ExampleComponentNamesParseAcrossCombinations) {
-  // Test that parameter combinations work together
   std::vector<std::string> circuitNames = {
       "Random(Uniform|5|10|1|0)", "Random(Brickwork|3|5|2)", "Random(Unitary|4|1)"};
 
@@ -567,7 +573,6 @@ TEST_F(MainTest, ExampleComponentNamesParseAcrossCombinations) {
     for (const auto& noiseScheme : noiseSchemes) {
       for (const auto& encodingScheme : encodingSchemes) {
         for (const auto& decoderNames : decoderNameSets) {
-          // Test that we can parse all combinations
           auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitName);
           auto [noiseType, noiseArgs] = ParseParameterizedIdentifier(noiseScheme);
           auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingScheme);
@@ -576,16 +581,12 @@ TEST_F(MainTest, ExampleComponentNamesParseAcrossCombinations) {
           EXPECT_FALSE(noiseType.empty());
           EXPECT_FALSE(encodingType.empty());
 
-          // Test that circuit type is valid
           EXPECT_TRUE(circuitType == "Random");
 
-          // Test that noise type is valid
           EXPECT_TRUE(noiseType == "Depolarizing" || noiseType == "AmplitudeDamping" || noiseType == "Unitary");
 
-          // Test that encoding type is valid
           EXPECT_TRUE(encodingType == "RotatedSurfaceCode" || encodingType == "SteaneCode" || encodingType == "None");
 
-          // Test that decoder names are valid
           for (const auto& decoder : decoderNames) {
             EXPECT_FALSE(decoder.empty());
             EXPECT_TRUE(decoder == "MWPM" || decoder == "Native");

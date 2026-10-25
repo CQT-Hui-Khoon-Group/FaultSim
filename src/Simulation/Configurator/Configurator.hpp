@@ -184,6 +184,11 @@ class Configurator {
     double minimumRejectionAcceptance = 0.85;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Attempts one run of a rejecting encoding may make before it stops (@c MaxAttemptsPerTrial).
+    ////////////////////////////////////////////////////////////
+    std::size_t maxAttemptsPerTrial = 100;
+
+    ////////////////////////////////////////////////////////////
     /// @brief If true, endpoint/bisection adaptive fault-count search (@c InterpolateFaultCounts);
     /// if false, seed fault counts from @c P(k) mass at @c ConfidenceLevel / 100.
     ////////////////////////////////////////////////////////////

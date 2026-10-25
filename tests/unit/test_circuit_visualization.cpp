@@ -20,7 +20,8 @@
 /// @brief Crossing triangles change front surface across their intersection.
 ////////////////////////////////////////////////////////////
 TEST(SpacetimeMesh, CrossingFacesRequireSplitting) {
-  const std::array<double, 4> red{1, 0, 0, 1}, blue{0, 0, 1, 1};
+  const std::array<double, 4> red{1, 0, 0, 1};
+  const std::array<double, 4> blue{0, 0, 1, 1};
   const std::vector<CircuitSpacetimeTriangle> mesh{
       {{{{-1, -1, -1}, {1, -1, 1}, {0, 1, 0}}}, red}, {{{{-1, -1, 1}, {1, -1, -1}, {0, 1, 0}}}, blue}};
   const auto ordered = GetCircuitSpacetimeDrawOrder(mesh, {0, 0, 1});
@@ -33,12 +34,14 @@ TEST(SpacetimeMesh, CrossingFacesRequireSplitting) {
       const auto& b = tri.vertices[1];
       const auto& c = tri.vertices[2];
       const double det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
-      if (std::abs(det) < 1e-10)
+      if (std::abs(det) < 1e-10) {
         continue;
+      }
       const double u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (-c[1])) / det;
       const double v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (-c[1])) / det;
-      if (u >= 0 && v >= 0 && u + v <= 1)
+      if (u >= 0 && v >= 0 && u + v <= 1) {
         visible = tri.color;
+      }
     }
     EXPECT_EQ(visible, x > 0 ? red : blue);
   }
@@ -55,9 +58,11 @@ TEST(SpacetimeMesh, CoplanarAndDegenerateFaces) {
   const auto result = GetCircuitSpacetimeDrawOrder({a, b, empty}, {0, 0, 1});
   // Degenerate input is permitted, but must not contribute visible triangles.
   std::size_t nondegenerate = 0;
-  for (const auto& tri : result)
-    if (tri.vertices[0] != tri.vertices[1])
+  for (const auto& tri : result) {
+    if (tri.vertices[0] != tri.vertices[1]) {
       ++nondegenerate;
+    }
+  }
   EXPECT_EQ(nondegenerate, 2U);
   ASSERT_GE(result.size(), 2U);
   EXPECT_EQ(result[0].color, a.color);
@@ -77,16 +82,20 @@ TEST(SpacetimeMesh, WindowsAndIdealCaps) {
       {'X', {{0, 0, 0}, {3, 0, 0}, {3, 0, 24}, {0, 0, 24}}, false, {}},
       {'Z', {{0, 0, 24}, {3, 0, 24}, {3, 3, 24}, {0, 3, 24}}, true, "Ideal +X", true}};
   const auto mesh = BuildCircuitSpacetimeMesh(d);
-  std::size_t opaque = 0, ideal = 0;
+  std::size_t opaque = 0;
+  std::size_t ideal = 0;
   for (const auto& tri : mesh) {
     opaque += tri.color[3] == 1;
     ideal += tri.color[3] == .28;
-    for (const auto& p : tri.vertices)
-      for (double v : p)
+    for (const auto& p : tri.vertices) {
+      for (double v : p) {
         EXPECT_TRUE(std::isfinite(v));
+      }
+    }
     if (tri.color[0] == .95) {
       // Every red face triangle belongs to the frame, never the central opening.
-      double x = 0, z = 0;
+      double x = 0;
+      double z = 0;
       for (const auto& p : tri.vertices) {
         x += p[0] / 3;
         z += p[2] / 3;
@@ -111,11 +120,15 @@ TEST(SpacetimeMesh, UniformInsetsAndThickTwists) {
     const std::vector<std::array<double, 3>> corners{{0, 0, 0}, {1, 0, 0}, {1 + shear, 0, 4}, {shear, 0, 4}};
     d.spacetimeDefects = {{'X', corners, false, {}}};
     std::set<std::array<double, 3>> inner;
-    for (const auto& tri : BuildCircuitSpacetimeMesh(d))
-      if (tri.color[0] == .95)
-        for (const auto& p : tri.vertices)
-          if (std::find(corners.begin(), corners.end(), p) == corners.end())
+    for (const auto& tri : BuildCircuitSpacetimeMesh(d)) {
+      if (tri.color[0] == .95) {
+        for (const auto& p : tri.vertices) {
+          if (std::find(corners.begin(), corners.end(), p) == corners.end()) {
             inner.insert(p);
+          }
+        }
+      }
+    }
     ASSERT_EQ(inner.size(), 4U);
     for (const auto& p : inner) {
       std::vector<double> distances;
@@ -136,8 +149,9 @@ TEST(SpacetimeMesh, UniformInsetsAndThickTwists) {
     double radius = 0;
     for (const auto& tri : BuildCircuitSpacetimeMesh(d)) {
       EXPECT_DOUBLE_EQ(tri.color[3], 1.0);
-      for (const auto& p : tri.vertices)
+      for (const auto& p : tri.vertices) {
         radius = std::max({radius, std::abs(p[0]), std::abs(p[1])});
+      }
     }
     EXPECT_DOUBLE_EQ(radius, .016);
   }
@@ -189,22 +203,23 @@ TEST(SpacetimeMesh, RoundTwistJoins) {
   CircuitDiagramDescription d;
   d.spacetimeCodeDistance = 1;
   d.spacetimeReferenceRoundCycles = 1;
-  d.spacetimeDefects = {
-      {'Y', {{0, 0, 0}, {0, 0, 1}}, false, {}, true},
-      {'Y', {{0, 0, 1}, {1, 0, 1}}, false, {}}};
+  d.spacetimeDefects = {{'Y', {{0, 0, 0}, {0, 0, 1}}, false, {}, true}, {'Y', {{0, 0, 1}, {1, 0, 1}}, false, {}}};
   const auto mesh = BuildCircuitSpacetimeMesh(d);
   // Two 16-sided cylinders and three (not four) 16-by-8 spherical joins.
   ASSERT_EQ(mesh.size(), 2U * 32 + 3U * 224);
   bool roundedOutsideCorner = false;
   for (const auto& tri : mesh) {
     EXPECT_DOUBLE_EQ(tri.color[3], 1);
-    std::array<double, 3> a{}, b{}, outward{};
+    std::array<double, 3> a{};
+    std::array<double, 3> b{};
+    std::array<double, 3> outward{};
     for (std::size_t j = 0; j < 3; ++j) {
       a[j] = tri.vertices[1][j] - tri.vertices[0][j];
       b[j] = tri.vertices[2][j] - tri.vertices[0][j];
     }
-    for (std::size_t j = 0; j < 3; ++j)
+    for (std::size_t j = 0; j < 3; ++j) {
       outward[j] = a[(j + 1) % 3] * b[(j + 2) % 3] - a[(j + 2) % 3] * b[(j + 1) % 3];
+    }
     for (std::size_t i = 0; i < 3; ++i) {
       const auto& p = tri.vertices[i];
       const auto& n = tri.normals[i];

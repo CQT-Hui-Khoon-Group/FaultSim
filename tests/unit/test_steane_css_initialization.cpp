@@ -297,7 +297,8 @@ TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusZ_HasProductPrepAndSyn
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check that explicit +X initialization contains transversal RX preparation and at least six MZ targets, but no transversal RZ.
+/// @brief Check that explicit +X initialization contains transversal RX preparation and at least six MZ targets, but no
+/// transversal RZ.
 ////////////////////////////////////////////////////////////
 TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusX_HasProductPrepAndSyndromeMeasurements) {
   const PauliEigenstate initializationState = TestSteaneCssInitializationBuildLogicalPrepState("+X");

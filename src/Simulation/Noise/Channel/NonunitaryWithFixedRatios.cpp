@@ -1,6 +1,7 @@
 ////////////////////////////////////////////////////////////
 /// @file NonunitaryWithFixedRatios.cpp
-/// @brief Implementation of the NonunitaryWithFixedRatios class for customizable non-unitary noise model with fixed ratios.
+/// @brief Implementation of the NonunitaryWithFixedRatios class for customizable non-unitary noise model with fixed
+/// ratios.
 ///
 /// This file contains the implementation of the NonunitaryWithFixedRatios class methods,
 /// which implements a customizable non-unitary noise model as a derived
@@ -384,7 +385,6 @@ void NonunitaryWithFixedRatios::GenerateRandomNonidentityRatios() {
   std::random_device rd;
   std::mt19937 gen(rd());
 
-  // Define the target infidelity grid used to validate each candidate.
   std::size_t resolution = 9;
   double upperBound = 1e-1;
   double lowerBound = 1e-9;

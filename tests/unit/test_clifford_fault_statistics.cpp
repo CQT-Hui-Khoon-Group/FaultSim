@@ -142,14 +142,17 @@ TEST(CliffordFaultStatisticsTest, EverySingleCliffordTwirlMatchesCompleteBellChe
     const auto literal = TestCliffordFaultStatisticsExactMeasurementDistribution(Circuit(layouts.at(label)), 2);
     std::map<std::vector<std::int8_t>, double> mixture;
     for (const auto& [pauli, weight] : PauliTwirling::CalculateTwirledPauliDistribution({matrix}, 1)) {
-      if (weight == 0.0)
+      if (weight == 0.0) {
         continue;
+      }
       for (const auto& [outcome, probability] :
-           TestCliffordFaultStatisticsExactMeasurementDistribution(Circuit(layouts.at(pauli)), 2))
+           TestCliffordFaultStatisticsExactMeasurementDistribution(Circuit(layouts.at(pauli)), 2)) {
         mixture[outcome] += weight * probability;
+      }
     }
-    for (const auto& [outcome, probability] : literal)
+    for (const auto& [outcome, probability] : literal) {
       EXPECT_NEAR(mixture[outcome], probability, 1e-12);
+    }
     for (const auto& [outcome, probability] : mixture) {
       const auto expected = literal.find(outcome);
       EXPECT_NEAR(probability, (expected == literal.end()) ? 0.0 : expected->second, 1e-12);

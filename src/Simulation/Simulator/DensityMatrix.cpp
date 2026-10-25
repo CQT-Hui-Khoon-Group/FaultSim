@@ -49,8 +49,9 @@ void DensityMatrix::Evolve(
     const Noise& noise) {
   (void)faultConfiguration;
   ValidatePreparedCircuit(circuit);
-  if (executionRecord)
+  if (executionRecord) {
     RecordExecution(circuit, nullptr, &noise, noisyCycleIndex);
+  }
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
   for (std::size_t i = 0; i < PreparedCircuitDepth(circuit); ++i) {
     const auto& [preNoiseIndices, postNoiseIndices] =
@@ -68,8 +69,9 @@ void DensityMatrix::Evolve(
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise) {
   (void)faultConfiguration;
-  if (executionRecord)
+  if (executionRecord) {
     RecordExecution(*PrepareCircuit(circuitLayout), nullptr, &noise, noisyCycleIndex);
+  }
 
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
   for (const auto& instructionCycle : circuitLayout) {
@@ -90,8 +92,9 @@ void DensityMatrix::Evolve(
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise) {
   (void)faultConfiguration;
-  if (executionRecord)
+  if (executionRecord) {
     RecordExecution(*PrepareCircuit(instructionCycleCircuits), nullptr, &noise, noisyCycleIndex);
+  }
 
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
 
@@ -127,8 +130,9 @@ void DensityMatrix::ApplyLocalizedChannels(
     std::vector<int> targets;
     targets.reserve(resolved.targets.size());
     // QuEST orders targets least-significant first; channel matrices use leftmost first.
-    for (auto target = resolved.targets.rbegin(); target != resolved.targets.rend(); ++target)
+    for (auto target = resolved.targets.rbegin(); target != resolved.targets.rend(); ++target) {
       targets.push_back(CheckedIntegerCast<int>(*target, "DensityMatrix::ApplyLocalizedChannels target qubit"));
+    }
     const auto& channel = *resolved.channel;
     const std::size_t numChannelQubits = targets.size();
     const double channelInfidelity = resolved.infidelity;
@@ -265,10 +269,7 @@ std::vector<std::int8_t> DensityMatrix::MZ(const std::vector<std::uint64_t>& qub
     double minusProbability = 0.0;
     plusProbability = calcProbOfQubitOutcome(qureg, target, 0);
     minusProbability = calcProbOfQubitOutcome(qureg, target, 1);
-    const MeasurementControl control = PrepareMeasurement(
-        plusProbability,
-        minusProbability,
-        q);
+    const MeasurementControl control = PrepareMeasurement(plusProbability, minusProbability, q);
 
     bool measuredOne = false;
     if (control.forcedMeasurementEigenvalue.has_value()) {

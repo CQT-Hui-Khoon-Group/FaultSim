@@ -58,7 +58,8 @@ struct EncodingRunResult {
     ////////////////////////////////////////////////////////////
     /// @brief Rejected attempts, including faults and seeds, keyed by result and circuit identifiers.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<RejectedTrialData>>> rejectedConfigurations;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<RejectedTrialData>>>
+        rejectedConfigurations;
 
     ////////////////////////////////////////////////////////////
     /// @brief Ordered shared proposals, mapping each readout context to its attempt seed.
@@ -76,6 +77,25 @@ struct EncodingRunResult {
 ////////////////////////////////////////////////////////////
 class EncodingBase {
   public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Sets how many fault configurations one run of a rejecting encoding may attempt.
+    ///
+    /// A run repeats attempts until every initialization accepts or this many attempts were made;
+    /// initializations still unaccepted then contribute only their rejections. Accepted / attempted
+    /// counts estimate P(A|k) for any limit, so the limit bounds work, not the estimate.
+    ///
+    /// @param attempts Positive attempt limit (@c MaxAttemptsPerTrial).
+    /// @throws std::invalid_argument If @p attempts is zero.
+    ////////////////////////////////////////////////////////////
+    static void SetMaximumAttemptsPerTrial(std::size_t attempts);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Gets the attempt limit for one run of a rejecting encoding.
+    ///
+    /// @return Attempt limit (@c MaxAttemptsPerTrial).
+    ////////////////////////////////////////////////////////////
+    static std::size_t GetMaximumAttemptsPerTrial();
+
     ////////////////////////////////////////////////////////////
     /// @brief Generates a full-width seed for one simulator attempt.
     ///
@@ -213,17 +233,20 @@ class EncodingBase {
     /// index in that range. Without a declared width, qubits are inferred from the selected
     /// body's support. This parameter does not insert gates into the logical layouts.
     ///
-    /// @param circuitLayouts Non-empty map of logical layouts keyed by component circuit identifiers. Must match across all
-    ///        `(initialization, observable, circuit)` rows (same logical register and layout augmentation as used
-    ///        when the circuit prepared these maps for simulation).
+    /// @param circuitLayouts Non-empty map of logical layouts keyed by component circuit identifiers. Must match
+    ///        across all `(initialization, observable, circuit)` rows (same logical register and layout augmentation
+    ///        as used when the circuit prepared these maps for simulation).
     /// @param initalStateObservableConfigs Map from `PauliEigenstate` (implicit +Z on omitted coordinates) to rows
     ///        `(PauliOperator observable, component circuit id)`. Must be non-empty. Empty observable `.second`
     ///        means fidelity (measure each logical qubit in its prepared basis); non-empty observable lists Pauli
     ///        letters on support qubits (identity on omitted coordinates) for joint product readout.
     /// @param noise The noise object that determines some structures of the encoded circuit.
-    /// @param noisyLogicalInitialization True when logical initialization was treated as noisy during circuit preparation.
-    /// @param noisyLogicalObservables True when logical terminal measurement was treated as noisy during circuit preparation.
-    /// @param simulatorIdentifier Registered quantum-simulator backend identifier used for encoded-state materialization.
+    /// @param noisyLogicalInitialization True when logical initialization was treated as noisy during circuit
+    ///        preparation.
+    /// @param noisyLogicalObservables True when logical terminal measurement was treated as noisy during circuit
+    ///        preparation.
+    /// @param simulatorIdentifier Registered quantum-simulator backend identifier used for encoded-state
+    ///        materialization.
     /// @param declaredLogicalQubitCount Optional positive flat-register width, including untouched qubits.
     /// @throws std::invalid_argument If either configuration map is empty, the declared width is zero,
     ///         a layout coordinate is noncanonical or outside the declared flat register,
@@ -231,7 +254,7 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     virtual void Initialize(
         const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-        const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initalStateObservableConfigs,
+        const CircuitConfigurationMap& initalStateObservableConfigs,
         Noise& noise,
         bool noisyLogicalInitialization,
         bool noisyLogicalObservables,
@@ -289,7 +312,8 @@ class EncodingBase {
     ///
     /// @param initializationState The initialization state to encode.
     /// @param noise The noise object that determines some structures of the encoded circuit.
-    /// @param simulatorIdentifier Registered quantum-simulator backend identifier used for encoded-state materialization.
+    /// @param simulatorIdentifier Registered quantum-simulator backend identifier used for encoded-state
+    ///        materialization.
     /// @return Simulator holding the encoded ideal register for this initialization.
     ////////////////////////////////////////////////////////////
     virtual Simulator EncodeState(
@@ -412,7 +436,7 @@ class EncodingBase {
     ///
     /// @return Circuit configuration rows grouped by logical initialization.
     ////////////////////////////////////////////////////////////
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& GetCircuitConfigurations() const;
+    const CircuitConfigurationMap& GetCircuitConfigurations() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the identifier for the encoding scheme.
@@ -453,14 +477,15 @@ class EncodingBase {
     ///
     /// @param initialization Prepared logical eigenstate signs.
     /// @param qubitsToCheck Logical qubits whose measurement outcomes are required.
-    /// @param measurementRegister Measured eigenvalue samples keyed by qubit coordinates (@c +/-1 deterministic, @c +/-2 random).
+    /// @param measurementRegister Measured eigenvalue samples keyed by qubit coordinates (@c +/-1 deterministic, @c
+    ///        +/-2 random).
     /// @return Joint sampled indicator: 1 if all signs match, otherwise 0; random results use their sampled sign.
     /// @throws std::runtime_error if a qubit in @p qubitsToCheck is missing from @p measurementRegister.
     ////////////////////////////////////////////////////////////
     double ComputeSampleFidelity(
         const PauliEigenstate& initialization,
         const std::vector<QubitCoordinates>& qubitsToCheck,
-        const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRegister) const;
+        const QubitOutcomes& measurementRegister) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Per-trial signed Pauli-product sample for a noisy observable readout.
@@ -474,9 +499,8 @@ class EncodingBase {
     ///         single-shot estimator of the Pauli observable expectation.
     /// @throws std::runtime_error if a support qubit is missing from @p measurementRegister.
     ////////////////////////////////////////////////////////////
-    double ComputeSampleObservableExpectation(
-        const PauliOperator& observable,
-        const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRegister) const;
+    double ComputeSampleObservableExpectation(const PauliOperator& observable, const QubitOutcomes& measurementRegister)
+        const;
 
   protected:
     ////////////////////////////////////////////////////////////
@@ -537,7 +561,8 @@ class EncodingBase {
     /// Ideal initializations have mapping-specific collections. Noisy initializations
     /// share one collection built against the same fresh-register mapping.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<PauliEigenstate, std::shared_ptr<const PreparedEncodingCircuits>, ProjectHash<PauliEigenstate>> preparedEncodedCircuits;
+    std::unordered_map<PauliEigenstate, std::shared_ptr<const PreparedEncodingCircuits>, ProjectHash<PauliEigenstate>>
+        preparedEncodedCircuits;
 
     ////////////////////////////////////////////////////////////
     /// @brief Prepares stable batches after layouts and initialization states exist.
@@ -619,7 +644,11 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Ideal readout circuits keyed by initialization and observable.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::pair<PauliEigenstate, PauliOperator>, std::vector<std::vector<CircuitLayout>>, ProjectHash<std::pair<PauliEigenstate, PauliOperator>>> encodedIdealObservableCircuits;
+    std::unordered_map<
+        std::pair<PauliEigenstate, PauliOperator>,
+        std::vector<std::vector<CircuitLayout>>,
+        ProjectHash<std::pair<PauliEigenstate, PauliOperator>>>
+        encodedIdealObservableCircuits;
 
     ////////////////////////////////////////////////////////////
     /// @brief Number of qubits in the encoded register.
@@ -629,7 +658,7 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Initialization label to `(observable, component circuit id)` list.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>> circuitConfigurations;
+    CircuitConfigurationMap circuitConfigurations;
 
     ////////////////////////////////////////////////////////////
     /// @brief Canonical decoder identifiers explicitly registered by the concrete encoding.
@@ -640,6 +669,12 @@ class EncodingBase {
     /// @brief Supported decoders explicitly registered as preserving the advertised code distance.
     ////////////////////////////////////////////////////////////
     std::unordered_set<std::string> distancePreservingDecoderIdentifiers;
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Attempt limit shared by every rejecting encoding; set from the configuration before simulation.
+    ////////////////////////////////////////////////////////////
+    inline static std::size_t maximumAttemptsPerTrial = 100;
 };
 
 #endif  // ENCODING_BASE_HPP

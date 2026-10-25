@@ -177,7 +177,7 @@ class DecoderBase {
     /// @param diagnostic Replaced by the diagnostic information for this decoding call.
     /// @return The same logical correction labels as ordinary decoding.
     ////////////////////////////////////////////////////////////
-    virtual std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> DecodeWithDiagnostics(
+    virtual QubitPauliCorrections DecodeWithDiagnostics(
         const std::vector<Detector>& defects,
         DecoderDiagnostic& diagnostic);
 
@@ -195,7 +195,7 @@ class DecoderBase {
     /// @param defects Detector identities observed for one trial.
     /// @return Logical qubit coordinates mapped to Pauli correction labels.
     ////////////////////////////////////////////////////////////
-    virtual std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> Decode(const std::vector<Detector>& defects) = 0;
+    virtual QubitPauliCorrections Decode(const std::vector<Detector>& defects) = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a copy of the decoder.

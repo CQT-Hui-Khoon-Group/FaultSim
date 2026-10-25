@@ -66,8 +66,10 @@ class Random : public CircuitBase {
     ///     into H/S/CX gates using optimization level 1 on a cache miss.
     ///
     ///   ids can either be a single integer or a range of integers given as start:end (inclusive).
-    ///   For example, "Uniform|5|32|1|17" produces circuit 17 with 32 cycles on 5 qubits, uniformly sampling Clifford gates each cycle with nearest-neighbor CNOT placement;
-    ///   and "Brickwork|5|32|17:20" produces/loads 4 circuits with ids 17, 18, 19, and 20; each of which is a length-32 circuit on 5 qubits,
+    ///   For example, "Uniform|5|32|1|17" produces circuit 17 with 32 cycles on 5 qubits, uniformly sampling Clifford
+    ///   gates each cycle with nearest-neighbor CNOT placement;
+    ///   and "Brickwork|5|32|17:20" produces/loads 4 circuits with ids 17, 18, 19, and 20; each of which is a length-32
+    ///   circuit on 5 qubits,
     ///   with brick-pattern CNOTs for 32 cycles.
     ///
     /// Circuit IDs select persistent cache entries under GetRandomCircuitDir(); they are

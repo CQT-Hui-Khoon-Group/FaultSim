@@ -174,7 +174,8 @@ class AmplitudeDamping : public ChannelBase {
     static std::string ParseAndFormatChannelArgs(const std::string& encodingArgs, AmplitudeDamping* channel = nullptr);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Formats a rate with default stream precision, then removes trailing zeros when a decimal point is present.
+    /// @brief Formats a rate with default stream precision, then removes trailing zeros when a decimal point is
+    /// present.
     ///
     /// @param value Rate value to format.
     /// @return Stream-formatted identifier text after trailing-character trimming; formatting can lose precision.
@@ -253,4 +254,4 @@ class AmplitudeDamping : public ChannelBase {
     double r11to00 = 0.0;
 };
 
-#endif  // AMPLITUDE_DAMPING_HPP
+#endif

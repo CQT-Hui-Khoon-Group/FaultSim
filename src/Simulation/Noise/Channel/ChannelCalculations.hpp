@@ -133,6 +133,14 @@ using KrausPauliExpansion = std::vector<KrausPauliOperator>;
 void ValidateKrausOperators(const std::vector<Eigen::MatrixXcd>& operators, std::size_t numQubits);
 
 ////////////////////////////////////////////////////////////
+/// @brief Certifies small Clifford/projector structures using exact Gaussian-integer algebra.
+///
+/// @param op Coherent branch; metadata is filled only when algebraic checks succeed.
+/// @param arity Local target count; larger operators retain the general path.
+////////////////////////////////////////////////////////////
+void ClassifyKrausPauliOperator(KrausPauliOperator& op, std::size_t arity);
+
+////////////////////////////////////////////////////////////
 /// @brief Validates and expands a channel coherently using binary Walsh transforms.
 ///
 /// One/two-qubit branches also receive exact Clifford or output-stabilizer
@@ -512,7 +520,8 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetSingleQubitStabilizer
 ///
 /// Contains 11520 two-qubit Clifford channels and 30 tensor-product reset channels.
 ///
-/// Reference for Clifford group: https://github.com/qiskit-community/qiskit-community-tutorials/blob/master/terra/qis_adv/Clifford_Group.ipynb
+/// Reference for Clifford group:
+/// https://github.com/qiskit-community/qiskit-community-tutorials/blob/master/terra/qis_adv/Clifford_Group.ipynb
 /// For each nonidentity Pauli pair, identity factors are left unchanged. A lone
 /// nonidentity factor is reset to either sign. When both factors are nonidentity,
 /// the first is reset to its positive eigenstate and the second to either sign.
@@ -628,7 +637,8 @@ Eigen::MatrixXd ConstructPTMFromChoi(const Eigen::MatrixXcd& choi);
 ///
 /// @param channelPTM The Pauli Transfer Matrix (PTM) for the channel.
 /// @param targetInfidelity The target infidelity for the channel.
-/// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer Matrix (PTM) representations.
+/// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer
+///        Matrix (PTM) representations.
 /// @param forceIdentityDominantChannel Whether to prefer "I" as the dominant anchor when available.
 /// @return Signed quasi-probability coefficients reconstructing the target within numerical tolerances.
 /// @throws std::runtime_error If neither LP nor recovery yields a valid
@@ -659,7 +669,8 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
 ///
 /// @param channelPTM The Pauli Transfer Matrix (PTM) for the channel.
 /// @param targetInfidelity The target infidelity for the channel.
-/// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer Matrix (PTM) representations.
+/// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer
+///        Matrix (PTM) representations.
 /// @param forceIdentityDominantChannel Whether to prefer "I" as the dominant anchor when available.
 /// @return Signed quasi-probability coefficients keyed by stabilizer operation.
 ////////////////////////////////////////////////////////////
@@ -745,7 +756,8 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
 /// removed by subtracting one rank unit) against the expected TP-space dimension
 /// `d^2(d^2-1)`.
 ///
-/// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer Matrix (PTM) representations.
+/// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer
+///        Matrix (PTM) representations.
 /// @return True if the channels span the TP space; linear independence is not required.
 ////////////////////////////////////////////////////////////
 bool CheckChannelsFormBasis(const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs);
@@ -793,7 +805,8 @@ bool CheckChannelsSpanChannel(
 /// @param initialDistribution An unordered map of stabilizer operation
 ///        (string) to quasi-probability (double), defining the allowed stabilizer
 ///        channels for the decomposition.
-/// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer Matrix (PTM) representations.
+/// @param basisChannelPTMs An unordered map of basis channel labels (string) to their corresponding Pauli Transfer
+///        Matrix (PTM) representations.
 /// @return Signed quasi-probability coefficients over the restricted basis.
 /// @throws std::runtime_error If decomposition, continuation validation, or
 ///         final reconstruction and sampling-distribution checks fail.
@@ -1146,5 +1159,65 @@ std::unordered_map<std::string, double> CalculateRestrictedReferenceChannelDistr
     const std::vector<std::unordered_map<std::string, double>>& targetDistributions,
     double maximumProxyNegativity,
     const std::unordered_map<std::string, Eigen::MatrixXd>& allowedBasis);
+
+////////////////////////////////////////////////////////////
+/// @brief Reuses WRST infidelity for target-independent stochastic candidate PTMs.
+///
+/// @param conditionalPTM Fixed stabilizer channel or mixture before identity dilution.
+/// @return Its WRST infidelity, keyed by complete PTM values to support restricted dictionaries.
+////////////////////////////////////////////////////////////
+double CalculateStochasticCandidateInfidelity(const Eigen::MatrixXd& conditionalPTM);
+
+////////////////////////////////////////////////////////////
+/// @brief Minimizes conditional negativity or support using the shared CPTP model.
+///
+/// @param channelPTM Target channel PTM.
+/// @param targetInfidelity Required WRST channel infidelity.
+/// @param approximationFraction Maximum relative Frobenius reconstruction error.
+/// @param basisChannelPTMs Allowed stabilizer dictionary; empty uses the full dictionary.
+/// @param standardDistribution Feasible incumbent retained if search or certification fails.
+/// @param maximumProxyNegativity Conditional nonidentity negativity ceiling.
+/// @param minimizeSupport Selects cardinality minimization instead of continuous negativity minimization.
+/// @return Validated approximate coefficients or the incumbent.
+////////////////////////////////////////////////////////////
+std::unordered_map<std::string, double> SolveApproximateChannelDistribution(
+    const Eigen::MatrixXd& channelPTM,
+    double targetInfidelity,
+    double approximationFraction,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs,
+    const std::unordered_map<std::string, double>& standardDistribution,
+    double maximumProxyNegativity,
+    bool minimizeSupport);
+
+////////////////////////////////////////////////////////////
+/// @brief Fits conditional sampling probabilities on a fixed signed basis.
+///
+/// Target fits prefer reference signs and a positive shared-support margin before
+/// minimizing the envelope; reference fits maximize common acceptance against
+/// the supplied target distributions. Target refinements bound the margin and envelope
+/// by the ratios the solved coefficients attain. An unsolved refinement relaxes the margin
+/// or keeps the previous stage, so a feasible sign choice is never discarded.
+/// Signs are proposed by certified decompositions and zeros remain permitted.
+/// With A = sum(abs(c_i)), q_i = abs(c_i)/A and t = initialGamma/A,
+/// sum(sign_i*q_i*(B_i-I)) = t*(C-I)/initialGamma. The signed sum
+/// determines gamma and bounds negativity, allowing gamma to vary inside its PTM band.
+///
+/// @param channelPTM Target channel PTM.
+/// @param minimumDistribution Minimum-negativity decomposition; its identity weight sets gamma = 1 - c_I.
+/// @param distributions Distributions whose signs are proposed: references for a target fit, targets for a
+///        reference fit.
+/// @param basis Signed stabilizer basis PTMs keyed by label, including "I".
+/// @param maximumNegativity Proxy-negativity ceiling; at most 1e-10 requires a nonnegative signed sum.
+/// @param fitReference True to fit a reference that maximizes common acceptance; false to fit a target that
+///        minimizes the envelope.
+/// @return Fitted coefficients, or no value when gamma is not positive or no sign choice is feasible.
+////////////////////////////////////////////////////////////
+std::optional<std::unordered_map<std::string, double>> FitSamplingEnvelope(
+    const Eigen::MatrixXd& channelPTM,
+    const std::unordered_map<std::string, double>& minimumDistribution,
+    const std::vector<std::unordered_map<std::string, double>>& distributions,
+    const std::unordered_map<std::string, Eigen::MatrixXd>& basis,
+    double maximumNegativity,
+    bool fitReference);
 
 #endif  // CHANNEL_CALCULATIONS_HPP

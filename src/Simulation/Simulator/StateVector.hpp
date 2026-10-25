@@ -107,7 +107,8 @@ class StateVector : public SimulatorBase {
     /// @param faultConfiguration Ignored by this direct QuEST backend.
     /// @param noise Localized channels applied at scheduled pre/post-cycle positions.
     ////////////////////////////////////////////////////////////
-    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise) override;
+    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise)
+        override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Evolves under instruction cycles and applies localized channel noise.
@@ -254,7 +255,8 @@ class StateVector : public SimulatorBase {
     /// reversed only at the QuEST channel boundary. Native gate control/target order is unchanged.
     ///
     /// @param noise Active noise model.
-    /// @param channelInfidelity Historical parameter name; value is the configured physical noise parameter before per-location weighting.
+    /// @param channelInfidelity Historical parameter name; value is the configured physical noise parameter before
+    ///        per-location weighting.
     /// @param localizedIndices Localization schedule indices to apply.
     /// @throws std::runtime_error If a channel is not a valid trace-preserving map.
     ////////////////////////////////////////////////////////////
@@ -273,9 +275,7 @@ class StateVector : public SimulatorBase {
     /// @param operators Cached immutable Kraus matrices for this channel.
     /// @throws std::runtime_error If branch norms are nonfinite or materially invalid.
     ////////////////////////////////////////////////////////////
-    void ApplyKrausTrajectory(
-        const std::vector<int>& targets,
-        const std::vector<std::shared_ptr<CompMatr>>& operators);
+    void ApplyKrausTrajectory(const std::vector<int>& targets, const std::vector<std::shared_ptr<CompMatr>>& operators);
 
     ////////////////////////////////////////////////////////////
     /// @brief Per-instance random engine for measurements and Kraus trajectories.
@@ -296,7 +296,8 @@ class StateVector : public SimulatorBase {
     Qureg trajectoryScratch{};
 
     ////////////////////////////////////////////////////////////
-    /// @brief Allocated register width, updated when qubits are appended and tracked independently of coordinate-map size.
+    /// @brief Allocated register width, updated when qubits are appended and tracked independently of coordinate-map
+    /// size.
     ////////////////////////////////////////////////////////////
     uint64_t allocatedQubits = 0;
 };

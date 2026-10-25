@@ -103,8 +103,9 @@ EncodingRunResult None::RunImpl(
     const auto& prepared = *preparedEncodedCircuits.at(initialization);
     const std::uint64_t numEncodedQubits = encodedQubitCount;
     const auto attemptSeed = (recordExecution ? *trace->seed : GenerateTrialSeed());
-    for (const auto& [observable, circuitConfig] : observableConfigs)
+    for (const auto& [observable, circuitConfig] : observableConfigs) {
       results.proposalSeeds.back()[circuitConfig] = attemptSeed;
+    }
     trialData.randomSeed = attemptSeed;
     Simulator state;
 
@@ -165,8 +166,9 @@ EncodingRunResult None::RunImpl(
       trialData.trialExpectation = trialSample;
       results.acceptedTrials[NATIVE_DECODER_IDENTIFIER][circuitConfig].push_back(trialData);
       if constexpr (recordExecution) {
-        if (circuitConfig == trace->circuitConfig)
+        if (circuitConfig == trace->circuitConfig) {
           return results;
+        }
       }
     }
   }
@@ -296,8 +298,9 @@ std::string None::NormalizeArgumentFormat(const std::string& encodingArgs) {
   return encodingArgs;
 }
 
-FidelityPredictor None::GetFidelityPredictor(
-    const std::string& args, const FidelityFitRequest& request) {
+FidelityPredictor None::GetFidelityPredictor(const std::string& args, const FidelityFitRequest& request) {
   (void)args;
-  return GetStretchedExponentialFidelityPredictor(request);
+  FidelityFitRequest bounded = request;
+  bounded.tailFidelity = 0.0;
+  return GetBoundedStretchedFidelityPredictor(bounded);
 }

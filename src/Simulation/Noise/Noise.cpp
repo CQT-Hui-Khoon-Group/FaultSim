@@ -54,7 +54,6 @@ Noise::Noise(
     }
   }
 
-  // Parse as a configuration file
   std::filesystem::path configPath = NOISE_CONFIG_DIR / noiseScheme;
   const bool fileDriven = std::filesystem::exists(configPath);
   if (fileDriven) {
@@ -74,11 +73,14 @@ Noise::Noise(
     channelLabelToIndex[channelScheme] = 0;
   }
   loadedNoiseCacheIdentifier = noiseIdentifier;
-  if (fileDriven)
-    loadedNoiseCacheIdentifier += "__" + static_cast<const LocalizationFile&>(localization()).GetConfigurationFingerprint();
-  if (decompositionApproximationTolerance != 0.0)
-    loadedNoiseCacheIdentifier += "__DecompositionApproximationTolerance_" +
-        std::to_string(QuantizeDouble(decompositionApproximationTolerance));
+  if (fileDriven) {
+    loadedNoiseCacheIdentifier +=
+        "__" + static_cast<const LocalizationFile&>(localization()).GetConfigurationFingerprint();
+  }
+  if (decompositionApproximationTolerance != 0.0) {
+    loadedNoiseCacheIdentifier +=
+        "__DecompositionApproximationTolerance_" + std::to_string(QuantizeDouble(decompositionApproximationTolerance));
+  }
   localization().RegisterChannelCacheDependencies(*this);
 }
 
@@ -225,8 +227,36 @@ std::tuple<double, double, std::size_t> Noise::GetChannelInfidelityRange() const
   return noiseRange;
 }
 
+void Noise::SetChannelInfidelityRange(const std::tuple<double, double, std::size_t>& range) {
+  noiseRange = range;
+}
+
 std::size_t Noise::GetChannelCount() const {
   return channels.size();
+}
+
+bool Noise::FaultMapIsDiagonal(double channelInfidelity) const {
+  if (channels.empty() || !std::isfinite(channelInfidelity) || !(channelInfidelity > 0.0)) {
+    return false;
+  }
+  try {
+    for (const auto& channel : channels) {
+      for (std::size_t qubits = 1; qubits <= (UseTwoQubitChannels() ? 2 : 1); ++qubits) {
+        for (const auto& kraus : channel().GetKrausOperators(channelInfidelity, qubits)) {
+          for (Eigen::Index row = 0; row < kraus.rows(); ++row) {
+            for (Eigen::Index column = 0; column < kraus.cols(); ++column) {
+              if (row != column && std::abs(kraus(row, column)) > 1e-12) {
+                return false;
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch (const std::exception&) {
+    return false;
+  }
+  return true;
 }
 
 bool Noise::ContainsNonunitaryEffects() const {

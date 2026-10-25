@@ -98,7 +98,8 @@ class DensityMatrix : public SimulatorBase {
     /// @param faultConfiguration Ignored by this direct QuEST backend.
     /// @param noise Localized channels applied at scheduled pre/post-cycle positions.
     ////////////////////////////////////////////////////////////
-    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise) override;
+    void Evolve(const PreparedCircuit& circuit, const SampledFaultConfiguration& faultConfiguration, const Noise& noise)
+        override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Evolves circuits and applies localized channel noise.
@@ -257,7 +258,8 @@ class DensityMatrix : public SimulatorBase {
     /// reversed only at the QuEST channel boundary. Native gate control/target order is unchanged.
     ///
     /// @param noise Active noise model.
-    /// @param channelInfidelity Historical parameter name; value is the configured physical noise parameter before per-location weighting.
+    /// @param channelInfidelity Historical parameter name; value is the configured physical noise parameter before
+    ///        per-location weighting.
     /// @param localizedIndices Localization schedule indices to apply.
     ////////////////////////////////////////////////////////////
     void ApplyLocalizedChannels(

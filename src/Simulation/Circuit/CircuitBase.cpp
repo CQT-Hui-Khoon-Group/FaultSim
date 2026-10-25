@@ -14,6 +14,7 @@
 
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Logging/Logging.hpp>
+#include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/CircuitVisualization.hpp>
 
@@ -46,7 +47,7 @@ CircuitBase::CircuitBase(
 
 void CircuitBase::Setup(
     const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    const std::unordered_map<PauliEigenstate, std::vector<std::pair<PauliOperator, std::string>>, ProjectHash<PauliEigenstate>>& initalStateObservableConfigs,
+    const CircuitConfigurationMap& initalStateObservableConfigs,
     bool noisyLogicalInitialization,
     bool noisyLogicalObservables,
     const std::string& simulatorIdentifier,
@@ -60,6 +61,26 @@ void CircuitBase::Setup(
       simulatorIdentifier,
       declaredLogicalQubitCount);
   noise.localization().Initialize(encoding, noise);
+  if (const auto [minimum, maximum, resolution] = noise.GetChannelInfidelityRange();
+      resolution > 1 && !noise.localization().IsStrengthReachable(noise, maximum)) {
+    const auto targets = GenerateRange(minimum, maximum, resolution);
+    std::size_t kept = 0;
+    while (kept < targets.size() && noise.localization().IsStrengthReachable(noise, targets[kept])) {
+      ++kept;
+    }
+    if (kept == 0) {
+      throw std::runtime_error(
+          noise.GetNoiseIdentifier() + ": no configured channel infidelity is reachable (minimum " +
+          ToScientificString(minimum) + ").");
+    }
+    const double reachable = noise.localization().GetMaximumReachableStrength(noise, targets[kept - 1], targets[kept]);
+    if (!Quiet()) {
+      std::cout << noise.GetNoiseIdentifier() << ": channel infidelity above " << ToScientificString(reachable)
+                << " is unreachable; using " << kept << " of " << resolution << " target points ("
+                << ToScientificString(minimum) << " to " << ToScientificString(targets[kept - 1]) << ").\n";
+    }
+    noise.SetChannelInfidelityRange({minimum, targets[kept - 1], kept});
+  }
   if (encoding().CheckDecoderSupport(decoding.GetDecoderIdentifiers())) {
     decoding.Initialize(encoding, noise, circuitIdentifier);
   }

@@ -10,7 +10,6 @@
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Numerics/Statistics.hpp>
-#include <stabilizer_test_helpers.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
@@ -22,6 +21,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <stabilizer_test_helpers.hpp>
 #include <vector>
 
 StabilizerTestCoordinateState::StabilizerTestCoordinateState(const StabilizerState& source) : StabilizerState(source) {
@@ -35,26 +35,39 @@ StabilizerTestCoordinateState::StabilizerTestCoordinateState(const StabilizerSta
 }
 
 double GetStabilizerTestOverlap(const StabilizerState& first, const StabilizerState& second) {
-  if (first.GetNumQubits() != second.GetNumQubits()) return 0.0;
-  StabilizerTestCoordinateState projected(first), reference(second);
+  if (first.GetNumQubits() != second.GetNumQubits()) {
+    return 0.0;
+  }
+  StabilizerTestCoordinateState projected(first);
+  StabilizerTestCoordinateState reference(second);
   double probability = 1.0;
   for (const auto& generator : reference.GetStabilizerGenerators()) {
-    if (generator.second.empty()) continue;
+    if (generator.second.empty()) {
+      continue;
+    }
     CircuitLayout basis;
     const auto pivot = generator.second.begin()->first;
     for (const auto& [qubit, axis] : generator.second) {
-      if (axis == 'Y') basis.push_back({{"St", {qubit}}});
-      if (axis != 'Z') basis.push_back({{"H", {qubit}}});
+      if (axis == 'Y') {
+        basis.push_back({{"St", {qubit}}});
+      }
+      if (axis != 'Z') {
+        basis.push_back({{"H", {qubit}}});
+      }
     }
     for (const auto& [qubit, axis] : generator.second) {
       (void)axis;
-      if (qubit != pivot) basis.push_back({{"CNOT", {qubit, pivot}}});
+      if (qubit != pivot) {
+        basis.push_back({{"CNOT", {qubit, pivot}}});
+      }
     }
     projected.Evolve(basis);
     projected.BeginPostselectedMeasurements({{pivot, static_cast<std::int8_t>(generator.first ? -1 : 1)}});
     projected.Evolve({{{"MZ", {pivot}}}});
     probability *= projected.EndPostselectedMeasurements();
-    if (probability == 0.0) return 0.0;
+    if (probability == 0.0) {
+      return 0.0;
+    }
     projected.Evolve(ConstructInverseCircuit(basis));
   }
   return std::sqrt(probability);
@@ -64,7 +77,9 @@ double GetStabilizerTestOverlap(const StabilizerState& first, const StabilizerSt
 /// @brief Test-only overlap resolves entangled, orthogonal and phase-sensitive reference states.
 ////////////////////////////////////////////////////////////
 TEST(StabilizerStateOverlapTest, ExactTestOverlapUsesJointProjectors) {
-  StabilizerState zero(2), bell(2), opposite(2);
+  StabilizerState zero(2);
+  StabilizerState bell(2);
+  StabilizerState opposite(2);
   bell.H({0});
   bell.CNOT({0, 1});
   opposite.X({0});
@@ -72,7 +87,8 @@ TEST(StabilizerStateOverlapTest, ExactTestOverlapUsesJointProjectors) {
   EXPECT_NEAR(GetStabilizerTestOverlap(bell, zero), std::sqrt(0.5), 1e-12);
   EXPECT_DOUBLE_EQ(GetStabilizerTestOverlap(bell, bell), 1.0);
   EXPECT_DOUBLE_EQ(GetStabilizerTestOverlap(bell, opposite), 0.0);
-  StabilizerState yPlus(1), yMinus(1);
+  StabilizerState yPlus(1);
+  StabilizerState yMinus(1);
   yPlus.H({0});
   yPlus.S({0});
   yMinus.H({0});
@@ -108,10 +124,12 @@ static StabilizerState TestStabilizerStatePrepareBatchGateState() {
 static void TestStabilizerStatePrepareResetBellPairs(StabilizerState& state, char basis) {
   state.H({0, 2});
   state.CNOT({0, 1, 2, 3});
-  if (basis != 'Z')
+  if (basis != 'Z') {
     state.H({0, 2});
-  if (basis == 'Y')
+  }
+  if (basis == 'Y') {
     state.S({0, 2});
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -133,8 +151,9 @@ TEST(StabilizerStateBatchTest, SingleQubitCliffordsMatchSequentialTargets) {
       auto batched = TestStabilizerStatePrepareBatchGateState();
       auto sequential = batched;
       (batched.*gates[index])(targets);
-      for (auto target : targets)
+      for (auto target : targets) {
         (sequential.*gates[index])({target});
+      }
       EXPECT_DOUBLE_EQ(GetStabilizerTestOverlap(batched, sequential), 1.0);
     }
   }
@@ -164,7 +183,8 @@ TEST(StabilizerStateBatchTest, TwoQubitGatesMatchSequentialPairs) {
       EXPECT_DOUBLE_EQ(GetStabilizerTestOverlap(batched, sequential), 1.0);
     }
   }
-  StabilizerState forward(3), reversed(3);
+  StabilizerState forward(3);
+  StabilizerState reversed(3);
   forward.X({0});
   reversed.X({0});
   forward.CNOT({0, 1, 1, 2});
@@ -199,14 +219,16 @@ TEST(StabilizerStateBatchTest, ResetBatchesPreserveBellPartnerDistributions) {
   for (std::size_t basis = 0; basis < resets.size(); ++basis) {
     SCOPED_TRACE(bases[basis]);
     for (const auto& targets : lists) {
-      std::array<unsigned, 4> batchedCounts{}, sequentialCounts{};
+      std::array<unsigned, 4> batchedCounts{};
+      std::array<unsigned, 4> sequentialCounts{};
       for (unsigned sample = 0; sample < samples; ++sample) {
         StabilizerState batched(4, std::mt19937(7189 + sample));
         TestStabilizerStatePrepareResetBellPairs(batched, bases[basis]);
         auto sequential = batched;
         (batched.*resets[basis])(targets);
-        for (auto target : targets)
+        for (auto target : targets) {
           (sequential.*resets[basis])({target});
+        }
         for (auto* state : {&batched, &sequential}) {
           const auto outcomes = state->MZ({1, 3});
           const unsigned bin = ((outcomes[0] < 0) ? 1 : 0) + ((outcomes[1] < 0) ? 2 : 0);
@@ -214,8 +236,9 @@ TEST(StabilizerStateBatchTest, ResetBatchesPreserveBellPartnerDistributions) {
           const auto resetOutcomes =
               ((bases[basis] == 'Z') ? state->MZ(targets)
                                      : ((bases[basis] == 'X') ? state->MX(targets) : state->MY(targets)));
-          for (auto outcome : resetOutcomes)
+          for (auto outcome : resetOutcomes) {
             ASSERT_EQ(outcome, 1);
+          }
         }
       }
       for (std::size_t bin = 0; bin < 4; ++bin) {
@@ -283,14 +306,12 @@ class StabilizerStateTest : public ::testing::Test {
     /// @brief No-op fixture hook; this fixture needs no shared setup.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      // Set up any common test data
     }
 
     ////////////////////////////////////////////////////////////
     /// @brief No-op fixture hook; this fixture needs no shared cleanup.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      // Clean up any test data
     }
 };
 
@@ -327,19 +348,14 @@ TEST_F(StabilizerStateTest, SingleQubitOperations) {
   StabilizerState state(1);
   std::unordered_map<std::uint64_t, std::int8_t> measurementRegister;
 
-  // Test H gate
   EXPECT_NO_THROW(state.H({0}));
 
-  // Test S gate
   EXPECT_NO_THROW(state.S({0}));
 
-  // Test X gate
   EXPECT_NO_THROW(state.X({0}));
 
-  // Test Y gate
   EXPECT_NO_THROW(state.Y({0}));
 
-  // Test Z gate
   EXPECT_NO_THROW(state.Z({0}));
 
   // Test measurement. Outcomes use ±1 for deterministic eigenvalues and ±2 for
@@ -359,13 +375,10 @@ TEST_F(StabilizerStateTest, TwoQubitOperations) {
   StabilizerState state(2);
   std::unordered_map<std::uint64_t, std::int8_t> measurementRegister;
 
-  // Test CNOT gate
   EXPECT_NO_THROW(state.CNOT({0, 1}));
 
-  // Test CZ gate
   EXPECT_NO_THROW(state.CZ({0, 1}));
 
-  // Test XCY gate
   EXPECT_NO_THROW(state.XCY({0, 1}));
 }
 
@@ -377,22 +390,16 @@ TEST_F(StabilizerStateTest, TwoQubitOperations) {
 TEST_F(StabilizerStateTest, ResetOperations) {
   StabilizerState state(1);
 
-  // Test RZ gate
   EXPECT_NO_THROW(state.RZ({0}));
 
-  // Test R_Z gate
   EXPECT_NO_THROW(state.R_Z({0}));
 
-  // Test RX gate
   EXPECT_NO_THROW(state.RX({0}));
 
-  // Test R_X gate
   EXPECT_NO_THROW(state.R_X({0}));
 
-  // Test RY gate
   EXPECT_NO_THROW(state.RY({0}));
 
-  // Test R_Y gate
   EXPECT_NO_THROW(state.R_Y({0}));
 }
 
@@ -458,19 +465,14 @@ TEST_F(StabilizerStateTest, ConditionedMeasurementsDoNotConsumeDecisionsForDeter
 TEST_F(StabilizerStateTest, CliffordGroupOperations) {
   StabilizerState state(1);
 
-  // Test V gate
   EXPECT_NO_THROW(state.V({0}));
 
-  // Test W gate
   EXPECT_NO_THROW(state.W({0}));
 
-  // Test SqrtX gate
   EXPECT_NO_THROW(state.SqrtX({0}));
 
-  // Test SqrtXt gate
   EXPECT_NO_THROW(state.SqrtXt({0}));
 
-  // Test St gate
   EXPECT_NO_THROW(state.St({0}));
 }
 
@@ -482,31 +484,22 @@ TEST_F(StabilizerStateTest, CliffordGroupOperations) {
 TEST_F(StabilizerStateTest, CompositeOperations) {
   StabilizerState state(1);
 
-  // Test VX gate
   EXPECT_NO_THROW(state.VX({0}));
 
-  // Test VY gate
   EXPECT_NO_THROW(state.VY({0}));
 
-  // Test VZ gate
   EXPECT_NO_THROW(state.VZ({0}));
 
-  // Test WX gate
   EXPECT_NO_THROW(state.WX({0}));
 
-  // Test WY gate
   EXPECT_NO_THROW(state.WY({0}));
 
-  // Test WZ gate
   EXPECT_NO_THROW(state.WZ({0}));
 
-  // Test HX gate
   EXPECT_NO_THROW(state.HX({0}));
 
-  // Test HY gate
   EXPECT_NO_THROW(state.HY({0}));
 
-  // Test HZ gate
   EXPECT_NO_THROW(state.HZ({0}));
 }
 
@@ -589,9 +582,7 @@ TEST_F(StabilizerStateTest, StabilizerGenerators) {
 TEST_F(StabilizerStateTest, MeasurementRegister) {
   StabilizerState state(2);
 
-  // Test getting measurement register
   const auto& measurementRegister = state.GetMeasurementRegister();
-  // Should be empty initially
   EXPECT_TRUE(measurementRegister.empty());
 }
 
@@ -603,7 +594,6 @@ TEST_F(StabilizerStateTest, MeasurementRegister) {
 TEST_F(StabilizerStateTest, StringConversion) {
   StabilizerState state(1);
 
-  // Test string conversion
   EXPECT_NO_THROW({
     std::string str = static_cast<std::string>(state);
     EXPECT_FALSE(str.empty());
@@ -618,7 +608,6 @@ TEST_F(StabilizerStateTest, StringConversion) {
 TEST_F(StabilizerStateTest, StreamInsertion) {
   StabilizerState state(1);
 
-  // Test stream insertion
   EXPECT_NO_THROW({
     std::ostringstream oss;
     oss << state;
@@ -634,7 +623,6 @@ TEST_F(StabilizerStateTest, StreamInsertion) {
 TEST_F(StabilizerStateTest, IdentityGate) {
   StabilizerState state(1);
 
-  // Test identity gate
   EXPECT_NO_THROW(state.I({0}));
 }
 

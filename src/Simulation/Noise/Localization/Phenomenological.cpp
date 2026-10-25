@@ -59,7 +59,7 @@ void Phenomenological::Initialize(const Encoding& encoding, const Noise& noise) 
   }
 
   for (const auto& encodedInstructionCycle : encodedCircuit) {
-    std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>> measuredQubits;
+    QubitSet measuredQubits;
     for (const auto& encodedSubcircuit : encodedInstructionCycle) {
       for (const auto& instructionCycle : encodedSubcircuit) {
         for (const auto& [operation, qubits] : instructionCycle) {
@@ -151,7 +151,6 @@ void Phenomenological::Initialize(const Encoding& encoding, const Noise& noise) 
         }
       }
 
-      // Handle noise on idle qubits
       for (const auto& qubit : idleQubits) {
         CircuitLocation circuitLocation;
         circuitLocation.cycleIndex = cycle + encodedCycleOffset;

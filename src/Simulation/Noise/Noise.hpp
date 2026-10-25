@@ -213,6 +213,13 @@ class Noise {
     std::tuple<double, double, std::size_t> GetChannelInfidelityRange() const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Replaces the configured noise-parameter range (e.g. to drop unreachable target points).
+    ///
+    /// @param range Minimum, maximum and resolution in the configured physical metric.
+    ////////////////////////////////////////////////////////////
+    void SetChannelInfidelityRange(const std::tuple<double, double, std::size_t>& range);
+
+    ////////////////////////////////////////////////////////////
     /// @brief Returns the number of channels in the registry.
     ///
     /// @return Number of configured channels.
@@ -228,6 +235,19 @@ class Noise {
     /// @return True if any registered channel is not unitary.
     ////////////////////////////////////////////////////////////
     bool ContainsNonunitaryEffects() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Tests whether every Kraus operator of every channel is diagonal (dephasing-type map).
+    ///
+    /// Checks single-qubit channels and, when enabled, two-qubit channels to within 1e-12
+    /// off-diagonal magnitude. Pass a strength the experiment already uses so cached Kraus
+    /// operators are reused.
+    ///
+    /// @param channelInfidelity Positive channel infidelity at which to evaluate the operators.
+    /// @return True if all operators are diagonal; false for no channels, a nonpositive strength or
+    ///         a channel whose operators cannot be evaluated.
+    ////////////////////////////////////////////////////////////
+    bool FaultMapIsDiagonal(double channelInfidelity) const;
 
   private:
     ////////////////////////////////////////////////////////////

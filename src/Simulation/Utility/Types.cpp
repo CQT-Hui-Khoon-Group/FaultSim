@@ -280,7 +280,8 @@ bool ReadSampledFaultConfiguration(std::istream& in, SampledFaultConfiguration& 
     if (!ReadCycleFaults(preCycleFaults) || !ReadCycleFaults(postCycleFaults)) {
       return false;
     }
-    if (!faultConfiguration.emplace(cycleIndex, std::make_pair(std::move(preCycleFaults), std::move(postCycleFaults))).second) {
+    if (!faultConfiguration.emplace(cycleIndex, std::make_pair(std::move(preCycleFaults), std::move(postCycleFaults)))
+             .second) {
       in.setstate(std::ios::failbit);
       return false;
     }
@@ -363,8 +364,7 @@ bool FaultEdgeData::operator>(const FaultEdgeData& other) const {
   return other < *this;
 }
 
-std::size_t ProjectHash<std::tuple<std::uint64_t, std::string, std::vector<std::uint16_t>, std::vector<std::uint16_t>>>::operator()(
-    const std::tuple<std::uint64_t, std::string, std::vector<std::uint16_t>, std::vector<std::uint16_t>>& t) const {
+std::size_t ProjectHash<StabilizerGate>::operator()(const StabilizerGate& t) const {
   const auto& [cycleIndex, opType, qubitA, qubitB] = t;
   std::size_t h1 = std::hash<std::uint64_t>()(cycleIndex);
   std::size_t h2 = std::hash<std::string>()(opType);

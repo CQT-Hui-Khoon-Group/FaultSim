@@ -84,7 +84,8 @@ class Unitary : public ChannelBase {
     /// @throws std::invalid_argument If the target is outside @f$[0,1]@f$.
     /// @throws std::runtime_error If the target is unreachable.
     ////////////////////////////////////////////////////////////
-    double ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits) const override;
+    double ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits)
+        const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves a configured AVG or WRST metric value to
@@ -97,7 +98,8 @@ class Unitary : public ChannelBase {
     /// @throws std::invalid_argument If the metric identifier or value is invalid.
     /// @throws std::runtime_error If the requested metric is unreachable.
     ////////////////////////////////////////////////////////////
-    double ResolveChannelInfidelity(double noiseParameter, std::size_t numQubits, const std::string& physicalMetric) const override;
+    double ResolveChannelInfidelity(double noiseParameter, std::size_t numQubits, const std::string& physicalMetric)
+        const override;
 
   private:
     ////////////////////////////////////////////////////////////

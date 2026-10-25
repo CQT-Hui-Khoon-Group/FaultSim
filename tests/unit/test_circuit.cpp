@@ -161,7 +161,6 @@ class CircuitTest : public ::testing::Test {
     /// @brief Initialize the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      // Create temporary test directory
       testDir = std::filesystem::temp_directory_path() / "FaultSimCircuitTest";
       std::filesystem::create_directories(testDir);
 
@@ -201,7 +200,6 @@ class CircuitTest : public ::testing::Test {
         std::filesystem::remove(noisePath, ec);
       }
       noiseJsonFixturePaths.clear();
-      // Clean up test directory
       std::filesystem::remove_all(testDir);
       std::filesystem::remove(circuitFileResourceDir / "bell_pair.stim");
       std::filesystem::remove(circuitFileResourceDir / "bell_pair.qasm");
@@ -426,8 +424,9 @@ TEST(BellPairCircuitTest, IdentifiersAndSingleComponentMetadata) {
       EXPECT_THROW(Circuit::AggregateData(id, {{"wrong", data}}), std::invalid_argument);
     }
   }
-  for (const std::string args : {"Phi", "phi+", "Phi+|", "Phi+|Fidelity", "Phi+|XY", "Phi+|XX|ZZ", "|XX"})
+  for (const std::string args : {"Phi", "phi+", "Phi+|", "Phi+|Fidelity", "Phi+|XY", "Phi+|XX|ZZ", "|XX"}) {
     EXPECT_THROW(Circuit::ConstructCircuitIdentifier("BellPair(" + args + ")"), std::invalid_argument) << args;
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -440,8 +439,15 @@ TEST(BellPairCircuitTest, SignedInputsReadoutsAndClone) {
     const bool plus0 = target.back() == '+', plus1 = target.starts_with("Phi");
     for (const std::string suffix : {"", "|XX", "|YY", "|ZZ"}) {
       const auto id = "BellPair(" + target + suffix + ")";
-      Circuit circuit(id, "Depolarizing[CodeCapacity]", {0, 0, 1}, DEFAULT_PHYSICAL_METRIC,
-                      "None", {NATIVE_DECODER_IDENTIFIER}, "StabilizerState", false);
+      Circuit circuit(
+          id,
+          "Depolarizing[CodeCapacity]",
+          {0, 0, 1},
+          DEFAULT_PHYSICAL_METRIC,
+          "None",
+          {NATIVE_DECODER_IDENTIFIER},
+          "StabilizerState",
+          false);
       const CircuitLayout expected{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}};
       EXPECT_EQ(circuit().encoding().GetLogicalCircuit(), expected);
       const auto& configs = circuit().encoding().GetCircuitConfigurations();
@@ -471,34 +477,42 @@ TEST(BellPairCircuitTest, SignedInputsReadoutsAndClone) {
 /// Checks all four SPAM flag combinations for Psi- fidelity/YY at zero physical noise.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, BellPairLocalizationBoundaries) {
-  for (const bool noisyInit : {false, true}) for (const bool noisyReadout : {false, true}) {
-    const auto noiseId = RegisterCircuitFileNoiseJson(
-        "bell_boundaries_" + std::to_string(noisyInit) + std::to_string(noisyReadout) + ".json",
-        TestCircuitNoiseJsonLogical(noisyInit, noisyReadout));
-    for (const std::string suffix : {"", "|YY"}) {
-      const std::string id = "BellPair(Psi-" + suffix + ")";
-      Circuit circuit(id, noiseId, {0, 0, 1}, DEFAULT_PHYSICAL_METRIC,
-                      "None", {NATIVE_DECODER_IDENTIFIER}, "StabilizerState", false);
-      const auto& layout = circuit().encoding().GetLogicalCircuit();
-      const std::size_t init = noisyInit ? 1 : 0;
-      EXPECT_EQ(layout.size(), 2U + init + (noisyReadout ? (suffix.empty() ? 3 : 1) : 0));
-      if (noisyInit) {
-        EXPECT_EQ(layout.front().at(INITIALIZATION_OPERATIONS.at("-Z")),
-                  (std::vector<QubitCoordinates>{{0}, {1}}));
-      }
-      EXPECT_EQ(layout.at(init).at("H"), (std::vector<QubitCoordinates>{{0}}));
-      EXPECT_EQ(layout.at(init + 1).at("CNOT"), (std::vector<QubitCoordinates>{{0}, {1}}));
-      if (noisyReadout) {
-        EXPECT_TRUE(layout.back().contains(suffix.empty() ? "MZ" : "MY"));
-        if (suffix.empty()) {
-          EXPECT_TRUE(layout.at(init + 2).contains("CNOT"));
-          EXPECT_TRUE(layout.at(init + 3).contains("H"));
+  for (const bool noisyInit : {false, true}) {
+    for (const bool noisyReadout : {false, true}) {
+      const auto noiseId = RegisterCircuitFileNoiseJson(
+          "bell_boundaries_" + std::to_string(noisyInit) + std::to_string(noisyReadout) + ".json",
+          TestCircuitNoiseJsonLogical(noisyInit, noisyReadout));
+      for (const std::string suffix : {"", "|YY"}) {
+        const std::string id = "BellPair(Psi-" + suffix + ")";
+        Circuit circuit(
+            id,
+            noiseId,
+            {0, 0, 1},
+            DEFAULT_PHYSICAL_METRIC,
+            "None",
+            {NATIVE_DECODER_IDENTIFIER},
+            "StabilizerState",
+            false);
+        const auto& layout = circuit().encoding().GetLogicalCircuit();
+        const std::size_t init = noisyInit ? 1 : 0;
+        EXPECT_EQ(layout.size(), 2U + init + (noisyReadout ? (suffix.empty() ? 3 : 1) : 0));
+        if (noisyInit) {
+          EXPECT_EQ(layout.front().at(INITIALIZATION_OPERATIONS.at("-Z")), (std::vector<QubitCoordinates>{{0}, {1}}));
         }
+        EXPECT_EQ(layout.at(init).at("H"), (std::vector<QubitCoordinates>{{0}}));
+        EXPECT_EQ(layout.at(init + 1).at("CNOT"), (std::vector<QubitCoordinates>{{0}, {1}}));
+        if (noisyReadout) {
+          EXPECT_TRUE(layout.back().contains(suffix.empty() ? "MZ" : "MY"));
+          if (suffix.empty()) {
+            EXPECT_TRUE(layout.at(init + 2).contains("CNOT"));
+            EXPECT_TRUE(layout.at(init + 3).contains("H"));
+          }
+        }
+        EXPECT_EQ(circuit().encoding().HasNoisyInitalization(), noisyInit);
+        EXPECT_EQ(circuit().encoding().HasNoisyObservables(), noisyReadout);
+        EXPECT_EQ(Circuit::HasSPAMErrors(id, circuit().noise), noisyInit || noisyReadout);
+        EXPECT_TRUE(Circuit::ComponentsShareCircuitBody(id, circuit().noise));
       }
-      EXPECT_EQ(circuit().encoding().HasNoisyInitalization(), noisyInit);
-      EXPECT_EQ(circuit().encoding().HasNoisyObservables(), noisyReadout);
-      EXPECT_EQ(Circuit::HasSPAMErrors(id, circuit().noise), noisyInit || noisyReadout);
-      EXPECT_TRUE(Circuit::ComponentsShareCircuitBody(id, circuit().noise));
     }
   }
 }
@@ -1459,7 +1473,6 @@ TEST_F(CircuitTest, CircuitFileRejectsClassicallyControlledQasmOperations) {
 /// parameters and component configurations.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitConstruction) {
-  // Test that we can create a Circuit object with required parameters
   EXPECT_NO_THROW({
     Circuit circuit(
         "Memory(+X)",  // circuitConfig
@@ -1471,7 +1484,6 @@ TEST_F(CircuitTest, CircuitConstruction) {
         "StabilizerState",
         false  // quickSimulation
     );
-    // Basic construction should work
   });
 }
 
@@ -1490,13 +1502,11 @@ TEST_F(CircuitTest, CircuitConstruction) {
 /// and configuration in the simulation framework.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterParsing) {
-  // Test Memory circuit parameter parsing
   std::string circuitConfig = "Memory(+X)";
   auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
   EXPECT_EQ(circuitType, "Memory");
   EXPECT_EQ(circuitArgs, "+X");
 
-  // Test Random circuit parameter parsing
   std::string randomConfig = "Random(Unitary|2|1)";
   auto [randomType, randomArgs] = ParseParameterizedIdentifier(randomConfig);
   EXPECT_EQ(randomType, "Random");
@@ -1507,7 +1517,6 @@ TEST_F(CircuitTest, CircuitParameterParsing) {
 /// @brief Check generic parsing of the supplied Memory and Random identifiers.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, GenericParserRecognizesMemoryAndRandomIdentifiers) {
-  // Test valid Memory circuit configurations
   std::vector<std::string> validMemoryCircuits = {
       "Memory(+X)", "Memory(-X)", "Memory(+Y)", "Memory(-Y)", "Memory(+Z)", "Memory(-Z)"};
 
@@ -1518,7 +1527,6 @@ TEST_F(CircuitTest, GenericParserRecognizesMemoryAndRandomIdentifiers) {
     EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
   }
 
-  // Test valid Random circuit configurations
   std::vector<std::string> validRandomCircuits = {"Random(Unitary|2|1)", "Random(Uniform|2|4|1|1)"};
 
   for (const auto& circuit : validRandomCircuits) {
@@ -1532,7 +1540,6 @@ TEST_F(CircuitTest, GenericParserRecognizesMemoryAndRandomIdentifiers) {
 /// @brief Parse all six signed Pauli memory labels and two Random examples.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, GenericParserRecognizesSixPauliLabelsAndRandomExamples) {
-  // Test edge case Memory circuit configurations
   std::vector<std::string> edgeCaseMemoryCircuits = {
       "Memory(+X)", "Memory(-X)", "Memory(+Y)", "Memory(-Y)", "Memory(+Z)", "Memory(-Z)"};
 
@@ -1543,7 +1550,6 @@ TEST_F(CircuitTest, GenericParserRecognizesSixPauliLabelsAndRandomExamples) {
     EXPECT_TRUE(args == "+X" || args == "-X" || args == "+Y" || args == "-Y" || args == "+Z" || args == "-Z");
   }
 
-  // Test edge case Random circuit configurations
   std::vector<std::string> edgeCaseRandomCircuits = {"Random(Unitary|2|1)", "Random(Brickwork|2|4|1)"};
 
   for (const auto& circuit : edgeCaseRandomCircuits) {
@@ -1568,19 +1574,16 @@ TEST_F(CircuitTest, GenericParserRecognizesSixPauliLabelsAndRandomExamples) {
 /// This is important for user-friendly configuration handling.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitParameterParsingEdgeCases) {
-  // Test parsing with extra whitespace
   std::string circuitWithWhitespace = " Memory(+X) ";
   auto [type, args] = ParseParameterizedIdentifier(circuitWithWhitespace);
   EXPECT_EQ(type, "Memory");
   EXPECT_EQ(args, "+X");
 
-  // Test parsing with extra parentheses
   std::string circuitWithExtraParens = "Memory((+X))";
   auto [type2, args2] = ParseParameterizedIdentifier(circuitWithExtraParens);
   EXPECT_EQ(type2, "Memory");
   EXPECT_EQ(args2, "(+X)");
 
-  // Test parsing with an empty argument list
   std::string circuitNoArgs = "Memory()";
   auto [type3, args3] = ParseParameterizedIdentifier(circuitNoArgs);
   EXPECT_EQ(type3, "Memory");
@@ -1600,19 +1603,16 @@ TEST_F(CircuitTest, CircuitParameterParsingEdgeCases) {
 /// representative identifier generation functionality.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitIdentifierConstruction) {
-  // Test Memory circuit identifier construction
   std::string memoryConfig = "Memory(+X)";
   std::string memoryId = Circuit::ConstructCircuitIdentifier(memoryConfig);
   EXPECT_FALSE(memoryId.empty()) << "Memory circuit identifier should not be empty";
   EXPECT_TRUE(memoryId.find("Memory") != std::string::npos) << "Memory identifier should contain 'Memory'";
 
-  // Test Random circuit identifier construction
   std::string randomConfig = "Random(Uniform|5|10|1|42)";
   std::string randomId = Circuit::ConstructCircuitIdentifier(randomConfig);
   EXPECT_FALSE(randomId.empty()) << "Random circuit identifier should not be empty";
   EXPECT_TRUE(randomId.find("Random") != std::string::npos) << "Random identifier should contain 'Random'";
 
-  // Test that different configurations produce different identifiers
   std::string memoryConfig2 = "Memory(-Y)";
   std::string memoryId2 = Circuit::ConstructCircuitIdentifier(memoryConfig2);
   EXPECT_NE(memoryId, memoryId2) << "Different Memory configurations should produce different identifiers";
@@ -1640,8 +1640,15 @@ TEST_F(CircuitTest, CircuitFileIdentityTracksParsedContentAtTheSamePath) {
   const auto path = TestCircuitWriteTextFile(testDir / "changed.stim", "H 0\n");
   const std::string config = "CircuitFile(" + path.string() + ")";
   const auto first = Circuit::ConstructCircuitIdentifier(config, true);
-  Circuit circuit(config, "Depolarizing[CodeCapacity]", {0.0, 0.0, 1},
-                  DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", true);
+  Circuit circuit(
+      config,
+      "Depolarizing[CodeCapacity]",
+      {0.0, 0.0, 1},
+      DEFAULT_PHYSICAL_METRIC,
+      "None",
+      {"Native"},
+      "StabilizerState",
+      true);
   EXPECT_EQ(circuit().GetCircuitIdentifier(true), first);
   TestCircuitWriteTextFile(path, "# harmless comment\nH 0\n");
   EXPECT_EQ(Circuit::ConstructCircuitIdentifier(config, true), first);
@@ -1678,15 +1685,16 @@ TEST_F(CircuitTest, PersistedCircuitIdentityPublishesAtomically) {
   const std::string content = "[{\"CNOT\":[[0],[1]]}]";
   std::vector<std::future<void>> writers;
   for (unsigned writer = 0; writer < 8; ++writer) {
-    writers.push_back(std::async(std::launch::async, [&] {
-      CircuitFile::ValidatePersistedIdentity(directory, content);
-    }));
+    writers.push_back(
+        std::async(std::launch::async, [&] { CircuitFile::ValidatePersistedIdentity(directory, content); }));
   }
-  for (auto& writer : writers)
+  for (auto& writer : writers) {
     EXPECT_NO_THROW(writer.get());
+  }
   EXPECT_NO_THROW(CircuitFile::ValidatePersistedIdentity(directory, content));
-  for (const auto& entry : std::filesystem::directory_iterator(testDir))
+  for (const auto& entry : std::filesystem::directory_iterator(testDir)) {
     EXPECT_FALSE(entry.path().filename().string().starts_with(".circuit-identity-"));
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -1701,13 +1709,11 @@ TEST_F(CircuitTest, PersistedCircuitIdentityPublishesAtomically) {
 /// extraction functionality.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, ComponentCircuitConfigurations) {
-  // Test single Memory circuit configuration
   std::string singleConfig = "Memory(+X)";
   auto components = Circuit::GetComponentCircuitConfigurations(singleConfig);
   EXPECT_EQ(components.size(), 1) << "Single circuit should return one component";
   EXPECT_EQ(components[0], singleConfig) << "Single circuit should return itself";
 
-  // Test single Random circuit configuration
   std::string randomConfig = "Random(Uniform|5|10|1|42)";
   auto randomComponents = Circuit::GetComponentCircuitConfigurations(randomConfig);
   EXPECT_EQ(randomComponents.size(), 1) << "Single Random should return one component";
@@ -1725,7 +1731,6 @@ TEST_F(CircuitTest, ComponentCircuitConfigurations) {
 /// data aggregation functionality.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitDataAggregation) {
-  // Test Memory AVG aggregation
   std::string memoryConfig = "Memory(" + MEMORY_AVG + ")";
   std::unordered_map<std::string, std::vector<std::vector<double>>> memoryData;
   memoryData["Memory(+X)"] = {{1.0, 2.0}, {3.0, 4.0}};
@@ -1760,7 +1765,6 @@ TEST_F(CircuitTest, CircuitDataAggregation) {
     EXPECT_EQ(worstCaseAggregated[0].size(), 2) << "Should return 2 data points per vector";
   }) << "Memory WRST aggregation should work with complete data set";
 
-  // Test Random circuit aggregation
   std::string randomConfig = "Random(Uniform|5|10|1|42:44)";
   std::unordered_map<std::string, std::vector<std::vector<double>>> randomData;
   randomData["Random(Uniform|5|10|1|42)"] = {{1.0, 2.0}, {3.0, 4.0}};
@@ -1788,7 +1792,6 @@ TEST_F(CircuitTest, CircuitDataAggregation) {
 /// circuit information extraction functionality.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitInfoExtraction) {
-  // Test circuit info extraction for QubitCount attribute
   std::vector<std::string> circuitConfigs = {"Random(Uniform|5|10|1|42)", "Random(Uniform|3|15|1|43)"};
 
   auto [attrName, circuitInfo] = Circuit::GetRelevantCircuitInfo(circuitConfigs, "QubitCount");
@@ -1808,7 +1811,6 @@ TEST_F(CircuitTest, CircuitInfoExtraction) {
 ///        then identifiers after move construction and assignment.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitCopyAndMovePreserveIdentifiersAndFlags) {
-  // Test copy constructor
   Circuit original(
       "Memory(+X)",
       "Depolarizing",
@@ -1825,18 +1827,15 @@ TEST_F(CircuitTest, CircuitCopyAndMovePreserveIdentifiersAndFlags) {
   EXPECT_EQ(copy().CheckQuickSimulation(), original().CheckQuickSimulation())
       << "Copy should have same quick simulation flag";
 
-  // Copy-initialize another wrapper.
   Circuit assigned = original;
   EXPECT_EQ(assigned().GetCircuitIdentifier(), original().GetCircuitIdentifier())
       << "Assigned should have same circuit identifier";
   EXPECT_EQ(assigned().CheckQuickSimulation(), original().CheckQuickSimulation())
       << "Assigned should have same quick simulation flag";
 
-  // Test move constructor
   Circuit moved(std::move(original));
   EXPECT_FALSE(moved().GetCircuitIdentifier().empty()) << "Moved circuit should have valid identifier";
 
-  // Test move assignment operator
   Circuit moveAssigned(
       "Memory(+Y)",
       "Depolarizing",
@@ -1862,7 +1861,6 @@ TEST_F(CircuitTest, CircuitCopyAndMovePreserveIdentifiersAndFlags) {
 /// No other circuit implementation is exercised in this test.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, CircuitOperatorAccess) {
-  // Test non-const operator()()
   Circuit circuit(
       "Memory(+X)",
       "Depolarizing",
@@ -1873,13 +1871,11 @@ TEST_F(CircuitTest, CircuitOperatorAccess) {
       "StabilizerState",
       false);
 
-  // Test that we can access the underlying CircuitBase
   EXPECT_NO_THROW({
     auto& circuitBase = circuit();
     (void)circuitBase;
   }) << "Non-const operator()() should work";
 
-  // Test const operator()()
   const Circuit constCircuit(
       "Memory(+X)",
       "Depolarizing",
@@ -1910,20 +1906,16 @@ TEST_F(CircuitTest, CircuitOperatorAccess) {
 /// argument normalization functionality.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, MemoryArgumentNormalization) {
-  // Test valid single state normalization
   EXPECT_EQ(Memory::NormalizeArgumentFormat("+X"), "+X") << "Single +X state should be normalized correctly";
   EXPECT_EQ(Memory::NormalizeArgumentFormat("-Y"), "-Y") << "Single -Y state should be normalized correctly";
   EXPECT_EQ(Memory::NormalizeArgumentFormat("+Z"), "+Z") << "Single +Z state should be normalized correctly";
 
-  // Test valid state pair normalization
   EXPECT_EQ(Memory::NormalizeArgumentFormat("+X|-Z"), "+X|-Z") << "State pair +X|-Z should be normalized correctly";
   EXPECT_EQ(Memory::NormalizeArgumentFormat("-Y|+X"), "-Y|+X") << "State pair -Y|+X should be normalized correctly";
 
-  // Test case sensitivity handling
   EXPECT_EQ(Memory::NormalizeArgumentFormat("+x"), "+X") << "Lowercase should be converted to uppercase";
   EXPECT_EQ(Memory::NormalizeArgumentFormat("-y"), "-Y") << "Lowercase should be converted to uppercase";
 
-  // Test invalid formats
   EXPECT_THROW(Memory::NormalizeArgumentFormat("invalid"), std::invalid_argument)
       << "Invalid format should throw exception";
   EXPECT_THROW(Memory::NormalizeArgumentFormat("+A"), std::invalid_argument) << "Invalid state should throw exception";
@@ -1945,26 +1937,22 @@ TEST_F(CircuitTest, MemoryArgumentNormalization) {
 /// component extraction functionality.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, MemoryComponentConfigurations) {
-  // Test single state configuration
   auto singleComponents = Memory::GetComponentCircuitConfigurations("+X");
   EXPECT_EQ(singleComponents.size(), 1) << "Single state should return one component";
   EXPECT_EQ(singleComponents[0], "Memory(+X)") << "Single state should return full config";
 
-  // Test state pair configuration
   auto pairComponents = Memory::GetComponentCircuitConfigurations("+X|-Z");
   EXPECT_EQ(pairComponents.size(), 1) << "State pair should return one component";
   EXPECT_EQ(pairComponents[0], "Memory(+X|-Z)") << "State pair should return full config";
 
-  // Test WORST configuration (should return all 36 combinations)
   auto worstComponents = Memory::GetComponentCircuitConfigurations(MEMORY_WRST);
   EXPECT_EQ(worstComponents.size(), 36) << "WORST should return 36 combinations";
 
-  // Test AVG configuration (should return all 6 single states)
   auto avgComponents = Memory::GetComponentCircuitConfigurations(MEMORY_AVG);
   EXPECT_EQ(avgComponents.size(), 6) << "AVG should return 6 single states";
 
-  // Verify that WORST components are either single states or state pairs
-  int singleStates = 0, statePairs = 0;
+  int singleStates = 0;
+  int statePairs = 0;
   for (const auto& component : worstComponents) {
     if (component.find('|') != std::string::npos) {
       statePairs++;
@@ -1975,7 +1963,6 @@ TEST_F(CircuitTest, MemoryComponentConfigurations) {
   EXPECT_EQ(singleStates, 6) << "WORST should have 6 single states";
   EXPECT_EQ(statePairs, 30) << "WORST should have 30 state pairs";
 
-  // Verify that all AVG components are valid single states
   for (const auto& component : avgComponents) {
     EXPECT_TRUE(component.find('|') == std::string::npos) << "AVG components should be single states: " << component;
   }
@@ -1991,7 +1978,6 @@ TEST_F(CircuitTest, MemoryComponentConfigurations) {
 /// data aggregation functionality.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, MemoryDataAggregation) {
-  // Test AVG aggregation on the shared x-grid.
   std::string avgConfig = MEMORY_AVG;
   std::unordered_map<std::string, std::vector<std::vector<double>>> avgData;
   avgData["Memory(+X)"] = {{1.0, 2.0}, {3.0, 4.0}};
@@ -2004,7 +1990,7 @@ TEST_F(CircuitTest, MemoryDataAggregation) {
   EXPECT_DOUBLE_EQ(avgAggregated[0][0], 2.0);
   EXPECT_DOUBLE_EQ(avgAggregated[1][0], 4.0);
 
-  std::string worstConfig = MEMORY_WRST;  // Using the value that AggregateData expects
+  std::string worstConfig = MEMORY_WRST;
   std::unordered_map<std::string, std::vector<std::vector<double>>> worstData;
 
   // Generate all 36 memory circuit combinations in the format Memory(\pmP_i|\pmP_k)
@@ -2027,6 +2013,34 @@ TEST_F(CircuitTest, MemoryDataAggregation) {
   EXPECT_EQ(worstAggregated[0], (std::vector<double>{0.1, 0.2}));
   EXPECT_NEAR(worstAggregated[1][0], 1.0 + 0.1 * 2.0 / 3.0, 1e-6);
   EXPECT_NEAR(worstAggregated[1][1], 2.0 + 0.1 * 2.0 / 3.0, 1e-6);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Component draws set the AVG band draw by draw, keeping skewed intervals off zero.
+////////////////////////////////////////////////////////////
+TEST_F(CircuitTest, MemoryAverageBandUsesComponentDraws) {
+  std::vector<double> drawsA;
+  std::vector<double> drawsB;
+  for (int i = 0; i < 200; ++i) {
+    drawsA.push_back(0.008 + 0.0002 * (i % 20) + ((i % 50 == 0) ? 0.2 : 0.0));
+    drawsB.push_back(0.009 + 0.0001 * (i % 17));
+  }
+  std::unordered_map<std::string, std::vector<std::vector<double>>> data;
+  data["Memory(+X)"] = {{0.01}, {0.01}, {0.03}, {0.008}, {0.4}};
+  data["Memory(-X)"] = {{0.01}, {0.01}, {0.001}, {0.009}, {0.011}};
+  const ComponentDraws draws = {{0.01, {{"Memory(+X)", drawsA}, {"Memory(-X)", drawsB}}}};
+  const auto symmetric = Memory::AggregateData(MEMORY_AVG, data, {2, 3, 4}, 95.0);
+  EXPECT_DOUBLE_EQ(symmetric[3][0], 0.0) << "summary-row bound clips the skewed band at zero";
+  const auto drawn = Memory::AggregateData(MEMORY_AVG, data, {2, 3, 4}, 95.0, nullptr, &draws);
+  std::vector<double> combined;
+  for (std::size_t i = 0; i < drawsA.size(); ++i) {
+    combined.push_back(0.5 * (drawsA[i] + drawsB[i]));
+  }
+  std::sort(combined.begin(), combined.end());
+  EXPECT_DOUBLE_EQ(drawn[1][0], 0.01);
+  EXPECT_DOUBLE_EQ(drawn[3][0], std::min(combined[static_cast<std::size_t>(std::floor(0.025 * 199))], 0.01));
+  EXPECT_DOUBLE_EQ(drawn[4][0], std::max(combined[static_cast<std::size_t>(std::ceil(0.975 * 199))], 0.01));
+  EXPECT_GT(drawn[3][0], 0.008);
 }
 
 ////////////////////////////////////////////////////////////
@@ -2192,28 +2206,23 @@ TEST_F(CircuitTest, MemoryWorstDataAggregationReturnsFiniteMeanAndNonnegativeVar
 /// argument normalization functionality.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, RandomArgumentNormalization) {
-  // Test Uniform generator normalization
   std::string uniformConfig = "Uniform|5|10|1|42";
   std::string normalizedUniform = Random::NormalizeArgumentFormat(uniformConfig);
   EXPECT_FALSE(normalizedUniform.empty()) << "Uniform config should be normalized";
 
-  // Test Brickwork generator normalization
   std::string brickworkConfig = "Brickwork|3|15|17";
   std::string normalizedBrickwork = Random::NormalizeArgumentFormat(brickworkConfig);
   EXPECT_FALSE(normalizedBrickwork.empty()) << "Brickwork config should be normalized";
 
-  // Test Unitary generator normalization
   std::string unitaryConfig = "Unitary|4|100";
   std::string normalizedUnitary = Random::NormalizeArgumentFormat(unitaryConfig);
   EXPECT_FALSE(normalizedUnitary.empty()) << "Unitary config should be normalized";
 
-  // Test invalid ID formats.
   EXPECT_THROW(Random::NormalizeArgumentFormat("Uniform|5|10|1|invalid"), std::invalid_argument)
       << "Invalid ID format should throw exception";
   EXPECT_THROW(Random::NormalizeArgumentFormat("Uniform|5|10|1|5:3"), std::invalid_argument)
       << "Invalid ID range should throw exception";
 
-  // Test valid ID formats
   EXPECT_NO_THROW(Random::NormalizeArgumentFormat("Uniform|5|10|1|42")) << "Valid single ID should not throw exception";
   EXPECT_NO_THROW(Random::NormalizeArgumentFormat("Uniform|5|10|1|42:45"))
       << "Valid ID range should not throw exception";
@@ -2233,23 +2242,19 @@ TEST_F(CircuitTest, RandomArgumentNormalization) {
 /// component extraction functionality.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, RandomComponentConfigurations) {
-  // Test single circuit configuration
   std::string singleConfig = "Uniform|5|10|1|42";
   auto singleComponents = Random::GetComponentCircuitConfigurations(singleConfig);
   EXPECT_EQ(singleComponents.size(), 1) << "Single circuit should return one component";
   EXPECT_EQ(singleComponents[0], "Random(" + singleConfig + ")") << "Single circuit should return full config";
 
-  // Test range configuration
   std::string rangeConfig = "Uniform|5|10|1|42:45";
   auto rangeComponents = Random::GetComponentCircuitConfigurations(rangeConfig);
   EXPECT_EQ(rangeComponents.size(), 4) << "Range should return 4 components (42, 43, 44, 45)";
 
-  // Test Brickwork configuration
   std::string brickworkConfig = "Brickwork|3|15|17:19";
   auto brickworkComponents = Random::GetComponentCircuitConfigurations(brickworkConfig);
   EXPECT_EQ(brickworkComponents.size(), 3) << "Brickwork range should return 3 components";
 
-  // Test Unitary configuration
   std::string unitaryConfig = "Unitary|4|100:102";
   auto unitaryComponents = Random::GetComponentCircuitConfigurations(unitaryConfig);
   EXPECT_EQ(unitaryComponents.size(), 3) << "Unitary range should return 3 components";
@@ -2283,7 +2288,6 @@ TEST_F(CircuitTest, RandomDataAggregation) {
   auto singleAggregated = Random::AggregateData(singleConfig, singleData);
   EXPECT_EQ(singleAggregated, singleData.at("Uniform|5|10|1|42"));
 
-  // Test multiple component aggregation
   std::string multiConfig = "Uniform|5|10|1|42:44";
   std::unordered_map<std::string, std::vector<std::vector<double>>> multiData;
   multiData["Uniform|5|10|1|42"] = {{1.0, 2.0}, {3.0, 4.0}};
@@ -2299,7 +2303,6 @@ TEST_F(CircuitTest, RandomDataAggregation) {
   EXPECT_NEAR(multiAggregated[1][0], 4.0, 1e-12);
   EXPECT_NEAR(multiAggregated[1][1], 5.0, 1e-12);
 
-  // Test Brickwork aggregation
   std::string brickworkConfig = "Brickwork|3|15|17:19";
   std::unordered_map<std::string, std::vector<std::vector<double>>> brickworkData;
   brickworkData["Brickwork|3|15|17"] = {{1.0, 2.0}, {3.0, 4.0}};
@@ -2315,6 +2318,7 @@ TEST_F(CircuitTest, RandomDataAggregation) {
   EXPECT_NEAR(brickworkAggregated[1][0], 4.0, 1e-12);
   EXPECT_NEAR(brickworkAggregated[1][1], 5.0, 1e-12);
 }
+
 ////////////////////////////////////////////////////////////
 /// @brief Full 36-context covariance propagates a common shift through the worst-state projection.
 ////////////////////////////////////////////////////////////
@@ -2325,10 +2329,85 @@ TEST(RevisedFixes, WorstMemoryUsesCrossPauliCovariance) {
   ASSERT_EQ(contexts.size(), 36U);
   for (const auto& context : contexts) {
     series[context] = {{0.01}, {0.2}, {0.04}};
-    for (const auto& other : contexts) covariance[0.01][{context, other}] = 0.04;
+    for (const auto& other : contexts) {
+      covariance[0.01][{context, other}] = 0.04;
+    }
   }
   const auto result = Memory::AggregateData("WRST", series, {2, -1, -1}, 95, &covariance);
   EXPECT_NEAR(result[1][0], 0.2, 1e-6);
   EXPECT_NEAR(result[2][0], 0.04, 1e-6);
   EXPECT_GE(Memory::AggregateData("WRST", series, {2, -1, -1}, 95)[2][0], result[2][0] - 1e-6);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Target strengths beyond the channels' reach are dropped; the kept points stay on the configured grid.
+////////////////////////////////////////////////////////////
+TEST_F(CircuitTest, UnreachableTargetStrengthsAreDropped) {
+  const auto savedLogging = LOGGING;
+  LOGGING = Logging::INFO;
+  const std::tuple<double, double, std::size_t> configured = {1e-2, 0.9, 5};
+  const auto targets = GenerateRange(1e-2, 0.9, 5);
+  testing::internal::CaptureStdout();
+  Circuit circuit(
+      "Memory(+Z)",
+      "Depolarizing[CircuitLevel(0)]",
+      configured,
+      DEFAULT_PHYSICAL_METRIC,
+      "None",
+      {NATIVE_DECODER_IDENTIFIER},
+      "StabilizerState",
+      false);
+  const std::string output = testing::internal::GetCapturedStdout();
+  LOGGING = savedLogging;
+  const auto& noise = circuit().noise;
+  const auto [minimum, maximum, kept] = noise.GetChannelInfidelityRange();
+  ASSERT_GT(kept, 0U);
+  ASSERT_LT(kept, targets.size());
+  EXPECT_DOUBLE_EQ(minimum, 1e-2);
+  EXPECT_DOUBLE_EQ(maximum, targets[kept - 1]);
+  const auto keptTargets = GenerateRange(minimum, maximum, kept);
+  for (std::size_t index = 0; index < kept; ++index) {
+    EXPECT_NEAR(keptTargets[index], targets[index], 1e-12);
+  }
+  EXPECT_TRUE(noise.localization().IsStrengthReachable(noise, maximum));
+  EXPECT_FALSE(noise.localization().IsStrengthReachable(noise, targets[kept]));
+  const double reachable = noise.localization().GetMaximumReachableStrength(noise, maximum, targets[kept]);
+  EXPECT_GE(reachable, maximum);
+  EXPECT_LT(reachable, targets[kept]);
+  EXPECT_NE(output.find("is unreachable; using " + std::to_string(kept) + " of 5 target points"), std::string::npos)
+      << output;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A reachable range is left unchanged, and a range with no reachable point is rejected.
+////////////////////////////////////////////////////////////
+TEST_F(CircuitTest, ReachableRangesKeptAndUnreachableRangesRejected) {
+  Circuit reachable(
+      "Memory(+Z)",
+      "Depolarizing[CircuitLevel(0)]",
+      {1e-3, 1e-1, 5},
+      DEFAULT_PHYSICAL_METRIC,
+      "None",
+      {NATIVE_DECODER_IDENTIFIER},
+      "StabilizerState",
+      false);
+  const auto [minimum, maximum, resolution] = reachable().noise.GetChannelInfidelityRange();
+  EXPECT_DOUBLE_EQ(minimum, 1e-3);
+  EXPECT_DOUBLE_EQ(maximum, 1e-1);
+  EXPECT_EQ(resolution, 5U);
+  try {
+    Circuit unreachable(
+        "Memory(+Z)",
+        "Depolarizing[CircuitLevel(0)]",
+        {0.85, 0.9, 2},
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        {NATIVE_DECODER_IDENTIFIER},
+        "StabilizerState",
+        false);
+    FAIL() << "Expected a range with no reachable point to throw.";
+  } catch (const std::runtime_error& error) {
+    EXPECT_NE(std::string(error.what()).find("no configured channel infidelity is reachable"), std::string::npos)
+        << error.what();
+  }
 }

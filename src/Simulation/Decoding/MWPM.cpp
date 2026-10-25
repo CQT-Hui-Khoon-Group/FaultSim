@@ -43,17 +43,20 @@
 
 std::uint64_t TopologyChecksum(const std::filesystem::path& path) {
   std::ifstream input(path, std::ios::binary);
-  if (!input)
+  if (!input) {
     throw std::runtime_error("Cannot read topology checksum: " + path.string());
+  }
   std::uint64_t hash = 14695981039346656037ULL;
   char buffer[65536];
-  while (input.read(buffer, sizeof(buffer)) || input.gcount())
+  while (input.read(buffer, sizeof(buffer)) || input.gcount()) {
     for (std::streamsize i = 0; i < input.gcount(); ++i) {
       hash ^= static_cast<unsigned char>(buffer[i]);
       hash *= 1099511628211ULL;
     }
-  if (!input.eof())
+  }
+  if (!input.eof()) {
     throw std::runtime_error("Cannot finish topology checksum.");
+  }
   return hash;
 }
 
@@ -76,15 +79,20 @@ MWPM::MWPM(
   bool fullFrame = false;
   // Select readouts before cache coalescing: shared calibration does not imply
   // interchangeable observables. A fidelity context retains the full frame.
-  for (const auto& [initialization, observable, circuit] : ResolveFaultOutcomeCacheContexts(encoding, circuitIdentifier, false)) {
+  for (const auto& [initialization, observable, circuit] :
+       ResolveFaultOutcomeCacheContexts(encoding, circuitIdentifier, false)) {
     fullFrame |= observable.second.empty();
     requestedObservables.push_back({false, observable.second});
   }
-  if (fullFrame) requestedObservables.clear();
+  if (fullFrame) {
+    requestedObservables.clear();
+  }
   std::sort(requestedObservables.begin(), requestedObservables.end());
-  requestedObservables.erase(std::unique(requestedObservables.begin(), requestedObservables.end()), requestedObservables.end());
-  if (!requestedObservables.empty())
+  requestedObservables.erase(
+      std::unique(requestedObservables.begin(), requestedObservables.end()), requestedObservables.end());
+  if (!requestedObservables.empty()) {
     topologyContextKey += "|JointPauliParity:" + nlohmann::json(requestedObservables).dump();
+  }
   cacheEnabled = true;
 
   if (ShouldInvalidateCache() || ShouldInvalidateDataCache("Decoding", DecoderFaultModelIdentifier(faultModelMode))) {
@@ -109,8 +117,9 @@ MWPM::MWPM(
           validatedModel =
               ((saved.at("model") == modelIdentity || saved.at("resolvedModel") == modelIdentity) &&
                saved.at("checksum").get<std::uint64_t>() == TopologyChecksum(topologyPath));
-          if (!validatedModel)
+          if (!validatedModel) {
             loadedTopology = false;
+          }
         }
       }
     } catch (const std::exception&) {
@@ -120,10 +129,11 @@ MWPM::MWPM(
   }
 
   if (!loadedTopology || !validatedModel) {
-    if (!Quiet())
+    if (!Quiet()) {
       std::osyncstream(std::cout) << "MWPM: validating fault outcomes ("
                                   << (loadedTopology ? "resolved model not validated" : "topology missing or rejected")
                                   << ") | " << cacheRoot.string() << std::endl;
+    }
     const auto& literalEvents = encoding.GetFaultOutcomes(noise, circuitIdentifier, faultModelMode);
     const auto faultEvents =
         (faultModelMode == DecoderFaultModelMode::adaptive
@@ -138,11 +148,14 @@ MWPM::MWPM(
       std::ofstream validation(validationPath);
       // Training lazily binds terminal detectors and synthetic reference probes.
       // Both exact identities describe this validation, before and after that binding.
-      validation
-          << nlohmann::json{{"model", modelIdentity}, {"resolvedModel", correctionCode->GetFaultCalibrationIdentity(noise, faultModelMode)}, {"checksum", TopologyChecksum(topologyPath)}}
-                 .dump();
-      if (!validation)
+      const nlohmann::json identity = {
+          {"model", modelIdentity},
+          {"resolvedModel", correctionCode->GetFaultCalibrationIdentity(noise, faultModelMode)},
+          {"checksum", TopologyChecksum(topologyPath)}};
+      validation << identity.dump();
+      if (!validation) {
         throw std::runtime_error("Cannot save topology validation.");
+      }
     }
   } else if (!Quiet()) {
     std::osyncstream(std::cout) << "MWPM: reused validated topology | " << cacheRoot.string() << std::endl;
@@ -152,8 +165,11 @@ MWPM::MWPM(
   BuildUserGraph();
 }
 
-MWPM::MWPM(const std::vector<FaultEvent>& faultEvents, const Noise& noise,
-           const std::vector<PauliOperator>& observables) : requestedObservables(observables) {
+MWPM::MWPM(
+    const std::vector<FaultEvent>& faultEvents,
+    const Noise& noise,
+    const std::vector<PauliOperator>& observables)
+    : requestedObservables(observables) {
   cacheRoot.clear();
   topologyContextKey.clear();
   cacheEnabled = false;
@@ -194,7 +210,7 @@ MWPM::MWPM(const MWPM& other)
   BuildUserGraph();
 }
 
-std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> MWPM::Decode(const std::vector<Detector>& defects) {
+QubitPauliCorrections MWPM::Decode(const std::vector<Detector>& defects) {
   std::vector<std::uint64_t> detectionEvents = DefectsToRows(defects);
   if (!userGraph) {
     throw std::runtime_error("MWPM::Decode: matching graph is not initialized.");
@@ -202,8 +218,9 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
 
   if (const auto lift = SingleFaultLift(detectionEvents)) {
     std::vector<std::uint8_t> parity(rowToObservable.size(), 0);
-    for (const auto row : logicalObservableMatrix.at(*lift))
+    for (const auto row : logicalObservableMatrix.at(*lift)) {
       parity.at(row) = 1;
+    }
     return ObservableRowsToLogicalFlips(parity);
   }
 
@@ -222,8 +239,9 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
   for (const auto& [first, second] : selectedPairs) {
     const auto& node = userGraph->nodes.at(first);
     const auto& edge = *node.neighbors.at(node.index_of_neighbor(second)).edge_it;
-    for (const auto row : edge.observable_indices)
+    for (const auto row : edge.observable_indices) {
       observableParity.at(row) ^= 1;
+    }
   }
   return ObservableRowsToLogicalFlips(observableParity);
 }
@@ -232,9 +250,7 @@ std::unique_ptr<DecoderBase> MWPM::Clone() const {
   return std::make_unique<MWPM>(*this);
 }
 
-std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> MWPM::DecodeWithDiagnostics(
-    const std::vector<Detector>& defects,
-    DecoderDiagnostic& diagnostic) {
+QubitPauliCorrections MWPM::DecodeWithDiagnostics(const std::vector<Detector>& defects, DecoderDiagnostic& diagnostic) {
   if (!userGraph) {
     throw std::runtime_error("MWPM diagnostic graph is not initialized.");
   }
@@ -249,22 +265,25 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
       const auto& spec = edgeSpecs[index];
       DecoderDiagnosticEdge edge;
       edge.first = spec.firstDetectorNodeID;
-      if (spec.secondDetectorNodeID != BOUNDARY_NODE)
+      if (spec.secondDetectorNodeID != BOUNDARY_NODE) {
         edge.second = spec.secondDetectorNodeID;
+      }
       edge.weight = edgeWeights.at(index);
       edge.selected = selectedEdges.contains(index);
       edge.syntheticBoundary = std::all_of(spec.columns.begin(), spec.columns.end(), [&](const auto column) {
         return columnDescriptors[column].syntheticBoundary;
       });
       for (const auto column : spec.columns) {
-        if (!columnDescriptors[column].syntheticBoundary && effectiveColumnProbabilities[column] > 0)
+        if (!columnDescriptors[column].syntheticBoundary && effectiveColumnProbabilities[column] > 0) {
           edge.operationLabels.insert(columnDescriptors[column].operationLabel);
+        }
       }
       diagnostic.edges.push_back(std::move(edge));
     }
     std::vector<std::uint8_t> parity(rowToObservable.size(), 0);
-    for (const auto row : logicalObservableMatrix.at(*lift))
+    for (const auto row : logicalObservableMatrix.at(*lift)) {
       parity.at(row) = 1;
+    }
     const auto result = ObservableRowsToLogicalFlips(parity);
     diagnostic.predictedFlips.insert(result.begin(), result.end());
     return result;
@@ -311,9 +330,9 @@ std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordin
 void MWPM::RefreshDecoderWeights(const Noise& noise) {
   const auto previous = effectiveColumnProbabilities;
   LoadOrComputeWeights(noise);
-  if (previous == effectiveColumnProbabilities)
+  if (previous == effectiveColumnProbabilities) {
     return;
-  // Support determines single-fault lift ambiguity independently of positive weights.
+  }
   const bool supportChanged =
       (previous.size() != effectiveColumnProbabilities.size() ||
        !std::equal(
@@ -462,9 +481,6 @@ void MWPM::BuildTopologyFromFaultEvents(const std::vector<FaultEvent>& faultEven
       std::map<DetectorFamily, std::set<std::size_t>> logicalRowsByFamily;
       for (const std::size_t logicalRow : logicalObservableMatrix[column]) {
         const char correction = rowToObservable.at(logicalRow).second;
-        // CSS duality determines ownership: X corrections are inferred from Z checks, while
-        // Z corrections are inferred from X checks. Keeping that label on one family path
-        // prevents the same logical parity from being counted once in each disconnected graph.
         const DetectorFamily preferredFamily = ((correction == 'X') ? DetectorFamily::ZCheck : DetectorFamily::XCheck);
         const DetectorFamily targetFamily =
             (activeFamilies.contains(preferredFamily) ? preferredFamily : fallbackFamily);
@@ -476,9 +492,6 @@ void MWPM::BuildTopologyFromFaultEvents(const std::vector<FaultEvent>& faultEven
           continue;
         }
         std::vector<std::uint64_t> detectorRows(detectorRowSet.begin(), detectorRowSet.end());
-        // PyMatching requires graph edges. Project a multi-detector
-        // outcome into deterministic nearby pairs; edgeIndicesByColumn later preserves their
-        // common parent so correlated decoding can still treat the pairs as joint evidence.
         const auto pairedEdges = PairMultiDetectorOutcome(std::move(detectorRows));
         if (pairedEdges.empty()) {
           continue;
@@ -528,25 +541,33 @@ void MWPM::BuildTopologyFromFaultEvents(const std::vector<FaultEvent>& faultEven
     const auto& [detectorFamily, firstDetectorNodeID, secondDetectorNodeID, logicalRows] = edgeClassKey;
     edgeSpecs.push_back({detectorFamily, firstDetectorNodeID, secondDetectorNodeID, logicalRows, columns});
   }
-  for (auto& rows : logicalObservableMatrix) rows = ProjectLogicalRows(rows);
+  for (auto& rows : logicalObservableMatrix) {
+    rows = ProjectLogicalRows(rows);
+  }
   RebuildColumnEdgeIndex();
 }
 
 void MWPM::BuildLogicalRowProjection() {
   logicalRowProjection.clear();
-  if (requestedObservables.empty()) return;
-  for (const auto& observable : requestedObservables)
-    for (const auto& [qubit, axis] : observable.second)
-      if (axis != 'I' && axis != 'X' && axis != 'Y' && axis != 'Z')
+  if (requestedObservables.empty()) {
+    return;
+  }
+  for (const auto& observable : requestedObservables) {
+    for (const auto& [qubit, axis] : observable.second) {
+      if (axis != 'I' && axis != 'X' && axis != 'Y' && axis != 'Z') {
         throw std::invalid_argument("MWPM: requested observable must contain Pauli letters.");
+      }
+    }
+  }
 
   using Rows = std::set<std::size_t>;
   const auto Xor = [](Rows& target, const Rows& source) {
-    for (const auto row : source)
-      if (!target.erase(row)) target.insert(row);
+    for (const auto row : source) {
+      if (!target.erase(row)) {
+        target.insert(row);
+      }
+    }
   };
-  // Column elimination retains a correction representative along with each
-  // independent measured-parity vector. Dependent observables need no inverse.
   std::vector<Rows> effects(rowToObservable.size());
   std::map<std::size_t, std::pair<Rows, Rows>> basis;
   for (std::size_t row = 0; row < rowToObservable.size(); ++row) {
@@ -554,8 +575,9 @@ void MWPM::BuildLogicalRowProjection() {
     for (std::size_t i = 0; i < requestedObservables.size(); ++i) {
       const auto& pauli = requestedObservables[i].second;
       const auto found = pauli.find(qubit);
-      if (found != pauli.end() && found->second != 'I' && found->second != correction)
+      if (found != pauli.end() && found->second != 'I' && found->second != correction) {
         effects[row].insert(i);
+      }
     }
     auto effect = effects[row];
     Rows representative{row};
@@ -582,11 +604,17 @@ void MWPM::BuildLogicalRowProjection() {
 }
 
 std::set<std::size_t> MWPM::ProjectLogicalRows(const std::set<std::size_t>& rows) const {
-  if (requestedObservables.empty()) return rows;
+  if (requestedObservables.empty()) {
+    return rows;
+  }
   std::set<std::size_t> result;
-  for (const auto row : rows)
-    for (const auto projected : logicalRowProjection.at(row))
-      if (!result.erase(projected)) result.insert(projected);
+  for (const auto row : rows) {
+    for (const auto projected : logicalRowProjection.at(row)) {
+      if (!result.erase(projected)) {
+        result.insert(projected);
+      }
+    }
+  }
   return result;
 }
 
@@ -596,29 +624,34 @@ void MWPM::BuildUserGraph(bool rebuildLifts) {
   }
   userGraph = CreateUserGraph(edgeWeights, effectiveColumnProbabilities, &representativeGraphEdges);
   hasNegativeWeights = std::any_of(edgeWeights.begin(), edgeWeights.end(), [](double weight) { return weight < 0.0; });
-  if (rebuildLifts)
+  if (rebuildLifts) {
     BuildSingleFaultLifts();
+  }
 }
 
 void MWPM::BuildSingleFaultLifts() {
   singleFaultLifts.clear();
   bool nonGraphlike = false;
   for (std::size_t column = 0; column < detectorRowsByColumn.size(); ++column) {
-    if (columnDescriptors[column].syntheticBoundary || effectiveColumnProbabilities[column] <= 0)
+    if (columnDescriptors[column].syntheticBoundary || effectiveColumnProbabilities[column] <= 0) {
       continue;
+    }
     const auto& rows = detectorRowsByColumn[column];
     std::map<DetectorFamily, std::size_t> counts;
     for (const auto row : rows) {
-      if (++counts[rowToDetector.at(row).family] > 2)
+      if (++counts[rowToDetector.at(row).family] > 2) {
         nonGraphlike = true;
+      }
     }
   }
-  if (!nonGraphlike)
+  if (!nonGraphlike) {
     return;
+  }
   for (std::size_t column = 0; column < detectorRowsByColumn.size(); ++column) {
     const auto& rows = detectorRowsByColumn[column];
-    if (rows.empty() || columnDescriptors[column].syntheticBoundary || effectiveColumnProbabilities[column] <= 0)
+    if (rows.empty() || columnDescriptors[column].syntheticBoundary || effectiveColumnProbabilities[column] <= 0) {
       continue;
+    }
     const std::vector<std::uint64_t> key(rows.begin(), rows.end());
     auto [it, inserted] = singleFaultLifts.try_emplace(key, column);
     if (!inserted && it->second && logicalObservableMatrix.at(*it->second) != logicalObservableMatrix[column]) {
@@ -628,8 +661,9 @@ void MWPM::BuildSingleFaultLifts() {
 }
 
 std::optional<std::size_t> MWPM::SingleFaultLift(const std::vector<std::uint64_t>& rows) const {
-  if (hasNegativeWeights)
+  if (hasNegativeWeights) {
     return std::nullopt;
+  }
   auto key = rows;
   std::sort(key.begin(), key.end());
   const auto it = singleFaultLifts.find(key);
@@ -700,8 +734,6 @@ std::unique_ptr<pm::UserGraph> MWPM::CreateUserGraph(
       }
 
       const std::uint64_t auxiliaryNode = nextAuxiliaryNode++;
-      // PyMatching merges parallel edges. A private zero-syndrome connector gives every logical
-      // alternative a distinct path while leaving its total cost and observable parity unchanged.
       AddEdge(edgeSpec.firstDetectorNodeID, auxiliaryNode, observables, weights[edgeIndex], probability);
       AddEdge(auxiliaryNode, edgeSpec.secondDetectorNodeID, {}, 0.0, -1.0);
       representativeEdges[edgeIndex] = EdgeKey(edgeSpec.firstDetectorNodeID, auxiliaryNode);
@@ -709,8 +741,9 @@ std::unique_ptr<pm::UserGraph> MWPM::CreateUserGraph(
   }
 
   PopulateCorrelationMetadata(*graph, representativeEdges, columnProbabilities);
-  if (representatives)
+  if (representatives) {
     *representatives = std::move(representativeEdges);
+  }
   return graph;
 }
 
@@ -744,9 +777,6 @@ void MWPM::PopulateCorrelationMetadata(
       continue;
     }
     const std::string locationKey = DecoderCircuitLocationKey(descriptor.circuitLocation);
-    // Operation labels and measurement branches are categorical alternatives at one physical
-    // location. Their shared state key prevents duplicate graph components from being mistaken
-    // for independent physical causes.
     const std::string stateKey = descriptor.operationLabel + "|" + std::to_string(descriptor.branchId);
     LocationState& state = statesByLocation[locationKey][stateKey];
     const double probability = columnProbabilities[column];
@@ -803,9 +833,6 @@ void MWPM::PopulateCorrelationMetadata(
     double firstBias = 1.0;
     double secondBias = 1.0;
     double xorBias = 1.0;
-    // For independent locations, parity biases multiply. Recovering P(A=1,B=1) from the three
-    // final biases avoids OR-combining repeated mechanisms and preserves local common-cause mass:
-    // P(A and B) = (1 - E[-1]^A - E[-1]^B + E[-1]^(A xor B)) / 4.
     for (const auto& [localIndex, firstLocal] : localEdgeProbabilities[firstEdge]) {
       firstBias *= 1.0 - (2.0 * std::clamp(firstLocal, 0.0, 1.0));
       const double secondLocal =
@@ -1010,8 +1037,9 @@ bool MWPM::TopologyCoversLocalization(const Noise& noise) const {
   for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
     const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
     if (faultModelMode != DecoderFaultModelMode::adaptive) {
-      if (!topologyEventKeys.contains(DecoderFaultEventKey(circuitLocation, "UniformEffects")))
+      if (!topologyEventKeys.contains(DecoderFaultEventKey(circuitLocation, "UniformEffects"))) {
         return false;
+      }
       continue;
     }
     for (const std::string& operationLabel : FaultOutcomeOperationLabels(
@@ -1028,8 +1056,9 @@ bool MWPM::TopologyMatchesFaultEvents(const std::vector<FaultEvent>& faultEvents
   std::size_t column = 0;
   for (const auto& event : faultEvents) {
     for (const auto& outcome : event.outcomes) {
-      if (column >= columnDescriptors.size())
+      if (column >= columnDescriptors.size()) {
         return false;
+      }
       const auto& descriptor = columnDescriptors[column];
       if (DecoderFaultEventKey(descriptor.circuitLocation, descriptor.operationLabel) !=
               DecoderFaultEventKey(event.circuitLocation, event.faultOperationType) ||
@@ -1041,22 +1070,27 @@ bool MWPM::TopologyMatchesFaultEvents(const std::vector<FaultEvent>& faultEvents
       std::set<std::size_t> observables;
       for (const auto& detector : outcome.detectors) {
         const auto row = detectorToRow.find(CanonicalDetectorKey(detector));
-        if (row == detectorToRow.end())
+        if (row == detectorToRow.end()) {
           return false;
+        }
         ToggleSparseMatrixEntry(detectors, row->second);
       }
       for (const auto& [qubit, letters] : outcome.observables) {
         for (const char letter : letters) {
           const auto row = observableToRow.find(ObservableKey(qubit, letter));
-          if (row == observableToRow.end())
+          if (row == observableToRow.end()) {
             return false;
+          }
           const auto [it, inserted] = observables.insert(row->second);
-          if (!inserted)
+          if (!inserted) {
             observables.erase(it);
+          }
         }
       }
-      if (detectors != detectorRowsByColumn[column] || ProjectLogicalRows(observables) != logicalObservableMatrix[column])
+      if (detectors != detectorRowsByColumn[column] ||
+          ProjectLogicalRows(observables) != logicalObservableMatrix[column]) {
         return false;
+      }
       ++column;
     }
   }
@@ -1270,12 +1304,11 @@ std::vector<std::uint64_t> MWPM::DefectsToRows(const std::vector<Detector>& defe
   return {activeRows.begin(), activeRows.end()};
 }
 
-std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> MWPM::ObservableRowsToLogicalFlips(
-    const std::vector<std::uint8_t>& observableParity) const {
+QubitPauliCorrections MWPM::ObservableRowsToLogicalFlips(const std::vector<std::uint8_t>& observableParity) const {
   if (observableParity.size() != rowToObservable.size()) {
     throw std::invalid_argument("MWPM::ObservableRowsToLogicalFlips: observable parity row count mismatch.");
   }
-  std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> logicalFlips;
+  QubitPauliCorrections logicalFlips;
   for (std::size_t row = 0; row < observableParity.size(); ++row) {
     if (!observableParity[row]) {
       continue;
@@ -1366,8 +1399,6 @@ double MWPM::MergeEquivalentColumnProbabilities(
       (void)stateKey;
       localProbability += stateProbability;
     }
-    // States within a location are mutually exclusive and therefore sum. Distinct physical
-    // locations are independent parity mechanisms, so their (1-2p) biases multiply.
     parityBias *= 1.0 - (2.0 * std::clamp(localProbability, 0.0, 1.0));
   }
   return std::clamp((1.0 - parityBias) / 2.0, 0.0, 1.0);

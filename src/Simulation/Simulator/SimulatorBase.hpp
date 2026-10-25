@@ -447,7 +447,7 @@ class SimulatorBase {
     ///
     /// @return Recorded measurement outcomes by cycle and logical qubit coordinate.
     ////////////////////////////////////////////////////////////
-    virtual const std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>>& GetMeasurementRegister() const;
+    virtual const std::map<std::uint64_t, QubitOutcomes>& GetMeasurementRegister() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Starts recording measurement probabilities and optionally conditioning branches.
@@ -478,8 +478,7 @@ class SimulatorBase {
     /// Sessions cannot overlap with other postselection or conditioned-measurement sessions.
     /// @param requiredEigenvalues Check coordinates mapped to required +1 or -1 outcomes.
     ////////////////////////////////////////////////////////////
-    void BeginPostselectedMeasurements(
-        const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& requiredEigenvalues);
+    void BeginPostselectedMeasurements(const QubitOutcomes& requiredEigenvalues);
 
     ////////////////////////////////////////////////////////////
     /// @brief Ends postselection and returns the product of conditional check probabilities.
@@ -884,7 +883,7 @@ class SimulatorBase {
     ///
     /// @param qubits Logical coordinates that should be available in the backend.
     ////////////////////////////////////////////////////////////
-    virtual void AddQubits(const std::unordered_set<QubitCoordinates, ProjectHash<QubitCoordinates>>& qubits);
+    virtual void AddQubits(const QubitSet& qubits);
 
   protected:
     ////////////////////////////////////////////////////////////
@@ -1042,10 +1041,7 @@ class SimulatorBase {
     /// @param qubitID Backend qubit ID being measured.
     /// @return Control information for the backend measurement primitive.
     ////////////////////////////////////////////////////////////
-    MeasurementControl PrepareMeasurement(
-        double plusProbability,
-        double minusProbability,
-        std::uint64_t qubitID);
+    MeasurementControl PrepareMeasurement(double plusProbability, double minusProbability, std::uint64_t qubitID);
 
     ////////////////////////////////////////////////////////////
     /// @brief Records a completed measurement and returns its FaultSim sign encoding.
@@ -1097,7 +1093,7 @@ class SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Measurement outcomes recorded per cycle and qubit coordinate.
     ////////////////////////////////////////////////////////////
-    std::map<std::uint64_t, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> measurementRegister;
+    std::map<std::uint64_t, QubitOutcomes> measurementRegister;
 
     ////////////////////////////////////////////////////////////
     /// @brief Current instruction-cycle index.
@@ -1122,7 +1118,7 @@ class SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Required non-reset outcomes keyed by circuit qubit coordinates.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>> postselectedMeasurementEigenvalues;
+    QubitOutcomes postselectedMeasurementEigenvalues;
 
     ////////////////////////////////////////////////////////////
     /// @brief Product of selected outcome probabilities in the active session.
@@ -1181,14 +1177,17 @@ void ValidateOperationPairs(const std::vector<std::uint64_t>& targets);
 ////////////////////////////////////////////////////////////
 template <typename Apply>
 bool ApplySequentiallyIfOverlapping(const std::vector<std::uint64_t>& targets, std::size_t width, Apply apply) {
-  if (width == 2)
+  if (width == 2) {
     ValidateOperationPairs(targets);
-  else if (width != 1)
+  } else if (width != 1) {
     throw std::invalid_argument("Unsupported operation batch width.");
-  if (!HasRepeatedOperationTargets(targets))
+  }
+  if (!HasRepeatedOperationTargets(targets)) {
     return false;
-  for (std::size_t i = 0; i < targets.size(); i += width)
+  }
+  for (std::size_t i = 0; i < targets.size(); i += width) {
     apply(std::vector<std::uint64_t>(targets.begin() + i, targets.begin() + i + width));
+  }
   return true;
 }
 

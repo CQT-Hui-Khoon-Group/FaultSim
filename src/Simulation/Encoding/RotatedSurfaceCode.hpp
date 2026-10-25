@@ -14,10 +14,11 @@
 #ifndef ROTATED_SURFACE_CODE_HPP
 #define ROTATED_SURFACE_CODE_HPP
 
-#include <cstddef>
-#include <array>
 #include <Simulation/Numerics/FidelityFitting.hpp>
 #include <Simulation/Visualization/CircuitVisualization.hpp>
+
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -285,7 +286,6 @@ struct RotatedMeasurementRecord {
     std::int8_t predictedSign = 1;
 };
 
-
 ////////////////////////////////////////////////////////////
 /// @struct RotatedFaultEventFingerprint
 /// @brief Compact stable fingerprint for rotated fault-event deduplication.
@@ -340,18 +340,16 @@ struct RotatedFaultEventFingerprintHash {
 ////////////////////////////////////////////////////////////
 class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
   public:
-
     ////////////////////////////////////////////////////////////
     /// @brief Gets the encoding's configured-estimator fidelity model and paired uncertainty.
     ///
-    /// Retains the existing logistic model, endpoint policy and correction constraints.
+    /// Uses the bounded stretched model with large-fault fidelity 1/2 (GetBoundedStretchedFidelityPredictor()).
     ///
     /// @param args Normalized encoding arguments.
     /// @param request Constituent estimator observations and structural fit metadata.
     /// @return Owned predictor and cross-k paired uncertainty draws.
     ////////////////////////////////////////////////////////////
-    static FidelityPredictor GetFidelityPredictor(
-        const std::string& args, const FidelityFitRequest& request);
+    static FidelityPredictor GetFidelityPredictor(const std::string& args, const FidelityFitRequest& request);
 
     ////////////////////////////////////////////////////////////
     /// @brief Adds code-specific physical geometry to the diagnostic circuit description.
@@ -376,8 +374,10 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param initialization Concrete logical Pauli eigenstates and signs.
     /// @param observable Pauli product; empty support denotes the fidelity observable.
     ////////////////////////////////////////////////////////////
-    void DescribeExperimentSpacetime(CircuitDiagramDescription& description,
-        const PauliEigenstate& initialization, const PauliOperator& observable) const;
+    void DescribeExperimentSpacetime(
+        CircuitDiagramDescription& description,
+        const PauliEigenstate& initialization,
+        const PauliOperator& observable) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Uses execution-matched readout calibration for compiled surgery circuits.
@@ -443,7 +443,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @return Accepted trial data keyed by decoder then circuit configuration; the rejected map
     ///         is empty because rotated-surface-code trials are not configuration-rejected.
     ////////////////////////////////////////////////////////////
-    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState") override;
+    EncodingRunResult Run(Noise& noise, Decoding& decoding, const std::string& simulatorIdentifier = "StabilizerState")
+        override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Prepares a product of logical Pauli eigenstates by ideal projection.
@@ -471,7 +472,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param initialization Preparation axes for fidelity readout.
     /// @return Logical measurement registers keyed by decoder id.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>> DecodeLogicalRegisters(
+    std::unordered_map<std::string, QubitOutcomes> DecodeLogicalRegisters(
         Decoding& decoding,
         const Simulator& state,
         const PauliOperator& observable,
@@ -519,9 +520,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param state Unused simulator state.
     /// @return Empty logical-flip map.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> Decode(
-        const std::vector<Detector>& defects,
-        const Simulator& state) const;
+    QubitPauliCorrections Decode(const std::vector<Detector>& defects, const Simulator& state) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns generated patch geometry for a logical block.
@@ -693,7 +692,6 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
         const PauliOperator& input,
         const PauliOperator& output);
 
-
     ////////////////////////////////////////////////////////////
     /// @brief Creates a clone of this encoding.
     ///
@@ -706,14 +704,19 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @brief Enables exact single-pass calibration for memory and Clifford surgery.
     /// @return True for the rotated-code detector/readout model.
     ////////////////////////////////////////////////////////////
-    bool UsesSymbolicFaultCalibration() const override { return true; }
+    bool UsesSymbolicFaultCalibration() const override {
+      return true;
+    }
 
     ////////////////////////////////////////////////////////////
     /// @brief Reads existing detector and logical parities as shared affine expressions.
     /// @copydetails ErrorCorrectionCodeBase::ExtractSymbolicFaultParities
     ////////////////////////////////////////////////////////////
     std::vector<std::pair<FaultOutcome, AffineBit>> ExtractSymbolicFaultParities(
-        const Simulator& state, const PauliEigenstate& initialization, const FaultOutcome& reference) const override;
+        const Simulator& state,
+        const PauliEigenstate& initialization,
+        const FaultOutcome& reference) const override;
+
     ////////////////////////////////////////////////////////////
     /// @brief Compiles nontrivial Clifford bodies before allocating their ideal input states.
     ///
@@ -794,9 +797,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param referenceInitialization Expected logical eigenstate signs.
     /// @return Logical Pauli flips.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>> ExtractObservableFlips(
-        const Simulator& state,
-        const PauliEigenstate& referenceInitialization) const override;
+    QubitPauliCorrections ExtractObservableFlips(const Simulator& state, const PauliEigenstate& referenceInitialization)
+        const override;
 
   public:
     ////////////////////////////////////////////////////////////
@@ -972,7 +974,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param observable Logical observable label for the configured row.
     /// @return First matching component identifier, or an empty string if no row matches.
     ////////////////////////////////////////////////////////////
-    std::string FindDecoderCircuitIdentifier(const PauliEigenstate& initialization, const PauliOperator& observable) const;
+    std::string FindDecoderCircuitIdentifier(const PauliEigenstate& initialization, const PauliOperator& observable)
+        const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Caches a missing ideal decoder-training state using StabilizerState.
@@ -1112,7 +1115,6 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     CircuitLayout EncodeMeasurement(const std::string& measurementOperation, std::size_t logicalBlockId) const;
 
-
     ////////////////////////////////////////////////////////////
     /// @brief Builds an ideal logical readout circuit.
     ///
@@ -1131,7 +1133,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param state Simulator measurement register to inspect.
     /// @param referenceInitialization Exact ideal initialization prefix, when known.
     ////////////////////////////////////////////////////////////
-    void EnsureSyndromeMeasurementCyclesBound(const Simulator& state, const PauliEigenstate* referenceInitialization) const;
+    void EnsureSyndromeMeasurementCyclesBound(const Simulator& state, const PauliEigenstate* referenceInitialization)
+        const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Extracts detector flips with an optional exact initialization prefix.
@@ -1204,8 +1207,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param initialization Preparation axes for fidelity readout.
     ////////////////////////////////////////////////////////////
     void ApplyLogicalCorrections(
-        std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>>& registers,
-        const std::unordered_map<std::string, std::unordered_map<QubitCoordinates, std::vector<char>, ProjectHash<QubitCoordinates>>>& decodedFlipsByDecoder,
+        std::unordered_map<std::string, QubitOutcomes>& registers,
+        const std::unordered_map<std::string, QubitPauliCorrections>& decodedFlipsByDecoder,
         const PauliOperator& observable,
         const PauliEigenstate& initialization) const;
 
@@ -1237,7 +1240,6 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::size_t, std::vector<RotatedStabilizerSpec>> stabilizerSpecsByBlock;
 
-
     ////////////////////////////////////////////////////////////
     /// @brief Physical fidelity representatives at readout, keyed by logical preparation.
     ///
@@ -1245,7 +1247,11 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// images under the requested Clifford body; measurement byproducts are applied
     /// separately when reading these operators.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<PauliEigenstate, std::unordered_map<QubitCoordinates, PauliOperator, ProjectHash<QubitCoordinates>>, ProjectHash<PauliEigenstate>> fidelityReadoutPaulis;
+    std::unordered_map<
+        PauliEigenstate,
+        std::unordered_map<QubitCoordinates, PauliOperator, ProjectHash<QubitCoordinates>>,
+        ProjectHash<PauliEigenstate>>
+        fidelityReadoutPaulis;
 
   protected:
     ////////////////////////////////////////////////////////////
@@ -1254,7 +1260,6 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     const Noise* activeDecodeNoise = nullptr;
 
   private:
-
     ////////////////////////////////////////////////////////////
     /// @brief Ordered syndrome measurement records.
     ////////////////////////////////////////////////////////////
@@ -1403,7 +1408,7 @@ std::size_t GetRotatedRoundCount(const Noise& noise, std::size_t distance);
 /// @throws std::runtime_error if any support qubit is missing.
 ////////////////////////////////////////////////////////////
 std::int8_t ProductRotatedMeasurementSigns(
-    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRound,
+    const QubitOutcomes& measurementRound,
     const std::vector<QubitCoordinates>& support);
 
 ////////////////////////////////////////////////////////////
@@ -1413,9 +1418,7 @@ std::int8_t ProductRotatedMeasurementSigns(
 /// @param support Qubits expected in the round.
 /// @return Whether every support qubit is present.
 ////////////////////////////////////////////////////////////
-bool RotatedRoundContainsSupport(
-    const std::unordered_map<QubitCoordinates, std::int8_t, ProjectHash<QubitCoordinates>>& measurementRound,
-    const std::vector<QubitCoordinates>& support);
+bool RotatedRoundContainsSupport(const QubitOutcomes& measurementRound, const std::vector<QubitCoordinates>& support);
 
 ////////////////////////////////////////////////////////////
 /// @brief Expected logical sign for a rotated initialization label.

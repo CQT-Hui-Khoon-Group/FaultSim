@@ -38,9 +38,7 @@ class JointComposition : public ChannelBase {
     ///        `a1|Channel1|a2|Channel2|...`.
     /// @param noiseRange Configured physical noise-parameter range.
     ////////////////////////////////////////////////////////////
-    JointComposition(
-        const std::string& channelArgs,
-        const std::tuple<double, double, std::size_t>& noiseRange);
+    JointComposition(const std::string& channelArgs, const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
     /// @brief Canonicalizes ratios and recursively canonicalizes child channels.
@@ -53,8 +51,7 @@ class JointComposition : public ChannelBase {
     /// @throws std::invalid_argument If ratios, delimiters, or child channels
     ///         are invalid, or fewer than two pairs are supplied.
     ////////////////////////////////////////////////////////////
-    static std::string NormalizeArgumentFormat(
-        const std::string& channelArgs);
+    static std::string NormalizeArgumentFormat(const std::string& channelArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Reports whether every child channel is unitary.
@@ -78,9 +75,7 @@ class JointComposition : public ChannelBase {
     /// @param numQubits Channel arity.
     /// @return Latent strength on the first increasing metric branch.
     ////////////////////////////////////////////////////////////
-    double ComputeChannelStrengthAtTargetInfidelity(
-        double targetInfidelity,
-        std::size_t numQubits) const override;
+    double ComputeChannelStrengthAtTargetInfidelity(double targetInfidelity, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves the smallest latent strength achieving an AVG target.
@@ -92,9 +87,8 @@ class JointComposition : public ChannelBase {
     /// @param numQubits Channel arity.
     /// @return Latent strength on the first increasing metric branch.
     ////////////////////////////////////////////////////////////
-    double ComputeChannelStrengthAtTargetAverageInfidelity(
-        double targetInfidelity,
-        std::size_t numQubits) const override;
+    double ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits)
+        const override;
 
   private:
     ////////////////////////////////////////////////////////////
@@ -103,8 +97,7 @@ class JointComposition : public ChannelBase {
     /// @param channelArgs Argument text to split.
     /// @return Top-level tokens in their original order.
     ////////////////////////////////////////////////////////////
-    static std::vector<std::string> SplitTopLevelTerms(
-        const std::string& channelArgs);
+    static std::vector<std::string> SplitTopLevelTerms(const std::string& channelArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Formats a finite canonical ratio for an identifier.
@@ -112,8 +105,7 @@ class JointComposition : public ChannelBase {
     /// @param value Ratio to format.
     /// @return Shortest round-trip decimal representation.
     ////////////////////////////////////////////////////////////
-    static std::string FormatRatio(
-        double value);
+    static std::string FormatRatio(double value);
 
     ////////////////////////////////////////////////////////////
     /// @brief Parses canonical ratios and constructs child channel wrappers.
@@ -121,9 +113,7 @@ class JointComposition : public ChannelBase {
     /// @param channelArgs Canonical argument text.
     /// @param noiseRange Configured physical noise-parameter range.
     ////////////////////////////////////////////////////////////
-    void ParseArgs(
-        const std::string& channelArgs,
-        const std::tuple<double, double, std::size_t>& noiseRange);
+    void ParseArgs(const std::string& channelArgs, const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the largest latent strength allowed by the ratios.
@@ -146,9 +136,7 @@ class JointComposition : public ChannelBase {
     /// @throws std::runtime_error If a child misses its requested metric or the
     ///         completed channel is malformed or not trace preserving.
     ////////////////////////////////////////////////////////////
-    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(
-        double channelStrength,
-        std::size_t numQubits) const override;
+    std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double channelStrength, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Canonical relative WRST-infidelity ratios.
