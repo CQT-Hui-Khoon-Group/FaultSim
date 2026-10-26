@@ -177,9 +177,9 @@ TEST_F(LocalizationSeedCacheTest, BaseClearRegeneratesOnlyDependentProbabilities
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Variant invalidation handles wrappers and legacy/file-backed caches without clearing siblings.
+/// @brief Variant invalidation handles wrappers and file-backed caches without clearing siblings.
 ////////////////////////////////////////////////////////////
-TEST_F(LocalizationSeedCacheTest, VariantClearUsesExactDependenciesAndLegacyConfigurations) {
+TEST_F(LocalizationSeedCacheTest, VariantClearUsesExactDependenciesAndFileBackedConfigurations) {
   for (const std::string family : {"Nonunitary", "NonunitaryWithFixedRatios"}) {
     const auto base = family + "(2|89102)";
     const auto variant = family + "(2|89102|2|1|4)";
@@ -2841,7 +2841,7 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualMixedAritySameParame
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief The supported composed-Pauli example retains every k=5 class, including the former cutoff tail.
+/// @brief The supported composed-Pauli example retains every k=5 class, including its low-probability tail.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, ImportEnvelopePreservesComposedPauliTargetLaw) {
   Noise noise(

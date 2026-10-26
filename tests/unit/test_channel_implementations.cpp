@@ -2606,14 +2606,14 @@ TEST(NonunitaryWithFixedRatiosGenerationTest, TwoTermRatiosHaveBoundedNonzeroNeg
   EXPECT_GE(summary.negativeMass, 1e-2 * (1.0 - 1e-12));
   EXPECT_LE(summary.negativeMass, 0.99 * (1.0 + 1e-12));
 
-  bool hasOldNegativeCoefficient = false;
-  bool hasOldPositiveCoefficient = false;
+  bool hasMinusOneCoefficient = false;
+  bool hasPlusTwoCoefficient = false;
   for (const auto& [_, value] : ratios) {
-    hasOldNegativeCoefficient = (hasOldNegativeCoefficient || std::abs(value + 1.0) < 1e-12);
-    hasOldPositiveCoefficient = (hasOldPositiveCoefficient || std::abs(value - 2.0) < 1e-12);
+    hasMinusOneCoefficient = (hasMinusOneCoefficient || std::abs(value + 1.0) < 1e-12);
+    hasPlusTwoCoefficient = (hasPlusTwoCoefficient || std::abs(value - 2.0) < 1e-12);
   }
-  EXPECT_FALSE(hasOldNegativeCoefficient && hasOldPositiveCoefficient)
-      << "Two-term generation should not be forced to [-1, 2].";
+  EXPECT_FALSE(hasMinusOneCoefficient && hasPlusTwoCoefficient)
+      << "Two-term generation should not always produce [-1, 2].";
 }
 
 ////////////////////////////////////////////////////////////
@@ -3866,7 +3866,7 @@ TEST_F(MixedUnitaryChannelTest, DilutedUnitaryDirectMetricsAndResolverRoundTrips
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Retain a fixed CPTP map underestimated by the former 75-evaluation local search.
+/// @brief A fixed CPTP map that a 75-evaluation local search underestimates keeps its exact WRST.
 ////////////////////////////////////////////////////////////
 TEST_F(MixedUnitaryChannelTest, FixedDifficultChannelWrstRegression) {
   using Complex = std::complex<double>;
@@ -4356,7 +4356,7 @@ TEST_F(ChannelImplementationsTest, BalancedDepolarizingRejectsUnreachableTargetI
 /// paths.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, ChannelConstructionValiditySingleQubitAllTypes) {
-  // Values chosen to reduce collisions with stale on-disk Kraus/PTM caches from older builds.
+  // Uncommon values avoid reusing on-disk Kraus/PTM caches written by other runs.
   const double infidelity = 0.047293847291;
   const std::size_t numQubits = 1;
 

@@ -1406,9 +1406,9 @@ TEST_F(ChannelCalculationsTest, RestrictedDistributionRecoveryRejectsUnrepresent
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify channel distribution allows proxy l1 above former cap.
+/// @brief Verify channel distribution reconstructs a signed channel with a large proxy L1.
 ////////////////////////////////////////////////////////////
-TEST_F(ChannelCalculationsTest, ChannelDistributionAllowsProxyL1AboveFormerCap) {
+TEST_F(ChannelCalculationsTest, ChannelDistributionAllowsLargeProxyL1) {
   std::unordered_map<std::string, Eigen::MatrixXd> signedBasis;
   signedBasis["I"] = ComputePauliTransferMatrix({I});
   signedBasis["X"] = ComputePauliTransferMatrix({X});
@@ -1422,7 +1422,7 @@ TEST_F(ChannelCalculationsTest, ChannelDistributionAllowsProxyL1AboveFormerCap) 
       TestChannelCalculationsReconstructFromDistribution(targetPTM, distribution, signedBasis);
 
   EXPECT_TRUE(MatricesApproximatelyEqual(reconstruction, targetPTM, 1e-8))
-      << "Distribution should reconstruct a channel whose proxy L1 exceeds the former cap.";
+      << "Distribution should reconstruct a channel with a large proxy L1.";
   ASSERT_TRUE(distribution.contains("I"));
   ASSERT_TRUE(distribution.contains("X"));
   ASSERT_TRUE(distribution.contains("Y"));
@@ -2587,9 +2587,9 @@ TEST_F(ChannelCalculationsTest, StochasticApproximationKeepsSupportAcrossNumeric
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief A physical damping basis continues across the former weak-noise coverage gap.
+/// @brief A physical damping basis continues across weak noise down to 1e-8.
 ////////////////////////////////////////////////////////////
-TEST_F(ChannelCalculationsTest, RestrictedTensorDampingContinuesAcrossWeakNoiseGap) {
+TEST_F(ChannelCalculationsTest, RestrictedTensorDampingContinuesAcrossWeakNoise) {
   Channel channel("AmplitudeDamping", {1e-8, 1e-3, 7});
   const auto [referenceKraus, referenceStrength] = channel().ComputeKrausOperators(1e-3, 2);
   (void)referenceStrength;
@@ -2639,7 +2639,7 @@ TEST_F(ChannelCalculationsTest, ReferenceFitCoversTargetUnionWithZeroTargetCoeff
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Stable exact regions include weighted strengths below the former cutoff.
+/// @brief Stable exact regions include the lowest requested weighted strengths.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelCalculationsTest, StableExactRegionsIncludeRequestedLowerStrength) {
   const auto directory = RESOURCES_PATH / "Noise" / "Channels" / "Unitary_930103_";

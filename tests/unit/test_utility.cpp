@@ -1078,13 +1078,13 @@ TEST_F(UtilityTest, WriteAndReadExperimentStats) {
 ////////////////////////////////////////////////////////////
 /// @brief Statistics with a different record width require regeneration.
 ////////////////////////////////////////////////////////////
-TEST_F(UtilityTest, RejectsOutdatedExperimentStats) {
-  std::filesystem::path filename = testDir / "legacy_tuple_data.bin";
-  const std::array<double, 7> legacyValues = {1.1, 2.2, 3.3, 4.4, 5.5, 6.6, 7.7};
+TEST_F(UtilityTest, RejectsWrongWidthExperimentStats) {
+  std::filesystem::path filename = testDir / "short_record_stats.bin";
+  const std::array<double, 7> shortRecordValues = {1.1, 2.2, 3.3, 4.4, 5.5, 6.6, 7.7};
   {
     std::ofstream out(filename, std::ios::binary);
     ASSERT_TRUE(out.is_open());
-    for (const double value : legacyValues) {
+    for (const double value : shortRecordValues) {
       out.write(reinterpret_cast<const char*>(&value), sizeof(double));
     }
   }
@@ -1095,8 +1095,8 @@ TEST_F(UtilityTest, RejectsOutdatedExperimentStats) {
 ////////////////////////////////////////////////////////////
 /// @brief Imported statistics with a different record width require regeneration.
 ////////////////////////////////////////////////////////////
-TEST_F(UtilityTest, RejectsOutdatedStratifiedResults) {
-  const auto filename = testDir / "legacy_stratified_stats.bin";
+TEST_F(UtilityTest, RejectsWrongWidthStratifiedResults) {
+  const auto filename = testDir / "short_record_stratified_stats.bin";
   {
     std::ofstream out(filename, std::ios::binary);
     const std::size_t count = 1;

@@ -1406,7 +1406,7 @@ TEST_F(CollationTest, RejectingCollationNormalizesBySignedAcceptedMass) {
     EXPECT_NEAR(isCollated[1][0], 1.0 - expectedIS, 1e-12);
     if (signedProjection) {
       EXPECT_GT(std::abs(expectedNIS - proposalNormalizedNIS), 1e-4)
-          << "The former P(A|k) normalization must be distinguishable for this signed fixture.";
+          << "Normalizing by P(A|k) alone must give a distinguishable result for this signed fixture.";
     } else {
       EXPECT_NEAR(expectedNIS, proposalNormalizedNIS, 1e-14);
     }

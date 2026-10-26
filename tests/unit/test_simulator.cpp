@@ -3,7 +3,7 @@
 /// @brief Tests for simulator-facing workflows and stabilizer-backed experiment glue code
 ///
 /// Covers backend and prepared-circuit ownership, mapping compatibility, measurement RNGs,
-/// resets, noise placement, and template dispatch. Legacy statistics cases exercise Mean
+/// resets, noise placement, and template dispatch. Statistics cases exercise Mean
 /// independently of simulation.
 /// Analytical asymmetric-channel cases check tensor target ordering on both QuEST backends,
 /// including prepared execution and nonconsecutive coordinate mappings.
@@ -201,7 +201,7 @@ TEST(FrameFactoredStateVectorTest, GeneralChannelTilesAndProbabilityCache) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Large Kraus lists preserve dense evolution beyond the former plan-size limits.
+/// @brief Large Kraus probability plans match dense evolution.
 ////////////////////////////////////////////////////////////
 TEST(FrameFactoredStateVectorTest, LargeProbabilityPlanMatchesDense) {
   const std::complex<double> imaginary(0, 1);

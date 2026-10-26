@@ -334,7 +334,7 @@ std::vector<std::vector<double>> Memory::AggregateData(
       }
       return std::max(0.0, variance);
     }
-    // Cauchy-Schwarz bounds unknown cross-component covariance, including historical data.
+    // Cauchy-Schwarz bounds unknown cross-component covariance, including data without shared-run pairing.
     double deviationBound = 0.0;
     for (const auto& [context, weight] : weights) {
       const auto& values = alignedComponentResults.at(context);

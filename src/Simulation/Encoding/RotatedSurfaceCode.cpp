@@ -2944,7 +2944,7 @@ void RotatedSurfaceCode::DescribeExperimentSpacetime(
       ", readout=" + std::to_string(static_cast<std::size_t>(readout)) + ".");
   std::vector<RotatedSurgeryStage> patches = surgeryInputPatches;
   if (patches.empty()) {
-    // Legacy idle-memory coordinates are not the surgery grid. Convert only this
+    // Idle-memory coordinates are not the surgery grid. Convert only this
     // disposable description, leaving stored gates, qubit identifiers and caches alone.
     for (std::size_t block = 0; block < logicalQubits.size(); ++block) {
       RotatedSurgeryStage patch;
@@ -3794,7 +3794,7 @@ std::vector<std::pair<FaultOutcome, AffineBit>> RotatedSurfaceCode::ExtractSymbo
     if (registered.contains(cycle)) {
       return analyzed.RegisteredSymbolicOutcome(cycle, q);
     }
-    // Preparation preceding analysis is fixed, including the legacy memory
+    // Preparation preceding analysis is fixed, including the idle-memory
     // calibration prelude. Only records strictly before the analyzed body may
     // be treated as constants; missing body occurrences remain an error.
     const auto& records = state().GetMeasurementRegister();

@@ -86,9 +86,9 @@ static void TestScaledCompositionLocalize(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Current composition identifiers instantiate successfully without legacy-name aliases.
+/// @brief The JointComposition and ScaledComposition identifiers construct composition channels.
 ////////////////////////////////////////////////////////////
-TEST(ScaledComposition, RenamedChannelIdentifiers) {
+TEST(ScaledComposition, CompositionChannelIdentifiers) {
   const std::tuple<double, double, std::size_t> range{0.001, 0.01, 2};
   EXPECT_NO_THROW(Channel("JointComposition(2|AmplitudeDamping|1|Unitary(Z))", range));
   EXPECT_NO_THROW(Channel("ScaledComposition(2|AmplitudeDamping|1|Unitary(Z))", range));

@@ -917,7 +917,7 @@ TEST(EncodingReadoutRegression, SteaneNativeAllDataPaulisAgreeWithAnalyticalReco
 /// @brief All preparation axes retain ideal survival fidelity without new readout qubits or padded idles.
 ///
 /// Nontrivial surgery bodies use propagated logical Pauli readout, while idle
-/// memory retains its legacy readout. Verify actual registered support rather
+/// memory uses its dedicated readout. Verify actual registered support rather
 /// than assuming both paths use the same coordinate representation.
 ////////////////////////////////////////////////////////////
 TEST(EncodingReadoutRegression, SurfaceFidelityAxesPreservePhysicalRegister) {

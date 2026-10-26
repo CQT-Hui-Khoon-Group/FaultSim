@@ -12,7 +12,7 @@
 /// - Error handling and validation
 ///
 /// INI/CLI tests construct Configurator and inspect normalized settings or
-/// expected exceptions. Older identifier and file smoke tests exercise only
+/// expected exceptions. Identifier and file smoke tests exercise only
 /// generic string splitting or filesystem operations; they leave component validation untested.
 ///
 /// Author: Mark Myers II with the aid of Codex

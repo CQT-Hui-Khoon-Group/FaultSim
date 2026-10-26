@@ -2256,9 +2256,9 @@ TEST_F(ExperimentTest, GetCumulativeTrialCountUsesMaxAcrossActiveStats) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Export does not lazy-load stale cumulative stats anymore.
+/// @brief Export does not lazy-load stale cumulative stats.
 ////////////////////////////////////////////////////////////
-TEST_F(ExperimentTest, ExportDoesNotLoadOldCumulativeStatsItself) {
+TEST_F(ExperimentTest, ExportDoesNotLoadStaleCumulativeStatsItself) {
   ApplyTestPathRedirects();
   RESET_CACHE = false;
   std::filesystem::remove_all(DATA_PATH);

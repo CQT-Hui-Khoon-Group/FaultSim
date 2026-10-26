@@ -2804,7 +2804,7 @@ void RenderDecoderDiagnosticsImpl(
     if (!predictions) {
       throw std::runtime_error("Cannot write decoder prediction table.");
     }
-    // Retain the established combined matching export for compatibility.
+    // Render one combined matching graph covering every detector family.
     if (!original.edges.empty()) {
       auto combined = trace;
       combined.decoders = {{decoder, original}};

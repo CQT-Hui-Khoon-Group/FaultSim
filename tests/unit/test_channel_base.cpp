@@ -69,7 +69,7 @@ TEST(ChannelCoherentExpansion, ReconstructionAndCacheLifetime) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Distribution labels round-trip beyond the former one-mebibyte limit.
+/// @brief Distribution labels longer than one mebibyte round-trip.
 ////////////////////////////////////////////////////////////
 TEST(ChannelDistributionCache, LargeLabelRoundTrip) {
   const auto path = std::filesystem::path("Testing") / "Resources" / "large-distribution-label.bin";
@@ -80,7 +80,7 @@ TEST(ChannelDistributionCache, LargeLabelRoundTrip) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Distribution entry counts round-trip beyond the former fixed limit.
+/// @brief Distribution entry counts above 2^20 round-trip.
 ////////////////////////////////////////////////////////////
 TEST(ChannelDistributionCache, LargeEntryCountRoundTrip) {
   const auto path = std::filesystem::path("Testing") / "Resources" / "large-distribution-count.bin";

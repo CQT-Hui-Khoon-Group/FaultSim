@@ -254,7 +254,7 @@ TEST(CircuitVisualization, FaultTrialWritesTexWithFaultStyle) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Legacy circuit exports use semantic gate and canvas colors in both themes.
+/// @brief Circuit exports use semantic gate and canvas colors in both themes.
 ////////////////////////////////////////////////////////////
 TEST(CircuitVisualization, DarkAndLightCircuitThemesCompile) {
   const CircuitLayout layout = {{{"H", {{0}}}}, {{"CX", {{0}, {1}}}}, {{"MZ", {{0}, {1}}}}};
