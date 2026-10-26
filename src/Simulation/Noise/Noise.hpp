@@ -205,7 +205,7 @@ class Noise {
     ////////////////////////////////////////////////////////////
     /// @brief Returns the configured noise-parameter range used across the noise object.
     ///
-    /// The method name is historical; the returned tuple is in the configured
+    /// Despite the method name, the returned tuple is in the configured
     /// physical metric, which can differ from WRST channel infidelity.
     ///
     /// @return The configured noise-parameter range tuple.

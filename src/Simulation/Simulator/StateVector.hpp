@@ -252,11 +252,10 @@ class StateVector : public SimulatorBase {
     /// Resolves per-location strengths and ordered targets before applying a unitary
     /// directly or sampling a physical Kraus trajectory. No importance weight is added.
     /// The first physical target names the leftmost matrix tensor factor; targets are
-    /// reversed only at the QuEST channel boundary. Native gate control/target order is unchanged.
+    /// reversed only at the QuEST channel boundary. Native gates are not reordered.
     ///
     /// @param noise Active noise model.
-    /// @param channelInfidelity Historical parameter name; value is the configured physical noise parameter before
-    ///        per-location weighting.
+    /// @param channelInfidelity Configured physical noise parameter before per-location weighting.
     /// @param localizedIndices Localization schedule indices to apply.
     /// @throws std::runtime_error If a channel is not a valid trace-preserving map.
     ////////////////////////////////////////////////////////////

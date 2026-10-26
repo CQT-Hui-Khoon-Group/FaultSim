@@ -262,7 +262,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the configured physical noise-parameter range.
     ///
-    /// The method name is historical. The returned tuple contains the minimum,
+    /// Despite the method name, the returned tuple contains the minimum,
     /// maximum, and resolution for the configured physical metric used by
     /// channel-strength solvers.
     ///

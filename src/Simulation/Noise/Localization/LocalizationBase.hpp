@@ -721,10 +721,9 @@ class LocalizationBase {
     /// @brief Constructs one rejection partition over an explicitly supplied uncovered range.
     ///
     /// @note Changes to the search domain, reference selection, rejection envelope, or coverage
-    /// validation require clearing affected `Acceptance_<lane>/*.bin` partitions and any legacy
-    /// `Range_*_Acceptance_<lane>/NoiseParameters.bin` snapshots. Clear dependent imported statistics
-    /// and collation products when assignments or rejection semantics change. Changing only the
-    /// requested output grid uses the existing incremental coverage workflow.
+    /// validation require clearing affected `Acceptance_<lane>/*.bin` partitions. Clear dependent
+    /// imported statistics and collation products when assignments or rejection semantics change.
+    /// Changing only the requested output grid uses the incremental coverage workflow.
     ///
     /// @param circuitIdentifier Initialized circuit identifier.
     /// @param noise Noise model used to evaluate sampling distributions.

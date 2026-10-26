@@ -353,8 +353,8 @@ struct Detector {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a generic detector from map-compatible component entries.
     ///
-    /// This constructor preserves the initializer-list syntax supported by the former detector
-    /// map alias. Set @c family explicitly when constructing a CSS detector.
+    /// Accepts brace-initialized qubit-to-cycle-list entries. Set @c family explicitly when
+    /// constructing a CSS detector.
     ///
     /// @param entries Qubit coordinates and associated measurement-cycle indices.
     ////////////////////////////////////////////////////////////

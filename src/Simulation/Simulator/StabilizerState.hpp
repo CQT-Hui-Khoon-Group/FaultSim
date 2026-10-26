@@ -640,9 +640,9 @@ class StabilizerState : public SimulatorBase {
         std::unordered_map<std::uint64_t, std::int8_t>& measurements) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Random number generator kept for API compatibility.
+    /// @brief Random number generator that seeds the Stim tableau's measurement engine.
     ///
-    /// Stim uses a derived `mt19937_64` internally for tableau measurements.
+    /// Stim draws tableau measurements from its own `mt19937_64`, seeded from this generator.
     ////////////////////////////////////////////////////////////
     mutable std::mt19937 rng;
 

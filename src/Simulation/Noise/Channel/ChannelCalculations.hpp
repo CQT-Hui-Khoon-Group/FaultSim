@@ -633,7 +633,7 @@ Eigen::MatrixXd ConstructPTMFromChoi(const Eigen::MatrixXcd& choi);
 /// the required negativity in the channel decomposition.
 ///
 /// Input trace preservation permits absolute roundoff of at most 1e-10 in each
-/// entry of the first PTM row; reconstruction and solver tolerances are unchanged.
+/// entry of the first PTM row; reconstruction and solver tolerances are separate.
 ///
 /// @param channelPTM The Pauli Transfer Matrix (PTM) for the channel.
 /// @param targetInfidelity The target infidelity for the channel.

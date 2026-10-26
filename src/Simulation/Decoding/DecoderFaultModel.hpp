@@ -65,6 +65,9 @@ struct DecoderFaultCalibration {
 ////////////////////////////////////////////////////////////
 /// @brief Parses a bare or parameterized MWPM identifier and rejects unknown modes.
 ///
+/// Bare @c MWPM and @c MWPM(Adaptive) both select the adaptive mode;
+/// @c MWPM(UniformGeneral) and @c MWPM(UniformPauli) select the uniform modes.
+///
 /// @param identifier Decoder configuration.
 /// @return Requested policy.
 /// @throws std::invalid_argument If the identifier or mode is unsupported.
@@ -72,7 +75,10 @@ struct DecoderFaultCalibration {
 DecoderFaultModelMode ParseDecoderFaultModel(const std::string& identifier);
 
 ////////////////////////////////////////////////////////////
-/// @brief Returns the canonical mode name, retaining the historical Adaptive key.
+/// @brief Returns the canonical mode name used in identifiers and paths.
+///
+/// The adaptive mode is plain @c MWPM, so @c MWPM(Adaptive) never appears in
+/// identifiers or paths; the uniform modes keep their argument.
 ///
 /// @param mode Decoder policy.
 /// @return MWPM or its parameterized uniform identifier.

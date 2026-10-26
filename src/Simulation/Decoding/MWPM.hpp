@@ -281,7 +281,7 @@ class MWPM : public DecoderBase {
     /// @brief Builds a binary-linear projection preserving every requested Pauli parity.
     ///
     /// Uses Pauli anticommutation without assuming an output state. The representative
-    /// is expressed in existing correction rows so the decoder's return type is unchanged.
+    /// is expressed as ordinary correction rows, so the decoder returns its usual correction type.
     ////////////////////////////////////////////////////////////
     void BuildLogicalRowProjection();
 

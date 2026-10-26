@@ -382,11 +382,11 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Uses execution-matched readout calibration for compiled surgery circuits.
     ///
-    /// Preserves the existing idle-memory calibration path. Surgery preparation,
+    /// Idle memory uses its dedicated calibration path. Surgery preparation,
     /// random parity outcomes and logical output axes require the same prepared
     /// register and readout boundary as normal execution.
     ///
-    /// @return True for a compiled Clifford body or noisy Y boundary; false for legacy idle memory.
+    /// @return True for a compiled Clifford body or noisy Y boundary; false for idle memory.
     ////////////////////////////////////////////////////////////
     bool UsesReadoutParityFaultModel() const override;
 
@@ -720,7 +720,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Compiles nontrivial Clifford bodies before allocating their ideal input states.
     ///
-    /// Idle memory keeps its original geometry and ideal preparation/readout.
+    /// Idle memory uses its dedicated geometry and ideal preparation/readout.
     /// Surgery reserves all physical sites before simulator construction; rendering
     /// is deferred to the normal visualization pipeline.
     ///
@@ -849,7 +849,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
 
   private:
     ////////////////////////////////////////////////////////////
-    /// @brief Finalized physical stages for a Clifford body or noisy Y boundary; empty for legacy idle memory.
+    /// @brief Finalized physical stages for a Clifford body or noisy Y boundary; empty for idle memory.
     ////////////////////////////////////////////////////////////
     std::vector<RotatedSurgeryStage> surgeryStages;
 
@@ -1078,7 +1078,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
         bool registerDetectors);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Builds a legacy idle-memory operation or its X/Z preparation/readout.
+    /// @brief Builds an idle-memory operation or its X/Z preparation/readout.
     ///
     /// Nontrivial Clifford bodies and noisy Y boundaries are handled by the
     /// surgery compiler before this path. Unsupported body operations throw;

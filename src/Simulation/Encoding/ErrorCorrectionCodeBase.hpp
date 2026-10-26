@@ -552,9 +552,9 @@ class ErrorCorrectionCodeBase : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Loads fault outcomes from a cache file.
     ///
-    /// Reads SaveFaultOutcomes()'s current native format, including the synthetic byte,
+    /// Reads SaveFaultOutcomes()'s native format, including the synthetic byte,
     /// and reconstructs branch IDs from outcome order. Regenerate derived caches after
-    /// layout changes; no legacy reader or migration is provided.
+    /// layout changes.
     /// Checks stream failures and detector-family names, but not probability normalization,
     /// allocation bounds, or trailing bytes. Model coverage is checked separately by the caller.
     ///
