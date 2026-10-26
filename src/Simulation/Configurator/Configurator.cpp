@@ -269,18 +269,6 @@ Configurator::Configurator(int argc, char** argv) {
     stringToVector(temp, circuitConfigs);
   }
 
-  if (ini.sections[SECTION_CODE_INIT].contains("Metrics")) {
-    throw std::invalid_argument("Configurator: legacy CodeInit key Metrics is no longer supported. Use LogicalMetric.");
-  }
-  if (ini.sections[SECTION_CODE_SIM].contains("MinChannelInfidelity")) {
-    throw std::invalid_argument(
-        "Configurator: legacy CodeSim key MinChannelInfidelity is no longer supported. Use MinPhysicalMetric.");
-  }
-  if (ini.sections[SECTION_CODE_SIM].contains("MaxChannelInfidelity")) {
-    throw std::invalid_argument(
-        "Configurator: legacy CodeSim key MaxChannelInfidelity is no longer supported. Use MaxPhysicalMetric.");
-  }
-
   if (!inipp::get_value(ini.sections[SECTION_CODE_INIT], "LogicalMetric", temp)) {
     throw std::invalid_argument("Configurator: CodeInit LogicalMetric is required.");
   }

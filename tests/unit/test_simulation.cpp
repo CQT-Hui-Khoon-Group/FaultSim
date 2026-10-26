@@ -105,7 +105,7 @@ class SimulationTest : public ::testing::Test {
 
       std::filesystem::path encodingConfigPath = testDir / "test_encoding_config.txt";
       std::ofstream encodingFile(encodingConfigPath);
-      encodingFile << "RotatedSurfaceCode(qubits=5,depth=10)\n";
+      encodingFile << "RotatedSurfaceCode(distance=5)\n";
       encodingFile.close();
 
       std::filesystem::path noiseConfigPath = testDir / "test_noise_config.txt";
@@ -125,7 +125,7 @@ class SimulationTest : public ::testing::Test {
 ////////////////////////////////////////////////////////////
 TEST_F(SimulationTest, ExampleIdentifiersParseAndNoiseConstructs) {
   std::string circuitName = "Memory(+X)";
-  std::string encodingScheme = "RotatedSurfaceCode(qubits=5,depth=10)";
+  std::string encodingScheme = "RotatedSurfaceCode(distance=5)";
   std::string noiseScheme = "Depolarizing(X:1|Y:1|Z:1)";
   std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
   std::vector<std::string> decoderNames = {"MWPM", "Native"};
@@ -153,7 +153,7 @@ TEST_F(SimulationTest, ExampleIdentifiersParseAndNoiseConstructs) {
 
   auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingScheme);
   EXPECT_EQ(encodingType, "RotatedSurfaceCode");
-  EXPECT_EQ(encodingArgs, "qubits=5,depth=10");
+  EXPECT_EQ(encodingArgs, "distance=5");
 
   auto [noiseType, noiseArgs] = ParseParameterizedIdentifier(noiseScheme);
   EXPECT_EQ(noiseType, "Depolarizing");
@@ -175,7 +175,7 @@ TEST_F(SimulationTest, ExampleExperimentIdentifiersSplitIntoComponents) {
   std::string circuitName = "Random(Uniform|3|5|1|0)";
   std::string noiseScheme = "Depolarizing";
   std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
-  std::string encodingScheme = "RotatedSurfaceCode(qubits=3,depth=5)";
+  std::string encodingScheme = "RotatedSurfaceCode(distance=3)";
   std::vector<std::string> decoderNames = {"MWPM"};
   bool quickSimulation = false;
   (void)quickSimulation;
@@ -247,7 +247,7 @@ TEST_F(SimulationTest, ExampleMemoryIdentifiersExposeStateArguments) {
   std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
   (void)noiseRange;
   std::vector<std::string> decoderNames = {"MWPM"};
-  std::string encodingScheme = "RotatedSurfaceCode(qubits=5,depth=10)";
+  std::string encodingScheme = "RotatedSurfaceCode(distance=5)";
 
   std::vector<std::string> circuitConfigs = {"Memory(+X)", "Memory(-Y)", "Memory(+Z)"};
 
@@ -299,7 +299,7 @@ TEST_F(SimulationTest, ExampleComponentIdentifiersExposeArguments) {
   }
 
   std::vector<std::string> testEncodings = {
-      "RotatedSurfaceCode(qubits=5,depth=10)", "RotatedSurfaceCode(qubits=3,depth=5)", "SteaneCode", "None"};
+      "RotatedSurfaceCode(distance=5)", "RotatedSurfaceCode(distance=3)", "SteaneCode", "None"};
 
   for (const auto& encoding : testEncodings) {
     auto [type, args] = ParseParameterizedIdentifier(encoding);
@@ -307,8 +307,7 @@ TEST_F(SimulationTest, ExampleComponentIdentifiersExposeArguments) {
 
     if (type == "RotatedSurfaceCode") {
       EXPECT_FALSE(args.empty());
-      EXPECT_TRUE(args.find("qubits=") != std::string::npos);
-      EXPECT_TRUE(args.find("depth=") != std::string::npos);
+      EXPECT_TRUE(args.find("distance=") != std::string::npos);
     }
   }
 

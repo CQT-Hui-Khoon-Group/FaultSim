@@ -72,7 +72,7 @@ class ConfiguratorTest : public ::testing::Test {
 
       std::filesystem::path encodingConfigPath = testDir / "test_encoding_config.txt";
       std::ofstream encodingFile(encodingConfigPath);
-      encodingFile << "RotatedSurfaceCode(qubits=5,depth=10)\n";
+      encodingFile << "RotatedSurfaceCode(distance=5)\n";
       encodingFile.close();
 
       std::filesystem::path noiseConfigPath = testDir / "test_noise_config.txt";
@@ -506,85 +506,6 @@ TEST_F(ConfiguratorTest, InvalidMetricFormsThrow) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify legacy metric keys throw.
-////////////////////////////////////////////////////////////
-TEST_F(ConfiguratorTest, LegacyMetricKeysThrow) {
-  const auto WriteIni = [this](const std::filesystem::path& iniPath, const std::string& legacyLine) {
-    std::ofstream ini(iniPath);
-    ini << "[CodeInit]\n"
-        << "CircuitLayouts = Memory(+X)\n"
-        << "LogicalMetric = Infidelity\n"
-        << "PhysicalMetric = ChannelInfidelity(WRST)\n"
-        << "Encodings = None\n"
-        << "Noises = Depolarizing\n"
-        << "Decoders = Native\n"
-        << "Simulators = StabilizerState\n"
-        << "\n[CodeSim]\n"
-        << "BatchSize = 10\n"
-        << "ConvergenceThreshold = 0.1\n"
-        << "MinPhysicalMetric = 1e-4\n"
-        << "MaxPhysicalMetric = 1e-2\n"
-        << "Resolution = 3\n"
-        << legacyLine << "\n[DataProcessing]\n"
-        << "SweepFactors = ChannelInfidelity\n"
-        << "ResultsDirectory = " << GetTestResultsPath().string() << '\n'
-        << "DataDirectory = " << GetTestDataPath().string() << '\n'
-        << "LogsDirectory = " << GetTestLoggingPath().string() << '\n'
-        << "Simulate = False\n"
-        << "Collate = False\n"
-        << "Visualize = False\n"
-        << "ConfidenceLevel = 95\n"
-        << "PlotExtension = png\n"
-        << "CurveFitting = None\n"
-        << "Estimator = NIS\n";
-  };
-
-  {
-    const std::filesystem::path iniPath = testDir / "legacy_metrics.ini";
-    std::ofstream ini(iniPath);
-    ini << "[CodeInit]\n"
-        << "CircuitLayouts = Memory(+X)\n"
-        << "Metrics = Infidelity\n"
-        << "LogicalMetric = Infidelity\n"
-        << "PhysicalMetric = ChannelInfidelity(WRST)\n"
-        << "Encodings = None\n"
-        << "Noises = Depolarizing\n"
-        << "Decoders = Native\n"
-        << "Simulators = StabilizerState\n"
-        << "\n[CodeSim]\n"
-        << "BatchSize = 10\n"
-        << "ConvergenceThreshold = 0.1\n"
-        << "MinPhysicalMetric = 1e-4\n"
-        << "MaxPhysicalMetric = 1e-2\n"
-        << "Resolution = 3\n"
-        << "\n[DataProcessing]\n"
-        << "SweepFactors = ChannelInfidelity\n"
-        << "ResultsDirectory = " << GetTestResultsPath().string() << '\n'
-        << "DataDirectory = " << GetTestDataPath().string() << '\n'
-        << "LogsDirectory = " << GetTestLoggingPath().string() << '\n'
-        << "Simulate = False\n"
-        << "Collate = False\n"
-        << "Visualize = False\n"
-        << "ConfidenceLevel = 95\n"
-        << "PlotExtension = png\n"
-        << "CurveFitting = None\n"
-        << "Estimator = NIS\n";
-    const std::string iniPathStr = iniPath.string();
-    const char* argv[] = {"FaultSim", iniPathStr.c_str()};
-    EXPECT_THROW(Configurator(2, const_cast<char**>(argv)), std::invalid_argument);
-  }
-
-  for (const std::string& legacyLine :
-       {std::string{"MinChannelInfidelity = 1e-4\n"}, std::string{"MaxChannelInfidelity = 1e-2\n"}}) {
-    const std::filesystem::path iniPath = testDir / ("legacy_" + FilesystemPathSanitizer(legacyLine) + ".ini");
-    WriteIni(iniPath, legacyLine);
-    const std::string iniPathStr = iniPath.string();
-    const char* argv[] = {"FaultSim", iniPathStr.c_str()};
-    EXPECT_THROW(Configurator(2, const_cast<char**>(argv)), std::invalid_argument);
-  }
-}
-
-////////////////////////////////////////////////////////////
 /// @brief Check generic type/argument extraction for example component identifiers.
 ////////////////////////////////////////////////////////////
 TEST_F(ConfiguratorTest, ExampleIdentifiersSplitIntoTypeAndArguments) {
@@ -593,10 +514,10 @@ TEST_F(ConfiguratorTest, ExampleIdentifiersSplitIntoTypeAndArguments) {
   EXPECT_EQ(circuitType, "Memory");
   EXPECT_EQ(circuitArgs, "+X");
 
-  std::string encodingConfig = "RotatedSurfaceCode(qubits=5,depth=10)";
+  std::string encodingConfig = "RotatedSurfaceCode(distance=5)";
   auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingConfig);
   EXPECT_EQ(encodingType, "RotatedSurfaceCode");
-  EXPECT_EQ(encodingArgs, "qubits=5,depth=10");
+  EXPECT_EQ(encodingArgs, "distance=5");
 
   std::string noiseConfig = "Depolarizing(X:1|Y:1|Z:1)";
   auto [noiseType, noiseArgs] = ParseParameterizedIdentifier(noiseConfig);
@@ -623,7 +544,7 @@ TEST_F(ConfiguratorTest, ExampleComponentIdentifiersExposeExpectedArguments) {
   }
 
   std::vector<std::string> validEncodings = {
-      "RotatedSurfaceCode(qubits=5,depth=10)", "RotatedSurfaceCode(qubits=3,depth=5)", "SteaneCode", "None"};
+      "RotatedSurfaceCode(distance=5)", "RotatedSurfaceCode(distance=3)", "SteaneCode", "None"};
 
   for (const auto& encoding : validEncodings) {
     auto [type, args] = ParseParameterizedIdentifier(encoding);
@@ -631,8 +552,7 @@ TEST_F(ConfiguratorTest, ExampleComponentIdentifiersExposeExpectedArguments) {
 
     if (type == "RotatedSurfaceCode") {
       EXPECT_FALSE(args.empty());
-      EXPECT_TRUE(args.find("qubits=") != std::string::npos);
-      EXPECT_TRUE(args.find("depth=") != std::string::npos);
+      EXPECT_TRUE(args.find("distance=") != std::string::npos);
     }
   }
 
@@ -685,7 +605,7 @@ TEST_F(ConfiguratorTest, FixtureTextIdentifiersSplitIntoExpectedFields) {
 
   auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingLine);
   EXPECT_EQ(encodingType, "RotatedSurfaceCode");
-  EXPECT_EQ(encodingArgs, "qubits=5,depth=10");
+  EXPECT_EQ(encodingArgs, "distance=5");
 
   std::filesystem::path noiseConfigPath = testDir / "test_noise_config.txt";
   std::ifstream noiseFile(noiseConfigPath);
@@ -715,7 +635,7 @@ TEST_F(ConfiguratorTest, ExampleComponentNamesParseAcrossCombinations) {
   std::vector<std::string> circuitConfigs = {"Memory(+X)", "Memory(-Y)", "Memory(+Z)"};
 
   std::vector<std::string> encodingConfigs = {
-      "RotatedSurfaceCode(qubits=5,depth=10)", "RotatedSurfaceCode(qubits=3,depth=5)", "SteaneCode", "None"};
+      "RotatedSurfaceCode(distance=5)", "RotatedSurfaceCode(distance=3)", "SteaneCode", "None"};
 
   std::vector<std::string> noiseConfigs = {
       "Depolarizing(X:1|Y:1|Z:1)", "AmplitudeDamping", "Unitary(X)", "Unitary(Y)", "Unitary(Z)"};
@@ -802,7 +722,7 @@ TEST_F(ConfiguratorTest, BoundaryValueIdentifierStringsPreserveArguments) {
   }
 
   std::vector<std::string> edgeCaseEncodings = {
-      "RotatedSurfaceCode(qubits=1,depth=1)", "RotatedSurfaceCode(qubits=100,depth=1000)", "SteaneCode", "None"};
+      "RotatedSurfaceCode(distance=1)", "RotatedSurfaceCode(distance=100)", "SteaneCode", "None"};
 
   for (const auto& encoding : edgeCaseEncodings) {
     auto [type, args] = ParseParameterizedIdentifier(encoding);
@@ -810,8 +730,7 @@ TEST_F(ConfiguratorTest, BoundaryValueIdentifierStringsPreserveArguments) {
 
     if (type == "RotatedSurfaceCode") {
       EXPECT_FALSE(args.empty());
-      EXPECT_TRUE(args.find("qubits=") != std::string::npos);
-      EXPECT_TRUE(args.find("depth=") != std::string::npos);
+      EXPECT_TRUE(args.find("distance=") != std::string::npos);
     }
   }
 

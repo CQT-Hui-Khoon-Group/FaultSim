@@ -59,8 +59,9 @@ std::filesystem::path GetLocalizationDir();
 ////////////////////////////////////////////////////////////
 /// @brief Clears localization caches that depend on an explicitly cleared channel seed.
 ///
-/// Uses recorded channel dependencies, direct identifiers and current file-backed
-/// configurations to locate affected caches. Simulation data is outside this tree.
+/// Uses each cache's recorded ChannelDependencies.json, or the noise identifier in its
+/// folder name for built-in localizations, to locate affected caches. Simulation data
+/// is outside this tree.
 ///
 /// @param seedIdentifier Canonical shared-seed or derived-variant identifier.
 ////////////////////////////////////////////////////////////

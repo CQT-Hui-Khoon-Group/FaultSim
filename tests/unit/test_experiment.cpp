@@ -1175,23 +1175,21 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Creates a legacy range cache to verify import and selection across partitions.
+    /// @brief Writes the next numbered coverage partition to verify selection across partitions.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
-    /// @param lower Lower bound.
-    /// @param upper Upper bound.
     /// @param entries Reference-coverage records to write.
-    /// @return Path of the written legacy NoiseParameters.bin fixture.
+    /// @return Path of the written partition file.
     ////////////////////////////////////////////////////////////
-    static std::filesystem::path WriteLegacyCoverage(
+    static std::filesystem::path WriteCoveragePartition(
         const Experiment& experiment,
-        double lower,
-        double upper,
         const std::vector<TestExperimentRejectionRangeCacheEntry>& entries) {
-      const auto directory = RejectionRangeCacheFile(experiment, 0.85).parent_path().parent_path() /
-          ("Range_" + std::to_string(QuantizeDouble(lower)) + "_" + std::to_string(QuantizeDouble(upper)) +
-           "_Acceptance_" + std::to_string(QuantizeDouble(0.85)));
-      const auto file = directory / "NoiseParameters.bin";
+      const auto directory = RejectionRangeCacheFile(experiment, 0.85).parent_path();
+      std::size_t partition = 0;
+      while (std::filesystem::exists(directory / (std::to_string(partition) + ".bin"))) {
+        ++partition;
+      }
+      const auto file = directory / (std::to_string(partition) + ".bin");
       TestExperimentWriteRejectionRangeCache(file, entries);
       return file;
     }
@@ -1311,7 +1309,7 @@ class ExperimentTest : public ::testing::Test {
 
       std::filesystem::path encodingConfigPath = testDir / "test_encoding_config.txt";
       std::ofstream encodingFile(encodingConfigPath);
-      encodingFile << "RotatedSurfaceCode(qubits=5,depth=10)\n";
+      encodingFile << "RotatedSurfaceCode(distance=5)\n";
       encodingFile.close();
 
       std::filesystem::path noiseConfigPath = testDir / "test_noise_config.txt";
@@ -1426,7 +1424,7 @@ TEST_F(ExperimentTest, ExampleIdentifiersSplitIntoTypeAndArguments) {
   std::string circuitName = "Memory(+X)";
   std::string noiseScheme = "Depolarizing";
   std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
-  std::string encodingScheme = "RotatedSurfaceCode(qubits=3,depth=5)";
+  std::string encodingScheme = "RotatedSurfaceCode(distance=3)";
   std::vector<std::string> decoderNames = {"MWPM"};
 
   auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitName);
@@ -1527,7 +1525,7 @@ TEST_F(ExperimentTest, ExampleComponentNamesParseAcrossCombinations) {
   std::vector<std::string> noiseSchemes = {"Depolarizing", "AmplitudeDamping", "Unitary(Z)"};
 
   std::vector<std::string> encodingSchemes = {
-      "RotatedSurfaceCode(qubits=5,depth=10)", "RotatedSurfaceCode(qubits=3,depth=5)", "SteaneCode", "None"};
+      "RotatedSurfaceCode(distance=5)", "RotatedSurfaceCode(distance=3)", "SteaneCode", "None"};
 
   std::vector<std::vector<std::string>> decoderNameSets = {{"MWPM"}, {"Native"}, {"MWPM", "Native"}};
 
@@ -5150,10 +5148,8 @@ TEST_F(ExperimentTest, RejectionCoverageSelectsOnlyReferencesOwningSparseTargets
   ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("CoverageSparseTargets");
   auto experiment = MakeCoverageExperiment({1e-4, 1e-2, 2});
-  WriteLegacyCoverage(
+  WriteCoveragePartition(
       experiment,
-      1e-4,
-      1e-2,
       {{1e-4, 1e-4, 5e-4, 1.0, 1, 1}, {1e-3, 5e-4, 5e-3, 1.0, 1, 1}, {1e-2, 5e-3, 1e-2, 1.0, 1, 1}});
   const auto references = experiment.GetNoiseParameters();
   ASSERT_EQ(references.size(), 2u);
@@ -5176,10 +5172,8 @@ TEST_F(ExperimentTest, DiagnosticCoverageIncludesInteriorIntervalsWithoutWriting
   ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("DiagnosticCoverageIntervals");
   auto experiment = MakeCoverageExperiment({1e-4, 1e-2, 2});
-  WriteLegacyCoverage(
+  WriteCoveragePartition(
       experiment,
-      1e-4,
-      1e-2,
       {{1e-4, 1e-4, 5e-4, 1.0, 1, 1}, {1e-3, 5e-4, 5e-3, 1.0, 1, 1}, {1e-2, 5e-3, 1e-2, 1.0, 1, 1}});
   ASSERT_EQ(experiment.GetNoiseParameters().size(), 2U);
   const auto file = RejectionRangeCacheFile(experiment, 0.85);
@@ -5203,7 +5197,7 @@ TEST_F(ExperimentTest, DiagnosticCoverageMatchesRoundedSingletonTarget) {
   ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("DiagnosticRoundedEndpoint");
   auto experiment = MakeCoverageExperiment({1e-3, 1e-3, 1});
-  WriteLegacyCoverage(experiment, 1e-4, 1e-3, {{1e-4, 1e-4, 0.0009999999999999994, 1.0, 1, 20}});
+  WriteCoveragePartition(experiment, {{1e-4, 1e-4, 0.0009999999999999994, 1.0, 1, 20}});
   const auto references = experiment.GetNoiseParameters();
   ASSERT_EQ(references.size(), 1U);
   EXPECT_EQ(DiagnosticReferences(experiment, references, 1e-3, 1e-3), references);
@@ -5217,7 +5211,7 @@ TEST_F(ExperimentTest, RejectionCoverageBoundaryAssignmentSurvivesNarrowing) {
   ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("CoverageBoundary");
   auto broad = MakeCoverageExperiment({1e-4, 1e-2, 3});
-  WriteLegacyCoverage(broad, 1e-4, 1e-2, {{1e-4, 1e-4, 1e-3, 1.0, 1, 1}, {1e-2, 1e-3, 1e-2, 1.0, 1, 1}});
+  WriteCoveragePartition(broad, {{1e-4, 1e-4, 1e-3, 1.0, 1, 1}, {1e-2, 1e-3, 1e-2, 1.0, 1, 1}});
   ASSERT_EQ(broad.GetNoiseParameters().size(), 2u);
   EXPECT_EQ(ExperimentLocalization(broad).GetReferenceNoiseParameter(1e-3), 1e-4);
   auto narrow = MakeCoverageExperiment({1e-3, 1e-2, 2});
@@ -5235,8 +5229,8 @@ TEST_F(ExperimentTest, RejectionCoverageLoadsMultiplePartitionsAndExtendsOnlyMis
   ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("CoverageMultiplePartitions");
   auto sparse = MakeCoverageExperiment({1e-4, 1e-2, 2});
-  WriteLegacyCoverage(sparse, 1e-4, 2e-4, {{1e-4, 1e-4, 2e-4, 1.0, 1, 1}});
-  WriteLegacyCoverage(sparse, 5e-3, 1e-2, {{1e-2, 5e-3, 1e-2, 1.0, 1, 1}});
+  WriteCoveragePartition(sparse, {{1e-4, 1e-4, 2e-4, 1.0, 1, 1}});
+  WriteCoveragePartition(sparse, {{1e-2, 5e-3, 1e-2, 1.0, 1, 1}});
   EXPECT_EQ(sparse.GetNoiseParameters(), (std::vector<double>{1e-4, 1e-2}));
   const auto directory = RejectionRangeCacheFile(sparse, 0.85).parent_path();
   EXPECT_FALSE(std::filesystem::exists(directory / "2.bin"));
@@ -5293,20 +5287,19 @@ TEST_F(ExperimentTest, RejectionCoverageRejectsMissingDataAndInvalidPartitions) 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Explicit reset clears both shared partitions and legacy files for the selected model.
+/// @brief Explicit reset clears the shared partitions for the selected model and rebuilds them.
 ////////////////////////////////////////////////////////////
-TEST_F(ExperimentTest, RejectionCoverageInvalidationCannotReimportStaleLegacyPartitions) {
+TEST_F(ExperimentTest, RejectionCoverageInvalidationRebuildsSharedPartitions) {
   ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("CoverageInvalidation");
   auto experiment = MakeCoverageExperiment({1e-3, 1e-3, 1});
-  const auto legacy = WriteLegacyCoverage(experiment, 1e-4, 1e-3, {{1e-4, 1e-4, 1e-3, 1.0, 1, 1}});
+  WriteCoveragePartition(experiment, {{1e-4, 1e-4, 1e-3, 1.0, 1, 1}});
   EXPECT_EQ(experiment.GetNoiseParameters(), std::vector<double>{1e-4});
   RESET_CACHE = true;
   const auto rebuilt = experiment.GetNoiseParameters();
   ASSERT_EQ(rebuilt.size(), 1u);
   EXPECT_NE(rebuilt.front(), 1e-4);
   RESET_CACHE = false;
-  EXPECT_FALSE(std::filesystem::exists(legacy));
   auto restored = MakeCoverageExperiment({1e-3, 1e-3, 1});
   EXPECT_EQ(restored.GetNoiseParameters(), rebuilt);
 }
@@ -5517,7 +5510,7 @@ TEST_F(ExperimentTest, RejectionCoverageMemoryComponentsPreservePartitionPrecede
       false,
       true,
       0.85);
-  WriteLegacyCoverage(parent, 1e-4, 1e-2, {{1e-4, 1e-4, 1e-3, 1.0, 1, 1}, {1e-2, 1e-3, 1e-2, 1.0, 1, 1}});
+  WriteCoveragePartition(parent, {{1e-4, 1e-4, 1e-3, 1.0, 1, 1}, {1e-2, 1e-3, 1e-2, 1.0, 1, 1}});
   Experiment component(
       "Memory(+Z)",
       "Depolarizing[CircuitLevel]",
@@ -5529,7 +5522,7 @@ TEST_F(ExperimentTest, RejectionCoverageMemoryComponentsPreservePartitionPrecede
       false,
       true,
       0.85);
-  WriteLegacyCoverage(component, 1e-4, 5e-4, {{2e-4, 1e-4, 5e-4, 1.0, 1, 1}});
+  WriteCoveragePartition(component, {{2e-4, 1e-4, 5e-4, 1.0, 1, 1}});
   EXPECT_EQ(parent.GetNoiseParameters(), (std::vector<double>{1e-4, 1e-2}));
   EXPECT_EQ(component.GetNoiseParameters(), (std::vector<double>{1e-4, 2e-4, 1e-2}));
   EXPECT_DOUBLE_EQ(ExperimentLocalization(component).GetReferenceNoiseParameter(1e-3), 1e-4);

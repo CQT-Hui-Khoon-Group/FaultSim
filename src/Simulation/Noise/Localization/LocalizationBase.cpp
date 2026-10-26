@@ -2343,28 +2343,19 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
   const std::filesystem::path circuitDirectory = GetLocalizationDir() / GetLocalizationIdentifier(true) /
       noise.GetNoiseCacheIdentifier(true) / noise.GetPhysicalMetric(true) / encoding().GetEncodingIdentifier(true) /
       FilesystemPathSanitizer(circuitIdentifier);
-  const std::string acceptanceSuffix = "_Acceptance_" + std::to_string(QuantizeDouble(minimumRejectionAcceptance));
   const std::filesystem::path coverageDirectory =
       circuitDirectory / ("Acceptance_" + std::to_string(QuantizeDouble(minimumRejectionAcceptance)));
   const bool invalidate =
       (ShouldInvalidateCache() || ShouldInvalidateDataCache("Localization", GetLocalizationIdentifier(false)));
 
   ////////////////////////////////////////////////////////////
-  /// @brief Opens numbered coverage partitions, applying invalidation and importing legacy snapshots.
+  /// @brief Opens numbered coverage partitions, applying invalidation.
   ////////////////////////////////////////////////////////////
   const auto PreparePartitions = [&](const std::filesystem::path& circuitDirectory) {
     const auto coverageDirectory =
         circuitDirectory / ("Acceptance_" + std::to_string(QuantizeDouble(minimumRejectionAcceptance)));
     if (invalidate) {
       ClearCachePath(coverageDirectory);
-      if (std::filesystem::exists(circuitDirectory)) {
-        for (const auto& entry : std::filesystem::directory_iterator(circuitDirectory)) {
-          const auto name = entry.path().filename().string();
-          if (entry.is_directory() && name.starts_with("Range_") && name.ends_with(acceptanceSuffix)) {
-            ClearCachePath(entry.path());
-          }
-        }
-      }
     }
     std::filesystem::create_directories(coverageDirectory);
 
@@ -2377,38 +2368,6 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
       }
     }
     std::sort(partitions.begin(), partitions.end());
-    std::size_t nextPartition = (partitions.empty() ? 0 : partitions.back().first + 1);
-
-    // Import complete legacy partitions once, with broader coverage taking precedence.
-    // Numbered snapshots retain this order when later requests append new coverage.
-    if (partitions.empty() && !invalidate) {
-      std::vector<std::tuple<double, std::filesystem::path>> legacyPartitions;
-      for (const auto& entry : std::filesystem::directory_iterator(circuitDirectory)) {
-        const auto name = entry.path().filename().string();
-        const auto file = entry.path() / "NoiseParameters.bin";
-        if (!entry.is_directory() || !name.starts_with("Range_") || !name.ends_with(acceptanceSuffix) ||
-            !std::filesystem::exists(file)) {
-          continue;
-        }
-        const auto references = LoadNoiseParameters(file.string());
-        double lower = std::numeric_limits<double>::infinity();
-        double upper = -std::numeric_limits<double>::infinity();
-        for (const double reference : references) {
-          const auto& range = coveredRanges.at(QuantizeDouble(reference));
-          lower = std::min(lower, std::get<0>(range));
-          upper = std::max(upper, std::get<1>(range));
-        }
-        legacyPartitions.emplace_back(-(upper - lower), file);
-      }
-      std::sort(legacyPartitions.begin(), legacyPartitions.end());
-      for (const auto& [width, file] : legacyPartitions) {
-        (void)width;
-        const auto references = LoadNoiseParameters(file.string());
-        const auto destination = coverageDirectory / (std::to_string(nextPartition) + ".bin");
-        SaveNoiseParameters(destination.string(), references);
-        partitions.emplace_back(nextPartition++, destination);
-      }
-    }
     return partitions;
   };
   auto partitions = PreparePartitions(circuitDirectory);
@@ -3242,7 +3201,6 @@ void ClearChannelDependentLocalizationCaches(const std::string& seedIdentifier) 
     if (!localizationEntry.is_directory()) {
       continue;
     }
-    std::optional<std::pair<std::string, std::vector<std::string>>> fileDependencies;
     for (const auto& noiseEntry : std::filesystem::directory_iterator(localizationEntry.path())) {
       if (!noiseEntry.is_directory()) {
         continue;
@@ -3253,32 +3211,6 @@ void ClearChannelDependentLocalizationCaches(const std::string& seedIdentifier) 
         affected = std::any_of(channels.begin(), channels.end(), DependsOnSeed);
       } else if (!localizationEntry.path().filename().string().starts_with("LocalizationFile_")) {
         affected = DependsOnSeed(noiseEntry.path().filename().string());
-      } else if (std::filesystem::exists(NOISE_CONFIG_DIR)) {
-        // Older file-backed caches can be identified from the matching current
-        // configuration fingerprint without constructing or regenerating channels.
-        if (!fileDependencies) {
-          for (const auto& config : std::filesystem::directory_iterator(NOISE_CONFIG_DIR)) {
-            if (!config.is_regular_file()) {
-              continue;
-            }
-            const auto name = config.path().filename().string();
-            if (FilesystemPathSanitizer("LocalizationFile(" + name + ")") != localizationEntry.path().filename()) {
-              continue;
-            }
-            const LocalizationFile file(name);
-            fileDependencies = {
-                FilesystemPathSanitizer(name + "__" + file.GetConfigurationFingerprint()),
-                file.GetRequiredChannelIdentifiers()};
-            break;
-          }
-        }
-        if (fileDependencies) {
-          const auto& [identity, channels] = *fileDependencies;
-          const auto name = noiseEntry.path().filename().string();
-          affected =
-              ((name == identity || name.starts_with(identity + "__DecompositionApproximationTolerance_")) &&
-               std::any_of(channels.begin(), channels.end(), DependsOnSeed));
-        }
       }
       if (affected) {
         paths.push_back(noiseEntry.path());

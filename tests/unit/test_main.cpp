@@ -461,7 +461,7 @@ TEST_F(MainTest, ValidVisualizationExitsWithSuccess) {
 ////////////////////////////////////////////////////////////
 TEST_F(MainTest, ExampleIdentifiersSplitIntoTypeAndArguments) {
   std::string circuitName = "Memory(+X)";
-  std::string encodingScheme = "RotatedSurfaceCode(qubits=5,depth=10)";
+  std::string encodingScheme = "RotatedSurfaceCode(distance=5)";
   std::string noiseScheme = "Depolarizing(X:1|Y:1|Z:1)";
   std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
   (void)noiseRange;
@@ -490,7 +490,7 @@ TEST_F(MainTest, ExampleIdentifiersSplitIntoTypeAndArguments) {
 
   auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingScheme);
   EXPECT_EQ(encodingType, "RotatedSurfaceCode");
-  EXPECT_EQ(encodingArgs, "qubits=5,depth=10");
+  EXPECT_EQ(encodingArgs, "distance=5");
 
   auto [noiseType, noiseArgs] = ParseParameterizedIdentifier(noiseScheme);
   EXPECT_EQ(noiseType, "Depolarizing");
@@ -565,7 +565,7 @@ TEST_F(MainTest, ExampleComponentNamesParseAcrossCombinations) {
   std::vector<std::string> noiseSchemes = {"Depolarizing", "AmplitudeDamping", "Unitary(Z)"};
 
   std::vector<std::string> encodingSchemes = {
-      "RotatedSurfaceCode(qubits=5,depth=10)", "RotatedSurfaceCode(qubits=3,depth=5)", "SteaneCode", "None"};
+      "RotatedSurfaceCode(distance=5)", "RotatedSurfaceCode(distance=3)", "SteaneCode", "None"};
 
   std::vector<std::vector<std::string>> decoderNameSets = {{"MWPM"}, {"Native"}, {"MWPM", "Native"}};
 

@@ -233,18 +233,9 @@ void Collation(
         const std::string prefix = (estimator.empty() ? "" : estimator + "_");
         WriteData(collatedDataDir / (prefix + "Collated_Data.txt"), encodingCollatedResults);
         WriteData(collatedDataDir / (prefix + "Fit_Data.txt"), encodingFitResults);
-        if (!estimator.empty() && estimators.size() == 1) {
-          WriteData(collatedDataDir / "Collated_Data.txt", encodingCollatedResults);
-          WriteData(collatedDataDir / "Fit_Data.txt", encodingFitResults);
-        }
         componentCircuitCollatedResultsByEstimator[estimator][componentCircuitConfig] =
             std::move(encodingCollatedResults);
         componentCircuitFitResultsByEstimator[estimator][componentCircuitConfig] = std::move(encodingFitResults);
-      }
-
-      if (simulatorIdentifier == "StabilizerState" && estimators.size() > 1) {
-        std::filesystem::remove(collatedDataDir / "Collated_Data.txt");
-        std::filesystem::remove(collatedDataDir / "Fit_Data.txt");
       }
 
       if (!Quiet()) {
@@ -374,16 +365,7 @@ void Collation(
       std::ofstream(collatedDataDir / (prefix + "Component_Uncertainty.json")) << uncertainty.dump(2) << '\n';
       WriteData(collatedDataDir / (prefix + "Collated_Data.txt"), circuitCollatedResults);
       WriteData(collatedDataDir / (prefix + "Fit_Data.txt"), circuitFitResults);
-      if (!estimator.empty() && estimators.size() == 1) {
-        WriteData(collatedDataDir / "Collated_Data.txt", circuitCollatedResults);
-        WriteData(collatedDataDir / "Fit_Data.txt", circuitFitResults);
-      }
     }
-    if (simulatorIdentifier == "StabilizerState" && estimators.size() > 1) {
-      std::filesystem::remove(collatedDataDir / "Collated_Data.txt");
-      std::filesystem::remove(collatedDataDir / "Fit_Data.txt");
-    }
-
     if (!Quiet()) {
       std::cout << "\n";
     }
@@ -597,14 +579,6 @@ CollatedEstimatorData GetCollatedDataByEstimator(
              FaultCountDataMatches(
                  collatedDataDir / ToScientificString(parameter) / (estimator + "_FaultCount.bin"), confidenceLevel));
       }
-    }
-    if (estimators.size() == 1) {
-      requiredOutputsExist =
-          (requiredOutputsExist && std::filesystem::exists(collatedDataDir / "Collated_Data.txt") &&
-           std::filesystem::exists(collatedDataDir / "Fit_Data.txt"));
-    } else if (estimators.size() > 1) {
-      std::filesystem::remove(collatedDataDir / "Collated_Data.txt");
-      std::filesystem::remove(collatedDataDir / "Fit_Data.txt");
     }
   }
 
@@ -1381,27 +1355,14 @@ void CollateData(
       progressBar.EndTask("Collation");
     }
 
-    std::map<std::string, std::pair<std::vector<std::vector<double>>, std::vector<std::vector<double>>>>
-        physicalSeriesByEstimator;
     for (const auto& estimator : estimators) {
-      physicalSeriesByEstimator[estimator] = WritePhysicalSeries(
+      WritePhysicalSeries(
           estimator,
           xValuesByEstimator.at(estimator),
           yValuesByEstimator.at(estimator),
           yVariancesByEstimator.at(estimator),
           yLowerCIValuesByEstimator.at(estimator),
           yUpperCIValuesByEstimator.at(estimator));
-    }
-
-    const std::filesystem::path legacyCollatedDataFile = collatedDataDir / "Collated_Data.txt";
-    const std::filesystem::path legacyFitDataFile = collatedDataDir / "Fit_Data.txt";
-    if (estimators.size() == 1) {
-      const auto& [collatedSeries, fitSeries] = physicalSeriesByEstimator.at(estimators.front());
-      WriteData(legacyCollatedDataFile, collatedSeries);
-      WriteData(legacyFitDataFile, fitSeries);
-    } else {
-      std::filesystem::remove(legacyCollatedDataFile);
-      std::filesystem::remove(legacyFitDataFile);
     }
   }
 }

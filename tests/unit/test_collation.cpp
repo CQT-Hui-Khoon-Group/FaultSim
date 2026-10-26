@@ -1511,8 +1511,6 @@ TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
   const auto collatedRoot = RESULTS_PATH / "CollatedData" / experimentPath;
   EXPECT_TRUE(std::filesystem::exists(collatedRoot / "IS_Collated_Data.txt"));
   EXPECT_TRUE(std::filesystem::exists(collatedRoot / "IS_Fit_Data.txt"));
-  EXPECT_TRUE(std::filesystem::exists(collatedRoot / "Collated_Data.txt"));
-  EXPECT_TRUE(std::filesystem::exists(collatedRoot / "Fit_Data.txt"));
 }
 
 ////////////////////////////////////////////////////////////

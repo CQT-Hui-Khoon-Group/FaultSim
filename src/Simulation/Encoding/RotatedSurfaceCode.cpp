@@ -4375,7 +4375,7 @@ std::size_t ExtractRotatedDistanceValue(const std::string& encodingArgs) {
   if (trimmedArgs.empty() || trimmedArgs == "default") {
     return 3;
   }
-  if (trimmedArgs.find_first_of("=,:|") == std::string::npos) {
+  if (trimmedArgs.find_first_of("=,|") == std::string::npos) {
     return ParsePositiveSize(trimmedArgs, "RotatedSurfaceCode::NormalizeArgumentFormat distance");
   }
 
@@ -4392,24 +4392,10 @@ std::size_t ExtractRotatedDistanceValue(const std::string& encodingArgs) {
     return trimmedArgs.substr(valueBegin, valueEnd - valueBegin);
   };
 
-  std::string distanceValue = ExtractNamedValue("distance=");
-  if (distanceValue.empty()) {
-    distanceValue = ExtractNamedValue("qubits=");
-  }
+  const std::string distanceValue = ExtractNamedValue("distance=");
   if (!distanceValue.empty()) {
     return ParsePositiveSize(
         TrimRotatedArgument(distanceValue), "RotatedSurfaceCode::NormalizeArgumentFormat distance");
-  }
-
-  if (trimmedArgs.find(':') != std::string::npos) {
-    const std::size_t delimiter = trimmedArgs.find(':');
-    std::size_t valueEnd = trimmedArgs.find('|', delimiter + 1);
-    if (valueEnd == std::string::npos) {
-      valueEnd = trimmedArgs.size();
-    }
-    return ParsePositiveSize(
-        TrimRotatedArgument(trimmedArgs.substr(delimiter + 1, valueEnd - delimiter - 1)),
-        "RotatedSurfaceCode::NormalizeArgumentFormat distance");
   }
 
   throw std::invalid_argument("RotatedSurfaceCode::NormalizeArgumentFormat: invalid argument format: " + encodingArgs);

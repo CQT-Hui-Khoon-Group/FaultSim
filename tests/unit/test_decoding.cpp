@@ -216,7 +216,7 @@ class DecodingTest : public ::testing::Test {
 
       std::filesystem::path encodingConfigPath = testDir / "test_encoding_config.txt";
       std::ofstream encodingFile(encodingConfigPath);
-      encodingFile << "RotatedSurfaceCode(qubits=5,depth=10)\n";
+      encodingFile << "RotatedSurfaceCode(distance=5)\n";
       encodingFile.close();
     }
 

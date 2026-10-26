@@ -418,8 +418,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes rotated surface-code arguments to an odd distance.
     ///
-    /// Supports @c "3", empty/default, @c "distance=3", and legacy
-    /// @c "qubits=3,depth=..." forms.
+    /// Supports @c "3", empty/default, and @c "distance=3".
     ///
     /// @param encodingArgs Raw argument string.
     /// @return Canonical distance string.
@@ -1381,8 +1380,7 @@ std::string TrimRotatedArgument(const std::string& value);
 ////////////////////////////////////////////////////////////
 /// @brief Extracts the rotated-code distance from supported argument formats.
 ///
-/// Accepts empty/default, bare integers, @c distance=, @c qubits=, and legacy
-/// colon-delimited distance fields.
+/// Accepts empty/default, bare integers, and @c distance=.
 ///
 /// @param encodingArgs Raw argument string.
 /// @return Parsed distance value, before odd/minimum validation.

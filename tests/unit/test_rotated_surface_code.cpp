@@ -2661,7 +2661,6 @@ TEST_F(RotatedSurfaceCodeTest, ConstructsThroughFactoryAndNormalizesArguments) {
   EXPECT_NO_THROW({ Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState"); });
   EXPECT_EQ(Encoding::ConstructEncodingIdentifier("RotatedSurfaceCode"), "RotatedSurfaceCode(3)");
   EXPECT_EQ(Encoding::ConstructEncodingIdentifier("RotatedSurfaceCode(distance=5)"), "RotatedSurfaceCode(5)");
-  EXPECT_EQ(Encoding::ConstructEncodingIdentifier("RotatedSurfaceCode(qubits=7,depth=9)"), "RotatedSurfaceCode(7)");
   EXPECT_THROW({ Encoding encoding("RotatedSurfaceCode(2)", "StabilizerState"); }, std::invalid_argument);
   EXPECT_THROW({ Encoding encoding("RotatedSurfaceCode(1)", "StabilizerState"); }, std::invalid_argument);
 }

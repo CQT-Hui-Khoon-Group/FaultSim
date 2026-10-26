@@ -194,20 +194,13 @@ TEST_F(LocalizationSeedCacheTest, VariantClearUsesExactDependenciesAndFileBacked
     }
     std::filesystem::create_directories(wrapped);
     std::ofstream(wrapped / "keep") << variant;
-    WriteConfig(variant);
-    const LocalizationFile file("seed.json");
-    const auto legacy = GetLocalizationDir() / file.GetLocalizationIdentifier(true) /
-        FilesystemPathSanitizer("seed.json__" + file.GetConfigurationFingerprint());
-    std::filesystem::create_directories(legacy);
-    std::ofstream(legacy / "keep") << variant;
-    const auto historical = GetLocalizationDir() / "LocalizationFile_old_json_" / (family + "_old");
-    std::filesystem::create_directories(historical);
-    std::ofstream(historical / "ChannelDependencies.json") << nlohmann::json::array({variant});
+    const auto recorded = GetLocalizationDir() / "LocalizationFile_other_json_" / (family + "_other");
+    std::filesystem::create_directories(recorded);
+    std::ofstream(recorded / "ChannelDependencies.json") << nlohmann::json::array({variant});
     ClearChannelDependentLocalizationCaches(variant);
     EXPECT_FALSE(std::filesystem::exists(root / FilesystemPathSanitizer(variant + "[CodeCapacity]")));
     EXPECT_FALSE(std::filesystem::exists(wrapped));
-    EXPECT_FALSE(std::filesystem::exists(legacy));
-    EXPECT_FALSE(std::filesystem::exists(historical));
+    EXPECT_FALSE(std::filesystem::exists(recorded));
     for (const auto& identifier : {base, sibling, other}) {
       EXPECT_TRUE(std::filesystem::exists(root / FilesystemPathSanitizer(identifier + "[CodeCapacity]") / "keep"));
     }

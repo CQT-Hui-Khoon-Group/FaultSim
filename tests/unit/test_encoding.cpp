@@ -350,11 +350,11 @@ TEST_F(EncodingTest, GenericParserRecognizesEncodingNamesAndDistanceArguments) {
 /// @brief Verify that generic parsing preserves argument text without interpreting its fields.
 ////////////////////////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterExtraction) {
-  std::string rotatedSurfaceCodeConfig = "RotatedSurfaceCode(qubits=5,depth=10)";
+  std::string rotatedSurfaceCodeConfig = "RotatedSurfaceCode(distance=5)";
   auto [type, args] = ParseParameterizedIdentifier(rotatedSurfaceCodeConfig);
 
   EXPECT_EQ(type, "RotatedSurfaceCode");
-  EXPECT_EQ(args, "qubits=5,depth=10");
+  EXPECT_EQ(args, "distance=5");
 
   std::string steaneCodeConfig = "SteaneCode";
   auto [steaneType, steaneArgs] = ParseParameterizedIdentifier(steaneCodeConfig);
@@ -374,16 +374,15 @@ TEST_F(EncodingTest, EncodingParameterExtraction) {
 ////////////////////////////////////////////////////////////
 TEST_F(EncodingTest, GenericParserPreservesNamedAndDefaultArgumentText) {
   std::vector<std::string> rotatedSurfaceCodeConfigs = {
-      "RotatedSurfaceCode(qubits=5,depth=10)",
-      "RotatedSurfaceCode(qubits=3,depth=5)",
-      "RotatedSurfaceCode(qubits=7,depth=15)"};
+      "RotatedSurfaceCode(distance=5)",
+      "RotatedSurfaceCode(distance=3)",
+      "RotatedSurfaceCode(distance=7)"};
 
   for (const auto& config : rotatedSurfaceCodeConfigs) {
     auto [type, args] = ParseParameterizedIdentifier(config);
     EXPECT_EQ(type, "RotatedSurfaceCode");
     EXPECT_FALSE(args.empty());
-    EXPECT_TRUE(args.find("qubits=") != std::string::npos);
-    EXPECT_TRUE(args.find("depth=") != std::string::npos);
+    EXPECT_TRUE(args.find("distance=") != std::string::npos);
   }
 
   std::vector<std::string> steaneCodeConfigs = {"SteaneCode", "SteaneCode(default)"};
@@ -408,16 +407,15 @@ TEST_F(EncodingTest, GenericParserPreservesNamedAndDefaultArgumentText) {
 ////////////////////////////////////////////////////////////
 TEST_F(EncodingTest, GenericParserPreservesNumericArgumentText) {
   std::vector<std::string> edgeCaseRotatedSurfaceCodeConfigs = {
-      "RotatedSurfaceCode(qubits=1,depth=1)",
-      "RotatedSurfaceCode(qubits=100,depth=1000)",
-      "RotatedSurfaceCode(qubits=5,depth=10)"};
+      "RotatedSurfaceCode(distance=1)",
+      "RotatedSurfaceCode(distance=100)",
+      "RotatedSurfaceCode(distance=5)"};
 
   for (const auto& encoding : edgeCaseRotatedSurfaceCodeConfigs) {
     auto [type, args] = ParseParameterizedIdentifier(encoding);
     EXPECT_EQ(type, "RotatedSurfaceCode");
     EXPECT_FALSE(args.empty());
-    EXPECT_TRUE(args.find("qubits=") != std::string::npos);
-    EXPECT_TRUE(args.find("depth=") != std::string::npos);
+    EXPECT_TRUE(args.find("distance=") != std::string::npos);
   }
 
   std::vector<std::string> edgeCaseSteaneCodeConfigs = {"SteaneCode", "SteaneCode(default)"};
@@ -452,15 +450,15 @@ TEST_F(EncodingTest, GenericParserPreservesNumericArgumentText) {
 /// This is important for user-friendly configuration handling.
 ////////////////////////////////////////////////////////////
 TEST_F(EncodingTest, EncodingParameterParsingEdgeCases) {
-  std::string encodingWithWhitespace = " RotatedSurfaceCode(qubits=5,depth=10) ";
+  std::string encodingWithWhitespace = " RotatedSurfaceCode(distance=5) ";
   auto [type, args] = ParseParameterizedIdentifier(encodingWithWhitespace);
   EXPECT_EQ(type, "RotatedSurfaceCode");
-  EXPECT_EQ(args, "qubits=5,depth=10");
+  EXPECT_EQ(args, "distance=5");
 
-  std::string encodingWithExtraParens = "RotatedSurfaceCode((qubits=5,depth=10))";
+  std::string encodingWithExtraParens = "RotatedSurfaceCode((distance=5))";
   auto [type2, args2] = ParseParameterizedIdentifier(encodingWithExtraParens);
   EXPECT_EQ(type2, "RotatedSurfaceCode");
-  EXPECT_EQ(args2, "(qubits=5,depth=10)");
+  EXPECT_EQ(args2, "(distance=5)");
 
   std::string encodingNoArgs = "SteaneCode()";
   auto [type3, args3] = ParseParameterizedIdentifier(encodingNoArgs);
