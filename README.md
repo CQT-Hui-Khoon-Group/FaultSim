@@ -126,6 +126,7 @@ The encoding system implements quantum error correction and mitigation schemes:
 - **`EncodingBase`**: Abstract interface for all encoding schemes
 - **`ErrorCorrectionCodeBase`**: Shared base for QEC code implementations
 - **`CliNR`**: CliNR error-mitigation protocol
+- **`RepetitionCode`**: Distance-`d` repetition code with Z (bit-flip) or X (phase-flip) adjacent checks
 - **`RotatedSurfaceCode`**: Rotated surface code with configurable distances; requires `MWPM`; `Native` is unsupported
 - **`SteaneCode`**: 7-qubit Steane code implementation
 - **`None`**: Identity encoding (no error correction)
@@ -135,6 +136,17 @@ The encoding system implements quantum error correction and mitigation schemes:
 Workflow stages skip unsupported encoding–decoder pairs; simulation warns about removed decoders and skips configurations with no supported selections. Direct circuit construction remains strict.
 
 CliNR parent identifiers use `CliNR(overhead)` or `CliNR(overhead|a:b)`. Before simulation, each parent is resolved into reusable concrete `CliNR(t|i)` components, where `t` is the subcircuit count and `i` identifies a selected stabilizer set. CliNR reports correction through the `Native` decoder identifier and may retain rejected fault configurations for rejection-sampling statistics.
+
+`RepetitionCode(axis|d)` or `RepetitionCode(axis|d|r)` places `d` data qubits and `d-1` ancillas per
+logical block and checks each adjacent data pair. `Z` checks correct up to `floor((d-1)/2)` X faults: each
+ancilla is reset with `RZ`, targeted by CNOTs from its left and then right data qubit, and measured with
+`MZ`. `X` checks correct up to `floor((d-1)/2)` Z faults with the Hadamard mirror of that round: each ancilla is
+reset with `RX`, controls CNOTs onto its left and then right data qubit, and is measured with `MX`. The
+data qubits take no basis change during an X-check round, so a Z fault anywhere in the round leaves at
+most one detectable Z on the data. Logical `S`, `St`, `CNOT` and `CZ` on X-check blocks still apply `H`
+to the data around the Z-check implementation. Localizations requiring fault tolerance run `r` noisy
+rounds (default `d`) after each logical gate; other localizations run one. X-check results simulated before
+this circuit (which applied `H` to the data around Z-check rounds) are not comparable; simulate new data.
 
 CliNR and FourTwoTwo test each sampled fault configuration on every requested initialization.
 Complete passes continue until each initialization has accepted at least once, or until

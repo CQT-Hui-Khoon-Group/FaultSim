@@ -83,9 +83,15 @@ struct RepetitionSyndromeMeasurementRecord {
 /// @class RepetitionCode
 /// @brief Repetition code with mandatory X- or Z-type adjacent checks.
 ///
-/// Z checks protect against X faults. X checks are the local-H conjugate and
-/// protect against Z faults. The optional configured round count is used only
-/// when the active localization requires fault-tolerant repeated syndrome.
+/// Z checks protect against X faults: each ancilla is reset with RZ, targeted by
+/// CNOTs from its two data qubits, and measured with MZ. X checks protect against
+/// Z faults with the Hadamard mirror of that round: each ancilla is reset with RX,
+/// controls CNOTs onto its two data qubits, and is measured with MX. The data stay
+/// in the X-check basis throughout the round, so a Z fault there reaches the data
+/// as at most one detectable Z. Logical S, St, CNOT, and CZ on X-check blocks still
+/// conjugate the data by H around the Z-check implementation. The optional
+/// configured round count is used only when the active localization requires
+/// fault-tolerant repeated syndrome.
 ////////////////////////////////////////////////////////////
 class RepetitionCode : public ErrorCorrectionCodeBase {
   public:
@@ -286,7 +292,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     char GetPrimaryCorrectionAxis() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Builds the selected-to-Z-check local basis change.
+    /// @brief Builds the selected-to-Z-check local basis change used by logical S, St, CNOT, and CZ.
     ///
     /// @param logicalBlockId Index of the logical block.
     /// @return Physical basis-change circuit.
@@ -294,7 +300,7 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
     CircuitLayout BuildToCanonicalBasis(std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Builds the Z-check-to-selected local basis change.
+    /// @brief Builds the Z-check-to-selected local basis change used by logical S, St, CNOT, and CZ.
     ///
     /// @param logicalBlockId Index of the logical block.
     /// @return Inverse physical basis-change circuit.
@@ -322,6 +328,10 @@ class RepetitionCode : public ErrorCorrectionCodeBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds one adjacent-check syndrome round for a block.
+    ///
+    /// Z checks run RZ, data-to-ancilla CNOTs on the left then right neighbor, and MZ.
+    /// X checks run RX, ancilla-to-data CNOTs in the same order, and MX, leaving the data
+    /// qubits without basis changes.
     ///
     /// @param logicalBlockId Index of the logical block.
     /// @param roundIndex Syndrome round used to label measurements.

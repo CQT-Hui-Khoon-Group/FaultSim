@@ -187,22 +187,26 @@ CircuitLayout RepetitionCode::BuildSyndromeRound(
     const bool registerDetectors) {
   const auto data = GetDataQubits(logicalBlockId);
   const auto ancillas = GetAncillaryQubits(logicalBlockId);
-  CircuitLayout syndrome = BuildToCanonicalBasis(logicalBlockId);
-  syndrome.push_back({{"RZ", ancillas}});
+  const bool xChecks = stabilizerCheckType == 'X';
+  CircuitLayout syndrome;
+  syndrome.push_back({{xChecks ? "RX" : "RZ", ancillas}});
   InstructionCycle leftInteractions;
   InstructionCycle rightInteractions;
   for (std::size_t check = 0; check < ancillas.size(); ++check) {
-    leftInteractions["CNOT"].push_back(data[check]);
-    leftInteractions["CNOT"].push_back(ancillas[check]);
-    rightInteractions["CNOT"].push_back(data[check + 1]);
-    rightInteractions["CNOT"].push_back(ancillas[check]);
+    auto& left = leftInteractions["CNOT"];
+    auto& right = rightInteractions["CNOT"];
+    if (xChecks) {
+      left.insert(left.end(), {ancillas[check], data[check]});
+      right.insert(right.end(), {ancillas[check], data[check + 1]});
+    } else {
+      left.insert(left.end(), {data[check], ancillas[check]});
+      right.insert(right.end(), {data[check + 1], ancillas[check]});
+    }
   }
   syndrome.push_back(std::move(leftInteractions));
   syndrome.push_back(std::move(rightInteractions));
-  syndrome.push_back({{"MZ", ancillas}});
+  syndrome.push_back({{xChecks ? "MX" : "MZ", ancillas}});
   const std::size_t measurementCycle = syndrome.size() - 1;
-  const CircuitLayout fromCanonical = BuildFromCanonicalBasis(logicalBlockId);
-  syndrome.insert(syndrome.end(), fromCanonical.begin(), fromCanonical.end());
 
   if (registerDetectors) {
     for (std::size_t check = 0; check < ancillas.size(); ++check) {

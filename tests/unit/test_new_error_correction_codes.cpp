@@ -3,7 +3,8 @@
 /// @brief Tests for FourTwoTwoCode and axis-specific RepetitionCode.
 ///
 /// Verifies logical gates, restart acceptance, stored replays and single-fault
-/// protection of the expanded circuits, including two-block operations.
+/// protection of the expanded circuits, including two-block operations, and
+/// distance-5 repetition-code correction of every one- and two-fault combination.
 /// Checks configurable periodic syndrome repetitions and canonical identifiers.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -14,8 +15,10 @@
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
+#include <Simulation/Utility/Serialization.hpp>
 #include <Simulation/Visualization/CircuitTrace.hpp>
 
+#include <cmath>
 #include <gtest/gtest.h>
 #include <limits>
 #include <tuple>
@@ -987,6 +990,76 @@ TEST(RepetitionCodeNative, EvenDistanceTieUsesLexicographicallySmallestCorrectio
     EXPECT_EQ(
         code->DecodeLogicalRegisters(decoding, state, PauliOperator{false, {}}).at(NATIVE_DECODER_IDENTIFIER).at({0}),
         -1);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Distance-5 memories correct every one- and two-fault combination of the protected Pauli.
+///
+/// Under the protected-axis depolarizing channel, Z faults for X checks and X faults for
+/// Z checks are placed at every gate-level and circuit-level site; two sites on one CNOT
+/// form its correlated fault. The +Y fidelity readout changes under logical X or logical Z,
+/// so a fault that crosses into the unprotected frame is caught. Native and MWPM must both
+/// recover.
+////////////////////////////////////////////////////////////
+TEST(RepetitionCodeFaultTolerance, DistanceFiveCorrectsEveryOneAndTwoProtectedFaults) {
+  const std::string circuitIdentifier = "Memory(+Y)";
+  const PauliEigenstate initialization{{{0}, {'Y', true}}};
+  const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{"I", {{0}}}}}}};
+  const CircuitConfigurationMap configurations = {{initialization, {{PauliOperator{false, {}}, circuitIdentifier}}}};
+  for (const char checkAxis : {'X', 'Z'}) {
+    const std::string fault(1, checkAxis == 'X' ? 'Z' : 'X');
+    const std::uint16_t label = GetSerializedFaultOperationLabelIndexMap().at(fault);
+    const std::string encodingIdentifier = std::string("RepetitionCode(") + checkAxis + "|5)";
+    for (const std::string localization : {"GateLevel(0)", "CircuitLevel(0)"}) {
+      SCOPED_TRACE(encodingIdentifier + " " + localization);
+      Noise noise("Depolarizing(" + fault + ")[" + localization + "]", {1e-3, 1e-3, 1});
+      Encoding encoding(encodingIdentifier);
+      encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
+      noise.localization().Initialize(encoding, noise);
+      noise.localization().UpdateNoiseParameter(1e-3, 1);
+      noise.localization().ConstructNoiseMap(encoding, noise);
+      Decoding decoding({"Native", "MWPM"});
+      decoding.Initialize(encoding, noise, circuitIdentifier);
+      const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+      ASSERT_GE(schedule.size(), 85U);
+
+      std::size_t combinations = 0;
+      std::map<std::string, std::vector<std::string>> failures;
+      const auto check = [&](const std::vector<std::size_t>& sites) {
+        SampledFaultConfiguration faults;
+        std::string description;
+        for (const std::size_t site : sites) {
+          const CircuitLocation& location = schedule[site].first;
+          auto& cycle = faults[location.cycleIndex];
+          auto& slot = noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before
+              ? cycle.first
+              : cycle.second;
+          slot.first.push_back(site);
+          slot.second.push_back(label);
+          description += " " + fault + "@" + location.operationType + "[" + std::to_string(location.cycleIndex) + "]";
+        }
+        const auto trace =
+            encoding().TraceFaultConfiguration(circuitIdentifier, faults, noise, decoding, "StabilizerState", 1);
+        ++combinations;
+        for (const std::string& decoder : {std::string(NATIVE_DECODER_IDENTIFIER), std::string("MWPM")}) {
+          if (!trace.expectations.contains(decoder) || std::abs(trace.expectations.at(decoder) - 1.0) > 1e-12) {
+            failures[decoder].push_back(description);
+          }
+        }
+      };
+      for (std::size_t first = 0; first < schedule.size(); ++first) {
+        check({first});
+        for (std::size_t second = first + 1; second < schedule.size(); ++second) {
+          check({first, second});
+        }
+      }
+      EXPECT_EQ(combinations, schedule.size() * (schedule.size() + 1) / 2);
+      for (const auto& [decoder, descriptions] : failures) {
+        ADD_FAILURE() << decoder << " failed " << descriptions.size() << " of " << combinations
+                      << " fault sets; first:" << descriptions.front();
+      }
+    }
   }
 }
 
