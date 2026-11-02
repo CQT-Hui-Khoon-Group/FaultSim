@@ -31,6 +31,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <pymatching/sparse_blossom/driver/mwpm_decoding.h>
 #include <sstream>
@@ -60,6 +61,13 @@ std::uint64_t TopologyChecksum(const std::filesystem::path& path) {
   return hash;
 }
 
+std::mutex& TopologyBuildMutex(const std::filesystem::path& cacheRoot) {
+  static std::mutex registryMutex;
+  static std::map<std::filesystem::path, std::mutex> buildMutexes;
+  const std::lock_guard lock(registryMutex);
+  return buildMutexes[cacheRoot];
+}
+
 MWPM::MWPM(
     const Encoding& encoding,
     const Noise& noise,
@@ -77,12 +85,14 @@ MWPM::MWPM(
   cacheRoot = BuildCacheRoot(encoding, noise, circuitIdentifier);
   topologyContextKey = BuildTopologyContextKey(encoding, noise, circuitIdentifier);
   bool fullFrame = false;
+  std::vector<PauliEigenstate> calibratedInitializations;
   // Select readouts before cache coalescing: shared calibration does not imply
   // interchangeable observables. A fidelity context retains the full frame.
   for (const auto& [initialization, observable, circuit] :
        ResolveFaultOutcomeCacheContexts(encoding, circuitIdentifier, false)) {
     fullFrame |= observable.second.empty();
     requestedObservables.push_back({false, observable.second});
+    calibratedInitializations.push_back(initialization);
   }
   if (fullFrame) {
     requestedObservables.clear();
@@ -102,20 +112,27 @@ MWPM::MWPM(
   const std::filesystem::path topologyPath = cacheRoot / "Topology.bin";
   const auto* correctionCode = dynamic_cast<const ErrorCorrectionCodeBase*>(&encoding);
   const std::string modelIdentity =
-      (correctionCode ? correctionCode->GetFaultCalibrationIdentity(noise, faultModelMode) : std::string{});
+      (correctionCode ? correctionCode->GetFaultCalibrationIdentity(noise, calibratedInitializations, faultModelMode)
+                      : std::string{});
   const auto validationPath = cacheRoot / "Topology.validation";
   bool loadedTopology = false;
   bool validatedModel = false;
-  if (std::filesystem::exists(topologyPath)) {
+  const auto loadSavedTopology = [&]() {
+    loadedTopology = false;
+    validatedModel = false;
+    if (!std::filesystem::exists(topologyPath)) {
+      return;
+    }
     try {
       LoadTopology(topologyPath, topologyContextKey);
-      loadedTopology = TopologyCoversLocalization(noise);
+      loadedTopology = (TopologyCoversLocalization(noise) &&
+                        (!correctionCode || TopologyCoversDetectors(correctionCode->GetRegisteredDetectors())));
       if (loadedTopology && !modelIdentity.empty()) {
         std::ifstream validation(validationPath);
         if (validation) {
           const auto saved = nlohmann::json::parse(validation);
           validatedModel =
-              ((saved.at("model") == modelIdentity || saved.at("resolvedModel") == modelIdentity) &&
+              (saved.at("model") == modelIdentity &&
                saved.at("checksum").get<std::uint64_t>() == TopologyChecksum(topologyPath));
           if (!validatedModel) {
             loadedTopology = false;
@@ -126,12 +143,19 @@ MWPM::MWPM(
       ClearTopology();
       loadedTopology = false;
     }
+  };
+
+  loadSavedTopology();
+  std::unique_lock<std::mutex> buildLock;
+  if (!loadedTopology || !validatedModel) {
+    buildLock = std::unique_lock<std::mutex>(TopologyBuildMutex(cacheRoot));
+    loadSavedTopology();
   }
 
   if (!loadedTopology || !validatedModel) {
     if (!Quiet()) {
       std::osyncstream(std::cout) << "MWPM: validating fault outcomes ("
-                                  << (loadedTopology ? "resolved model not validated" : "topology missing or rejected")
+                                  << (loadedTopology ? "model not validated" : "topology missing or rejected")
                                   << ") | " << cacheRoot.string() << std::endl;
     }
     const auto& literalEvents = encoding.GetFaultOutcomes(noise, circuitIdentifier, faultModelMode);
@@ -146,12 +170,7 @@ MWPM::MWPM(
     }
     if (!modelIdentity.empty()) {
       std::ofstream validation(validationPath);
-      // Training lazily binds terminal detectors and synthetic reference probes.
-      // Both exact identities describe this validation, before and after that binding.
-      const nlohmann::json identity = {
-          {"model", modelIdentity},
-          {"resolvedModel", correctionCode->GetFaultCalibrationIdentity(noise, faultModelMode)},
-          {"checksum", TopologyChecksum(topologyPath)}};
+      const nlohmann::json identity = {{"model", modelIdentity}, {"checksum", TopologyChecksum(topologyPath)}};
       validation << identity.dump();
       if (!validation) {
         throw std::runtime_error("Cannot save topology validation.");
@@ -159,6 +178,9 @@ MWPM::MWPM(
     }
   } else if (!Quiet()) {
     std::osyncstream(std::cout) << "MWPM: reused validated topology | " << cacheRoot.string() << std::endl;
+  }
+  if (buildLock.owns_lock()) {
+    buildLock.unlock();
   }
 
   LoadOrComputeWeights(noise);
@@ -226,15 +248,7 @@ QubitPauliCorrections MWPM::Decode(const std::vector<Detector>& defects) {
 
   // Use the same selected-edge path as diagnostics: equal-cost alternatives can
   // carry different logical labels, so independently extracting a packed mask is unsafe.
-  std::vector<std::int64_t> selected;
-  pm::decode_detection_events_to_edges_with_edge_correlations(
-      userGraph->get_mwpm_with_search_graph(), detectionEvents, selected);
-  std::set<std::pair<std::size_t, std::size_t>> selectedPairs;
-  for (std::size_t i = 0; i < selected.size(); i += 2) {
-    const auto first = static_cast<std::size_t>(selected[i]);
-    const std::size_t second = ((selected[i + 1] < 0) ? BOUNDARY_NODE : static_cast<std::size_t>(selected[i + 1]));
-    selectedPairs.emplace(std::min(first, second), std::max(first, second));
-  }
+  const std::set<std::pair<std::size_t, std::size_t>> selectedPairs = SelectMatchingEdges(detectionEvents);
   std::vector<std::uint8_t> observableParity(rowToObservable.size(), 0);
   for (const auto& [first, second] : selectedPairs) {
     const auto& node = userGraph->nodes.at(first);
@@ -244,6 +258,45 @@ QubitPauliCorrections MWPM::Decode(const std::vector<Detector>& defects) {
     }
   }
   return ObservableRowsToLogicalFlips(observableParity);
+}
+
+std::set<std::pair<std::size_t, std::size_t>> MWPM::SelectMatchingEdges(const std::vector<std::uint64_t>& rows) {
+  const auto collect = [](const std::vector<std::int64_t>& selected) {
+    std::set<std::pair<std::size_t, std::size_t>> pairs;
+    for (std::size_t i = 0; i < selected.size(); i += 2) {
+      const auto first = static_cast<std::size_t>(selected[i]);
+      const std::size_t second = ((selected[i + 1] < 0) ? BOUNDARY_NODE : static_cast<std::size_t>(selected[i + 1]));
+      pairs.emplace(std::min(first, second), std::max(first, second));
+    }
+    return pairs;
+  };
+  std::vector<std::int64_t> selected;
+  if (edgeCountGraph && !hasNegativeWeights) {
+    std::map<DetectorFamily, std::size_t> defects;
+    bool withinLimit = true;
+    for (const auto row : rows) {
+      withinLimit = withinLimit && (++defects[rowToDetector.at(row).family] <= 2 * correctableEdges);
+    }
+    if (withinLimit) {
+      pm::decode_detection_events_to_edges(edgeCountGraph->get_mwpm_with_search_graph(), rows, selected);
+      auto pairs = collect(selected);
+      std::map<DetectorFamily, std::size_t> used;
+      for (const auto& [first, second] : pairs) {
+        const auto& node = edgeCountGraph->nodes.at(first);
+        const double weight = node.neighbors.at(node.index_of_neighbor(second)).edge_it->weight;
+        if (weight == 0.0) {
+          continue;
+        }
+        withinLimit = withinLimit && (weight == 1.0) && (++used[rowToDetector.at(first).family] <= correctableEdges);
+      }
+      if (withinLimit) {
+        return pairs;
+      }
+      selected.clear();
+    }
+  }
+  pm::decode_detection_events_to_edges_with_edge_correlations(userGraph->get_mwpm_with_search_graph(), rows, selected);
+  return collect(selected);
 }
 
 std::unique_ptr<DecoderBase> MWPM::Clone() const {
@@ -288,15 +341,7 @@ QubitPauliCorrections MWPM::DecodeWithDiagnostics(const std::vector<Detector>& d
     diagnostic.predictedFlips.insert(result.begin(), result.end());
     return result;
   }
-  std::vector<std::int64_t> selected;
-  pm::decode_detection_events_to_edges_with_edge_correlations(
-      userGraph->get_mwpm_with_search_graph(), diagnostic.flips, selected);
-  std::set<std::pair<std::size_t, std::size_t>> selectedPairs;
-  for (std::size_t i = 0; i < selected.size(); i += 2) {
-    const auto first = static_cast<std::size_t>(selected[i]);
-    const std::size_t second = ((selected[i + 1] < 0) ? BOUNDARY_NODE : selected[i + 1]);
-    selectedPairs.emplace(std::min(first, second), std::max(first, second));
-  }
+  const std::set<std::pair<std::size_t, std::size_t>> selectedPairs = SelectMatchingEdges(diagnostic.flips);
   std::vector<std::uint8_t> parity(rowToObservable.size(), 0);
   for (std::size_t index = 0; index < edgeSpecs.size(); ++index) {
     const auto& spec = edgeSpecs[index];
@@ -626,7 +671,70 @@ void MWPM::BuildUserGraph(bool rebuildLifts) {
   hasNegativeWeights = std::any_of(edgeWeights.begin(), edgeWeights.end(), [](double weight) { return weight < 0.0; });
   if (rebuildLifts) {
     BuildSingleFaultLifts();
+    BuildEdgeCountGraph();
   }
+}
+
+void MWPM::BuildEdgeCountGraph() {
+  edgeCountGraph.reset();
+  correctableEdges = 0;
+  if (!singleFaultLifts.empty()) {
+    return;
+  }
+  const auto isReal = [&](const MWPMEdgeSpec& spec) {
+    return std::any_of(spec.columns.begin(), spec.columns.end(), [&](const auto column) {
+      return !columnDescriptors[column].syntheticBoundary && effectiveColumnProbabilities[column] > 0;
+    });
+  };
+  const std::size_t boundary = rowToDetector.size();
+  std::size_t shortestLoop = std::numeric_limits<std::size_t>::max();
+  for (std::size_t logicalRow = 0; logicalRow < rowToObservable.size(); ++logicalRow) {
+    std::vector<std::vector<std::pair<std::size_t, bool>>> neighbors(boundary + 1);
+    std::set<std::size_t> starts;
+    for (const auto& spec : edgeSpecs) {
+      if (!isReal(spec)) {
+        continue;
+      }
+      const std::size_t first = spec.firstDetectorNodeID;
+      const std::size_t second = (spec.secondDetectorNodeID == BOUNDARY_NODE) ? boundary : spec.secondDetectorNodeID;
+      const bool flips = spec.logicalRows.contains(logicalRow);
+      neighbors[first].emplace_back(second, flips);
+      neighbors[second].emplace_back(first, flips);
+      if (flips) {
+        starts.insert(first);
+      }
+    }
+    for (const auto start : starts) {
+      std::vector<std::size_t> distance(2 * neighbors.size(), std::numeric_limits<std::size_t>::max());
+      std::vector<std::size_t> queue{2 * start};
+      distance[2 * start] = 0;
+      for (std::size_t head = 0; head < queue.size(); ++head) {
+        const std::size_t state = queue[head];
+        if (distance[state] + 1 >= shortestLoop) {
+          break;
+        }
+        for (const auto& [node, flips] : neighbors[state / 2]) {
+          const std::size_t next = 2 * node + ((state % 2) ^ (flips ? 1 : 0));
+          if (distance[next] == std::numeric_limits<std::size_t>::max()) {
+            distance[next] = distance[state] + 1;
+            queue.push_back(next);
+          }
+        }
+      }
+      shortestLoop = std::min(shortestLoop, distance[(2 * start) + 1]);
+    }
+  }
+  if (shortestLoop == std::numeric_limits<std::size_t>::max() || shortestLoop < 3) {
+    return;
+  }
+  correctableEdges = (shortestLoop - 1) / 2;
+  std::vector<double> weights(edgeSpecs.size(), static_cast<double>(2 * edgeSpecs.size()));
+  for (std::size_t index = 0; index < edgeSpecs.size(); ++index) {
+    if (isReal(edgeSpecs[index])) {
+      weights[index] = 1.0;
+    }
+  }
+  edgeCountGraph = CreateUserGraph(weights, effectiveColumnProbabilities, nullptr, false);
 }
 
 void MWPM::BuildSingleFaultLifts() {
@@ -673,7 +781,8 @@ std::optional<std::size_t> MWPM::SingleFaultLift(const std::vector<std::uint64_t
 std::unique_ptr<pm::UserGraph> MWPM::CreateUserGraph(
     const std::vector<double>& weights,
     const std::vector<double>& columnProbabilities,
-    std::vector<std::pair<std::uint64_t, std::uint64_t>>* representatives) const {
+    std::vector<std::pair<std::uint64_t, std::uint64_t>>* representatives,
+    bool populateCorrelations) const {
   if (weights.size() != edgeSpecs.size()) {
     throw std::invalid_argument("MWPM::CreateUserGraph: edge weight count mismatch.");
   }
@@ -740,7 +849,9 @@ std::unique_ptr<pm::UserGraph> MWPM::CreateUserGraph(
     }
   }
 
-  PopulateCorrelationMetadata(*graph, representativeEdges, columnProbabilities);
+  if (populateCorrelations) {
+    PopulateCorrelationMetadata(*graph, representativeEdges, columnProbabilities);
+  }
   if (representatives) {
     *representatives = std::move(representativeEdges);
   }
@@ -866,7 +977,29 @@ void MWPM::PopulateCorrelationMetadata(
     jointProbabilities[secondRepresentative][firstRepresentative] = jointProbability;
   }
 
-  graph.populate_implied_edge_weights(jointProbabilities);
+  for (auto& edge : graph.edges) {
+    const GraphEdge causal = std::minmax(edge.node1, edge.node2);
+    const auto found = jointProbabilities.find(causal);
+    if (found == jointProbabilities.end() || found->second.at(causal) == 0.0) {
+      continue;
+    }
+    const double marginal = found->second.at(causal);
+    for (const auto& [affected, joint] : found->second) {
+      if (affected == causal) {
+        continue;
+      }
+      double current = 0.0;
+      if (!graph.get_edge_or_boundary_edge_weight(affected.first, affected.second, current)) {
+        continue;
+      }
+      const double conditional = joint / marginal;
+      const double implied =
+          pm::to_weight_for_correlations((current >= 0.0) ? std::min(conditional, 0.5) : std::max(conditional, 0.5));
+      if (current >= 0.0 || implied > current) {
+        edge.implied_weights_for_other_edges.push_back({affected.first, affected.second, implied});
+      }
+    }
+  }
 }
 
 void MWPM::RebuildColumnEdgeIndex() {
@@ -1050,6 +1183,12 @@ bool MWPM::TopologyCoversLocalization(const Noise& noise) const {
     }
   }
   return true;
+}
+
+bool MWPM::TopologyCoversDetectors(const std::vector<Detector>& registeredDetectors) const {
+  return std::all_of(registeredDetectors.begin(), registeredDetectors.end(), [this](const Detector& detector) {
+    return detector.empty() || detectorToRow.contains(CanonicalDetectorKey(detector));
+  });
 }
 
 bool MWPM::TopologyMatchesFaultEvents(const std::vector<FaultEvent>& faultEvents) const {

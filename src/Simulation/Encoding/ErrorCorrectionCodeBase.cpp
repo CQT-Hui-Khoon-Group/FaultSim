@@ -387,7 +387,8 @@ std::set<char> ErrorCorrectionCodeBase::GetRelevantErrorTypes(const Noise& noise
   static std::mutex supportMutex;
   const std::lock_guard lock(supportMutex);
   const std::string identity =
-      GetFaultCalibrationIdentity(noise) + circuitIdentifier + nlohmann::json(noise.GetChannelInfidelityRange()).dump();
+      GetFaultCalibrationIdentity(noise, {}) + circuitIdentifier +
+      nlohmann::json(noise.GetChannelInfidelityRange()).dump();
   if (const auto found = relevantErrorTypesByIdentity.find(identity); found != relevantErrorTypesByIdentity.end()) {
     return found->second;
   }
@@ -492,6 +493,20 @@ std::set<char> ErrorCorrectionCodeBase::GetRelevantErrorTypes(const Noise& noise
   return result;
 }
 
+std::string DescribeCalibrationPreparation(const PauliEigenstate& initialization, const StabilizerState& state) {
+  return nlohmann::json{
+      {"initialization", initialization},
+      {"state", static_cast<std::string>(state)},
+      {"coordinates", state.GetRegisteredQubits()},
+      {"measurements", state.GetMeasurementRegister()},
+      {"cycle", state.GetCycleIndex()}}
+      .dump();
+}
+
+const std::vector<Detector>& ErrorCorrectionCodeBase::GetRegisteredDetectors() const {
+  return detectors;
+}
+
 std::string ErrorCorrectionCodeBase::GetDecoderCacheIdentity() const {
   nlohmann::json model = {
       {"encoding", GetEncodingIdentifier(true)},
@@ -514,32 +529,43 @@ std::string ErrorCorrectionCodeBase::GetDecoderCacheIdentity() const {
     if (!state) {
       return {};
     }
-    preparations.push_back(
-        nlohmann::json{
-            {"initialization", initialization},
-            {"state", static_cast<std::string>(*state)},
-            {"coordinates", state->GetRegisteredQubits()},
-            {"measurements", state->GetMeasurementRegister()},
-            {"cycle", state->GetCycleIndex()}}
-            .dump());
+    preparations.push_back(DescribeCalibrationPreparation(initialization, *state));
   }
   std::sort(preparations.begin(), preparations.end());
   model["preparations"] = preparations;
   return model.dump();
 }
 
-std::string ErrorCorrectionCodeBase::GetFaultCalibrationIdentity(const Noise& noise, DecoderFaultModelMode mode) const {
-  std::string modelIdentity = GetDecoderCacheIdentity();
-  if (modelIdentity.empty() && !encodedIdealInitalizationStates.empty()) {
-    // Describe ideal preparation in the calibration backend while preserving the
-    // existing identity format and leaving live execution states untouched.
-    auto copy = Clone();
-    auto& calibration = dynamic_cast<ErrorCorrectionCodeBase&>(*copy);
-    for (auto& [initialization, state] : calibration.encodedIdealInitalizationStates) {
-      state = calibration.MakeFaultCalibrationReference(noise, initialization);
+std::string ErrorCorrectionCodeBase::GetFaultCalibrationIdentity(
+    const Noise& noise,
+    const std::vector<PauliEigenstate>& initializations,
+    DecoderFaultModelMode mode) const {
+  std::set<std::string> preparations;
+  for (const PauliEigenstate& initialization : initializations) {
+    const auto found = encodedIdealInitalizationStates.find(initialization);
+    if (found == encodedIdealInitalizationStates.end()) {
+      continue;
     }
-    modelIdentity = calibration.GetDecoderCacheIdentity();
+    if (const auto* state = dynamic_cast<const StabilizerState*>(&found->second())) {
+      preparations.insert(DescribeCalibrationPreparation(initialization, *state));
+      continue;
+    }
+    auto copy = Clone();
+    const Simulator reference =
+        dynamic_cast<ErrorCorrectionCodeBase&>(*copy).MakeFaultCalibrationReference(noise, initialization);
+    preparations.insert(
+        DescribeCalibrationPreparation(initialization, dynamic_cast<const StabilizerState&>(reference())));
   }
+  const nlohmann::json model = {
+      {"encoding", GetEncodingIdentifier(true)},
+      {"circuit", encodedCircuit},
+      {"logicalCircuit", logicalCircuit},
+      {"logicalQubits", logicalQubits},
+      {"width", encodedQubitCount},
+      {"initializationNoisy", noisyInitalization},
+      {"readoutNoisy", noisyObservables},
+      {"preparations", preparations}};
+  const std::string modelIdentity = model.dump();
   nlohmann::json sites = nlohmann::json::array();
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& multipliers = noise.localization().GetEncodedLocalizedMultipliers();
@@ -658,7 +684,7 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
       BuildFaultOutcomeCachePath(*this, noise, circuitIdentifier, initialization, observable, mode);
   const std::string contextKey =
       BuildFaultOutcomeContextCacheKey(*this, noise, circuitIdentifier, initialization, observable, mode);
-  const std::string modelIdentity = GetFaultCalibrationIdentity(noise, mode);
+  const std::string modelIdentity = GetFaultCalibrationIdentity(noise, {initialization}, mode);
   const auto validationPath = std::filesystem::path(faultOutcomesPath.string() + ".model");
   const auto [channelIdentifier, localizationIdentifier] =
       ParseParameterizedIdentifier(noise.GetNoiseIdentifier(false), "[]");
@@ -684,7 +710,7 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
     try {
       std::ifstream validation(validationPath);
       const auto saved = nlohmann::json::parse(validation);
-      if (saved.at("model") != modelIdentity && saved.at("resolvedModel") != modelIdentity) {
+      if (saved.at("model") != modelIdentity) {
         throw std::runtime_error("Fault calibration belongs to a different prepared model.");
       }
       faultOutcomes = LoadFaultOutcomes(faultOutcomesPath);
@@ -702,15 +728,14 @@ const std::vector<FaultEvent>& ErrorCorrectionCodeBase::GetFaultOutcomesForConte
   faultOutcomes =
       const_cast<ErrorCorrectionCodeBase*>(this)->ComputeFaultOutcomes(noise, initialization, observable, mode);
   SaveFaultOutcomes(faultOutcomesPath, faultOutcomes);
-  const auto resolvedIdentity = GetFaultCalibrationIdentity(noise, mode);
   std::ofstream validation(validationPath);
-  validation << nlohmann::json{{"model", modelIdentity}, {"resolvedModel", resolvedIdentity}}.dump();
+  validation << nlohmann::json{{"model", modelIdentity}}.dump();
   validation.close();
   if (!validation) {
     throw std::runtime_error("Cannot save fault calibration identity: " + validationPath.string());
   }
   faultOutcomesByInitKey[contextKey] = faultOutcomes;
-  faultOutcomeModels[contextKey] = resolvedIdentity;
+  faultOutcomeModels[contextKey] = modelIdentity;
   return faultOutcomes;
 }
 

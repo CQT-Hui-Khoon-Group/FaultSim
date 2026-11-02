@@ -212,27 +212,39 @@ class ErrorCorrectionCodeBase : public EncodingBase {
         DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Identifies the resolved detector model without generating fault outcomes.
+    /// @brief Describes the encoding's whole resolved detector model without generating fault outcomes.
     ///
-    /// Includes circuit layouts, detectors, readouts, register mappings and
-    /// ideal preparation tableaus/measurements. Noise identity is supplied by MWPM.
+    /// Includes circuit layouts, detectors, readouts, register mappings and the ideal preparation
+    /// tableaus/measurements of every state prepared so far. It therefore grows during training.
     ///
     /// @return Exact model description, or empty when ideal states are not stabilizer states.
     ////////////////////////////////////////////////////////////
     std::string GetDecoderCacheIdentity() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Identifies the prepared model and ordered fault sites used for decoder calibration.
+    /// @brief Returns the detectors registered on this encoding so far.
     ///
+    /// @return Registered detectors; training can add terminal detectors.
+    ////////////////////////////////////////////////////////////
+    const std::vector<Detector>& GetRegisteredDetectors() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Identifies what determines a saved fault table or decoder setup.
+    ///
+    /// Covers circuit layouts, the preparations of @p initializations and the ordered fault sites.
+    /// Other states' preparations, readouts, contexts and detectors bound during training are excluded,
+    /// so aggregate and single-state experiments of one state agree before and after training.
     /// Strength-dependent weights are excluded; operation support and placement are retained.
     /// Non-stabilizer ideal states are described in the calibration backend on a copy.
     ///
     /// @param noise Initialized noise localization supplying sites and fault operations.
+    /// @param initializations Logical states covered by the saved table or setup.
     /// @param mode Calibration policy; Adaptive retains the configured channel model.
     /// @return Exact calibration identity, independent of probability-only weight changes.
     ////////////////////////////////////////////////////////////
     std::string GetFaultCalibrationIdentity(
         const Noise& noise,
+        const std::vector<PauliEigenstate>& initializations,
         DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const;
 
     ////////////////////////////////////////////////////////////

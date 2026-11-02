@@ -289,6 +289,11 @@ checks. For non-graphlike models with nonnegative merged edge weights, an unambi
 original single-fault syndrome supplies its calibrated logical parity before projected
 matching is used for other syndromes. Models with negative weights always use matching,
 including empty syndromes.
+In graph-like models each fault fires at most one matching edge per detector family. With
+nonnegative merged weights, MWPM first matches a syndrome with equal weights on the edges that
+can occur. If every family uses at most (d-1)/2 edges, where d is the shortest logical loop of
+those edges, that correction is returned, so up to (d-1)/2 faults are always corrected. Other
+syndromes use correlated two-pass matching, whose weight rewrites keep each edge's sign.
 The single-fault consistency step supplies logical readout parity; general syndromes
 still use projected matching. For ideal Pauli readout, calibration and both decoders
 share terminal CSS recovery, with MWPM predicting residual logical parity.
@@ -1000,13 +1005,17 @@ Composite memory configurations retain separate budgets for their concrete prepa
 Replay preparation is context-local; noise maps and decoder weights are reused across
 fault-count strata at the same strength, while shared resource-cache updates remain protected.
 Strength changes refresh existing decoder weights and retain component readout contexts;
-MWPM single-fault lifts are rebuilt only if their active fault support changes.
-Fault calibration and MWPM topology reuse validate the exact prepared model, ordered
-localized sites, placement and operation support. Probability-only weight changes do
-not invalidate calibration. Replay still rejects saved-contribution mismatches.
+MWPM single-fault lifts and the equal-weight graph are rebuilt only if their active fault support changes.
+Fault calibration and MWPM topology reuse validate the circuit layouts, the preparation of
+the calibrated state, ordered localized sites, placement and operation support, and MWPM
+topology must also cover every registered detector. Other states' preparations and detectors
+bound during training do not invalidate calibration, so a state's sampling and collation
+experiments share one saved setup. Probability-only weight changes do not invalidate
+calibration. Replay still rejects saved-contribution mismatches.
 Context preparation precedes the parallel rendering loop, leaving workers available for
 parallel decoder construction. Validated MWPM topology can be reused without regenerating
-fault outcomes when its resolved model identity and file checksum match.
+fault outcomes when its model identity and file checksum match, and workers that need the
+same missing topology wait for one build.
 Saved-record selection is uniform across records, regardless of compressed batch size.
 Trial export maintains a regenerable `.diagram-index` sidecar with frame offsets and
 record counts. Selection reads only batches containing selected records and constructs

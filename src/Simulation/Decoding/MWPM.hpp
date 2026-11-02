@@ -166,6 +166,7 @@ class MWPM : public DecoderBase {
     /// Obtains cached or generated fault outcomes from @p encoding and validates
     /// available topology against their assembled detector and logical columns.
     /// Absent, stale, or corrupt topology is rebuilt; weights are always recomputed.
+    /// Workers sharing one cache path wait for one rebuild and reuse its result.
     /// No reference to the encoding's outcome vector is retained.
     ///
     /// @param encoding Initialized encoding supplying cached or generated fault outcomes.
@@ -233,7 +234,7 @@ class MWPM : public DecoderBase {
     MWPM(const MWPM& other);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Decodes parity with calibrated single-fault lifting or correlated two-pass matching.
+    /// @brief Decodes parity with single-fault lifting, the edge-count check, or correlated two-pass matching.
     ///
     /// Repeated defects cancel in pairs. Matching includes negative-weight cycles at empty parity;
     /// an unregistered detector throws std::invalid_argument.
@@ -313,6 +314,40 @@ class MWPM : public DecoderBase {
     std::map<std::vector<std::uint64_t>, std::optional<std::size_t>> singleFaultLifts;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Builds the equal-weight graph and fault limit used by the edge-count check.
+    ///
+    /// The limit is @f$\lfloor(d-1)/2\rfloor@f$ for the shortest logical loop of @f$d@f$ occurring
+    /// edges. Occurring edges have weight one; synthetic and zero-probability edges keep their
+    /// connectivity at a weight no selected path of occurring edges reaches. Models with
+    /// single-fault lifts, or with @f$d<3@f$, have no check.
+    ////////////////////////////////////////////////////////////
+    void BuildEdgeCountGraph();
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Selects matching edges for a syndrome, keeping low-fault corrections.
+    ///
+    /// Without negative edge weights, an equal-weight matching using at most @c correctableEdges
+    /// occurring edges in every detector family is returned directly. A fault fires at most one
+    /// edge per family in the graph-like models this applies to, so @f$k\le\lfloor(d-1)/2\rfloor@f$
+    /// faults always satisfy that limit, and any two such matchings differ by a loop shorter than
+    /// @f$d@f$ with no logical effect. Every other syndrome uses correlated two-pass matching.
+    ///
+    /// @param rows Detector rows with odd observed parity.
+    /// @return Selected graph edges as ordered endpoint pairs.
+    ////////////////////////////////////////////////////////////
+    std::set<std::pair<std::size_t, std::size_t>> SelectMatchingEdges(const std::vector<std::uint64_t>& rows);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Equal-weight graph for the edge-count check; null when the check does not apply.
+    ////////////////////////////////////////////////////////////
+    std::unique_ptr<pm::UserGraph> edgeCountGraph;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Largest per-family edge count accepted by the edge-count check.
+    ////////////////////////////////////////////////////////////
+    std::size_t correctableEdges = 0;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Clears topology, lookup, probability, and graph state, preserving cache configuration.
     ////////////////////////////////////////////////////////////
     void ClearTopology();
@@ -347,12 +382,14 @@ class MWPM : public DecoderBase {
     /// @param weights Edge-class weights aligned with @c edgeSpecs.
     /// @param columnProbabilities Probabilities aligned with decoder columns.
     /// @param representatives Optional output mapping edge classes to their parity-carrying backend edges.
+    /// @param populateCorrelations False omits the two-pass metadata for single-pass matching.
     /// @return Newly constructed joint graph.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<pm::UserGraph> CreateUserGraph(
         const std::vector<double>& weights,
         const std::vector<double>& columnProbabilities,
-        std::vector<std::pair<std::uint64_t, std::uint64_t>>* representatives = nullptr) const;
+        std::vector<std::pair<std::uint64_t, std::uint64_t>>* representatives = nullptr,
+        bool populateCorrelations = true) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Computes one merged MWPM weight for each cached edge spec.
@@ -382,6 +419,11 @@ class MWPM : public DecoderBase {
     /// locations are combined by parity, and joint edge probabilities are derived from the exact
     /// set of graph components produced by each @c (operationLabel, branchId) state. The resulting
     /// metadata is consumed by PyMatching's correlated two-pass search graph.
+    ///
+    /// A rewrite preserves the sign of the edge it changes. With @f$Q=P(B\mid A)@f$, an edge with
+    /// nonnegative weight receives @f$\ln((1-\min(Q,1/2))/\min(Q,1/2))@f$; an edge with
+    /// @f$P(B)>1/2@f$ is unchanged for @f$Q\ge P(B)@f$, receives @f$\ln((1-Q)/Q)@f$ for
+    /// @f$1/2\le Q<P(B)@f$, and receives zero for @f$Q<1/2@f$.
     ///
     /// @param graph Graph whose representative weighted edges are populated.
     /// @param representativeEdges Graph endpoints aligned with @c edgeSpecs.
@@ -449,6 +491,16 @@ class MWPM : public DecoderBase {
     /// this requires the full one-qubit label library when two-qubit channels are disabled.
     ////////////////////////////////////////////////////////////
     bool TopologyCoversLocalization(const Noise& noise) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Checks whether cached topology has a row for every registered detector.
+    ///
+    /// Training can register further detectors, so only this direction is required.
+    ///
+    /// @param registeredDetectors Detectors registered on the encoding so far.
+    /// @return True when no non-empty registered detector is missing from the topology.
+    ////////////////////////////////////////////////////////////
+    bool TopologyCoversDetectors(const std::vector<Detector>& registeredDetectors) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads and validates compact MWPM topology from disk.
@@ -743,7 +795,7 @@ class MWPM : public DecoderBase {
     std::vector<double> edgeWeights;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether final merged weights require bypassing the single-fault shortcut.
+    /// @brief Whether final merged weights require bypassing the single-fault shortcut and edge-count check.
     ////////////////////////////////////////////////////////////
     bool hasNegativeWeights = false;
 

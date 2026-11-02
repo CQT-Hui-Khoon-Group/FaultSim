@@ -9,6 +9,7 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
+#include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Decoding/MWPM.hpp>
@@ -24,6 +25,7 @@
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -34,7 +36,9 @@
 #include <random>
 #include <sstream>
 #include <test_paths.hpp>
+#include <thread>
 #include <unordered_map>
+#include <vector>
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds a detector at one 3D lattice coordinate and one measurement cycle.
@@ -532,7 +536,7 @@ TEST_F(DecodingTest, MWPMWarmTopologyValidatesSourceOutcomesAndRebuildsStaleLabe
     ASSERT_TRUE(std::filesystem::exists(identityPath));
     {
       std::ofstream stale(identityPath);
-      stale << R"({"model":"different preparation","resolvedModel":"different preparation"})";
+      stale << R"({"model":"different preparation"})";
     }
     Encoding reconstructed("RotatedSurfaceCode(3)", "StabilizerState");
     reconstructed().Initialize(circuitLayouts, initializationObservableConfigs, noise, false, false, "StabilizerState");
@@ -543,8 +547,8 @@ TEST_F(DecodingTest, MWPMWarmTopologyValidatesSourceOutcomesAndRebuildsStaleLabe
       std::ifstream current(identityPath);
       const auto identity = nlohmann::json::parse(current);
       EXPECT_EQ(
-          identity.at("resolvedModel"),
-          dynamic_cast<ErrorCorrectionCodeBase&>(reconstructed()).GetFaultCalibrationIdentity(noise));
+          identity.at("model"),
+          dynamic_cast<ErrorCorrectionCodeBase&>(reconstructed()).GetFaultCalibrationIdentity(noise, {initialization}));
     }
     noise.localization().Initialize(encoding, noise);
     noise.localization().ConstructNoiseMap(encoding, noise);
@@ -687,6 +691,168 @@ TEST_F(DecodingTest, MWPMValidatedTopologySkipsOutcomeRetrieval) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Builds a distance-three memory circuit like those used in a fault simulation.
+///
+/// @param layout Memory layout identifier.
+/// @return Initialized circuit without a constructed decoder.
+////////////////////////////////////////////////////////////
+Circuit MakeDecodingMemoryCircuit(const std::string& layout) {
+  return Circuit(
+      layout, "Depolarizing[GateLevel]", {0.001, 0.001, 1}, "ChannelInfidelity(AVG)", "RotatedSurfaceCode(3)", {});
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Copies a circuit's surface code into a fixture that counts fault-outcome retrievals.
+///
+/// @param circuit Initialized circuit that owns the source surface code.
+/// @param code Destination fixture.
+////////////////////////////////////////////////////////////
+void CopyDecodingSurface(const Circuit& circuit, DecodingCountedSurface& code) {
+  static_cast<RotatedSurfaceCode&>(code) = dynamic_cast<const RotatedSurfaceCode&>(circuit().encoding());
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Sampling and collation experiments of one state share its saved decoder setup.
+///
+/// Sampling holds every state's preparation and collation holds only one. Either
+/// experiment must reuse the other's setup without regenerating fault outcomes.
+////////////////////////////////////////////////////////////
+TEST_F(DecodingTest, MWPMSetupIsSharedAcrossAggregateAndSingleStateExperiments) {
+  const ScopedDecodingResourcesRoot resourcesRoot(std::filesystem::temp_directory_path() / "FaultSimSharedSetupTest");
+  LOGGING = Logging::NONE;
+  RESET_CACHE = false;
+  const Circuit aggregate = MakeDecodingMemoryCircuit("Memory(AVG)");
+
+  DecodingCountedSurface sampling;
+  CopyDecodingSurface(aggregate, sampling);
+  const MWPM samplingDecoder(sampling, aggregate().noise, "Memory(+X)");
+  EXPECT_EQ(sampling.requests, 1U);
+
+  const Circuit plusX = MakeDecodingMemoryCircuit("Memory(+X)");
+  DecodingCountedSurface collation;
+  CopyDecodingSurface(plusX, collation);
+  const MWPM collationDecoder(collation, plusX().noise, "Memory(+X)");
+  EXPECT_EQ(collation.requests, 0U) << "collation must reuse the setup saved by sampling";
+
+  const Circuit minusX = MakeDecodingMemoryCircuit("Memory(-X)");
+  DecodingCountedSurface firstSingle;
+  CopyDecodingSurface(minusX, firstSingle);
+  const MWPM firstSingleDecoder(firstSingle, minusX().noise, "Memory(-X)");
+  EXPECT_EQ(firstSingle.requests, 1U);
+
+  DecodingCountedSurface laterAggregate;
+  CopyDecodingSurface(aggregate, laterAggregate);
+  const MWPM laterAggregateDecoder(laterAggregate, aggregate().noise, "Memory(-X)");
+  EXPECT_EQ(laterAggregate.requests, 0U) << "a later sampling run must reuse the setup saved by collation";
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Workers that start together wait for one setup build instead of each making their own.
+////////////////////////////////////////////////////////////
+TEST_F(DecodingTest, MWPMConcurrentWorkersShareOneSetupBuild) {
+  const ScopedDecodingResourcesRoot resourcesRoot(
+      std::filesystem::temp_directory_path() / "FaultSimConcurrentSetupTest");
+  LOGGING = Logging::NONE;
+  RESET_CACHE = false;
+  const std::size_t workerCount = 8;
+  const Circuit source = MakeDecodingMemoryCircuit("Memory(+X)");
+  std::vector<Circuit> circuits(workerCount, source);
+  std::vector<DecodingCountedSurface> codes(workerCount);
+  std::atomic<std::size_t> failures{0};
+  std::vector<std::thread> workers;
+  for (std::size_t index = 0; index < workerCount; ++index) {
+    CopyDecodingSurface(circuits[index], codes[index]);
+  }
+  for (std::size_t index = 0; index < workerCount; ++index) {
+    workers.emplace_back([&, index]() {
+      try {
+        const MWPM decoder(codes[index], circuits[index]().noise, "Memory(+X)");
+      } catch (const std::exception&) {
+        ++failures;
+      }
+    });
+  }
+  for (auto& worker : workers) {
+    worker.join();
+  }
+  EXPECT_EQ(failures.load(), 0U);
+  std::size_t requests = 0;
+  for (const auto& code : codes) {
+    requests += code.requests;
+  }
+  EXPECT_EQ(requests, 1U);
+}
+
+////////////////////////////////////////////////////////////
+/// @struct DecodingEditableSurface
+/// @brief Distance-three surface code that exposes the model fields a saved setup depends on.
+////////////////////////////////////////////////////////////
+struct DecodingEditableSurface : DecodingCountedSurface {
+    using ErrorCorrectionCodeBase::detectors;
+    using EncodingBase::encodedCircuit;
+    using EncodingBase::encodedIdealInitalizationStates;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief A saved setup's label follows real model changes and ignores other states.
+////////////////////////////////////////////////////////////
+TEST_F(DecodingTest, MWPMSetupLabelTracksOnlyThisStatesModel) {
+  const ScopedDecodingResourcesRoot resourcesRoot(std::filesystem::temp_directory_path() / "FaultSimSetupLabelTest");
+  LOGGING = Logging::NONE;
+  RESET_CACHE = false;
+  const PauliEigenstate plusX{{{0, 0}, {'X', true}}};
+  const PauliEigenstate minusX{{{0, 0}, {'X', false}}};
+  const Circuit aggregate = MakeDecodingMemoryCircuit("Memory(AVG)");
+  const Noise& noise = aggregate().noise;
+  DecodingEditableSurface code;
+  CopyDecodingSurface(aggregate, code);
+  const std::string label = code.GetFaultCalibrationIdentity(noise, {plusX});
+
+  const Circuit single = MakeDecodingMemoryCircuit("Memory(+X)");
+  DecodingCountedSurface singleCode;
+  CopyDecodingSurface(single, singleCode);
+  EXPECT_EQ(singleCode.GetFaultCalibrationIdentity(single().noise, {plusX}), label);
+
+  DecodingEditableSurface edited = code;
+  edited.encodedIdealInitalizationStates.at(minusX) = code.encodedIdealInitalizationStates.at(plusX);
+  EXPECT_EQ(edited.GetFaultCalibrationIdentity(noise, {plusX}), label) << "another state's preparation is irrelevant";
+  EXPECT_NE(edited.GetFaultCalibrationIdentity(noise, {minusX}), code.GetFaultCalibrationIdentity(noise, {minusX}));
+
+  edited = code;
+  edited.encodedIdealInitalizationStates.at(plusX) = code.encodedIdealInitalizationStates.at(minusX);
+  EXPECT_NE(edited.GetFaultCalibrationIdentity(noise, {plusX}), label) << "this state's preparation matters";
+
+  edited = code;
+  edited.encodedCircuit.front().front().pop_back();
+  EXPECT_NE(edited.GetFaultCalibrationIdentity(noise, {plusX}), label) << "the circuit matters";
+
+  const Circuit otherNoise(
+      "Memory(AVG)",
+      "Depolarizing[GateLevel(1)]",
+      {0.001, 0.001, 1},
+      "ChannelInfidelity(AVG)",
+      "RotatedSurfaceCode(3)",
+      {});
+  EXPECT_NE(code.GetFaultCalibrationIdentity(otherNoise().noise, {plusX}), label) << "the fault sites matter";
+
+  {
+    const MWPM cold(code, noise, "Memory(+X)");
+    EXPECT_EQ(code.requests, 1U);
+    EXPECT_EQ(code.GetFaultCalibrationIdentity(noise, {plusX}), label) << "training must not change the label";
+  }
+  code.requests = 0;
+  {
+    const MWPM warm(code, noise, "Memory(+X)");
+    EXPECT_EQ(code.requests, 0U);
+  }
+  code.detectors.push_back(MakeLatticeDetector(200, 200, 0));
+  {
+    const MWPM rebuilt(code, noise, "Memory(+X)");
+    EXPECT_EQ(code.requests, 1U) << "a topology without a registered detector must be rebuilt";
+  }
+}
+
+////////////////////////////////////////////////////////////
 /// @struct DecodingCalibrationSurface
 /// @brief Distance-three surface code that counts fault-outcome requests and exposes calibration references.
 ////////////////////////////////////////////////////////////
@@ -766,11 +932,11 @@ TEST_F(DecodingTest, SurfaceCalibrationIsIndependentOfExecutionBackend) {
           DecodingCalibrationSurface code;
           static_cast<RotatedSurfaceCode&>(code) = dynamic_cast<const RotatedSurfaceCode&>(encoding());
           const auto body = code.GetEncodedCircuit();
-          const auto identity = code.GetFaultCalibrationIdentity(noise);
+          const auto identity = code.GetFaultCalibrationIdentity(noise, {init});
           const auto reference = code.MakeFaultCalibrationReference(noise, init);
           EXPECT_EQ(typeid(reference()), typeid(StabilizerState));
           EXPECT_EQ(code.GetEncodedCircuit(), body);
-          EXPECT_EQ(code.GetFaultCalibrationIdentity(noise), identity);
+          EXPECT_EQ(code.GetFaultCalibrationIdentity(noise, {init}), identity);
 
           if (backend != "StabilizerState") {
             RESET_CACHE = false;
@@ -1880,4 +2046,140 @@ TEST(RevisedFixes, NonGraphlikeComponentDoesNotSuppressNegativeCycle) {
   noise.localization().UpdateNoiseParameter(0.8, 1);
   decoder.RefreshDecoderWeights(noise);
   EXPECT_EQ(decoder.Decode({d}), expected);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Builds a detector for the synthetic correlated-matching fixtures.
+///
+/// @param index Coordinate distinguishing the detector.
+/// @param family Detector family containing its matching edges.
+/// @return Detector at measurement cycle zero.
+////////////////////////////////////////////////////////////
+static Detector BuildFamilyDetector(const std::uint16_t index, const DetectorFamily family) {
+  Detector detector{{QubitCoordinates{index}, {0}}};
+  detector.family = family;
+  return detector;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Builds one single-outcome X fault at its own location for the synthetic fixtures.
+///
+/// @param location Coordinate identifying the fault location.
+/// @param probability Conditional probability of the outcome.
+/// @param detectors Detectors fired by the fault.
+/// @param observables Logical flips caused by the fault.
+/// @return Fault event with one outcome.
+////////////////////////////////////////////////////////////
+static FaultEvent BuildFamilyFaultEvent(
+    const std::uint16_t location,
+    const double probability,
+    const std::vector<Detector>& detectors,
+    const QubitPauliCorrections& observables = {}) {
+  FaultEvent event;
+  event.faultOperationType = "X";
+  event.circuitLocation = {0, "I", {{location}}};
+  event.outcomes = {{probability, detectors, observables, 0}};
+  return event;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Prepares identity locations and a fixed X fault strength for the synthetic fixtures.
+///
+/// @param encoding Encoding wrapper used by the fixture.
+/// @param noise Noise object used by the fixture.
+/// @param locations Number of fault locations.
+////////////////////////////////////////////////////////////
+static void InitializeFamilyFixture(Encoding& encoding, Noise& noise, const std::uint16_t locations) {
+  std::vector<QubitCoordinates> qubits;
+  for (std::uint16_t location = 0; location < locations; ++location) {
+    qubits.push_back({location});
+  }
+  const PauliEigenstate init{{{0}, {'Z', true}}};
+  encoding().Initialize(
+      {{"cycle", {{{"I", qubits}}}}},
+      {{init, {{{false, {{{0}, 'Z'}}}, "cycle"}}}},
+      noise,
+      false,
+      false,
+      "StabilizerState");
+  noise.localization().Initialize(encoding, noise);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Correlated rewrites keep the sign of an edge above probability one half.
+////////////////////////////////////////////////////////////
+TEST(RevisedFixes, CorrelatedRewriteKeepsNegativeEdgeSign) {
+  RESOURCES_PATH /= "CorrelatedRewriteKeepsNegativeEdgeSign";
+  Encoding encoding("None");
+  Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {0.8, 0.8, 1}, "ChannelInfidelity(WRST)");
+  InitializeFamilyFixture(encoding, noise, 2);
+  const Detector z = BuildFamilyDetector(0, DetectorFamily::ZCheck);
+  const Detector x = BuildFamilyDetector(1, DetectorFamily::XCheck);
+  const QubitPauliCorrections flip = {{{0}, {'X'}}};
+
+  // The rare joint fault gives P(x edge | z edge) = 0.2, below both 1/2 and P(x edge) = 0.75.
+  MWPM belowOneHalf({BuildFamilyFaultEvent(0, 0.1, {z, x}, flip), BuildFamilyFaultEvent(1, 1.0, {x})}, noise);
+  EXPECT_NO_THROW(belowOneHalf.Decode({z}));
+  EXPECT_EQ(belowOneHalf.Decode({z}), flip);
+  EXPECT_TRUE(belowOneHalf.Decode({}).empty());
+
+  // The likely joint fault gives P(x edge | z edge) = 0.92, above P(x edge) = 0.75.
+  MWPM aboveMarginal({BuildFamilyFaultEvent(0, 1.0, {z, x}, flip), BuildFamilyFaultEvent(1, 0.1, {x})}, noise);
+  EXPECT_NO_THROW(aboveMarginal.Decode({z, x}));
+  EXPECT_EQ(aboveMarginal.Decode({z, x}), flip);
+  EXPECT_EQ(aboveMarginal.Clone()->Decode({z, x}), flip);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Correlated matching cannot override the correction of up to (d-1)/2 faults.
+///
+/// A common fault pairs a Z-check edge with every X-check edge except the rare ones, so selecting
+/// that Z-check edge makes the longer logical path cheaper than the correct rare edges.
+////////////////////////////////////////////////////////////
+TEST(RevisedFixes, EdgeCountCheckKeepsCorrectableFaults) {
+  RESOURCES_PATH /= "EdgeCountCheckKeepsCorrectableFaults";
+  Encoding encoding("None");
+  Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {1e-6, 1e-6, 1}, "ChannelInfidelity(WRST)");
+  InitializeFamilyFixture(encoding, noise, 5);
+  const auto x = [](const std::uint16_t index) { return BuildFamilyDetector(index, DetectorFamily::XCheck); };
+  const Detector first = BuildFamilyDetector(10, DetectorFamily::ZCheck);
+  const Detector second = BuildFamilyDetector(11, DetectorFamily::ZCheck);
+  const QubitPauliCorrections flip = {{{0}, {'Z'}}};
+
+  const auto expectCorrect = [&](const std::vector<FaultEvent>& events, const std::size_t faults) {
+    MWPM decoder(events, noise);
+    for (std::size_t i = 0; i < events.size(); ++i) {
+      const auto& a = events[i].outcomes.front();
+      EXPECT_EQ(decoder.Decode(a.detectors), a.observables) << "fault " << i;
+      EXPECT_EQ(decoder.Clone()->Decode(a.detectors), a.observables) << "clone fault " << i;
+      DecoderDiagnostic diagnostic;
+      EXPECT_EQ(decoder.DecodeWithDiagnostics(a.detectors, diagnostic), a.observables) << "diagnostic fault " << i;
+      for (std::size_t j = i + 1; faults == 2 && j < events.size(); ++j) {
+        const auto& b = events[j].outcomes.front();
+        auto detectors = a.detectors;
+        detectors.insert(detectors.end(), b.detectors.begin(), b.detectors.end());
+        const QubitPauliCorrections expected =
+            ((a.observables.empty() != b.observables.empty()) ? flip : QubitPauliCorrections{});
+        EXPECT_EQ(decoder.Decode(detectors), expected) << "faults " << i << " and " << j;
+      }
+    }
+  };
+
+  // Distance 3: boundary -(flip)- x0 - x1 - boundary. One fault must stay correctable.
+  expectCorrect(
+      {BuildFamilyFaultEvent(0, 1.0, {first, x(0)}, flip),
+       BuildFamilyFaultEvent(1, 1.0, {first, x(0), x(1)}),
+       BuildFamilyFaultEvent(2, 0.02, {first, x(1)}),
+       BuildFamilyFaultEvent(3, 1.0, {}),
+       BuildFamilyFaultEvent(4, 1.0, {})},
+      1);
+
+  // Distance 5: boundary -(flip)- x0 - x1 - x2 - x3 - boundary. Two faults must stay correctable.
+  expectCorrect(
+      {BuildFamilyFaultEvent(0, 1.0, {first, x(0)}, flip),
+       BuildFamilyFaultEvent(1, 1.0, {first, x(0), x(1)}),
+       BuildFamilyFaultEvent(2, 1.0, {second, x(1), x(2)}),
+       BuildFamilyFaultEvent(3, 0.02, {first, x(2), x(3)}),
+       BuildFamilyFaultEvent(4, 0.02, {second, x(3)})},
+      2);
 }
