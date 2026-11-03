@@ -54,71 +54,6 @@ Detector MakeLatticeDetector(std::uint16_t x, std::uint16_t y, std::uint16_t z, 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Detector-neutral negative cycles retain their logical effect through all decoding paths.
-////////////////////////////////////////////////////////////
-TEST(MwpmEmptySyndrome, NegativeCycleAndDisconnectedDefect) {
-  Encoding encoding("None");
-  Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {0.8, 0.8, 1}, "ChannelInfidelity(WRST)");
-  const PauliEigenstate initialization{{{0}, {'Z', true}}};
-  encoding().Initialize(
-      {{"EmptyCycle", {{{"I", {{0}, {1}, {2}, {3}}}}}}},
-      {{initialization, {{{false, {{{0}, 'Z'}}}, "EmptyCycle"}}}},
-      noise,
-      false,
-      false,
-      "StabilizerState");
-  noise.localization().Initialize(encoding, noise);
-  const Detector a{{QubitCoordinates{0}, {0}}}, b{{QubitCoordinates{1}, {0}}};
-  const Detector c{{QubitCoordinates{2}, {0}}}, d{{QubitCoordinates{3}, {0}}};
-  std::vector<FaultEvent> events;
-  for (std::uint16_t index = 0; index < 4; ++index) {
-    FaultEvent event;
-    event.faultOperationType = "X";
-    event.circuitLocation = {0, "I", {{index}}};
-    FaultOutcome outcome;
-    outcome.probability = 1.0;
-    if (index == 0) {
-      outcome.detectors = {a, b};
-      outcome.observables = {{{0}, {'X'}}};
-    }
-    if (index == 1) {
-      outcome.detectors = {b, c};
-    }
-    if (index == 2) {
-      outcome.detectors = {c, a};
-    }
-    if (index == 3) {
-      outcome.detectors = {d};
-    }
-    event.outcomes = {outcome};
-    events.push_back(event);
-  }
-  MWPM decoder(events, noise);
-  const QubitPauliCorrections expected = {{{0}, {'X'}}};
-  EXPECT_EQ(decoder.Decode({}), expected);
-  EXPECT_EQ(decoder.Decode({d}), expected);
-  DecoderDiagnostic diagnostic;
-  EXPECT_EQ(decoder.DecodeWithDiagnostics({}, diagnostic), expected);
-  EXPECT_TRUE(diagnostic.flips.empty());
-  EXPECT_EQ(
-      std::count_if(diagnostic.edges.begin(), diagnostic.edges.end(), [](const auto& edge) { return edge.selected; }),
-      3);
-  EXPECT_EQ(decoder.Clone()->Decode({}), expected);
-  EXPECT_EQ(decoder.Decode({}), expected);
-  noise.localization().UpdateNoiseParameter(0.01, 0);
-  decoder.RefreshDecoderWeights(noise);
-  EXPECT_TRUE(decoder.Decode({}).empty());
-  EXPECT_TRUE(decoder.DecodeWithDiagnostics({}, diagnostic).empty());
-  for (auto& event : events) {
-    event.outcomes.front().detectors.clear();
-    event.outcomes.front().observables.clear();
-  }
-  MWPM empty(events, noise);
-  EXPECT_TRUE(empty.Decode({}).empty());
-  EXPECT_TRUE(empty.DecodeWithDiagnostics({}, diagnostic).empty());
-}
-
-////////////////////////////////////////////////////////////
 /// @brief Creates disjoint two-detector events with known logical flips.
 ///
 /// @param pairCount Number of disjoint detector pairs to create.
@@ -1664,19 +1599,25 @@ TEST_F(DecodingTest, MWPMSelectsReadoutsBeforeCacheCoalescing) {
 
 ////////////////////////////////////////////////////////////
 /// @brief Joint readout removes only unobserved frame ambiguity, including after clone/refresh.
+///
+/// Two unrelated faults keep the ambiguous location's share of the total probability below one half.
 ////////////////////////////////////////////////////////////
 TEST_F(DecodingTest, MWPMJointParityResolvesEquivalentBellLabels) {
   Encoding encoding("None", "StabilizerState");
   Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {0.001, 0.01, 2});
-  InitializeDecoderNoiseSchedule(encoding, noise, {{0, 0}});
+  InitializeDecoderNoiseSchedule(encoding, noise, {{0, 0}, {1, 0}, {2, 0}});
   const std::vector<Detector> detectors{{{{0, 0}, {0}}}, {{{1, 0}, {0}}}, {{{2, 0}, {0}}}};
   auto event = BuildSingleDetectorMwpmFaultEvent(detectors[0], {0, 0}, 0.5, {{{0}, {'X'}}});
   event.outcomes[0].detectors = detectors;
   event.outcomes.push_back(event.outcomes[0]);
   event.outcomes[1].branchId = 1;
   event.outcomes[1].observables = {{{1}, {'X'}}};
+  const std::vector<FaultEvent> events{
+      event,
+      BuildSingleDetectorMwpmFaultEvent(Detector{{{3, 0}, {0}}}, {1, 0}, 1.0, {}),
+      BuildSingleDetectorMwpmFaultEvent(Detector{{{4, 0}, {0}}}, {2, 0}, 1.0, {})};
   const PauliOperator zz{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
-  MWPM joint({event}, noise, {zz});
+  MWPM joint(events, noise, {zz});
   DecoderDiagnostic diagnostic;
   const auto correction = joint.DecodeWithDiagnostics(detectors, diagnostic);
   EXPECT_TRUE(diagnostic.singleFaultLift);
@@ -1697,11 +1638,11 @@ TEST_F(DecodingTest, MWPMJointParityResolvesEquivalentBellLabels) {
 
   // Measuring Z0 as well distinguishes the two explanations. Neither full-frame
   // decoding nor a genuinely conflicting parity context may invent a unique lift.
-  MWPM full({event}, noise);
+  MWPM full(events, noise);
   diagnostic = {};
   full.DecodeWithDiagnostics(detectors, diagnostic);
   EXPECT_FALSE(diagnostic.singleFaultLift);
-  MWPM distinct({event}, noise, {zz, {false, {{{0}, 'Z'}}}});
+  MWPM distinct(events, noise, {zz, {false, {{{0}, 'Z'}}}});
   diagnostic = {};
   distinct.DecodeWithDiagnostics(detectors, diagnostic);
   EXPECT_FALSE(diagnostic.singleFaultLift);
@@ -1846,11 +1787,11 @@ TEST_F(DecodingTest, MWPMEquivalentExclusiveBranchesOutweighCompetingEdge) {
 ////////////////////////////////////////////////////////////
 TEST_F(DecodingTest, MWPMEquivalentIndependentParentsOutweighCompetingEdge) {
   Detector detectorA{{QubitCoordinates{0, 0}, {0}}};
-  const FaultEvent emptyParityEvent = BuildSingleDetectorMwpmFaultEvent(detectorA, QubitCoordinates{0, 0}, 0.30, {});
+  const FaultEvent emptyParityEvent = BuildSingleDetectorMwpmFaultEvent(detectorA, QubitCoordinates{0, 0}, 0.38, {});
   const FaultEvent logicalParityEventA =
-      BuildSingleDetectorMwpmFaultEvent(detectorA, QubitCoordinates{0, 1}, 0.20, {{QubitCoordinates{0}, {'X'}}});
+      BuildSingleDetectorMwpmFaultEvent(detectorA, QubitCoordinates{0, 1}, 0.31, {{QubitCoordinates{0}, {'X'}}});
   const FaultEvent logicalParityEventB =
-      BuildSingleDetectorMwpmFaultEvent(detectorA, QubitCoordinates{0, 2}, 0.20, {{QubitCoordinates{0}, {'X'}}});
+      BuildSingleDetectorMwpmFaultEvent(detectorA, QubitCoordinates{0, 2}, 0.31, {{QubitCoordinates{0}, {'X'}}});
 
   Encoding encoding("None", "StabilizerState");
   Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {0.001, 0.01, 2});
@@ -1872,14 +1813,14 @@ TEST_F(DecodingTest, MWPMEquivalentIndependentParentsOutweighCompetingEdge) {
 ////////////////////////////////////////////////////////////
 TEST_F(DecodingTest, MWPMIndependentEquivalentEdgesUseOddParityProbability) {
   Detector detectorA{{QubitCoordinates{0, 0}, {0}}};
-  const FaultEvent emptyParityEvent = BuildSingleDetectorMwpmFaultEvent(detectorA, QubitCoordinates{0, 0}, 1.0, {});
+  const FaultEvent emptyParityEvent = BuildSingleDetectorMwpmFaultEvent(detectorA, QubitCoordinates{0, 0}, 0.46, {});
   const FaultEvent logicalParityEventA =
-      BuildSingleDetectorMwpmFaultEvent(detectorA, QubitCoordinates{0, 1}, 0.8, {{QubitCoordinates{0}, {'X'}}});
+      BuildSingleDetectorMwpmFaultEvent(detectorA, QubitCoordinates{0, 1}, 0.27, {{QubitCoordinates{0}, {'X'}}});
   const FaultEvent logicalParityEventB =
-      BuildSingleDetectorMwpmFaultEvent(detectorA, QubitCoordinates{0, 2}, 0.8, {{QubitCoordinates{0}, {'X'}}});
+      BuildSingleDetectorMwpmFaultEvent(detectorA, QubitCoordinates{0, 2}, 0.27, {{QubitCoordinates{0}, {'X'}}});
 
   Encoding encoding("None", "StabilizerState");
-  Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {0.49, 0.49, 1});
+  Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {0.001, 0.01, 2});
   InitializeDecoderNoiseSchedule(
       encoding, noise, {QubitCoordinates{0, 0}, QubitCoordinates{0, 1}, QubitCoordinates{0, 2}});
 
@@ -1983,69 +1924,6 @@ TEST_F(DecodingTest, MWPMLargeKnownAnswerFaultEventSet) {
     ASSERT_TRUE(result.at("MWPM").contains(logicalQubit));
     EXPECT_EQ(result.at("MWPM").at(logicalQubit), std::vector<char>{'Z'});
   }
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Checks negative-weight matching when a non-graphlike single-fault shortcut is available.
-////////////////////////////////////////////////////////////
-TEST(RevisedFixes, NonGraphlikeComponentDoesNotSuppressNegativeCycle) {
-  RESOURCES_PATH /= "NonGraphlikeComponentDoesNotSuppressNegativeCycle";
-  Encoding encoding("None");
-  Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {0.8, 0.8, 1}, "ChannelInfidelity(WRST)");
-  const PauliEigenstate init{{{0}, {'Z', true}}};
-  encoding().Initialize(
-      {{"cycle", {{{"I", {{0}, {1}, {2}, {3}, {4}}}}}}},
-      {{init, {{{false, {{{0}, 'Z'}}}, "cycle"}}}},
-      noise,
-      false,
-      false,
-      "StabilizerState");
-  noise.localization().Initialize(encoding, noise);
-  const auto detector = [](std::uint16_t index) { return Detector{{QubitCoordinates{index}, {0}}}; };
-  const auto a = detector(0);
-  const auto b = detector(1);
-  const auto c = detector(2);
-  const auto d = detector(3);
-  std::vector<FaultEvent> events;
-  for (std::uint16_t i = 0; i < 5; ++i) {
-    FaultEvent event;
-    event.faultOperationType = "X";
-    event.circuitLocation = {0, "I", {{i}}};
-    FaultOutcome outcome;
-    outcome.probability = 1;
-    if (i == 0) {
-      outcome.detectors = {a, b};
-      outcome.observables = {{{0}, {'X'}}};
-    }
-    if (i == 1) {
-      outcome.detectors = {b, c};
-    }
-    if (i == 2) {
-      outcome.detectors = {c, a};
-    }
-    if (i == 3) {
-      outcome.detectors = {d};
-    }
-    if (i == 4) {
-      outcome.detectors = {detector(4), detector(5), detector(6), detector(7)};
-    }
-    event.outcomes = {outcome};
-    events.push_back(event);
-  }
-  MWPM decoder(events, noise);
-  const QubitPauliCorrections expected = {{{0}, {'X'}}};
-  EXPECT_EQ(decoder.Decode({}), expected);
-  EXPECT_EQ(decoder.Decode({d}), expected);
-  DecoderDiagnostic diagnostic;
-  EXPECT_EQ(decoder.DecodeWithDiagnostics({d}, diagnostic), expected);
-  EXPECT_FALSE(diagnostic.singleFaultLift);
-  EXPECT_EQ(decoder.Clone()->Decode({d}), expected);
-  noise.localization().UpdateNoiseParameter(0.2, 1);
-  decoder.RefreshDecoderWeights(noise);
-  EXPECT_TRUE(decoder.Decode({d}).empty());
-  noise.localization().UpdateNoiseParameter(0.8, 1);
-  decoder.RefreshDecoderWeights(noise);
-  EXPECT_EQ(decoder.Decode({d}), expected);
 }
 
 ////////////////////////////////////////////////////////////

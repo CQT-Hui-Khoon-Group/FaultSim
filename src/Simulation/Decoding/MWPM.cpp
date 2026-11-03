@@ -1074,6 +1074,18 @@ void MWPM::ComputeWeights(const Noise& noise) {
     }
   }
 
+  double totalProbability = 0.0;
+  for (std::size_t column = 0; column < columnDescriptors.size(); ++column) {
+    if (!columnDescriptors[column].syntheticBoundary) {
+      totalProbability += effectiveColumnProbabilities[column];
+    }
+  }
+  if (totalProbability > 0.0) {
+    for (double& probability : effectiveColumnProbabilities) {
+      probability /= totalProbability;
+    }
+  }
+
   ComputeMergedEdgeWeights();
 }
 

@@ -299,7 +299,7 @@ TEST(DecoderFaultModel, IdentifiersAndCalibrationContracts) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Heterogeneous absolute metrics retain per-site arity, identity mass and branch probabilities.
+/// @brief Heterogeneous absolute metrics retain per-site arity, identity mass and branch shares of the total mass.
 ////////////////////////////////////////////////////////////
 TEST(DecoderFaultModel, HeterogeneousLocalMetrics) {
   const auto filename = WriteTestNoiseConfigFile("uniform-mwpm-local-metrics.json", R"json({
@@ -326,14 +326,15 @@ TEST(DecoderFaultModel, HeterogeneousLocalMetrics) {
   for (auto mode : {DecoderFaultModelMode::uniformGeneral, DecoderFaultModelMode::uniformPauli}) {
     DecoderFaultCalibration calibration{mode, {}};
     std::vector<double> probabilities;
+    double totalMass = 0.0;
     for (std::size_t site = 0; site < schedule.size(); ++site) {
       const auto& location = schedule[site].first;
       const int arity = FaultOutcomeChannelArity(noise, location);
       const auto endpoint = DecoderUniformEndpoint(mode, arity);
       const double target = noise.localization().GetEncodedLocalizedMultipliers().at(site);
-      probabilities.push_back(
-          .25 * (1.0 - endpoint.at("I")) *
-          DecoderUniformMixtureParameter(mode, arity, target, noise.GetPhysicalMetric()));
+      const double mass = DecoderUniformMixtureParameter(mode, arity, target, noise.GetPhysicalMetric());
+      probabilities.push_back(.25 * (1.0 - endpoint.at("I")) * mass);
+      totalMass += mass;
       for (const auto& [label, weight] : endpoint) {
         FaultEvent event;
         event.circuitLocation = location;
@@ -354,7 +355,7 @@ TEST(DecoderFaultModel, HeterogeneousLocalMetrics) {
     ASSERT_EQ(diagnostic.edges.size(), 2);
     for (const auto& edge : diagnostic.edges) {
       const auto site = diagnostic.detectors.at(edge.first).begin()->first.front();
-      const double probability = probabilities.at(site);
+      const double probability = probabilities.at(site) / totalMass;
       EXPECT_NEAR(edge.weight, std::log((1.0 - probability) / probability), 1e-12);
     }
     auto incomplete = calibration;

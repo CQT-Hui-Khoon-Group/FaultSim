@@ -448,6 +448,8 @@ class MWPM : public DecoderBase {
     ///
     /// Cached-topology instances resolve independent columns with par_unseq after
     /// building the probability context serially. Worker exceptions propagate afterward.
+    /// Resolved probabilities are then divided by their sum over non-boundary columns, so
+    /// weights follow each fault's share of the total rather than the overall noise strength.
     ///
     /// @param noise Active noise model used to resolve current operation probabilities.
     ////////////////////////////////////////////////////////////
@@ -785,7 +787,7 @@ class MWPM : public DecoderBase {
     std::vector<std::vector<std::size_t>> edgeIndicesByColumn;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Current noise-resolved probability for each decoder column.
+    /// @brief Current noise-resolved probability for each decoder column, divided by the sum over non-boundary columns.
     ////////////////////////////////////////////////////////////
     std::vector<double> effectiveColumnProbabilities;
 
