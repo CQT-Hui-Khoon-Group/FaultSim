@@ -1081,8 +1081,10 @@ void MWPM::ComputeWeights(const Noise& noise) {
     }
   }
   if (totalProbability > 0.0) {
-    for (double& probability : effectiveColumnProbabilities) {
-      probability /= totalProbability;
+    for (std::size_t column = 0; column < columnDescriptors.size(); ++column) {
+      if (!columnDescriptors[column].syntheticBoundary) {
+        effectiveColumnProbabilities[column] /= totalProbability;
+      }
     }
   }
 
@@ -1092,13 +1094,13 @@ void MWPM::ComputeWeights(const Noise& noise) {
 double MWPM::ResolveColumnProbability(
     const MWPMColumnDescriptor& descriptor,
     const MWPMFaultProbabilityContext& probabilityContext) const {
+  if (descriptor.syntheticBoundary) {
+    return descriptor.outcomeProbability;
+  }
   const std::string eventKey = DecoderFaultEventKey(descriptor.circuitLocation, descriptor.operationLabel);
   const auto probabilityIt = probabilityContext.operationProbabilities.find(eventKey);
 
   if (probabilityIt == probabilityContext.operationProbabilities.end()) {
-    if (descriptor.syntheticBoundary) {
-      return descriptor.outcomeProbability;
-    }
     return 0.0;
   }
 

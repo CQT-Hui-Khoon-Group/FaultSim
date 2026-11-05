@@ -450,6 +450,7 @@ class MWPM : public DecoderBase {
     /// building the probability context serially. Worker exceptions propagate afterward.
     /// Resolved probabilities are then divided by their sum over non-boundary columns, so
     /// weights follow each fault's share of the total rather than the overall noise strength.
+    /// Synthetic boundary columns are not divided and keep their fixed outcome probability.
     ///
     /// @param noise Active noise model used to resolve current operation probabilities.
     ////////////////////////////////////////////////////////////
@@ -461,7 +462,8 @@ class MWPM : public DecoderBase {
     /// The parent fault-event probability is read from @p probabilityContext
     /// using the descriptor's location and operation label, then multiplied by
     /// the descriptor's conditional outcome probability. An absent event receives
-    /// zero, except a synthetic boundary column retains its outcome probability.
+    /// zero. A synthetic boundary column always receives its own outcome probability,
+    /// whatever operation label it carries.
     ///
     /// @param descriptor Compact column metadata.
     /// @param probabilityContext Current localized fault probability lookup.
@@ -787,7 +789,10 @@ class MWPM : public DecoderBase {
     std::vector<std::vector<std::size_t>> edgeIndicesByColumn;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Current noise-resolved probability for each decoder column, divided by the sum over non-boundary columns.
+    /// @brief Current probability for each decoder column.
+    ///
+    /// A non-boundary column holds its share of the non-boundary sum; a synthetic boundary
+    /// column holds its fixed outcome probability.
     ////////////////////////////////////////////////////////////
     std::vector<double> effectiveColumnProbabilities;
 

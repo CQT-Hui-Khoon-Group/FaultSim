@@ -287,6 +287,8 @@ clean readout is shared within a calibration batch; fault-cache formats are unch
 MWPM edge probabilities are each fault's share of the total sampling probability at the
 decoder's reference strength, so only the ratios between faults set the weights; with fixed
 ratios (Depolarizing, StochasticStabilizer) the weights do not change with strength.
+Synthetic boundary edges, added for detectors that no single fault flips alone, keep their
+fixed probability of 1e-12 in every MWPM mode and at every strength.
 Steane MWPM uses correlated graph decompositions for faults affecting more than two
 checks. For non-graphlike models with nonnegative merged edge weights, an unambiguous
 original single-fault syndrome supplies its calibrated logical parity before projected

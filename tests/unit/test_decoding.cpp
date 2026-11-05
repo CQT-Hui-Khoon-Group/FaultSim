@@ -2061,3 +2061,80 @@ TEST(RevisedFixes, EdgeCountCheckKeepsCorrectableFaults) {
        BuildFamilyFaultEvent(4, 0.02, {second, x(3)})},
       2);
 }
+
+////////////////////////////////////////////////////////////
+/// @brief A synthetic boundary edge keeps probability 1e-12 even when it carries an active fault label.
+////////////////////////////////////////////////////////////
+TEST(RevisedFixes, SyntheticBoundaryKeepsFixedProbability) {
+  RESOURCES_PATH /= "SyntheticBoundaryKeepsFixedProbability";
+  Encoding encoding("None");
+  Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {0.001, 0.1, 2}, "ChannelInfidelity(WRST)");
+  InitializeFamilyFixture(encoding, noise, 2);
+  const Detector a = BuildFamilyDetector(0, DetectorFamily::ZCheck);
+  const Detector b = BuildFamilyDetector(1, DetectorFamily::ZCheck);
+  FaultEvent boundary = BuildFamilyFaultEvent(0, 1e-12, {a});
+  boundary.synthetic = true;
+  MWPM decoder(
+      {BuildFamilyFaultEvent(0, 1.0, {a, b}, {{{0}, {'Z'}}}), BuildFamilyFaultEvent(1, 1.0, {b}), boundary}, noise);
+  const double expected = std::log((1.0 - 1e-12) / 1e-12);
+  for (const double strength : {0.001, 0.1}) {
+    SCOPED_TRACE(strength);
+    noise.localization().UpdateNoiseParameter(strength, 0);
+    decoder.RefreshDecoderWeights(noise);
+    DecoderDiagnostic diagnostic;
+    decoder.DecodeWithDiagnostics({}, diagnostic);
+    std::size_t syntheticEdges = 0;
+    for (const auto& edge : diagnostic.edges) {
+      if (edge.syntheticBoundary) {
+        ++syntheticEdges;
+        EXPECT_NEAR(edge.weight, expected, 1e-4);
+      }
+    }
+    EXPECT_EQ(syntheticEdges, 1);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Surface-code synthetic boundary edges keep one weight in every MWPM mode and at every strength.
+////////////////////////////////////////////////////////////
+TEST_F(DecodingTest, MWPMSyntheticBoundaryWeightIsFixedInEveryMode) {
+  const ScopedDecodingResourcesRoot resourcesRoot(
+      std::filesystem::temp_directory_path() / "FaultSimDecodingSyntheticBoundaryTest");
+  LOGGING = Logging::NONE;
+
+  const std::string circuitId = "MWPMSyntheticBoundaryWeight";
+  std::unordered_map<std::string, CircuitLayout> circuitLayouts;
+  circuitLayouts[circuitId] = {{{"I", {QubitCoordinates{0, 0}}}}};
+  const PauliEigenstate initialization{{QubitCoordinates{0, 0}, {'Z', true}}};
+  const PauliOperator observable{false, {{QubitCoordinates{0, 0}, 'Z'}}};
+  CircuitConfigurationMap initializationObservableConfigs;
+  initializationObservableConfigs[initialization].push_back({observable, circuitId});
+  const double expected = std::log((1.0 - 1e-12) / 1e-12);
+
+  for (const std::string mode : {"MWPM", "MWPM(UniformGeneral)", "MWPM(UniformPauli)"}) {
+    SCOPED_TRACE(mode);
+    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+    Noise noise("Depolarizing[GateLevel]", {1e-6, 0.1, 2}, "ChannelInfidelity(AVG)");
+    encoding().Initialize(circuitLayouts, initializationObservableConfigs, noise, false, false, "StabilizerState");
+    noise.localization().Initialize(encoding, noise);
+    Decoding decoding({mode});
+    for (const double strength : {1e-6, 0.1}) {
+      SCOPED_TRACE(strength);
+      noise.localization().UpdateNoiseParameter(strength, 0);
+      noise.localization().ConstructNoiseMap(encoding, noise);
+      decoding.RefreshDecoderWeights(encoding, noise, circuitId);
+      std::map<std::string, DecoderDiagnostic> diagnostics;
+      decoding.SetDiagnosticOutput(&diagnostics);
+      decoding.Decode({});
+      decoding.SetDiagnosticOutput(nullptr);
+      std::size_t syntheticEdges = 0;
+      for (const auto& edge : diagnostics.at(Decoding::ConstructDecoderIdentifier(mode)).edges) {
+        if (edge.syntheticBoundary) {
+          ++syntheticEdges;
+          EXPECT_NEAR(edge.weight, expected, 1e-4);
+        }
+      }
+      EXPECT_GT(syntheticEdges, 0);
+    }
+  }
+}
