@@ -61,8 +61,9 @@ class Depolarizing : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the quasi-distribution for a specified canonical WRST channel infidelity.
     ///
-    /// At zero approximation tolerance, uses direct Pauli probabilities for one qubit or balanced
-    /// ratios. Unequal multi-qubit ratios use numerical decomposition restricted to the Pauli basis.
+    /// At zero approximation tolerance, uses direct Pauli probabilities. Balanced ratios weight every
+    /// non-identity Pauli equally. Unequal ratios apply the single-qubit channel to each qubit
+    /// independently, so each multi-qubit Pauli receives the product of its single-qubit probabilities.
     /// Nonzero approximation tolerance delegates to ChannelBase.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity for the quasi-distribution.

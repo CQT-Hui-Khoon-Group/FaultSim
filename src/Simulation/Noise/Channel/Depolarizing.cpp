@@ -13,6 +13,7 @@
 #include "Depolarizing.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -163,10 +164,10 @@ std::unordered_map<std::string, double> Depolarizing::GetQuasiDistribution(
   } else {
     // For single-qubit channels or unequal ratios, use the channel extension approach
     double channelStrength = GetStrength(channelInfidelity, numQubits);
-    distribution["I"] = (1.0 - channelStrength);
 
     if (numQubits == 1) {
       // Single-qubit case with potentially unequal ratios
+      distribution["I"] = (1.0 - channelStrength);
       double totalWeight = pauliRatios.at("X") + pauliRatios.at("Y") + pauliRatios.at("Z");
       double probX = channelStrength * (pauliRatios.at("X") / totalWeight);
       double probY = channelStrength * (pauliRatios.at("Y") / totalWeight);
@@ -181,20 +182,24 @@ std::unordered_map<std::string, double> Depolarizing::GetQuasiDistribution(
         distribution["Z"] = probZ;
       }
     } else {
-      // Multi-qubit unequal ratios use a Pauli-restricted numerical decomposition.
-      double lowerBound = 1e-9;
+      const double totalWeight = pauliRatios.at("X") + pauliRatios.at("Y") + pauliRatios.at("Z");
+      const std::array<double, 4> singleQubitProbabilities = {
+          1.0 - channelStrength,
+          channelStrength * (pauliRatios.at("X") / totalWeight),
+          channelStrength * (pauliRatios.at("Y") / totalWeight),
+          channelStrength * (pauliRatios.at("Z") / totalWeight)};
       const auto pauliBasis = GetOrderedPauliBasis(numQubits);
-      std::unordered_map<std::string, Eigen::MatrixXd> pauliBasisChannelPTMs;
-      for (const auto& [pauliLabel, pauliOperator] : pauliBasis) {
-        pauliBasisChannelPTMs[pauliLabel] = ComputePauliTransferMatrix({pauliOperator});
+      for (std::size_t basisIndex = 0; basisIndex < pauliBasis.size(); ++basisIndex) {
+        double probability = 1.0;
+        std::size_t remainingIndex = basisIndex;
+        for (std::size_t qubitIndex = 0; qubitIndex < numQubits; ++qubitIndex) {
+          probability *= singleQubitProbabilities[remainingIndex % singleQubitProbabilities.size()];
+          remainingIndex /= singleQubitProbabilities.size();
+        }
+        if (probability > 0) {
+          distribution[pauliBasis[basisIndex].first] = probability;
+        }
       }
-      auto [baseKrausOperators, channelStrength] = ComputeKrausOperators(lowerBound, numQubits);
-      auto baseChannelPTM = ComputePauliTransferMatrix(baseKrausOperators);
-      auto baseDistribution = CalculateChannelDistribution(baseChannelPTM, lowerBound, pauliBasisChannelPTMs);
-
-      Eigen::MatrixXd channelPTM = GetPauliTransferMatrix(channelInfidelity, numQubits);
-      distribution = CalculateRestrictedChannelDistribution(
-          channelPTM, channelInfidelity, baseDistribution, pauliBasisChannelPTMs);
     }
   }
 

@@ -1522,6 +1522,44 @@ TEST_F(ChannelImplementationsStandaloneTest, TwoQubitAmplitudeDampingTensorAvera
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Two-qubit unequal-ratio depolarizing weights each Pauli by the product of its single-qubit probabilities.
+///
+/// Uses isolated resources so every distribution is built fresh. At weak, moderate, and strong noise, checks that
+/// all 16 two-qubit Paulis are present, that each weight is the product of the single-qubit probabilities, that the
+/// weights reconstruct the channel PTM, and that the sampling distribution equals the quasi-distribution.
+////////////////////////////////////////////////////////////
+TEST_F(ChannelImplementationsStandaloneTest, TwoQubitBiasedDepolarizingUsesProductDistribution) {
+  TestChannelImplementationsScopedResourcesPath scopedResources(
+      std::filesystem::temp_directory_path() / "FaultSimBiasedDepolarizingProductDistribution");
+  Depolarizing channel("X:1|Y:1|Z:20", {1e-5, 1e-1, 3});
+  const auto pauliBasis = GetOrderedPauliBasis(2);
+
+  for (const double targetAverageInfidelity : {1e-5, 1e-3, 1e-1}) {
+    const double infidelity = channel.ResolveChannelInfidelity(targetAverageInfidelity, 2, "ChannelInfidelity(AVG)");
+    const double strength = channel.GetStrength(infidelity, 2);
+    const std::unordered_map<char, double> singleQubitProbabilities = {
+        {'I', 1.0 - strength}, {'X', strength / 22.0}, {'Y', strength / 22.0}, {'Z', 20.0 * strength / 22.0}};
+    const auto distribution = channel.GetQuasiDistribution(infidelity, 2);
+    const auto samplingDistribution = channel.GetSamplingDistribution(infidelity, 2, 0.0);
+    ASSERT_EQ(distribution.size(), pauliBasis.size());
+
+    Eigen::MatrixXd reconstructedPTM = Eigen::MatrixXd::Zero(16, 16);
+    for (const auto& [label, pauliOperator] : pauliBasis) {
+      ASSERT_TRUE(distribution.contains(label)) << label;
+      const char firstPauli = label == "I" ? 'I' : label.front();
+      const char secondPauli = label == "I" ? 'I' : label.back();
+      const double expected = singleQubitProbabilities.at(firstPauli) * singleQubitProbabilities.at(secondPauli);
+      EXPECT_NEAR(distribution.at(label), expected, 1e-12 * expected) << label;
+      ASSERT_TRUE(samplingDistribution.contains(label)) << label;
+      EXPECT_NEAR(samplingDistribution.at(label), distribution.at(label), 1e-12 * expected) << label;
+      reconstructedPTM += distribution.at(label) * ComputePauliTransferMatrix({pauliOperator});
+    }
+    EXPECT_TRUE(channel.GetPauliTransferMatrix(infidelity, 2).isApprox(reconstructedPTM, 1e-10))
+        << "target " << targetAverageInfidelity;
+  }
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Two-qubit damping/rotation mixtures retain validated references through support expansion and reload.
 ///
 /// Uses isolated resources to exercise construction even on a warm test run.
