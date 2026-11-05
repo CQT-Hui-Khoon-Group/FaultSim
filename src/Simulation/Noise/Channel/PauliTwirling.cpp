@@ -91,6 +91,11 @@ std::unordered_map<std::string, double> PauliTwirling::GetQuasiDistribution(
   return distribution;
 }
 
+bool PauliTwirling::ComputesQuasiDistributionDirectly(std::size_t numQubits) const {
+  (void)numQubits;
+  return true;
+}
+
 std::vector<Eigen::MatrixXcd> PauliTwirling::GenerateKrausOperators(double channelStrength, std::size_t numQubits)
     const {
   const auto innerKraus = innerChannel().GenerateKrausOperators(channelStrength, numQubits);

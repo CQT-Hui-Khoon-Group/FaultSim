@@ -239,6 +239,9 @@ The decoding system implements error correction algorithms:
 - **`MWPM`**: Minimum Weight Perfect Matching backed by PyMatching/libstim
 
 `MWPM` and `MWPM(Adaptive)` use the configured channel's operation probabilities.
+Their fault tables cover the operations the channel samples at each configured point.
+Channels whose exact decomposition comes from the stable channel regions, and whose
+fault mix changes with strength, use the stable supports across the configured range.
 `MWPM(UniformGeneral)` assumes a uniform mixture over the existing nonidentity
 Clifford/reset catalogue; `MWPM(UniformPauli)` uses uniform nonidentity Paulis.
 Both uniform modes use the localized sites, their actual one- or two-qubit arity,

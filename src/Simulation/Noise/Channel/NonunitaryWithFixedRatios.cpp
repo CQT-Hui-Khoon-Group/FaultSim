@@ -145,6 +145,11 @@ bool NonunitaryWithFixedRatios::HasParameterIndependentConditionalDistribution(s
   return true;
 }
 
+bool NonunitaryWithFixedRatios::ComputesQuasiDistributionDirectly(std::size_t numQubits) const {
+  (void)numQubits;
+  return true;
+}
+
 std::pair<double, double> NonunitaryWithFixedRatios::GetInfidelityPerStrength(std::size_t numQubits) const {
   const auto cachedIt = infidelityPerStrengthByQubitCount.find(numQubits);
   if (cachedIt != infidelityPerStrengthByQubitCount.end()) {

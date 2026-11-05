@@ -34,6 +34,7 @@
 #include <memory>
 #include <numeric>
 #include <random>
+#include <set>
 #include <sstream>
 #include <test_paths.hpp>
 #include <thread>
@@ -1251,6 +1252,74 @@ TEST_F(DecodingTest, MWPMRefreshCoversAmplitudeDampingSupportAcrossConfiguredRan
     noise.localization().UpdateNoiseParameter(noiseParameter, 0);
     noise.localization().ConstructNoiseMap(encoding, noise);
     EXPECT_NO_THROW(decoding.RefreshDecoderWeights(encoding, noise, circuitIdentifier));
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief MWPM two-qubit fault tables match the operations sampled by directly computed channels.
+////////////////////////////////////////////////////////////
+TEST_F(DecodingTest, MWPMTwoQubitTopologyUsesDirectlyComputedChannelSupport) {
+  const std::string circuitIdentifier = "Memory(+Z)";
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+      {circuitIdentifier, {{{"I", {QubitCoordinates{0, 0}}}}}}};
+  const PauliEigenstate initialization;
+  const PauliOperator observable{false, {{QubitCoordinates{0, 0}, 'Z'}}};
+  const CircuitConfigurationMap initializationObservableConfigs = {{initialization, {{observable, circuitIdentifier}}}};
+  const std::vector<double> noiseParameters = {1e-5, std::sqrt(1e-7), 1e-2};
+
+  for (const std::string channelName : {"Depolarizing(X:1|Y:1|Z:20)", "PauliTwirling(AmplitudeDamping)"}) {
+    SCOPED_TRACE(channelName);
+    const ScopedDecodingResourcesRoot resourcesRoot(
+        std::filesystem::temp_directory_path() / "FaultSimDirectChannelSupportMwpmTest");
+    RESET_CACHE = true;
+    LOGGING = Logging::NONE;
+
+    Encoding encoding("RepetitionCode(X|2)", "StabilizerState");
+    Noise noise(channelName + "[CircuitLevel(1)]", {1e-5, 1e-2, 3});
+    encoding().Initialize(circuitLayouts, initializationObservableConfigs, noise, false, false, "StabilizerState");
+    noise.localization().Initialize(encoding, noise);
+    noise.localization().UpdateNoiseParameter(1e-2, 0);
+    noise.localization().ConstructNoiseMap(encoding, noise);
+
+    const auto& localizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
+    const auto& localizedMultipliers = noise.localization().GetEncodedLocalizedMultipliers();
+    ASSERT_EQ(localizedSchedule.size(), localizedMultipliers.size());
+    std::size_t twoQubitSiteCount = 0;
+    for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
+      const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
+      const int channelQubitArity = FaultOutcomeChannelArity(noise, circuitLocation);
+      if (channelQubitArity != 2) {
+        continue;
+      }
+      ++twoQubitSiteCount;
+      const auto& channel = noise.GetChannel(channelIndex);
+      ASSERT_TRUE(channel().ComputesQuasiDistributionDirectly(2));
+      std::set<std::string> sampledLabels;
+      for (const double noiseParameter : noiseParameters) {
+        const double physicalMetricValue = noise.RelativePhysicalMetricValues()
+            ? (localizedMultipliers[siteIndex] * noiseParameter)
+            : localizedMultipliers[siteIndex];
+        const double channelInfidelity =
+            channel().ResolveChannelInfidelity(physicalMetricValue, 2, noise.GetPhysicalMetric());
+        for (const auto& [label, probability] : channel().GetSamplingDistribution(channelInfidelity, 2, 0.0)) {
+          if (label != "I" && probability > 0.0) {
+            sampledLabels.insert(label);
+          }
+        }
+      }
+      const auto tableLabels =
+          FaultOutcomeOperationLabels(noise, circuitLocation, channelIndex, localizedMultipliers[siteIndex], 1e-2);
+      EXPECT_EQ(std::set<std::string>(tableLabels.begin(), tableLabels.end()), sampledLabels);
+    }
+    EXPECT_GT(twoQubitSiteCount, 0U);
+
+    Decoding decoding({"MWPM"});
+    ASSERT_NO_THROW(decoding.Initialize(encoding, noise, circuitIdentifier));
+    for (const double noiseParameter : noiseParameters) {
+      noise.localization().UpdateNoiseParameter(noiseParameter, 0);
+      noise.localization().ConstructNoiseMap(encoding, noise);
+      EXPECT_NO_THROW(decoding.RefreshDecoderWeights(encoding, noise, circuitIdentifier));
+    }
   }
 }
 

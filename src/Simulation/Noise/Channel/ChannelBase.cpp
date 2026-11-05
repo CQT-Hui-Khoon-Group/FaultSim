@@ -422,6 +422,11 @@ bool ChannelBase::HasParameterIndependentConditionalDistribution(std::size_t num
   return false;
 }
 
+bool ChannelBase::ComputesQuasiDistributionDirectly(std::size_t numQubits) const {
+  (void)numQubits;
+  return false;
+}
+
 const KrausMap& ChannelBase::GetQuestKrausMap(const double channelInfidelity, const std::size_t numQubits) const {
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
   auto& cachedMapsForQubitCount = cachedQuestKrausMaps[numQubits];

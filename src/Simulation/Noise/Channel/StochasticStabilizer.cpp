@@ -644,6 +644,10 @@ bool StochasticStabilizer::HasParameterIndependentConditionalDistribution(std::s
   return numQubits == 1 || numQubits == 2;
 }
 
+bool StochasticStabilizer::ComputesQuasiDistributionDirectly(std::size_t numQubits) const {
+  return numQubits == 1 || numQubits == 2;
+}
+
 std::pair<double, double> StochasticStabilizer::GetInfidelityPerStrength(std::size_t numQubits) const {
   const auto cachedIt = infidelityPerStrengthByQubitCount.find(numQubits);
   if (cachedIt != infidelityPerStrengthByQubitCount.end()) {

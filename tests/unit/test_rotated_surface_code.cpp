@@ -3631,6 +3631,111 @@ TEST_F(RotatedSurfaceCodeTest, LiteralStochasticPriorsCorrectEverySingleFaultAtD
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief MWPM corrects every positive single-fault branch of two-qubit gate channels at distance three.
+///
+/// Covers direct Pauli constructions with fixed and strength-dependent fault mixes, two-qubit
+/// stabilizer channels without Pauli operations, and stable-region decompositions whose two-qubit
+/// support contains compound Clifford operations. All six memory preparations are checked.
+////////////////////////////////////////////////////////////
+TEST_F(RotatedSurfaceCodeTest, TwoQubitGateChannelsCorrectEverySingleFaultAtDistanceThree) {
+  const ScopedRotatedResourcesRoot resourcesRoot(GetTestResourcesPath() / "TwoQubitGateSingleFaultTest");
+  const auto memoryComponents = Memory::GetComponentCircuitConfigurations(MEMORY_AVG);
+  std::unordered_map<std::string, CircuitLayout> circuits;
+  CircuitConfigurationMap contexts;
+  for (const auto& circuitId : memoryComponents) {
+    const auto eigenstate = MemoryEigenstateFromCircuitId(circuitId);
+    circuits[circuitId] = {{{"I", {{0, 0}}}}};
+    contexts[BuildRotatedMemoryInitialization(eigenstate)].push_back(
+        {BuildRotatedMemoryObservable(eigenstate), circuitId});
+  }
+  std::size_t nonPauliTwoQubitBranches = 0;
+  for (const std::string channelName :
+       {"Depolarizing",
+        "Depolarizing(X:1|Y:1|Z:20)",
+        "StochasticStabilizer(3|7)",
+        "StochasticStabilizer(4|0)",
+        "PauliTwirling(AmplitudeDamping)",
+        "Unitary(Z)",
+        "AmplitudeDamping"}) {
+    SCOPED_TRACE(channelName);
+    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+    RotatedValidationAccessor accessor("3", "StabilizerState");
+    Noise noise(channelName + "[GateLevel(1)]", {1e-3, 1e-3, 1});
+    noise.localization().UpdateNoiseParameter(1e-3, 1);
+    InitializeRotatedExperiment(encoding, accessor, noise, circuits, contexts, "StabilizerState");
+    Decoding decoding({"MWPM"});
+    ASSERT_NO_THROW(decoding.Initialize(encoding, noise, "Memory(AVG)"));
+    std::map<std::string, std::set<std::string>> activeLabels;
+    std::map<std::string, int> arityByLocation;
+    const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+    const auto& multipliers = noise.localization().GetEncodedLocalizedMultipliers();
+    for (std::size_t site = 0; site < schedule.size(); ++site) {
+      const auto& [location, channelIndex] = schedule[site];
+      const int arity = FaultOutcomeChannelArity(noise, location);
+      arityByLocation[RotatedLocationKey(location)] = arity;
+      const auto& physicalChannel = noise.GetChannel(channelIndex);
+      const double metric = (noise.RelativePhysicalMetricValues() ? multipliers[site] * 1e-3 : multipliers[site]);
+      const double infidelity = physicalChannel().ResolveChannelInfidelity(metric, arity, noise.GetPhysicalMetric());
+      for (const auto& [label, probability] :
+           physicalChannel().GetSamplingDistribution(infidelity, arity, noise.GetDecompositionApproximationTolerance())) {
+        if (label != "I" && probability > 0.0) {
+          activeLabels[RotatedLocationKey(location)].insert(label);
+        }
+      }
+    }
+    for (const auto& circuitId : memoryComponents) {
+      const auto eigenstate = MemoryEigenstateFromCircuitId(circuitId);
+      const char axis = eigenstate[1];
+      const auto events =
+          accessor.GetFaultOutcomesForInit(noise, "Memory", BuildRotatedMemoryInitialization(eigenstate));
+      std::map<std::set<std::string>, bool> predictionsBySyndrome;
+      std::map<int, std::size_t> checked;
+      std::size_t failures = 0;
+      std::string firstFailure;
+      for (const auto& event : events) {
+        const std::string locationKey = RotatedLocationKey(event.circuitLocation);
+        if (!activeLabels[locationKey].contains(event.faultOperationType)) {
+          continue;
+        }
+        const int arity = arityByLocation.at(locationKey);
+        const bool isPauli = (event.faultOperationType.find_first_not_of("IXYZ|") == std::string::npos);
+        for (const auto& outcome : event.outcomes) {
+          if (outcome.probability <= 0.0) {
+            continue;
+          }
+          std::set<std::string> pattern;
+          for (const auto& detector : outcome.detectors) {
+            pattern.insert(FaultOutcomeDetectorKey(detector));
+          }
+          auto [prediction, inserted] = predictionsBySyndrome.try_emplace(pattern);
+          if (inserted) {
+            const auto decoded = decoding.DecodeWithContext(accessor, noise, circuitId, outcome.detectors);
+            ASSERT_TRUE(decoded.contains("MWPM"));
+            prediction->second = RotatedLogicalFlipsAnticommuteWithAxis(decoded.at("MWPM"), {0, 0}, axis);
+          }
+          const bool actual = RotatedLogicalFlipsAnticommuteWithAxis(outcome.observables, {0, 0}, axis);
+          ++checked[arity];
+          if (arity == 2 && !isPauli) {
+            ++nonPauliTwoQubitBranches;
+          }
+          if (actual != prediction->second) {
+            ++failures;
+            if (firstFailure.empty()) {
+              firstFailure = event.faultOperationType + " at " + locationKey + " branch=" +
+                  std::to_string(outcome.branchId);
+            }
+          }
+        }
+      }
+      ASSERT_GT(checked[2], 0U) << "axis=" << axis;
+      EXPECT_EQ(failures, 0U) << "axis=" << axis << " one-qubit=" << checked[1] << " two-qubit=" << checked[2] << " "
+                              << firstFailure;
+    }
+  }
+  EXPECT_GT(nonPauliTwoQubitBranches, 0U);
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Check seeded Clifford/reset faults through the code's correction order using conditioned branches.
 ///
 /// @param distance Code distance.

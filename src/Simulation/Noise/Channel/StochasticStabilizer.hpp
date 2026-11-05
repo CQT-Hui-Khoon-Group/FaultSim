@@ -103,6 +103,14 @@ class StochasticStabilizer : public ChannelBase {
     bool HasParameterIndependentConditionalDistribution(std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Reports the direct one- and two-qubit construction used at zero approximation tolerance.
+    ///
+    /// @param numQubits Channel arity.
+    /// @return True for one and two qubits.
+    ////////////////////////////////////////////////////////////
+    bool ComputesQuasiDistributionDirectly(std::size_t numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Resolves WRST infidelity using exact linear strength scaling.
     ///
     /// @param targetInfidelity Target WRST channel infidelity.

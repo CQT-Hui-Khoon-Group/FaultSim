@@ -213,6 +213,11 @@ bool Depolarizing::HasParameterIndependentConditionalDistribution(std::size_t nu
   return numQubits == 1 || (pauliRatios.at("X") == pauliRatios.at("Y") && pauliRatios.at("X") == pauliRatios.at("Z"));
 }
 
+bool Depolarizing::ComputesQuasiDistributionDirectly(std::size_t numQubits) const {
+  (void)numQubits;
+  return true;
+}
+
 double Depolarizing::ComputeChannelStrengthAtTargetInfidelity(double targetInfidelity, std::size_t numQubits) const {
   const bool allRatiosEqual =
       (pauliRatios.at("X") == pauliRatios.at("Y") && pauliRatios.at("X") == pauliRatios.at("Z"));

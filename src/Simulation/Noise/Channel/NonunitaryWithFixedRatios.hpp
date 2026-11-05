@@ -77,6 +77,14 @@ class NonunitaryWithFixedRatios : public ChannelBase {
     bool HasParameterIndependentConditionalDistribution(std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Reports the direct fixed-ratio construction used at zero approximation tolerance.
+    ///
+    /// @param numQubits Channel arity; unused by this override.
+    /// @return True for every arity.
+    ////////////////////////////////////////////////////////////
+    bool ComputesQuasiDistributionDirectly(std::size_t numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Resolves WRST infidelity using the channel's linear strength scaling.
     ///
     /// Uses calibrated slopes for one and two qubits and delegates other

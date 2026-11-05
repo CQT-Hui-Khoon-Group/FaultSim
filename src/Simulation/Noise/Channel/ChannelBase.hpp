@@ -304,6 +304,18 @@ class ChannelBase {
     virtual bool HasParameterIndependentConditionalDistribution(std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Returns whether the zero-tolerance quasi-distribution comes from the channel's own
+    ///        construction rather than from the stable channel-distribution regions.
+    ///
+    /// Decoder fault tables use the operations a direct construction samples, because the stable
+    /// regions may describe the same channel with a different operation support.
+    ///
+    /// @param numQubits Number of qubits acted on by the channel.
+    /// @return False for the generic numerical decomposition.
+    ////////////////////////////////////////////////////////////
+    virtual bool ComputesQuasiDistributionDirectly(std::size_t numQubits) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Retrieves a cached QuEST Kraus map for direct density-matrix evolution.
     ///
     /// Builds the map from @c GetKrausOperators on first use and owns the QuEST

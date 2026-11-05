@@ -94,6 +94,14 @@ class PauliTwirling : public ChannelBase {
         double approximationTolerance = 0.0) const override;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Reports the direct twirled Pauli construction used at zero approximation tolerance.
+    ///
+    /// @param numQubits Channel arity; unused by this override.
+    /// @return True for every arity.
+    ////////////////////////////////////////////////////////////
+    bool ComputesQuasiDistributionDirectly(std::size_t numQubits) const override;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Generates Pauli-twirled Kraus operators for an inner channel strength.
     ///
     /// @param channelStrength Inner channel strength parameter.

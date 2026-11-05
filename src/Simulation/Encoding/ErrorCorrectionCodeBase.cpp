@@ -1788,7 +1788,8 @@ std::vector<std::string> FaultOutcomeOperationLabels(
   }
 
   if (noise.GetDecompositionApproximationTolerance() == 0.0 &&
-      !channel().HasParameterIndependentConditionalDistribution(channelQubitArity)) {
+      !channel().HasParameterIndependentConditionalDistribution(channelQubitArity) &&
+      !channel().ComputesQuasiDistributionDirectly(channelQubitArity)) {
     double maximumChannelInfidelity = 0.0;
     for (const double configuredNoiseParameter : configuredNoiseParameters) {
       const double effectivePhysicalMetricValue = noise.RelativePhysicalMetricValues()

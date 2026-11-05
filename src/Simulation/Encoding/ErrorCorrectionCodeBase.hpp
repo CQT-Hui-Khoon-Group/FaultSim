@@ -724,10 +724,13 @@ std::string FaultOutcomeEventKey(const CircuitLocation& circuitLocation, const s
 /// @brief Lists operation labels required in a single-fault outcome table.
 ///
 /// Adaptive single-qubit-only localization uses all single-qubit stabilizer-channel
-/// labels. Genuine two-qubit localization uses the union of stable channel
-/// supports needed across the configured noise range so one decoder topology
-/// remains valid when weights are refreshed between physical-metric points.
-/// Uniform policies use their fixed compact catalogues independently of channel support.
+/// labels. Genuine two-qubit localization uses the operations the channel samples at
+/// every configured noise point. Channels whose exact decomposition comes from the stable
+/// channel-distribution regions, and whose conditional distribution depends on the noise
+/// parameter, use the union of stable channel supports needed across the configured noise
+/// range so one decoder topology remains valid when weights are refreshed between
+/// physical-metric points. Uniform policies use their fixed compact catalogues independently
+/// of channel support.
 ///
 /// @param noise Noise object whose channel/localization settings are active.
 /// @param circuitLocation Localized circuit operation.
