@@ -27,8 +27,8 @@ parentheses and avoid redundant pairs.
 ### C++ Standards
 
 - **C++ Standard**: C++23
-- **Compiler**: GCC 14+ or Clang 16+
-- **Build System**: CMake 4.1+
+- **Compiler**: GCC 12+ or Clang 18+ with libstdc++ and TBB (Homebrew GCC on macOS)
+- **Build System**: CMake 3.28+ with Ninja
 
 ### Parallel Execution
 
@@ -522,8 +522,8 @@ Braces and Spacing.
 Configure the native project, build the excluded test target explicitly, and run both registered CTest entries:
 
 ```bash
-cmake -S . -B build
-cmake --build build --target tests -j
+cmake -S . -B build -G Ninja
+cmake --build build --target tests
 ctest --test-dir build --output-on-failure
 ```
 
@@ -651,10 +651,11 @@ Closes #(issue number)
    cd FaultSim
    ```
 
-3. **Install the native prerequisites listed in `README.md`, then configure the native build**
+3. **Install the dependencies and build** (see Installation in `README.md`)
    ```bash
-   cmake -S . -B build
-   cmake --build build -j
+   scripts/install-deps.sh
+   cmake -S . -B build -G Ninja
+   cmake --build build
    ```
 
 4. **Create a feature branch**

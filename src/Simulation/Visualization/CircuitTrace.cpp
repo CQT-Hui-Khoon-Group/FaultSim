@@ -70,9 +70,10 @@ std::string ShellPath(const std::filesystem::path& path) {
 }
 
 void RequireAnimationEncoder() {
-  static const bool available = (RunShellCommand("command -v ffmpeg >/dev/null 2>&1") == 0);
+  static const bool available =
+      (RunShellCommand("ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx264") == 0);
   if (!available) {
-    throw std::runtime_error("Circuit animations require FFmpeg for MP4 output.");
+    throw std::runtime_error("Circuit animations require FFmpeg with the libx264 encoder for MP4 output.");
   }
 }
 
@@ -3528,7 +3529,7 @@ std::map<double, std::set<std::size_t>> DiagramStrata(
     } catch (const std::exception&) {
       continue;
     }
-    if (consumed != reference.path().filename().string().size() || !std::isfinite(value) || value < 0) {
+    if (consumed != reference.path().filename().string().size() || !IsFiniteDistributionDouble(value) || value < 0) {
       continue;
     }
     if (backend != "StabilizerState") {

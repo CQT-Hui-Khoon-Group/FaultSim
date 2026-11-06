@@ -108,7 +108,7 @@ double NonunitaryWithDilutedUnitaryKraus::ParseAngle(const std::string& token) {
   }
 
   const double rangeTolerance = 64.0 * std::numeric_limits<double>::epsilon() * M_PI;
-  if (!std::isfinite(angle) || angle <= 0.0 || angle > M_PI + rangeTolerance) {
+  if (angle <= 0.0 || angle > M_PI + rangeTolerance) {
     throw std::invalid_argument("NonunitaryWithDilutedUnitaryKraus fixed angle must lie in (0, PI].");
   }
   return std::min(angle, M_PI);
@@ -155,7 +155,7 @@ void NonunitaryWithDilutedUnitaryKraus::GenerateRandomAxes() {
   while (randomAxes.size() < numUnitaryBranches) {
     Eigen::Vector3d axis(normalDistribution(generator), normalDistribution(generator), normalDistribution(generator));
     const double norm = axis.norm();
-    if (!axis.allFinite() || !std::isfinite(norm) || norm <= 1e-12) {
+    if (norm <= 1e-12) {
       continue;
     }
     randomAxes.push_back(axis / norm);
@@ -207,7 +207,7 @@ void NonunitaryWithDilutedUnitaryKraus::LoadRandomAxesFromFile(const std::filesy
       axis(component) = value;
     }
     const double norm = axis.norm();
-    if (!file || !axis.allFinite() || !std::isfinite(norm) || std::abs(norm - 1.0) > 1e-10) {
+    if (!file || !ChannelBaseIsFiniteChannelDouble(norm) || std::abs(norm - 1.0) > 1e-10) {
       throw std::runtime_error("NonunitaryWithDilutedUnitaryKraus::LoadRandomAxesFromFile: invalid axis data.");
     }
     randomAxes.push_back(axis);
@@ -227,7 +227,7 @@ void NonunitaryWithDilutedUnitaryKraus::InvalidateEnsembleCaches() const {
 std::vector<Eigen::MatrixXcd> NonunitaryWithDilutedUnitaryKraus::GenerateKrausOperators(
     double channelStrength,
     std::size_t numQubits) const {
-  if (!std::isfinite(channelStrength) || channelStrength < 0.0 || channelStrength > 1.0) {
+  if (channelStrength < 0.0 || channelStrength > 1.0) {
     throw std::invalid_argument(
         "NonunitaryWithDilutedUnitaryKraus::GenerateKrausOperators: dilution probability must lie in [0, 1].");
   }

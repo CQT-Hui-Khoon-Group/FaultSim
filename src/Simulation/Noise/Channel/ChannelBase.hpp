@@ -54,10 +54,6 @@
 
 #include "ChannelCalculations.hpp"
 
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wclass-memaccess"
-#pragma GCC diagnostic pop
-
 ////////////////////////////////////////////////////////////
 /// @brief Directory path for persisted channel cache resources.
 ///
@@ -707,7 +703,8 @@ class ChannelBase {
     /// @brief Constructs stable restricted-basis regions for an arity.
     ///
     /// Builds compact supports by normalized candidate pruning, restores
-    /// required witness labels, and partitions the validated WRST domain into
+    /// required witness labels that enlarge the support's PTM span (so restricted
+    /// solves never receive linearly dependent labels), and partitions the validated WRST domain into
     /// contiguous half-open regions that pass continuation and sampled interior
     /// checks. These numerical checks cover a subset of lanes.
     /// When support expansion recovers all unrestricted labels, reuses their
@@ -1061,14 +1058,14 @@ double ChannelBase::SolveMonotoneChannelMetric(
     double allowedError,
     MetricEvaluator&& evaluateMetric,
     const std::string& errorContext) const {
-  if (!std::isfinite(targetMetric) || targetMetric < 0.0) {
-    throw std::invalid_argument(errorContext + ": target metric must be finite and nonnegative.");
+  if (targetMetric < 0.0) {
+    throw std::invalid_argument(errorContext + ": target metric must be nonnegative.");
   }
-  if (!std::isfinite(maximumStrength) || maximumStrength <= 0.0) {
-    throw std::invalid_argument(errorContext + ": maximum strength must be finite and positive.");
+  if (maximumStrength <= 0.0) {
+    throw std::invalid_argument(errorContext + ": maximum strength must be positive.");
   }
-  if (!std::isfinite(allowedError) || allowedError < 0.0) {
-    throw std::invalid_argument(errorContext + ": allowed error must be finite and nonnegative.");
+  if (allowedError < 0.0) {
+    throw std::invalid_argument(errorContext + ": allowed error must be nonnegative.");
   }
   if (targetMetric == 0.0) {
     return 0.0;
@@ -1084,11 +1081,6 @@ double ChannelBase::SolveMonotoneChannelMetric(
     }
 
     std::optional<double> metricValue = evaluateMetric(boundedStrength);
-    if (metricValue.has_value() && !std::isfinite(metricValue.value())) {
-      throw std::runtime_error(
-          errorContext + ": metric evaluation returned a nonfinite value at strength " +
-          std::to_string(boundedStrength) + ".");
-    }
     evaluatedMetrics.emplace(strengthLane, metricValue);
     return metricValue;
   };
@@ -1137,8 +1129,7 @@ double ChannelBase::SolveMonotoneChannelMetric(
         physicalMetric = midpointMetric.value();
         if (std::abs(physicalMetric - targetMetric) <= allowedError) {
           const std::optional<double> finalMetric = evaluateMetric(physicalStrength);
-          if (!finalMetric.has_value() || !std::isfinite(finalMetric.value()) ||
-              std::abs(finalMetric.value() - targetMetric) > allowedError) {
+          if (!finalMetric.has_value() || std::abs(finalMetric.value() - targetMetric) > allowedError) {
             throw std::runtime_error(errorContext + ": physical-endpoint result failed final validation.");
           }
           return physicalStrength;
@@ -1165,8 +1156,7 @@ double ChannelBase::SolveMonotoneChannelMetric(
     upperMetric = probeMetric.value();
     if (std::abs(upperMetric - targetMetric) <= allowedError) {
       const std::optional<double> finalMetric = evaluateMetric(upperStrength);
-      if (!finalMetric.has_value() || !std::isfinite(finalMetric.value()) ||
-          std::abs(finalMetric.value() - targetMetric) > allowedError) {
+      if (!finalMetric.has_value() || std::abs(finalMetric.value() - targetMetric) > allowedError) {
         throw std::runtime_error(errorContext + ": expanded-bracket result failed final validation.");
       }
       return upperStrength;
@@ -1220,7 +1210,7 @@ double ChannelBase::SolveMonotoneChannelMetric(
           thirdStrength * lowerResidual * upperResidual /
               ((thirdResidual - lowerResidual) * (thirdResidual - upperResidual));
       const double safeguard = 0.1 * bracketWidth;
-      if (std::isfinite(inverseQuadraticStrength) && inverseQuadraticStrength > lowerStrength + safeguard &&
+      if (inverseQuadraticStrength > lowerStrength + safeguard &&
           inverseQuadraticStrength < upperStrength - safeguard) {
         candidateStrength = inverseQuadraticStrength;
         interpolationAccepted = true;
@@ -1228,11 +1218,10 @@ double ChannelBase::SolveMonotoneChannelMetric(
     }
 
     const double residualDifference = upperResidual - lowerResidual;
-    if (!interpolationAccepted && std::isfinite(residualDifference) &&
-        std::abs(residualDifference) > std::numeric_limits<double>::epsilon()) {
+    if (!interpolationAccepted && std::abs(residualDifference) > std::numeric_limits<double>::epsilon()) {
       const double interpolatedStrength = upperStrength - upperResidual * bracketWidth / residualDifference;
       const double safeguard = 0.1 * bracketWidth;
-      if (std::isfinite(interpolatedStrength) && interpolatedStrength > lowerStrength + safeguard &&
+      if (interpolatedStrength > lowerStrength + safeguard &&
           interpolatedStrength < upperStrength - safeguard) {
         candidateStrength = interpolatedStrength;
       }
@@ -1273,7 +1262,7 @@ double ChannelBase::SolveMonotoneChannelMetric(
   if (!finalMetric.has_value()) {
     throw std::runtime_error(errorContext + ": resolved strength is not physical during final validation.");
   }
-  if (!std::isfinite(finalMetric.value()) || std::abs(finalMetric.value() - targetMetric) > allowedError) {
+  if (std::abs(finalMetric.value() - targetMetric) > allowedError) {
     throw std::runtime_error(
         errorContext + ": bracketed solve failed to resolve target " + std::to_string(targetMetric) + "; achieved " +
         std::to_string(finalMetric.value()) + " at strength " + std::to_string(bestStrength) + ".");

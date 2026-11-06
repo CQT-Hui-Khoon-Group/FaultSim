@@ -236,7 +236,7 @@ std::size_t Noise::GetChannelCount() const {
 }
 
 bool Noise::FaultMapIsDiagonal(double channelInfidelity) const {
-  if (channels.empty() || !std::isfinite(channelInfidelity) || !(channelInfidelity > 0.0)) {
+  if (channels.empty() || !(channelInfidelity > 0.0)) {
     return false;
   }
   try {

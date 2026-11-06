@@ -298,7 +298,7 @@ TEST_F(StabilizerGeneratorsMathTest, ConjugatePauliOperators_MatchesEvolveStabil
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerGeneratorsMathTest, ConjugatePauliOperators_InverseConvention) {
   const PauliOperator xPauli{false, {{{0}, 'X'}}};
-  const CircuitLayout sCircuit = {{{"S", {{{0}}}}}};
+  const CircuitLayout sCircuit = {{{"S", {{0}}}}};
   const auto forwardConjugated = StabilizerState::ConjugatePauliOperators({xPauli}, sCircuit, false);
   const auto inverseConjugated = StabilizerState::ConjugatePauliOperators({xPauli}, sCircuit, true);
   ASSERT_EQ(forwardConjugated.size(), 1u);

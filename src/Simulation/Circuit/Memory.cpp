@@ -532,8 +532,8 @@ std::size_t Memory::SelectWorstCaseReferencePhysicalMetricIndex(
   });
 
   for (std::size_t candidateIndex : indices) {
-    double minY = std::numeric_limits<double>::infinity();
-    double maxY = -std::numeric_limits<double>::infinity();
+    double minY = std::numeric_limits<double>::max();
+    double maxY = std::numeric_limits<double>::lowest();
     for (const auto& [componentConfig, componentDataVectors] : alignedComponentResults) {
       (void)componentConfig;
       const double y = componentDataVectors[1][candidateIndex];
@@ -790,8 +790,7 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(const Eigen::MatrixXd&
     const double dualBound = SCIPgetDualbound(scip);
     const bool acceptedStatus = (status == SCIP_STATUS_OPTIMAL || status == SCIP_STATUS_GAPLIMIT);
     const bool acceptedGap =
-        (std::isfinite(primalBound) && std::isfinite(dualBound) &&
-         std::fabs(primalBound - dualBound) <= MEMORY_SCIP_ABSOLUTE_GAP);
+        (std::fabs(primalBound - dualBound) <= MEMORY_SCIP_ABSOLUTE_GAP);
     if (!acceptedStatus && !acceptedGap) {
       throw std::runtime_error(
           "Memory::SolveWorstInfidelityStateWithScip: SCIP did not reach an acceptable global solution");
@@ -1054,8 +1053,7 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
     const double dualBound = SCIPgetDualbound(scip);
     const bool acceptedStatus = (status == SCIP_STATUS_OPTIMAL || status == SCIP_STATUS_GAPLIMIT);
     const bool acceptedGap =
-        (std::isfinite(primalBound) && std::isfinite(dualBound) &&
-         std::fabs(primalBound - dualBound) <= MEMORY_SCIP_ABSOLUTE_GAP);
+        (std::fabs(primalBound - dualBound) <= MEMORY_SCIP_ABSOLUTE_GAP);
     if (!acceptedStatus && !acceptedGap) {
       throw std::runtime_error(
           "Memory::SolveLowestVarianceWorstStateWithScip: SCIP did not reach an acceptable global solution");
@@ -1272,8 +1270,7 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
     const double dualBound = SCIPgetDualbound(scip);
     const bool acceptedStatus = (status == SCIP_STATUS_OPTIMAL || status == SCIP_STATUS_GAPLIMIT);
     const bool acceptedGap =
-        (std::isfinite(primalBound) && std::isfinite(dualBound) &&
-         std::fabs(primalBound - dualBound) <= MEMORY_SCIP_ABSOLUTE_GAP);
+        (std::fabs(primalBound - dualBound) <= MEMORY_SCIP_ABSOLUTE_GAP);
     if (!acceptedStatus && !acceptedGap) {
       throw std::runtime_error(
           "Memory::SolveMinimumVarianceDecompositionWithScip: SCIP did not reach an acceptable global solution");

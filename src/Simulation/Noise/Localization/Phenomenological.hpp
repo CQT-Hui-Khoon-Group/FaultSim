@@ -65,7 +65,8 @@ class Phenomenological : public LocalizationBase {
     /// @param operationLevel The level of the operation (Logical or Encoded).
     /// @return True if the phenomenological localization marks the operation noisy.
     ////////////////////////////////////////////////////////////
-    bool IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel = "Encoded") const;
+    bool IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel = "Encoded")
+        const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a clone of the Phenomenological localization object.

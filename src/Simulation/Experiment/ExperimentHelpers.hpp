@@ -130,14 +130,14 @@ struct ExperimentStats {
     double totalConfigurationAttempts = 0.0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Smallest retained-trial expectation; infinity when no trials are retained.
+    /// @brief Smallest retained-trial expectation; the largest finite double until one is recorded.
     ////////////////////////////////////////////////////////////
-    double minimumTrialExpectation = std::numeric_limits<double>::infinity();
+    double minimumTrialExpectation = std::numeric_limits<double>::max();
 
     ////////////////////////////////////////////////////////////
-    /// @brief Largest retained-trial expectation; negative infinity when no trials are retained.
+    /// @brief Largest retained-trial expectation; the lowest finite double until one is recorded.
     ////////////////////////////////////////////////////////////
-    double maximumTrialExpectation = -std::numeric_limits<double>::infinity();
+    double maximumTrialExpectation = std::numeric_limits<double>::lowest();
 };
 
 ////////////////////////////////////////////////////////////

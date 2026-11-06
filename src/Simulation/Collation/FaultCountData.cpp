@@ -17,7 +17,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
@@ -364,6 +366,9 @@ bool CanAggregateFaultCountAcrossComponents(const std::vector<FaultCountData>& c
     std::map<double, std::vector<double>> a;
     std::map<double, std::vector<double>> b;
     const auto Index = [](const auto& table, auto& indexed) {
+      const auto IsFinite = [](double value) {
+        return (std::bit_cast<std::uint64_t>(value) & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL;
+      };
       for (const auto& column : table) {
         if (column.size() != table[0].size()) {
           return false;
@@ -372,12 +377,12 @@ bool CanAggregateFaultCountAcrossComponents(const std::vector<FaultCountData>& c
       for (std::size_t i = 0; i < table[0].size(); ++i) {
         std::vector<double> values;
         for (std::size_t c = 1; c < table.size(); ++c) {
-          if (!std::isfinite(table[c][i])) {
+          if (!IsFinite(table[c][i])) {
             return false;
           }
           values.push_back(table[c][i]);
         }
-        if (!std::isfinite(table[0][i]) || !indexed.emplace(table[0][i], values).second) {
+        if (!IsFinite(table[0][i]) || !indexed.emplace(table[0][i], values).second) {
           return false;
         }
       }

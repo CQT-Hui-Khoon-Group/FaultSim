@@ -131,10 +131,6 @@ std::unordered_map<std::string, double> PauliTwirling::CalculateTwirledPauliDist
       probability += std::norm(coefficient);
     }
 
-    if (!std::isfinite(probability)) {
-      throw std::runtime_error("PauliTwirling::CalculateTwirledPauliDistribution: non-finite Pauli probability.");
-    }
-
     if (std::abs(probability) <= PAULI_TWIRLING_ZERO_TOLERANCE) {
       probability = 0.0;
     }
@@ -143,7 +139,7 @@ std::unordered_map<std::string, double> PauliTwirling::CalculateTwirledPauliDist
     total += probability;
   }
 
-  if (!std::isfinite(total) || total <= 0.0) {
+  if (total <= 0.0) {
     throw std::runtime_error("PauliTwirling::CalculateTwirledPauliDistribution: invalid probability sum.");
   }
 
@@ -177,7 +173,7 @@ std::vector<Eigen::MatrixXcd> PauliTwirling::BuildTwirledKrausOperators(
   krausOperators.reserve(distribution.size());
 
   for (const auto& [label, probability] : distribution) {
-    if (probability < -PAULI_TWIRLING_ZERO_TOLERANCE || !std::isfinite(probability)) {
+    if (probability < -PAULI_TWIRLING_ZERO_TOLERANCE) {
       throw std::runtime_error("PauliTwirling::BuildTwirledKrausOperators: invalid Pauli probability.");
     }
 

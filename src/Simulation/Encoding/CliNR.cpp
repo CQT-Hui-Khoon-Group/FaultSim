@@ -61,7 +61,7 @@ std::function<double(std::size_t)> CliNR::GetAcceptancePredictor(
   Circuit::GetLogicalQubitAndGateCount(circuitConfig);
   std::map<std::size_t, double> successes;
   for (const auto& [k, s] : successesByFaultCount) {
-    if (!std::isfinite(s) || s < 0 || !successes.emplace(k, s).second) {
+    if (s < 0 || !successes.emplace(k, s).second) {
       throw std::invalid_argument("CliNR acceptance: invalid or duplicate accepted counts");
     }
   }
@@ -70,7 +70,7 @@ std::function<double(std::size_t)> CliNR::GetAcceptancePredictor(
   double total = 0;
   double accepted = 0;
   for (const auto& [k, n] : trialsByFaultCount) {
-    if (!seen.insert(k).second || !successes.contains(k) || !std::isfinite(n) || n < successes.at(k)) {
+    if (!seen.insert(k).second || !successes.contains(k) || n < successes.at(k)) {
       throw std::invalid_argument("CliNR acceptance: inconsistent proposal counts");
     }
     const double s = successes.at(k);
@@ -147,19 +147,19 @@ std::size_t CliNR::CalculateNumSubcircuits(
     const std::size_t numLogicalQubits,
     const std::size_t gateCount,
     const double physicalMetricValue) {
-  if (!std::isfinite(gateOverhead) || gateOverhead <= 0.0) {
+  if (gateOverhead <= 0.0) {
     throw std::invalid_argument("CliNR::CalculateNumSubcircuits: gate overhead must be positive");
   }
   if (numLogicalQubits == 0) {
     throw std::invalid_argument("CliNR::CalculateNumSubcircuits: logical qubit count must be positive");
   }
-  if (!std::isfinite(physicalMetricValue) || physicalMetricValue < 0.0) {
+  if (physicalMetricValue < 0.0) {
     throw std::invalid_argument("CliNR::CalculateNumSubcircuits: physical metric value must be nonnegative");
   }
 
   const double estimatedNumSubcircuits =
       physicalMetricValue * numLogicalQubits * gateCount / (CLI_NR_NUMERICALLY_DERIVED_SUBCIRCUIT_SCALE * gateOverhead);
-  if (!std::isfinite(estimatedNumSubcircuits) || estimatedNumSubcircuits > std::numeric_limits<std::size_t>::max()) {
+  if (estimatedNumSubcircuits > static_cast<double>(std::numeric_limits<std::size_t>::max())) {
     throw std::overflow_error("CliNR::CalculateNumSubcircuits: calculated subcircuit count is too large");
   }
   const std::size_t roundedNumSubcircuits = std::ceil(estimatedNumSubcircuits);
@@ -219,7 +219,7 @@ std::pair<std::size_t, std::size_t> CliNR::ParseResolvedAttributes(const std::st
   const double parsedNumSubcircuits =
       ParsePositiveFloatingPoint(numSubcircuitsText, "CliNR::ParseResolvedAttributes subcircuit count");
   if (std::floor(parsedNumSubcircuits) != parsedNumSubcircuits ||
-      parsedNumSubcircuits > std::numeric_limits<std::size_t>::max()) {
+      parsedNumSubcircuits > static_cast<double>(std::numeric_limits<std::size_t>::max())) {
     throw std::invalid_argument(
         "CliNR::ParseResolvedAttributes: subcircuit count must be a positive integer: " + numSubcircuitsText);
   }

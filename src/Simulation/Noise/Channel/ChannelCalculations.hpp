@@ -62,10 +62,6 @@
 #include <utility>
 #include <vector>
 
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wclass-memaccess"
-#pragma GCC diagnostic pop
-
 ////////////////////////////////////////////////////////////
 /// Forward declaration of `ChannelBase` (full definition included where implementations require it).
 ////////////////////////////////////////////////////////////
@@ -1201,6 +1197,7 @@ std::unordered_map<std::string, double> SolveApproximateChannelDistribution(
 /// With A = sum(abs(c_i)), q_i = abs(c_i)/A and t = initialGamma/A,
 /// sum(sign_i*q_i*(B_i-I)) = t*(C-I)/initialGamma. The signed sum
 /// determines gamma and bounds negativity, allowing gamma to vary inside its PTM band.
+/// A is summed in label order, so the fit does not depend on map iteration order.
 ///
 /// @param channelPTM Target channel PTM.
 /// @param minimumDistribution Minimum-negativity decomposition; its identity weight sets gamma = 1 - c_I.

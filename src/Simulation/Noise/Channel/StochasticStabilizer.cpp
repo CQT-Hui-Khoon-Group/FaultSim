@@ -165,12 +165,12 @@ void StochasticStabilizer::GenerateRandomStabilizerRatios() {
 
   std::vector<double> weights(stabilizerCount, 1.0);
   if (stabilizerCount > 1) {
-    std::exponential_distribution<double> exponential(1.0);
+    std::uniform_real_distribution<double> uniform(0.0, std::nextafter(1.0, 0.0));
     long double total = 0.0;
     for (double& weight : weights) {
       do {
-        weight = exponential(generator);
-      } while (!std::isfinite(weight) || weight <= 0.0);
+        weight = -std::log1p(-uniform(generator));
+      } while (weight <= 0.0);
       total += weight;
     }
 
@@ -180,7 +180,7 @@ void StochasticStabilizer::GenerateRandomStabilizerRatios() {
       normalizedTotal += weights[weightIndex];
     }
     weights.back() = 1.0 - normalizedTotal;
-    if (!std::isfinite(weights.back()) || weights.back() <= 0.0) {
+    if (weights.back() <= 0.0) {
       throw std::runtime_error(
           "StochasticStabilizer::GenerateRandomStabilizerRatios: failed to generate strictly positive normalized "
           "weights.");
@@ -232,7 +232,8 @@ void StochasticStabilizer::LoadStabilizerRatiosFromFile(const std::filesystem::p
     double weight = 0.0;
     if (!file.read(
             label.data(), CheckedIntegerCast<std::streamsize>(labelLength, "StochasticStabilizer ratio label bytes")) ||
-        !file.read(reinterpret_cast<char*>(&weight), sizeof(weight)) || !std::isfinite(weight) || weight <= 0.0 ||
+        !file.read(reinterpret_cast<char*>(&weight), sizeof(weight)) || !ChannelBaseIsFiniteChannelDouble(weight) ||
+        weight <= 0.0 ||
         label == "I" || !GetStabilizerChannelPTMs(1).contains(label) || !loadedRatios.emplace(label, weight).second) {
       throw std::runtime_error("StochasticStabilizer::LoadStabilizerRatiosFromFile: invalid ratio entry.");
     }
@@ -247,7 +248,7 @@ void StochasticStabilizer::LoadStabilizerRatiosFromFile(const std::filesystem::p
     (void)label;
     weightSum += weight;
   }
-  if (!std::isfinite(weightSum) || std::abs(weightSum - 1.0) > 1e-12) {
+  if (std::abs(weightSum - 1.0) > 1e-12) {
     throw std::runtime_error(
         "StochasticStabilizer::LoadStabilizerRatiosFromFile: weights do not form a normalized simplex.");
   }
@@ -467,7 +468,7 @@ std::string StochasticStabilizer::BuildLocalLabel(const std::string& label, bool
 std::unordered_map<std::string, double> StochasticStabilizer::BuildStrengthDistribution(
     double channelStrength,
     std::size_t numQubits) const {
-  if (!std::isfinite(channelStrength) || channelStrength < 0.0 || channelStrength > 1.0) {
+  if (channelStrength < 0.0 || channelStrength > 1.0) {
     throw std::invalid_argument(
         "StochasticStabilizer::BuildStrengthDistribution: channel strength must lie in [0, 1].");
   }
@@ -511,12 +512,12 @@ std::unordered_map<std::string, double> StochasticStabilizer::BuildStrengthDistr
   double probabilitySum = 0.0;
   for (const auto& [label, probability] : distribution) {
     (void)label;
-    if (!std::isfinite(probability) || probability < 0.0) {
+    if (probability < 0.0) {
       throw std::runtime_error("StochasticStabilizer::BuildStrengthDistribution: generated an invalid probability.");
     }
     probabilitySum += probability;
   }
-  if (!std::isfinite(probabilitySum) || std::abs(probabilitySum - 1.0) > 1e-12) {
+  if (std::abs(probabilitySum - 1.0) > 1e-12) {
     throw std::runtime_error("StochasticStabilizer::BuildStrengthDistribution: probabilities are not normalized.");
   }
   return distribution;
@@ -557,8 +558,8 @@ std::vector<Eigen::MatrixXcd> StochasticStabilizer::GenerateKrausOperators(
   const Eigen::Index dimension = krausOperators.front().rows();
   Eigen::MatrixXcd completeness = Eigen::MatrixXcd::Zero(dimension, dimension);
   for (const Eigen::MatrixXcd& krausOperator : krausOperators) {
-    if (krausOperator.rows() != dimension || krausOperator.cols() != dimension || !krausOperator.allFinite()) {
-      throw std::runtime_error("StochasticStabilizer::GenerateKrausOperators: invalid Kraus dimensions or entries.");
+    if (krausOperator.rows() != dimension || krausOperator.cols() != dimension) {
+      throw std::runtime_error("StochasticStabilizer::GenerateKrausOperators: invalid Kraus dimensions.");
     }
     completeness += krausOperator.adjoint() * krausOperator;
   }
@@ -586,10 +587,10 @@ std::unordered_map<std::string, double> StochasticStabilizer::GetQuasiDistributi
       double probabilitySum = 0.0;
       bool valid = (!cachedDistribution.empty());
       for (const auto& [label, probability] : cachedDistribution) {
-        valid = (valid && !label.empty() && std::isfinite(probability) && probability >= 0.0);
+        valid = (valid && !label.empty() && probability >= 0.0);
         probabilitySum += probability;
       }
-      if (valid && std::isfinite(probabilitySum) && std::abs(probabilitySum - 1.0) <= 1e-12) {
+      if (valid && std::abs(probabilitySum - 1.0) <= 1e-12) {
         return cachedDistribution;
       }
       SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, false);
@@ -661,7 +662,7 @@ std::pair<double, double> StochasticStabilizer::GetInfidelityPerStrength(std::si
   const std::vector<Eigen::MatrixXcd> endpointKraus = GenerateKrausOperators(1.0, numQubits);
   const double wrstSlope = CalculateChannelInfidelity(endpointKraus);
   const double averageSlope = CalculateAverageChannelInfidelity(endpointKraus);
-  if (!std::isfinite(wrstSlope) || wrstSlope <= 0.0 || !std::isfinite(averageSlope) || averageSlope <= 0.0) {
+  if (wrstSlope <= 0.0 || averageSlope <= 0.0) {
     throw std::runtime_error(
         "StochasticStabilizer::GetInfidelityPerStrength: endpoint calibration produced an invalid slope.");
   }
@@ -676,7 +677,7 @@ double StochasticStabilizer::ComputeChannelStrengthAtTargetInfidelity(double tar
   if (numQubits != 1 && numQubits != 2) {
     return ChannelBase::ComputeChannelStrengthAtTargetInfidelity(targetInfidelity, numQubits);
   }
-  if (!std::isfinite(targetInfidelity) || targetInfidelity < 0.0 || targetInfidelity > 1.0) {
+  if (targetInfidelity < 0.0 || targetInfidelity > 1.0) {
     throw std::invalid_argument(
         "StochasticStabilizer::ComputeChannelStrengthAtTargetInfidelity: target must lie in [0, 1].");
   }
@@ -687,7 +688,7 @@ double StochasticStabilizer::ComputeChannelStrengthAtTargetInfidelity(double tar
   const auto [wrstSlope, averageSlope] = GetInfidelityPerStrength(numQubits);
   (void)averageSlope;
   const double channelStrength = targetInfidelity / wrstSlope;
-  if (!std::isfinite(channelStrength) || channelStrength < 0.0 || channelStrength > 1.0 + 1e-12) {
+  if (channelStrength < 0.0 || channelStrength > 1.0 + 1e-12) {
     throw std::runtime_error(
         "StochasticStabilizer::ComputeChannelStrengthAtTargetInfidelity: target exceeds the reachable WRST range.");
   }
@@ -700,7 +701,7 @@ double StochasticStabilizer::ComputeChannelStrengthAtTargetAverageInfidelity(
   if (numQubits != 1 && numQubits != 2) {
     return ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity(targetInfidelity, numQubits);
   }
-  if (!std::isfinite(targetInfidelity) || targetInfidelity < 0.0 || targetInfidelity > 1.0) {
+  if (targetInfidelity < 0.0 || targetInfidelity > 1.0) {
     throw std::invalid_argument(
         "StochasticStabilizer::ComputeChannelStrengthAtTargetAverageInfidelity: target must lie in [0, 1].");
   }
@@ -711,7 +712,7 @@ double StochasticStabilizer::ComputeChannelStrengthAtTargetAverageInfidelity(
   const auto [wrstSlope, averageSlope] = GetInfidelityPerStrength(numQubits);
   (void)wrstSlope;
   const double channelStrength = targetInfidelity / averageSlope;
-  if (!std::isfinite(channelStrength) || channelStrength < 0.0 || channelStrength > 1.0 + 1e-12) {
+  if (channelStrength < 0.0 || channelStrength > 1.0 + 1e-12) {
     throw std::runtime_error(
         "StochasticStabilizer::ComputeChannelStrengthAtTargetAverageInfidelity: target exceeds the reachable "
         "average-infidelity range.");

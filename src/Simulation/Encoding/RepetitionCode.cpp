@@ -850,7 +850,7 @@ QubitPauliCorrections RepetitionCode::ExtractObservableFlips(
       }
     } else {
       const double expectation = (logical.first ? -1.0 : 1.0) * state().PeekPauliExpectation(logical);
-      if (!std::isfinite(expectation) || std::abs(std::abs(expectation) - 1.0) > 1e-6) {
+      if (std::abs(std::abs(expectation) - 1.0) > 1e-6) {
         throw std::runtime_error("RepetitionCode::ExtractObservableFlips: unresolved logical measurement branch");
       }
       measured = expectation < 0.0 ? -1 : 1;
@@ -969,7 +969,7 @@ void RepetitionCode::ResolveFaultOutcomeLogicalMeasurements(Simulator& state, co
         const PauliOperator pauli{false, {{data[check], stabilizerCheckType}, {data[check + 1], stabilizerCheckType}}};
         ResolveFaultOutcomePauliMeasurement(state, pauli);
         const double expectation = state().PeekPauliExpectation(pauli);
-        if (!std::isfinite(expectation) || std::abs(std::abs(expectation) - 1.0) > 1e-6) {
+        if (std::abs(std::abs(expectation) - 1.0) > 1e-6) {
           throw std::runtime_error("RepetitionCode: unresolved terminal calibration syndrome");
         }
         syndrome.push_back(expectation < 0.0 ? -1 : 1);

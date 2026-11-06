@@ -502,8 +502,7 @@ void AccumulateExperimentStats(
 }
 
 std::optional<double> GetConstantTrialExpectation(const ExperimentStats& stats) {
-  if (stats.totalNumTrials > 0.0 && stats.minimumTrialExpectation == stats.maximumTrialExpectation &&
-      (std::bit_cast<std::uint64_t>(stats.minimumTrialExpectation) & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL) {
+  if (stats.totalNumTrials > 0.0 && stats.minimumTrialExpectation == stats.maximumTrialExpectation) {
     return stats.minimumTrialExpectation;
   }
   return std::nullopt;

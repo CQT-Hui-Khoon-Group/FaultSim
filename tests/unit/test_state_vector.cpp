@@ -189,7 +189,7 @@ TEST_F(StateVectorTest, IdentityBodyThenMzReadout) {
   std::vector<QubitCoordinates> registerQubits;
   registerQubits.reserve(numQubits);
   for (std::size_t q = 0; q < numQubits; ++q) {
-    registerQubits.push_back({{static_cast<std::uint16_t>(q)}});
+    registerQubits.push_back({static_cast<std::uint16_t>(q)});
   }
   CircuitLayout body;
   body.push_back({{"I", registerQubits}});
@@ -303,7 +303,7 @@ TEST_F(StateVectorTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
-  const QubitCoordinates qubit{{0}};
+  const QubitCoordinates qubit{0};
   const CircuitLayout measurementLayout = BuildStateVectorMzMeasurementLayout(qubit);
   for (const NoisePlacement placement : {NoisePlacement::before, NoisePlacement::after}) {
     Noise noise("Unitary(X)[CircuitLevel]", {1.0, 1.0, 1}, "ChannelInfidelity(WRST)", placement);

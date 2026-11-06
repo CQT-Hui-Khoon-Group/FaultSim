@@ -57,14 +57,14 @@ std::string Mixture::NormalizeArgumentFormat(const std::string& channelArgs) {
     (void)channelIdentifier;
     totalWeight += weight;
   }
-  if (!std::isfinite(totalWeight) || totalWeight <= 0.0) {
+  if (totalWeight <= 0.0) {
     throw std::invalid_argument("Mixture::NormalizeArgumentFormat: component weights have an invalid total.");
   }
 
   std::string canonicalArgs;
   for (const auto& [channelIdentifier, weight] : weightsByChannel) {
     const double probability = weight / totalWeight;
-    if (!std::isfinite(probability) || probability <= 0.0) {
+    if (probability <= 0.0) {
       throw std::invalid_argument("Mixture::NormalizeArgumentFormat: normalized probability is invalid.");
     }
     if (!canonicalArgs.empty()) {
@@ -137,7 +137,7 @@ void Mixture::ParseArgs(const std::string& channelArgs, const std::tuple<double,
 }
 
 std::vector<Eigen::MatrixXcd> Mixture::GenerateKrausOperators(double channelStrength, std::size_t numQubits) const {
-  if (!std::isfinite(channelStrength) || channelStrength < 0.0 || channelStrength > 1.0) {
+  if (channelStrength < 0.0 || channelStrength > 1.0) {
     throw std::invalid_argument("Mixture::GenerateKrausOperators: common child WRST infidelity must lie in [0, 1].");
   }
   if (componentChannels.size() != componentWeights.size() || componentChannels.size() < 2) {
@@ -155,8 +155,7 @@ std::vector<Eigen::MatrixXcd> Mixture::GenerateKrausOperators(double channelStre
 
     const double achievedChildInfidelity = CalculateChannelInfidelity(childKrausOperators);
     const double childMetricTolerance = std::max(1e-10, channelStrength * 1e-3);
-    if (!std::isfinite(achievedChildInfidelity) ||
-        std::abs(achievedChildInfidelity - channelStrength) > childMetricTolerance) {
+    if (std::abs(achievedChildInfidelity - channelStrength) > childMetricTolerance) {
       throw std::runtime_error(
           "Mixture::GenerateKrausOperators: a child channel did not achieve the requested common WRST infidelity.");
     }
@@ -166,8 +165,8 @@ std::vector<Eigen::MatrixXcd> Mixture::GenerateKrausOperators(double channelStre
       if (dimension == 0) {
         dimension = childKraus.rows();
       }
-      if (childKraus.rows() != dimension || childKraus.cols() != dimension || !childKraus.allFinite()) {
-        throw std::runtime_error("Mixture::GenerateKrausOperators: child Kraus dimensions or entries are invalid.");
+      if (childKraus.rows() != dimension || childKraus.cols() != dimension) {
+        throw std::runtime_error("Mixture::GenerateKrausOperators: child Kraus dimensions are invalid.");
       }
       mixedKrausOperators.push_back(scale * childKraus);
     }

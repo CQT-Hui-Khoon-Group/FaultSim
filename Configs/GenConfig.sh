@@ -1,4 +1,4 @@
-#~/bin/bash
+#!/bin/bash
 
 # Invoke with bash GenConfig.sh TEMPLATE NOISE... from the template directory.
 # Replaces Noise_Name in TEMPLATE.ini and overwrites each NOISE_TEMPLATE.ini.

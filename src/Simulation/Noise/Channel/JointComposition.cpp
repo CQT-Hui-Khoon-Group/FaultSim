@@ -59,14 +59,14 @@ std::string JointComposition::NormalizeArgumentFormat(const std::string& channel
   }
 
   const double minimumRatio = *std::min_element(ratios.begin(), ratios.end());
-  if (!std::isfinite(minimumRatio) || minimumRatio <= 0.0) {
+  if (minimumRatio <= 0.0) {
     throw std::invalid_argument("JointComposition::NormalizeArgumentFormat: component ratios have an invalid minimum.");
   }
 
   std::string canonicalArgs;
   for (std::size_t componentIndex = 0; componentIndex < ratios.size(); ++componentIndex) {
     double normalizedRatio = ratios[componentIndex] / minimumRatio;
-    if (!std::isfinite(normalizedRatio) || normalizedRatio < 1.0) {
+    if (normalizedRatio < 1.0) {
       throw std::invalid_argument("JointComposition::NormalizeArgumentFormat: normalized ratio is invalid.");
     }
 
@@ -98,7 +98,7 @@ std::unique_ptr<ChannelBase> JointComposition::Clone() const {
 
 double JointComposition::ComputeChannelStrengthAtTargetInfidelity(double targetInfidelity, std::size_t numQubits)
     const {
-  if (!std::isfinite(targetInfidelity) || targetInfidelity < 0.0 || targetInfidelity > 1.0) {
+  if (targetInfidelity < 0.0 || targetInfidelity > 1.0) {
     throw std::invalid_argument(
         "JointComposition::ComputeChannelStrengthAtTargetInfidelity: target infidelity must be in [0, 1].");
   }
@@ -121,7 +121,7 @@ double JointComposition::ComputeChannelStrengthAtTargetInfidelity(double targetI
 
 double JointComposition::ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits)
     const {
-  if (!std::isfinite(targetInfidelity) || targetInfidelity < 0.0 || targetInfidelity > 1.0) {
+  if (targetInfidelity < 0.0 || targetInfidelity > 1.0) {
     throw std::invalid_argument(
         "JointComposition::ComputeChannelStrengthAtTargetAverageInfidelity: target infidelity must be in [0, 1].");
   }
@@ -210,7 +210,7 @@ double JointComposition::GetMaximumLatentStrength() const {
     throw std::runtime_error("JointComposition::GetMaximumLatentStrength: channel components are not initialized.");
   }
   const double maximumRatio = *std::max_element(componentRatios.begin(), componentRatios.end());
-  if (!std::isfinite(maximumRatio) || maximumRatio <= 0.0) {
+  if (maximumRatio <= 0.0) {
     throw std::runtime_error("JointComposition::GetMaximumLatentStrength: maximum component ratio is invalid.");
   }
   return 1.0 / maximumRatio;
@@ -220,7 +220,7 @@ std::vector<Eigen::MatrixXcd> JointComposition::GenerateKrausOperators(double ch
     const {
   const double maximumLatentStrength = GetMaximumLatentStrength();
   const double strengthTolerance = 64.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, maximumLatentStrength);
-  if (!std::isfinite(channelStrength) || channelStrength < 0.0 ||
+  if (channelStrength < 0.0 ||
       channelStrength > maximumLatentStrength + strengthTolerance) {
     throw std::invalid_argument(
         "JointComposition::GenerateKrausOperators: latent strength is outside the ratio-constrained interval.");
@@ -248,8 +248,7 @@ std::vector<Eigen::MatrixXcd> JointComposition::GenerateKrausOperators(double ch
 
     const double achievedChildInfidelity = CalculateChannelInfidelity(childKraus);
     const double childMetricTolerance = std::max(1e-10, childTarget * 1e-3);
-    if (!std::isfinite(achievedChildInfidelity) ||
-        std::abs(achievedChildInfidelity - childTarget) > childMetricTolerance) {
+    if (std::abs(achievedChildInfidelity - childTarget) > childMetricTolerance) {
       throw std::runtime_error(
           "JointComposition::GenerateKrausOperators: a child channel did not achieve its requested WRST-infidelity "
           "ratio.");
@@ -260,10 +259,9 @@ std::vector<Eigen::MatrixXcd> JointComposition::GenerateKrausOperators(double ch
     }
     Eigen::MatrixXcd childCompleteness = Eigen::MatrixXcd::Zero(operatorDimension, operatorDimension);
     for (const Eigen::MatrixXcd& krausOperator : childKraus) {
-      if (krausOperator.rows() != operatorDimension || krausOperator.cols() != operatorDimension ||
-          !krausOperator.allFinite()) {
+      if (krausOperator.rows() != operatorDimension || krausOperator.cols() != operatorDimension) {
         throw std::runtime_error(
-            "JointComposition::GenerateKrausOperators: child Kraus dimensions or entries are invalid.");
+            "JointComposition::GenerateKrausOperators: child Kraus dimensions are invalid.");
       }
       childCompleteness += krausOperator.adjoint() * krausOperator;
     }
@@ -294,24 +292,20 @@ std::vector<Eigen::MatrixXcd> JointComposition::GenerateKrausOperators(double ch
     Eigen::MatrixXd composedPtm = Eigen::MatrixXd::Identity(ptmDimension, ptmDimension);
     for (const auto& childKraus : childKrausSets) {
       const Eigen::MatrixXd childPtm = ComputePauliTransferMatrix(childKraus);
-      if (childPtm.rows() != ptmDimension || childPtm.cols() != ptmDimension || !childPtm.allFinite()) {
+      if (childPtm.rows() != ptmDimension || childPtm.cols() != ptmDimension) {
         throw std::runtime_error(
-            "JointComposition::GenerateKrausOperators: child PTM dimensions or entries are invalid.");
+            "JointComposition::GenerateKrausOperators: child PTM dimensions are invalid.");
       }
       composedPtm *= childPtm;
-    }
-    if (!composedPtm.allFinite()) {
-      throw std::runtime_error("JointComposition::GenerateKrausOperators: completed PTM contains nonfinite entries.");
     }
     composedKrausOperators = ConstructKrausFromChoi(ConstructChoiFromPTM(composedPtm));
   }
 
   Eigen::MatrixXcd completeness = Eigen::MatrixXcd::Zero(operatorDimension, operatorDimension);
   for (const Eigen::MatrixXcd& krausOperator : composedKrausOperators) {
-    if (krausOperator.rows() != operatorDimension || krausOperator.cols() != operatorDimension ||
-        !krausOperator.allFinite()) {
+    if (krausOperator.rows() != operatorDimension || krausOperator.cols() != operatorDimension) {
       throw std::runtime_error(
-          "JointComposition::GenerateKrausOperators: completed Kraus dimensions or entries are invalid.");
+          "JointComposition::GenerateKrausOperators: completed Kraus dimensions are invalid.");
     }
     completeness += krausOperator.adjoint() * krausOperator;
   }

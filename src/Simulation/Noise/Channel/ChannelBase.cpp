@@ -1686,6 +1686,29 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
     }
     return SolveWithReference(infidelity, reference);
   };
+  const auto EnlargesResidualSpan = [&](const std::unordered_map<std::string, double>& support,
+                                        const std::string& label) {
+    const Eigen::MatrixXd& identityPTM = stabilizerPTMs.at("I");
+    Eigen::MatrixXd columns(
+        identityPTM.size(), CheckedIntegerCast<Eigen::Index>(support.size() + 1, "stable support span column count"));
+    Eigen::Index columnCount = 0;
+    for (const auto& [supportLabel, coefficient] : support) {
+      if (supportLabel != "I") {
+        columns.col(columnCount++) = (stabilizerPTMs.at(supportLabel) - identityPTM).reshaped();
+      }
+    }
+    if (columnCount == 0) {
+      return true;
+    }
+    const auto SpanRank = [](const Eigen::MatrixXd& spanColumns) {
+      auto decomposition = spanColumns.completeOrthogonalDecomposition();
+      decomposition.setThreshold(1e-12);
+      return decomposition.rank();
+    };
+    const Eigen::Index supportRank = SpanRank(columns.leftCols(columnCount));
+    columns.col(columnCount) = (stabilizerPTMs.at(label) - identityPTM).reshaped();
+    return SpanRank(columns.leftCols(columnCount + 1)) > supportRank;
+  };
   const auto TryExtend = [&](RegionDraft& draft,
                              std::size_t validationIndex,
                              std::int64_t& continuationReferenceLane,
@@ -1727,7 +1750,9 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
            absentWitnessLabels[nextWitnessIndex].second >=
                STABLE_DISTRIBUTION_RELATIVE_CANDIDATE_THRESHOLD * maximumWitnessMagnitude) {
       const std::string& label = absentWitnessLabels[nextWitnessIndex].first;
-      expandedLabels[label] = witnessDistribution.at(label);
+      if (EnlargesResidualSpan(expandedLabels, label)) {
+        expandedLabels[label] = witnessDistribution.at(label);
+      }
       ++nextWitnessIndex;
     }
     const auto TryExpandedSupport = [&]() {
@@ -1759,12 +1784,18 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
         }
       } catch (const std::runtime_error&) {
       }
-      if (nextWitnessIndex >= absentWitnessLabels.size()) {
+      bool enlargedSpan = false;
+      while (!enlargedSpan && nextWitnessIndex < absentWitnessLabels.size()) {
+        const std::string& label = absentWitnessLabels[nextWitnessIndex].first;
+        if (EnlargesResidualSpan(expandedLabels, label)) {
+          expandedLabels[label] = witnessDistribution.at(label);
+          enlargedSpan = true;
+        }
+        ++nextWitnessIndex;
+      }
+      if (!enlargedSpan) {
         return false;
       }
-      const std::string& label = absentWitnessLabels[nextWitnessIndex].first;
-      expandedLabels[label] = witnessDistribution.at(label);
-      ++nextWitnessIndex;
     }
   };
 

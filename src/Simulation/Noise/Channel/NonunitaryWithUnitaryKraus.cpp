@@ -112,7 +112,7 @@ void NonunitaryWithUnitaryKraus::GenerateRandomAxes() {
   while (randomAxes.size() < numKrausOperators) {
     Eigen::Vector3d axis(normalDistribution(generator), normalDistribution(generator), normalDistribution(generator));
     const double norm = axis.norm();
-    if (!axis.allFinite() || !std::isfinite(norm) || norm <= 1e-12) {
+    if (norm <= 1e-12) {
       continue;
     }
     randomAxes.push_back(axis / norm);
@@ -162,7 +162,7 @@ void NonunitaryWithUnitaryKraus::LoadRandomAxesFromFile(const std::filesystem::p
       axis(component) = value;
     }
     const double norm = axis.norm();
-    if (!file || !axis.allFinite() || !std::isfinite(norm) || std::abs(norm - 1.0) > 1e-10) {
+    if (!file || !ChannelBaseIsFiniteChannelDouble(norm) || std::abs(norm - 1.0) > 1e-10) {
       throw std::runtime_error("NonunitaryWithUnitaryKraus::LoadRandomAxesFromFile: invalid axis data.");
     }
     randomAxes.push_back(axis);
@@ -191,7 +191,7 @@ std::string NonunitaryWithUnitaryKraus::FormatProbability(double value) {
 std::vector<Eigen::MatrixXcd> NonunitaryWithUnitaryKraus::GenerateKrausOperators(
     double channelStrength,
     std::size_t numQubits) const {
-  if (!std::isfinite(channelStrength) || channelStrength < 0.0 || channelStrength > 1.0) {
+  if (channelStrength < 0.0 || channelStrength > 1.0) {
     throw std::invalid_argument(
         "NonunitaryWithUnitaryKraus::GenerateKrausOperators: rotation angle must lie in [0, 1].");
   }

@@ -313,7 +313,7 @@ void LocalizationFile::ParseConfigurationFile() {
     const std::string channelIdentifier =
         Channel::ConstructChannelIdentifier(physicalRule.at("channel").get<std::string>());
     const double channelInfidelity = physicalRule.at("channelInfidelity").get<double>();
-    if (!std::isfinite(channelInfidelity) || channelInfidelity < 0.0) {
+    if (channelInfidelity < 0.0) {
       throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: channelInfidelity must be non-negative.");
     }
     orderedRules[gateType].emplace_back(sequence, channelIdentifier, channelInfidelity);

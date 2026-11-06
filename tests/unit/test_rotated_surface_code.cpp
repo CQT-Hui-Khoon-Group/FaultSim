@@ -728,7 +728,7 @@ TEST(RotatedSurfaceSurgery, CliffordStagesPreserveSignedLogicalAction) {
         for (const auto& record : resolved.measurements) {
           parity.push_back(measured.at(record));
         }
-        flows.push_back({start, end, parity});
+        flows.push_back({start, end, parity, {}});
       }
       EXPECT_EQ(
           stim::check_if_circuit_has_unsigned_stabilizer_flows<width>(circuit, flows),
@@ -830,7 +830,7 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
       for (const auto& record : parity.measurements) {
         measured.push_back(records.at(record));
       }
-      flows.push_back({input, convert(output), measured});
+      flows.push_back({input, convert(output), measured, {}});
     };
     for (const auto& detector : model.detectors) {
       append({false, {}}, detector);
@@ -1163,7 +1163,7 @@ TEST(RotatedSurfaceSurgery, YTransitionPreservesSignedLogicalParity) {
         input.zs[indices.at({site, 1})] = true;
         input.xs[indices.at({1, site})] = true;
       }
-      const std::vector<stim::Flow<width>> flows{{input, stim::PauliString<width>(indices.size()), parity}};
+      const std::vector<stim::Flow<width>> flows{{input, stim::PauliString<width>(indices.size()), parity, {}}};
       const stim::Circuit circuit(text.str());
       EXPECT_EQ(stim::check_if_circuit_has_unsigned_stabilizer_flows<width>(circuit, flows), std::vector<bool>{true});
       std::mt19937_64 rng(7919);
@@ -1183,7 +1183,7 @@ TEST(RotatedSurfaceSurgery, YTransitionPreservesSignedLogicalParity) {
       }
       input.sign ^= resolved.negative;
       const std::vector<stim::Flow<width>> resolvedFlows{
-          {input, stim::PauliString<width>(indices.size()), resolvedIndices}};
+          {input, stim::PauliString<width>(indices.size()), resolvedIndices, {}}};
       EXPECT_EQ(
           stim::check_if_circuit_has_unsigned_stabilizer_flows<width>(circuit, resolvedFlows), std::vector<bool>{true});
       EXPECT_EQ(

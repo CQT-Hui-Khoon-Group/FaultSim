@@ -1265,7 +1265,7 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
         right = std::max(right, x);
         bottom = std::min(bottom, y);
         top = std::max(top, y);
-        for (const auto [dx, dy] : std::array<Point, 4>{{{-2, 0}, {2, 0}, {0, -2}, {0, 2}}}) {
+        for (const auto& [dx, dy] : std::array<Point, 4>{{{-2, 0}, {2, 0}, {0, -2}, {0, 2}}}) {
           if (remaining.erase({x + dx, y + dy})) {
             component.emplace_back(x + dx, y + dy);
           }
@@ -1417,7 +1417,7 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
     std::map<std::tuple<char, int, int>, std::set<int>> edgeRuns;
     std::map<std::pair<int, int>, std::map<int, char>> exposed;
     for (const auto& [x, y] : data) {
-      for (const auto [dx, dy] : std::array<Point, 4>{{{-1, 0}, {1, 0}, {0, -1}, {0, 1}}}) {
+      for (const auto& [dx, dy] : std::array<Point, 4>{{{-1, 0}, {1, 0}, {0, -1}, {0, 1}}}) {
         if (data.contains({x + 2 * dx, y + 2 * dy})) {
           continue;
         }
@@ -1637,10 +1637,10 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
                 if (!face.temporal || face.label != "Mixed-basis Y preparation") {
                   return false;
                 }
-                double left = INFINITY;
-                double bottom = INFINITY;
-                double right = -INFINITY;
-                double top = -INFINITY;
+                double left = std::numeric_limits<double>::max();
+                double bottom = std::numeric_limits<double>::max();
+                double right = std::numeric_limits<double>::lowest();
+                double top = std::numeric_limits<double>::lowest();
                 for (const auto& v : face.vertices) {
                   left = std::min(left, v[0]);
                   right = std::max(right, v[0]);
@@ -1661,7 +1661,7 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
         for (const auto& [x, y] : outputDisplay) {
           if (!outputData.contains({x, y}) && !previousDisplay.contains({x, y}) && operation[0] == 'R') {
             int adjacent = 0;
-            for (const auto [dx, dy] : std::array<Point, 4>{{{-2, 0}, {2, 0}, {0, -2}, {0, 2}}}) {
+            for (const auto& [dx, dy] : std::array<Point, 4>{{{-2, 0}, {2, 0}, {0, -2}, {0, 2}}}) {
               const auto row = rows.find(y + dy);
               adjacent += row != rows.end() && row->second.contains(x + dx);
             }
@@ -1709,10 +1709,10 @@ std::vector<CircuitSpacetimeDefect> RotatedSurfaceCode::DescribeSurgerySpacetime
       // The mixed physical readout is a microscopic staircase with omitted
       // corner sites. Its conceptual cap is two solid triangles, meeting along
       // the remaining diagonal; measured data cells do not perforate this surface.
-      double left = INFINITY;
-      double bottom = INFINITY;
-      double right = -INFINITY;
-      double top = -INFINITY;
+      double left = std::numeric_limits<double>::max();
+      double bottom = std::numeric_limits<double>::max();
+      double right = std::numeric_limits<double>::lowest();
+      double top = std::numeric_limits<double>::lowest();
       double t = 0;
       for (std::size_t i = temporalBegin; i < result.size(); ++i) {
         for (const auto& p : result[i].vertices) {
@@ -1823,6 +1823,7 @@ RotatedSurgeryDetectorModel RotatedSurfaceCode::BuildSurgeryDetectorModel(
     stats.num_qubits = CheckedIntegerCast<std::uint32_t>(indices.size(), "surgery detector qubit count");
     stats.num_measurements = records.size();
     stim::CircuitFlowGeneratorSolver<width> algebra(stats);
+    algebra.imag_bits.destructive_resize(relations.size() + stage.checks.size());
     for (const auto& relation : relations) {
       auto start = convert(relation.input);
       start.sign ^= relation.parity.negative;
@@ -1831,7 +1832,7 @@ RotatedSurgeryDetectorModel RotatedSurfaceCode::BuildSurgeryDetectorModel(
         measured.push_back(recordIndices.at(record));
       }
       std::sort(measured.begin(), measured.end());
-      algebra.table.push_back({start, convert(relation.output), measured});
+      algebra.table.push_back({start, convert(relation.output), measured, {}});
     }
     const auto missing = std::numeric_limits<std::size_t>::max();
     const auto columns = 4 * indices.size();
@@ -1942,7 +1943,7 @@ RotatedSurgeryDetectorModel RotatedSurfaceCode::BuildSurgeryDetectorModel(
       // An untouched neighboring patch has no preparation flow. Its existing
       // check reference is propagated by the full input/output elimination.
       const auto target = algebra.table.size();
-      algebra.table.push_back({stim::PauliString<width>(indices.size()), convert(output), {}});
+      algebra.table.push_back({stim::PauliString<width>(indices.size()), convert(output), {}, {}});
       for (std::size_t column = 0; column < columns; ++column) {
         if (!bit(algebra.table[target], column)) {
           continue;
@@ -2110,6 +2111,7 @@ std::vector<std::optional<RotatedMeasurementParity>> RotatedSurfaceCode::GetSurg
   stats.num_qubits = indices.size();
   stats.num_measurements = measurements.size();
   stim::CircuitFlowGeneratorSolver<width> algebra(stats);
+  algebra.imag_bits.destructive_resize(basis.size() + 1);
   for (const auto& flow : basis) {
     auto start = convert(flow.input);
     start.sign ^= flow.parity.negative;
@@ -2118,7 +2120,7 @@ std::vector<std::optional<RotatedMeasurementParity>> RotatedSurfaceCode::GetSurg
       records.push_back(recordIndices.at(record));
     }
     std::sort(records.begin(), records.end());
-    algebra.table.push_back({start, convert(flow.output), records});
+    algebra.table.push_back({start, convert(flow.output), records, {}});
   }
   const auto columns = 4 * indices.size();
   auto bit = [&](const auto& flow, const std::size_t column) {
@@ -2146,7 +2148,7 @@ std::vector<std::optional<RotatedMeasurementParity>> RotatedSurfaceCode::GetSurg
   // across queries, preserving the same signed result as independent solves.
   for (const auto& [input, output] : queries) {
     const auto target = algebra.table.size();
-    algebra.table.push_back({convert(input), convert(output), {}});
+    algebra.table.push_back({convert(input), convert(output), {}, {}});
     bool exists = true;
     for (std::size_t column = 0; column < columns; ++column) {
       if (!bit(algebra.table[target], column)) {
@@ -3021,7 +3023,7 @@ void RotatedSurfaceCode::DescribeExperimentSpacetime(
 
   const auto cap = [&](std::size_t block, char axis, bool positive, double time, bool ideal, const std::string& label) {
     const auto& data = patches.at(block).data;
-    double left = std::numeric_limits<double>::infinity();
+    double left = std::numeric_limits<double>::max();
     double bottom = left;
     double right = -left;
     double top = -left;

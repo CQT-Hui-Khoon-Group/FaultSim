@@ -1495,7 +1495,7 @@ TEST_F(ChannelImplementationsStandaloneTest, TwoQubitAmplitudeDampingTensorAvera
   ASSERT_TRUE(std::filesystem::exists(stableCachePath));
 
   const auto& stableRegions = channel.GetStableChannelDistributionRegions(2);
-  ASSERT_GT(stableRegions.size(), 1u);
+  ASSERT_EQ(stableRegions.size(), 1u);
   for (const double infidelity : {1e-5, 1e-3}) {
     const std::int64_t lane = QuantizeDouble(infidelity);
     const auto regionIt =

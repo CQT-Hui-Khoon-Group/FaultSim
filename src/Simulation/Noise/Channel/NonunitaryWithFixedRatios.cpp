@@ -197,8 +197,8 @@ std::pair<double, double> NonunitaryWithFixedRatios::GetInfidelityPerStrength(st
   const double averageInfidelityPerStrength =
       CalculateAverageChannelInfidelity(referenceKrausOperators) / referenceStrength;
 
-  if (!std::isfinite(wrstInfidelityPerStrength) || wrstInfidelityPerStrength <= 0.0 ||
-      !std::isfinite(averageInfidelityPerStrength) || averageInfidelityPerStrength <= 0.0) {
+  if (wrstInfidelityPerStrength <= 0.0 ||
+      averageInfidelityPerStrength <= 0.0) {
     throw std::runtime_error(
         "NonunitaryWithFixedRatios::GetInfidelityPerStrength: calibration produced an invalid infidelity slope for " +
         std::to_string(numQubits) + " qubits.");
@@ -215,7 +215,7 @@ double NonunitaryWithFixedRatios::ComputeChannelStrengthAtTargetInfidelity(
   if (numQubits != 1 && numQubits != 2) {
     return ChannelBase::ComputeChannelStrengthAtTargetInfidelity(targetInfidelity, numQubits);
   }
-  if (!std::isfinite(targetInfidelity) || targetInfidelity < 0.0 || targetInfidelity > 1.0) {
+  if (targetInfidelity < 0.0 || targetInfidelity > 1.0) {
     throw std::invalid_argument(
         "NonunitaryWithFixedRatios::ComputeChannelStrengthAtTargetInfidelity: target infidelity must be in [0, 1].");
   }
@@ -226,7 +226,7 @@ double NonunitaryWithFixedRatios::ComputeChannelStrengthAtTargetInfidelity(
   const auto [wrstInfidelityPerStrength, averageInfidelityPerStrength] = GetInfidelityPerStrength(numQubits);
   (void)averageInfidelityPerStrength;
   const double channelStrength = targetInfidelity / wrstInfidelityPerStrength;
-  if (!std::isfinite(channelStrength) || channelStrength < 0.0 || channelStrength > 1.0 + 1e-12) {
+  if (channelStrength < 0.0 || channelStrength > 1.0 + 1e-12) {
     throw std::runtime_error(
         "NonunitaryWithFixedRatios::ComputeChannelStrengthAtTargetInfidelity: target infidelity is outside the "
         "reachable range.");
@@ -260,7 +260,7 @@ double NonunitaryWithFixedRatios::ComputeChannelStrengthAtTargetAverageInfidelit
   if (numQubits != 1 && numQubits != 2) {
     return ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity(targetInfidelity, numQubits);
   }
-  if (!std::isfinite(targetInfidelity) || targetInfidelity < 0.0 || targetInfidelity > 1.0) {
+  if (targetInfidelity < 0.0 || targetInfidelity > 1.0) {
     throw std::invalid_argument(
         "NonunitaryWithFixedRatios::ComputeChannelStrengthAtTargetAverageInfidelity: target infidelity must be in [0, "
         "1].");
@@ -272,7 +272,7 @@ double NonunitaryWithFixedRatios::ComputeChannelStrengthAtTargetAverageInfidelit
   const auto [wrstInfidelityPerStrength, averageInfidelityPerStrength] = GetInfidelityPerStrength(numQubits);
   (void)wrstInfidelityPerStrength;
   const double channelStrength = targetInfidelity / averageInfidelityPerStrength;
-  if (!std::isfinite(channelStrength) || channelStrength < 0.0 || channelStrength > 1.0 + 1e-12) {
+  if (channelStrength < 0.0 || channelStrength > 1.0 + 1e-12) {
     throw std::runtime_error(
         "NonunitaryWithFixedRatios::ComputeChannelStrengthAtTargetAverageInfidelity: target infidelity is outside the "
         "reachable range.");

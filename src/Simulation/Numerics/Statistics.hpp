@@ -437,38 +437,41 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
       // Algorithm branch (not parallel policy): large sample counts relative to the population use a
       // sort-based partial selection path; smaller counts use rejection sampling below.
       if (numSamples > 0.2 * data.size()) {
-        std::vector<double> modifiedWeights(weights.size());
-        std::vector<std::size_t> indices(data.size());
-        std::iota(indices.begin(), indices.end(), std::size_t{0});
+        // Positive weights are ranked by random keys; non-positive weights follow them in index order.
+        std::vector<double> modifiedWeights(weights.size(), 0.0);
+        std::vector<std::size_t> indices;
+        std::vector<std::size_t> nonPositiveIndices;
+        indices.reserve(data.size());
+        for (std::size_t index = 0; index < weights.size(); ++index) {
+          if (weights[index] > 0.0) {
+            indices.push_back(index);
+          } else {
+            nonPositiveIndices.push_back(index);
+          }
+        }
 
         if (parallel) {
-          std::transform(
-              std::execution::par_unseq, weights.begin(), weights.end(), modifiedWeights.begin(), [&](double w) {
-                if (w <= 0.0) {
-                  return -std::numeric_limits<double>::infinity();
-                }
-                std::mt19937& gen = MakeThreadLocalRng();
-                std::uniform_real_distribution<double> dist(0.0, 1.0);
-                double u = std::max(dist(gen), std::numeric_limits<double>::min());
-                return std::log(u) / w;
-              });
+          std::for_each(std::execution::par_unseq, indices.begin(), indices.end(), [&](std::size_t index) {
+            std::mt19937& gen = MakeThreadLocalRng();
+            std::uniform_real_distribution<double> dist(0.0, 1.0);
+            double u = std::max(dist(gen), std::numeric_limits<double>::min());
+            modifiedWeights[index] = std::log(u) / weights[index];
+          });
           std::sort(std::execution::par_unseq, indices.begin(), indices.end(), [&](std::size_t i, std::size_t j) {
             return modifiedWeights[i] > modifiedWeights[j];
           });
         } else {
           std::mt19937& gen = MakeThreadLocalRng();
           std::uniform_real_distribution<double> dist(0.0, 1.0);
-          std::transform(std::execution::seq, weights.begin(), weights.end(), modifiedWeights.begin(), [&](double w) {
-            if (w <= 0.0) {
-              return -std::numeric_limits<double>::infinity();
-            }
+          for (const std::size_t index : indices) {
             double u = std::max(dist(gen), std::numeric_limits<double>::min());
-            return std::log(u) / w;
-          });
+            modifiedWeights[index] = std::log(u) / weights[index];
+          }
           std::sort(std::execution::seq, indices.begin(), indices.end(), [&](std::size_t i, std::size_t j) {
             return modifiedWeights[i] > modifiedWeights[j];
           });
         }
+        indices.insert(indices.end(), nonPositiveIndices.begin(), nonPositiveIndices.end());
 
         sampledIndices = std::vector<std::size_t>(indices.begin(), indices.begin() + numSamples);
       } else {

@@ -86,6 +86,7 @@ FaultSim/
 │       ├── Numerics/             # Statistical and numerical utilities
 │       └── Utility/              # Common utilities and types
 ├── cmake/                        # CMake support files
+├── scripts/                      # Dependency installer
 ├── Configs/                      # Configuration files
 ├── Resources/                    # Circuit and noise model resources
 ├── Data/                         # Simulation output data
@@ -357,54 +358,60 @@ correctable-fault counts separately from code distance.
 
 ## 🚀 Getting Started
 
-### Prerequisites
+### Installation
 
-- **C++23** compatible compiler (GCC 14+ or Clang 16+)
-- **CMake** 4.1 or higher
-- **Eigen3** (linear algebra)
-- **TBB** (parallel runtime)
-- **pkg-config** (native package discovery)
-- **GLPK** (linear programming)
-- **COIN-OR CLP** and **CoinUtils** (linear optimization)
-- **NLopt** (nonlinear optimization)
-- **libzstd** (compressed experiment data)
-- **libpng** and **Pango** development libraries for lossless PNG frame composition
-  and the private GNUplot renderer (pkg-config modules `libpng` and `pangocairo`)
-- **Cairo** and **Poppler GLib** development libraries for native vector-PDF composition
-  (pkg-config modules `cairo-pdf` and `poppler-glib`)
+On macOS, first install Apple's command line tools (`xcode-select --install`) and
+[Homebrew](https://brew.sh). Then, on macOS or Linux, from the FaultSim checkout:
 
-CMake fetches the remaining C++ dependencies, including argparse, inipp, nlohmann-json, ALGLIB, SCS, SCIP, QuEST, PyMatching/libstim and GoogleTest.
-SCIP's automatic SoPlex build uses the selected C and C++ compilers so that both libraries use the same C++ runtime as FaultSim.
+```bash
+scripts/install-deps.sh
+cmake -S . -B build -G Ninja
+cmake --build build
+```
+
+1. `scripts/install-deps.sh` installs the system packages with Homebrew, apt (Debian, Ubuntu),
+   dnf (Fedora), pacman (Arch) or zypper (openSUSE). It asks for your password to install them.
+   Add `--print` to see the commands without running them, or `--docs` to add Doxygen and Graphviz.
+2. The first `cmake` downloads the remaining C++ dependencies at fixed versions and builds SoPlex
+   for SCIP, which takes a few minutes. Later runs reuse them.
+3. `cmake --build` writes `./FaultSim`. Ninja starts only as many compiles as the computer's
+   memory allows, so no `-j` is needed. With another generator, give a job count such as `-j 4`;
+   a bare `-j` starts every compile at once and runs out of memory.
+
+| Requirement | Minimum | Tested |
+| --- | --- | --- |
+| Compiler | GCC 12, or Clang 18 with libstdc++ | GCC 12.4 to 16.2, Clang 18 |
+| CMake | 3.28 | 3.28 to 4.4 |
+| System | macOS with Homebrew; Ubuntu 24.04, Debian 13, Fedora 45, Arch, openSUSE Tumbleweed | the same |
+
+FaultSim's trials, collation and rendering use the C++ standard parallel algorithms, which GCC's
+library runs on TBB across all cores. Apple's compiler is not supported: its library runs loops of
+fewer than 512 elements on one thread. On macOS, `cmake` therefore uses the newest Homebrew GCC
+automatically. The first `cmake` also checks that a 256-element parallel loop really runs on several
+threads, and stops with an explanation if it does not (for example, GCC without TBB). To choose a
+compiler yourself, set `CC` and `CXX` or pass `-DCMAKE_C_COMPILER` and `-DCMAKE_CXX_COMPILER`.
+
+The script installs these system packages, which a manual installation also needs:
+
+- **Compiler and libraries:** GCC (macOS: Homebrew `gcc`), TBB, Eigen, COIN-OR CLP and CoinUtils,
+  NLopt, GLPK, zstd, Cairo, Pango, Poppler GLib, libpng, Boost, GMP and MPFR.
+- **Circuit diagrams:** `pdflatex` with the `standalone`, `tikz` (pgf), `quantikz`, `amsmath`
+  and `xcolor` packages, the packages `quantikz` loads (`xargs`, `xstring`, `xparse`, `mathtools`,
+  `environ` and `tikz-cd`), and the Type 1 Computer Modern fonts (`amsfonts`).
+- **Plot tests:** a system `gnuplot`. FaultSim draws with its own renderer (below); some tests also need
+  `gnuplot` on the `PATH` and compare its output with that renderer's.
+- **Topology videos:** FFmpeg with the `libx264` encoder. Fedora's and openSUSE's default FFmpeg
+  lacks it; the script prints how to install a full FFmpeg from RPM Fusion or Packman.
+
+CMake downloads and builds argparse, inipp, nlohmann-json, ALGLIB, SCS, SoPlex, SCIP, QuEST,
+PyMatching, Stim and GoogleTest. It also builds a private GNUplot renderer in `build/renderer/`
+that writes lossless PNGs faster (larger files, identical pixels); a system GNUplot is left untouched.
 On Windows, renderer process support also requires a POSIX-compatible `sh`
 executable (for example, from MSYS2), located by CMake as `FAULTSIM_SHELL`.
 
-CMake builds a private GNUplot renderer in `build/renderer/`. It preserves Cairo drawing and uses
-faster lossless PNG compression (larger files, identical pixels). Both plot and circuit
-exports use this renderer; system GNUplot and its libraries are left untouched.
-
-Required rendering and documentation tools:
-
-- **Doxygen** for generated API documentation
-- **Graphviz** (`dot`) for Doxygen diagrams
-- **LaTeX** (`xelatex`) and **makeindex** to compile the generated API manual into PDF; `pdflatex` is used for circuit diagrams
-- **FFmpeg** for seekable topology videos and antialiased animation frames
-
-### Installation
-
-```bash
-# Enter an existing FaultSim checkout
-cd FaultSim
-
-# Build the project
-cmake -S . -B build
-cmake --build build -j
-
-# Generate documentation (optional)
-cmake --build build --target docs
-```
-
-The `docs` target generates HTML and LaTeX sources. It does not compile the PDF
-manual; that is a separate `make -C docs/latex` step when the LaTeX tools are installed.
+With Doxygen and Graphviz installed, `cmake --build build --target docs` generates HTML and
+LaTeX sources. Compiling the PDF manual is a separate `make -C docs/latex` step that needs
+`xelatex` and `makeindex`.
 
 In-source builds are rejected. Single-configuration builds default to `Release` only
 when no build type was selected; `-DCMAKE_BUILD_TYPE=Debug` is respected. The `clear`
@@ -416,7 +423,7 @@ not source files, configuration, resources, simulation data, or generated docume
 Build and run the tests:
 
 ```bash
-cmake --build build --target tests -j
+cmake --build build --target tests
 ctest --test-dir build --output-on-failure
 ```
 

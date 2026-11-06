@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <set>
@@ -295,7 +296,8 @@ EstimatorStats InterpolateFromFile(
 
   const std::size_t maxRelColumn = std::max({xCol, yCol, varianceCol, yLowerCol, yUpperCol});
 
-  double prevX = std::numeric_limits<double>::quiet_NaN();
+  bool hasPrevious = false;
+  double prevX = 0.0;
   double prevY = 0.0;
   double prevVariance = 0.0;
   double prevLower = 0.0;
@@ -324,7 +326,7 @@ EstimatorStats InterpolateFromFile(
       return {curY, curVariance, curLower, curUpper};
     }
 
-    if (!std::isnan(prevX) && ((prevX < targetX && curX > targetX) || (prevX > targetX && curX < targetX))) {
+    if (hasPrevious && ((prevX < targetX && curX > targetX) || (prevX > targetX && curX < targetX))) {
       double t = (targetX - prevX) / (curX - prevX);
       auto InterpolateBetweenBracketValues = [t](double a, double b) { return a + t * (b - a); };
 
@@ -340,6 +342,7 @@ EstimatorStats InterpolateFromFile(
     prevVariance = curVariance;
     prevLower = curLower;
     prevUpper = curUpper;
+    hasPrevious = true;
   }
 
   throw std::runtime_error("InterpolateFromFile: targetX not bracketed in file: " + filename.string());

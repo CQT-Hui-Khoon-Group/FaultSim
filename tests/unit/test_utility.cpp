@@ -23,13 +23,19 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <execution>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <limits>
+#include <numeric>
+#include <set>
 #include <sstream>
+#include <thread>
+#include <vector>
 
 ////////////////////////////////////////////////////////////
 /// @brief Test fixture for utility function and data structure tests
@@ -1380,4 +1386,43 @@ TEST_F(UtilityTest, PickRandomStabilizers_ThrowsWhenCountExceedsPool) {
   const PauliOperator a{false, {{{0}, 'X'}}};
   std::mt19937 rng(1);
   EXPECT_THROW(PickRandomStabilizers({a}, 2, rng), std::invalid_argument);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Standard parallel algorithms run a 256-element loop on several threads.
+///
+/// Trials, collation and rendering rely on `std::execution::par` and `par_unseq` over loops of a few
+/// hundred elements. A standard library that runs such loops on one thread (libstdc++ without TBB,
+/// or libc++, which splits loops into 256-element chunks) must fail here. The thread that runs element 0
+/// waits up to 5 seconds until a second thread has run an element, so worker threads that start or are
+/// scheduled late (under emulation or on a loaded machine) still take part. A library that runs the loop
+/// on one thread waits the full 5 seconds and fails.
+////////////////////////////////////////////////////////////
+TEST(ParallelExecutionTest, StandardPoliciesUseSeveralThreads) {
+  if (std::thread::hardware_concurrency() < 2) {
+    GTEST_SKIP() << "Needs at least two hardware threads.";
+  }
+  const auto countThreads = [](const auto& policy) {
+    std::vector<std::size_t> indices(256);
+    std::iota(indices.begin(), indices.end(), std::size_t{0});
+    std::vector<std::thread::id> owners(indices.size());
+    std::atomic<std::thread::id> firstOwner{};
+    std::atomic<bool> secondOwnerSeen{false};
+    std::for_each(policy, indices.begin(), indices.end(), [&](std::size_t index) {
+      const std::thread::id owner = std::this_thread::get_id();
+      std::thread::id expected{};
+      if (!firstOwner.compare_exchange_strong(expected, owner, std::memory_order_relaxed) && expected != owner) {
+        secondOwnerSeen.store(true, std::memory_order_relaxed);
+      }
+      const auto wait = (index == 0) ? std::chrono::microseconds(5000000) : std::chrono::microseconds(50);
+      const auto until = std::chrono::steady_clock::now() + wait;
+      while (std::chrono::steady_clock::now() < until &&
+             !(index == 0 && secondOwnerSeen.load(std::memory_order_relaxed))) {
+      }
+      owners[index] = owner;
+    });
+    return std::set<std::thread::id>(owners.begin(), owners.end()).size();
+  };
+  EXPECT_GT(countThreads(std::execution::par), 1U);
+  EXPECT_GT(countThreads(std::execution::par_unseq), 1U);
 }

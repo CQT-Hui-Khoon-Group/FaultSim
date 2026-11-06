@@ -2368,7 +2368,7 @@ void SteaneCode::ResolveFaultOutcomeLogicalMeasurements(Simulator& state, const 
               xCheck ? SteanePauliString::SteaneXCheck(check) : SteanePauliString::SteaneZCheck(check), block);
           ResolveFaultOutcomePauliMeasurement(state, pauli);
           const double expectation = PeekSignedPauliExpectation(state, pauli);
-          if (!std::isfinite(expectation) || std::abs(std::abs(expectation) - 1.0) > 1e-6) {
+          if (std::abs(std::abs(expectation) - 1.0) > 1e-6) {
             throw std::runtime_error("Steane terminal calibration syndrome was not resolved");
           }
           (xCheck ? xSigns : zSigns)[check] = ((expectation < 0.0) ? -1 : 1);

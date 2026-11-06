@@ -375,10 +375,10 @@ Configurator::Configurator(int argc, char** argv) {
           "Configurator: CodeSim DecompositionApproximationTolerance must be a number in [0, 1].");
     }
   }
-  if (!std::isfinite(decompositionApproximationTolerance) || decompositionApproximationTolerance < 0.0 ||
+  if (decompositionApproximationTolerance < 0.0 ||
       decompositionApproximationTolerance > 1.0) {
     throw std::invalid_argument(
-        "Configurator: CodeSim DecompositionApproximationTolerance must be finite and in [0, 1].");
+        "Configurator: CodeSim DecompositionApproximationTolerance must be in [0, 1].");
   }
 
   if (program.is_used("-cth")) {

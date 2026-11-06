@@ -3629,11 +3629,17 @@ std::optional<std::unordered_map<std::string, double>> FitSamplingEnvelope(
   const int envelopeIndex = n + 1;
   Eigen::VectorXd samplingEnvelope = Eigen::VectorXd::Zero(n);
   for (const auto& distribution : distributions) {
-    double magnitudeSum = 0.0;
+    std::vector<std::pair<std::string, double>> nonidentityMagnitudes;
+    nonidentityMagnitudes.reserve(distribution.size());
     for (const auto& [label, weight] : distribution) {
       if (label != "I") {
-        magnitudeSum += std::abs(weight);
+        nonidentityMagnitudes.emplace_back(label, std::abs(weight));
       }
+    }
+    std::sort(nonidentityMagnitudes.begin(), nonidentityMagnitudes.end());
+    double magnitudeSum = 0.0;
+    for (const auto& entry : nonidentityMagnitudes) {
+      magnitudeSum += entry.second;
     }
     if (!(magnitudeSum > 0.0)) {
       return std::nullopt;

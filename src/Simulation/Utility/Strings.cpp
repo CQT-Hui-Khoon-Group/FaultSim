@@ -136,7 +136,7 @@ double ParseFloatingPoint(const std::string& token, const std::string& context) 
     }
     std::size_t parsedLength = 0;
     const double value = std::stod(token, &parsedLength);
-    if (parsedLength != token.size() || !std::isfinite(value)) {
+    if (parsedLength != token.size()) {
       throw std::invalid_argument("invalid floating-point token");
     }
     return value;

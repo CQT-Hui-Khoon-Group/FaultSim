@@ -27,7 +27,8 @@ cairo_status_t faultsim_write_png(cairo_surface_t* surface, cairo_write_func_t w
   png_infop info;
   unsigned char* row;
   void* output[2];
-  int width, height, stride, x, y, opaque = 1, channels;
+  int width, height, stride, x, y, channels;
+  volatile int opaque = 1;
   if (cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE)
     return cairo_surface_write_to_png_stream(surface, write_function, closure);
   format = cairo_image_surface_get_format(surface);

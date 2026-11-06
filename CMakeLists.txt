@@ -1,23 +1,82 @@
-cmake_minimum_required(VERSION 4.1)
+cmake_minimum_required(VERSION 3.28...4.3)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
-  message(FATAL_ERROR "FaultSim requires a separate build directory; use cmake -S . -B build.")
-endif()
-# FetchContent_Populate(alglib_fc): upstream ALGLIB mirror has no CMakeLists; we only download sources.
-if(POLICY CMP0169)
-  cmake_policy(SET CMP0169 OLD)
+  message(FATAL_ERROR "FaultSim requires a separate build directory; use cmake -S . -B build -G Ninja.")
 endif()
 
 # Silence developer/deprecation warnings from CMake and third-party subprojects.
 set(CMAKE_SUPPRESS_DEVELOPER_WARNINGS ON CACHE BOOL "" FORCE)
 set(CMAKE_WARN_DEPRECATED OFF CACHE BOOL "" FORCE)
 
-project(FaultSim LANGUAGES CXX C)
-set(PROJECT_VERSION "1.0") 
+# Apple's compiler is not supported (see the parallel-algorithm checks below). On macOS, use the newest
+# Homebrew GCC unless a compiler was chosen with CC/CXX or -DCMAKE_C_COMPILER/-DCMAKE_CXX_COMPILER.
+if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_CXX_COMPILER AND NOT DEFINED ENV{CXX})
+  find_program(FAULTSIM_HOMEBREW_GXX NAMES g++-17 g++-16 g++-15 g++-14 g++-13 g++-12
+    HINTS /opt/homebrew/bin /usr/local/bin)
+  if(NOT FAULTSIM_HOMEBREW_GXX)
+    message(FATAL_ERROR "FaultSim needs Homebrew GCC on macOS. Run scripts/install-deps.sh (or brew install gcc tbb).")
+  endif()
+  set(CMAKE_CXX_COMPILER "${FAULTSIM_HOMEBREW_GXX}")
+  if(NOT DEFINED CMAKE_C_COMPILER AND NOT DEFINED ENV{CC})
+    string(REGEX REPLACE "g\\+\\+-([0-9]+)$" "gcc-\\1" CMAKE_C_COMPILER "${FAULTSIM_HOMEBREW_GXX}")
+  endif()
+endif()
 
+project(FaultSim LANGUAGES CXX C)
+set(PROJECT_VERSION "1.0")
+
+if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build configuration" FORCE)
+endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# FaultSim uses no C++ modules. Scanning for them makes Ninja pass -fmodules-ts to GCC, which breaks ALGLIB.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+
+# Ninja runs at most as many compiles as installed RAM allows. A FaultSim source needs up to
+# about 1.8 GB with GCC (1.4 GB with Clang); dependency sources need about 400 MB.
+cmake_host_system_information(RESULT FAULTSIM_MEMORY_MIB QUERY TOTAL_PHYSICAL_MEMORY)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  set(FAULTSIM_SOURCE_MIB 1800)
+else()
+  set(FAULTSIM_SOURCE_MIB 1400)
+endif()
+math(EXPR FAULTSIM_SOURCE_JOBS "${FAULTSIM_MEMORY_MIB} * 7 / 10 / ${FAULTSIM_SOURCE_MIB}")
+math(EXPR FAULTSIM_DEPENDENCY_JOBS "${FAULTSIM_MEMORY_MIB} * 3 / 10 / 400")
+if(FAULTSIM_SOURCE_JOBS LESS 1)
+  set(FAULTSIM_SOURCE_JOBS 1)
+endif()
+if(FAULTSIM_DEPENDENCY_JOBS LESS 1)
+  set(FAULTSIM_DEPENDENCY_JOBS 1)
+endif()
+set_property(GLOBAL APPEND PROPERTY JOB_POOLS
+  faultsim_sources=${FAULTSIM_SOURCE_JOBS}
+  faultsim_dependencies=${FAULTSIM_DEPENDENCY_JOBS}
+  faultsim_links=2)
+set(CMAKE_JOB_POOL_COMPILE faultsim_dependencies)
+set(CMAKE_JOB_POOL_LINK faultsim_links)
+if(CMAKE_GENERATOR MATCHES "Ninja")
+  message(STATUS "Parallel compiles sized for ${FAULTSIM_MEMORY_MIB} MiB RAM: "
+    "${FAULTSIM_SOURCE_JOBS} FaultSim, ${FAULTSIM_DEPENDENCY_JOBS} dependency")
+else()
+  message(STATUS "Build with -G Ninja to size parallel compiles to RAM; with ${CMAKE_GENERATOR}, "
+    "pass a job count (cmake --build build -j ${FAULTSIM_SOURCE_JOBS}), never a bare -j.")
+endif()
+
+# Trials, collation and rendering run std::execution::par loops of a few hundred elements. libc++ (Apple's
+# compiler, or Clang with -stdlib=libc++) splits these loops into 256-element chunks, so small loops run on one
+# thread and a 1000-element loop on three. libstdc++ runs them on TBB across all cores.
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles("#include <version>
+#ifdef _LIBCPP_VERSION
+#error libc++
+#endif
+int main() { return 0; }" FAULTSIM_LIBSTDCXX)
+if(NOT FAULTSIM_LIBSTDCXX)
+  message(FATAL_ERROR "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} uses libc++, whose parallel algorithms "
+    "run loops of fewer than 512 elements on one thread. Use GCC (Homebrew GCC on macOS) or Clang with libstdc++.")
+endif()
 
 # Apple SDK headers (e.g. mach/message.h) use C11 `_Static_assert` inside macros. GCC's C++
 # frontend rejects that spelling in `.cpp` translation units; Clang treats it as an extension.
@@ -44,13 +103,75 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
   set(FAULTSIM_PERFORMANCE_OPTIONS "$<$<CONFIG:Release>:-O3>" "$<$<CONFIG:Release>:-ffast-math>")
 endif()
 
-if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.1")
-  set(PKG_CONFIG_USE_CMAKE_PREFIX_PATH ON)
-endif()
+set(PKG_CONFIG_USE_CMAKE_PREFIX_PATH ON)
 
 find_package(Eigen3 CONFIG REQUIRED)
 find_package(TBB CONFIG REQUIRED)
 find_package(PkgConfig REQUIRED)
+
+# A 256-element std::execution::par loop must run on several threads; libstdc++ runs it serially without TBB.
+# The thread running element 0 waits up to 5 seconds for a second thread to run an element, so workers that start
+# or are scheduled late on a loaded machine still take part; a serial library waits the full 5 seconds and fails.
+set(_faultsim_parallel_check_definitions)
+if(APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  set(_faultsim_parallel_check_definitions COMPILE_DEFINITIONS -D_Static_assert=static_assert)
+endif()
+try_run(FAULTSIM_PARALLEL_RUN FAULTSIM_PARALLEL_COMPILE
+  SOURCE_FROM_CONTENT parallel_check.cpp [=[
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <execution>
+#include <iostream>
+#include <numeric>
+#include <set>
+#include <syncstream>
+#include <thread>
+#include <vector>
+int main() {
+  if (std::thread::hardware_concurrency() < 2) {
+    std::osyncstream(std::cout) << "single core";
+    return 0;
+  }
+  std::vector<std::size_t> indices(256);
+  std::iota(indices.begin(), indices.end(), std::size_t{0});
+  std::vector<std::thread::id> owners(indices.size());
+  std::atomic<std::thread::id> firstOwner{};
+  std::atomic<bool> secondOwnerSeen{false};
+  std::for_each(std::execution::par, indices.begin(), indices.end(), [&](std::size_t index) {
+    const std::thread::id owner = std::this_thread::get_id();
+    std::thread::id expected{};
+    if (!firstOwner.compare_exchange_strong(expected, owner, std::memory_order_relaxed) && expected != owner) {
+      secondOwnerSeen.store(true, std::memory_order_relaxed);
+    }
+    const auto wait = (index == 0) ? std::chrono::microseconds(5000000) : std::chrono::microseconds(50);
+    const auto until = std::chrono::steady_clock::now() + wait;
+    while (std::chrono::steady_clock::now() < until &&
+           !(index == 0 && secondOwnerSeen.load(std::memory_order_relaxed))) {
+    }
+    owners[index] = owner;
+  });
+  const std::size_t threads = std::set<std::thread::id>(owners.begin(), owners.end()).size();
+  std::osyncstream(std::cout) << threads << " threads for 256 elements";
+  return threads > 1 ? 0 : 1;
+}
+]=]
+  CXX_STANDARD 23
+  CXX_STANDARD_REQUIRED ON
+  ${_faultsim_parallel_check_definitions}
+  LINK_LIBRARIES TBB::tbb
+  COMPILE_OUTPUT_VARIABLE FAULTSIM_PARALLEL_COMPILE_OUTPUT
+  RUN_OUTPUT_VARIABLE FAULTSIM_PARALLEL_RUN_OUTPUT)
+if(NOT FAULTSIM_PARALLEL_COMPILE)
+  message(FATAL_ERROR "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} cannot compile std::execution::par "
+    "with TBB and std::osyncstream. Use a supported compiler (see Installation in README.md).\n"
+    "${FAULTSIM_PARALLEL_COMPILE_OUTPUT}")
+endif()
+if(NOT FAULTSIM_PARALLEL_RUN EQUAL 0)
+  message(FATAL_ERROR "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} runs std::execution::par on one thread "
+    "(${FAULTSIM_PARALLEL_RUN_OUTPUT}). Use a supported compiler (see Installation in README.md).")
+endif()
+message(STATUS "Parallel algorithms: ${FAULTSIM_PARALLEL_RUN_OUTPUT}")
 
 pkg_check_modules(FAULTSIM_CLP REQUIRED IMPORTED_TARGET clp)
 pkg_check_modules(FAULTSIM_COINUTILS REQUIRED IMPORTED_TARGET coinutils)
@@ -103,15 +224,15 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(inipp_fc)
 
-set(NLOHMANN_JSON_GIT_TAG "v3.11.3" CACHE STRING "nlohmann/json git tag")
+# The release archive holds only the library (the git repository is about 190 MB).
 FetchContent_Declare(
   nlohmann_json_fc
-  GIT_REPOSITORY https://github.com/nlohmann/json.git
-  GIT_TAG ${NLOHMANN_JSON_GIT_TAG}
-  GIT_SHALLOW TRUE
+  URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
+  URL_HASH SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d
 )
 FetchContent_MakeAvailable(nlohmann_json_fc)
 
+# The ALGLIB mirror has no CMakeLists.txt, so this only downloads the sources.
 set(ALGLIB_GIT_TAG "v4.01.0" CACHE STRING "georgehodgkins/ALGLIB git tag")
 FetchContent_Declare(
   alglib_fc
@@ -119,10 +240,7 @@ FetchContent_Declare(
   GIT_TAG ${ALGLIB_GIT_TAG}
   GIT_SHALLOW TRUE
 )
-FetchContent_GetProperties(alglib_fc)
-if(NOT alglib_fc_POPULATED)
-  FetchContent_Populate(alglib_fc)
-endif()
+FetchContent_MakeAvailable(alglib_fc)
 set(ALGLIB_SRC_ROOT "${alglib_fc_SOURCE_DIR}/src")
 file(GLOB ALGLIB_SOURCES CONFIGURE_DEPENDS "${ALGLIB_SRC_ROOT}/*.cpp")
 # Mirror fetched src/ into build dir as alglib/ so #include <alglib/...> works without vendoring.
@@ -159,15 +277,34 @@ FetchContent_Declare(
   GIT_REPOSITORY https://github.com/cvxgrp/scs.git
   GIT_TAG ${SCS_GIT_TAG}
   GIT_SHALLOW TRUE
+  EXCLUDE_FROM_ALL
 )
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(USE_LAPACK OFF CACHE BOOL "" FORCE)
-FetchContent_GetProperties(scs_fc)
-if(NOT scs_fc_POPULATED)
-  FetchContent_Populate(scs_fc)
-  add_subdirectory("${scs_fc_SOURCE_DIR}" "${scs_fc_BINARY_DIR}" EXCLUDE_FROM_ALL)
+FetchContent_MakeAvailable(scs_fc)
+
+# SCIP would otherwise use any SoPlex installed on the system, whose optional features vary by
+# machine (Fedora's links PaPILO, which SCIP rejects). Build one pinned SoPlex at configure time.
+# Without Boost and GMP, SoPlex raises FaultSim's 1e-11 LP tolerances to 1e-10.
+FetchContent_Declare(
+  soplex_fc
+  URL https://github.com/scipopt/soplex/archive/refs/tags/release-701.tar.gz
+  URL_HASH SHA256=80cce994dcbe45fd52b60e31a3aeb5d2c60a7ddbaae495e0ce6bf58481675696
+  SOURCE_SUBDIR configure-time-build
+)
+FetchContent_MakeAvailable(soplex_fc)
+if(NOT EXISTS "${soplex_fc_BINARY_DIR}/soplex-config.cmake")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -S "${soplex_fc_SOURCE_DIR}" -B "${soplex_fc_BINARY_DIR}" -G "${CMAKE_GENERATOR}"
+      -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+      -DBOOST=ON -DGMP=ON -DMPFR=ON -DZLIB=OFF -DPAPILO=OFF -DQUADMATH=OFF
+    COMMAND_ERROR_IS_FATAL ANY)
 endif()
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" --build "${soplex_fc_BINARY_DIR}" --target libsoplex --parallel ${FAULTSIM_DEPENDENCY_JOBS}
+  COMMAND_ERROR_IS_FATAL ANY)
+set(SOPLEX_DIR "${soplex_fc_BINARY_DIR}" CACHE PATH "Pinned SoPlex build for SCIP" FORCE)
 
 set(SCIP_GIT_TAG "v920" CACHE STRING "scipopt/scip git tag" FORCE)
 FetchContent_Declare(
@@ -175,6 +312,7 @@ FetchContent_Declare(
   GIT_REPOSITORY https://github.com/scipopt/scip.git
   GIT_TAG ${SCIP_GIT_TAG}
   GIT_SHALLOW TRUE
+  EXCLUDE_FROM_ALL
 )
 set(SCIP_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(SHARED OFF CACHE BOOL "" FORCE)
@@ -188,32 +326,7 @@ set(SYM "none" CACHE STRING "" FORCE)
 set(AMPL OFF CACHE BOOL "" FORCE)
 set(BOOST OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
-if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
-  set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build configuration" FORCE)
-endif()
-FetchContent_GetProperties(scip_fc)
-if(NOT scip_fc_POPULATED)
-  FetchContent_Populate(scip_fc)
-  # SCIP configures missing SoPlex in a separate CMake process. Forward the
-  # selected compilers so that its C++ runtime matches FaultSim's runtime.
-  foreach(_compiler IN ITEMS CC CXX)
-    set(_saved_${_compiler}_defined FALSE)
-    if(DEFINED ENV{${_compiler}})
-      set(_saved_${_compiler}_defined TRUE)
-      set(_saved_${_compiler} "$ENV{${_compiler}}")
-    endif()
-  endforeach()
-  set(ENV{CC} "${CMAKE_C_COMPILER}")
-  set(ENV{CXX} "${CMAKE_CXX_COMPILER}")
-  add_subdirectory("${scip_fc_SOURCE_DIR}" "${scip_fc_BINARY_DIR}" EXCLUDE_FROM_ALL)
-  foreach(_compiler IN ITEMS CC CXX)
-    if(_saved_${_compiler}_defined)
-      set(ENV{${_compiler}} "${_saved_${_compiler}}")
-    else()
-      unset(ENV{${_compiler}})
-    endif()
-  endforeach()
-endif()
+FetchContent_MakeAvailable(scip_fc)
 set(FAULTSIM_SCIP_TARGET "")
 if(TARGET libscip)
   set(FAULTSIM_SCIP_TARGET libscip)
@@ -223,11 +336,28 @@ else()
   message(FATAL_ERROR "SCIP target not found after FetchContent build.")
 endif()
 
+# Stim and GoogleTest are declared before PyMatching so these releases replace PyMatching's older pins
+# (Stim from April 2025 does not compile with GCC 16; GoogleTest 1.12.1).
+FetchContent_Declare(
+  stim
+  GIT_REPOSITORY https://github.com/quantumlib/Stim.git
+  GIT_TAG v1.16.0
+  GIT_SHALLOW TRUE
+)
+set(GOOGLETEST_VERSION "v1.14.0")
+FetchContent_Declare(
+  googletest
+  GIT_REPOSITORY https://github.com/google/googletest.git
+  GIT_TAG ${GOOGLETEST_VERSION}
+  GIT_SHALLOW TRUE
+)
+
 set(PYMATCHING_VERSION "v2.3.1")
 FetchContent_Declare(
   pymatching
   GIT_REPOSITORY https://github.com/oscarhiggott/PyMatching.git
   GIT_TAG ${PYMATCHING_VERSION}
+  GIT_SHALLOW TRUE
   GIT_SUBMODULES ""
 )
 FetchContent_MakeAvailable(pymatching)
@@ -273,13 +403,6 @@ foreach(_faultsim_skip IN ITEMS
   endif()
 endforeach()
 
-set(GOOGLETEST_VERSION "v1.14.0")
-FetchContent_Declare(
-  googletest
-  GIT_REPOSITORY https://github.com/google/googletest.git
-  GIT_TAG ${GOOGLETEST_VERSION}
-  GIT_SHALLOW TRUE
-)
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 foreach(_faultsim_gtest_tgt IN ITEMS gtest gmock gtest_main gmock_main)
@@ -478,8 +601,9 @@ if(DEFINED stim_SOURCE_DIR)
   endforeach()
 endif()
 
-# Default `make` / `cmake --build` builds only FaultSim (and its dependencies). Build tests with `make tests`.
+# Default `cmake --build` builds only FaultSim (and its dependencies). Build tests with `--target tests`.
 set_target_properties(FaultSimTests PROPERTIES EXCLUDE_FROM_ALL TRUE)
+set_target_properties(FaultSimLib FaultSim FaultSimTests PROPERTIES JOB_POOL_COMPILE faultsim_sources)
 
 add_custom_target(tests
     DEPENDS FaultSimTests
@@ -524,32 +648,39 @@ add_test(NAME FaultSimSimulatorPerformanceCombinedPlot
 set_tests_properties(FaultSimSimulatorPerformanceCombinedPlot PROPERTIES
   LABELS performance RESOURCE_LOCK FaultSimSharedFixtures DEPENDS FaultSimPerformanceTests)
 
-find_package(Doxygen REQUIRED)
-find_program(DOT_EXECUTABLE dot REQUIRED)
-find_program(LATEX_EXECUTABLE pdflatex REQUIRED)
-find_program(XELATEX_EXECUTABLE xelatex REQUIRED)
-find_program(MAKEINDEX_EXECUTABLE makeindex REQUIRED)
-find_program(FFMPEG_EXECUTABLE ffmpeg REQUIRED)
+# Circuit diagrams and topology videos call these at run time; neither is needed to build.
+find_program(FAULTSIM_PDFLATEX pdflatex)
+find_program(FAULTSIM_FFMPEG ffmpeg)
+if(NOT FAULTSIM_PDFLATEX)
+  message(STATUS "pdflatex not found: circuit diagrams need LaTeX with quantikz (scripts/install-deps.sh installs it).")
+endif()
+if(NOT FAULTSIM_FFMPEG)
+  message(STATUS "ffmpeg not found: topology videos need ffmpeg with libx264 (scripts/install-deps.sh installs it).")
+endif()
 
-set(DOXYGEN_INPUT_DIRS
-  "${CMAKE_SOURCE_DIR}/src"
-  "${CMAKE_SOURCE_DIR}/README.md"
-  "${CMAKE_SOURCE_DIR}/CONTRIBUTING.md"
-)
-set(DOXYGEN_OUTPUT_DIR "${CMAKE_SOURCE_DIR}/docs")
-set(DOXYGEN_MAINPAGE "${CMAKE_SOURCE_DIR}/README.md")
-set(DOXYFILE_IN "${CMAKE_SOURCE_DIR}/Doxyfile.in")
-set(DOXYFILE_OUT "${CMAKE_BINARY_DIR}/Doxyfile")
-string(JOIN " " DOXYGEN_INPUT ${DOXYGEN_INPUT_DIRS})
-configure_file("${DOXYFILE_IN}" "${DOXYFILE_OUT}" @ONLY)
+find_package(Doxygen)
+if(DOXYGEN_FOUND)
+  set(DOXYGEN_INPUT_DIRS
+    "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/README.md"
+    "${CMAKE_SOURCE_DIR}/CONTRIBUTING.md"
+  )
+  set(DOXYGEN_OUTPUT_DIR "${CMAKE_SOURCE_DIR}/docs")
+  set(DOXYGEN_MAINPAGE "${CMAKE_SOURCE_DIR}/README.md")
+  set(DOXYFILE_IN "${CMAKE_SOURCE_DIR}/Doxyfile.in")
+  set(DOXYFILE_OUT "${CMAKE_BINARY_DIR}/Doxyfile")
+  string(JOIN " " DOXYGEN_INPUT ${DOXYGEN_INPUT_DIRS})
+  configure_file("${DOXYFILE_IN}" "${DOXYFILE_OUT}" @ONLY)
 
-add_custom_target(docs
-  COMMENT "Generating FaultSim documentation with Doxygen"
-  COMMAND ${DOXYGEN_EXECUTABLE} "${DOXYFILE_OUT}"
-  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-  VERBATIM
-)
-message(STATUS "Documentation: `cmake --build <dir> --target docs` — Doxygen: ${DOXYGEN_EXECUTABLE}")
+  add_custom_target(docs
+    COMMENT "Generating FaultSim documentation with Doxygen"
+    COMMAND ${DOXYGEN_EXECUTABLE} "${DOXYFILE_OUT}"
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+    VERBATIM
+  )
+else()
+  message(STATUS "Doxygen not found: the docs target needs Doxygen and Graphviz (scripts/install-deps.sh --docs).")
+endif()
 
 # Clean only generator-owned build products; preserve caches, run data and source directories.
 add_custom_target(clear
