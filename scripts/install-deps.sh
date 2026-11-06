@@ -66,8 +66,11 @@ if [ "$(uname -s)" = Darwin ]; then
   if [ ! -x "$texbin/pdflatex" ]; then
     run brew install --cask basictex
   fi
+  latex_packages=(quantikz:quantikz.sty standalone:standalone.cls pgf:tikz.sty xcolor:xcolor.sty amsmath:amsmath.sty
+    amsfonts:cmr10.pfb xargs:xargs.sty xstring:xstring.sty l3packages:xparse.sty mathtools:mathtools.sty
+    environ:environ.sty trimspaces:trimspaces.sty tikz-cd:tikzlibrarycd.code.tex)
   missing=()
-  for pair in quantikz:quantikz.sty standalone:standalone.cls pgf:tikz.sty xcolor:xcolor.sty amsmath:amsmath.sty; do
+  for pair in "${latex_packages[@]}"; do
     if [ ! -x "$texbin/kpsewhich" ] || [ -z "$("$texbin/kpsewhich" "${pair#*:}" 2>/dev/null)" ]; then
       missing+=("${pair%%:*}")
     fi
