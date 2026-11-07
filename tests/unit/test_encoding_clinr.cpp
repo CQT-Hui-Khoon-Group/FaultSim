@@ -265,7 +265,7 @@ static bool TestEncodingClinrTestPaulisHaveOddOverlap(const PauliOperator& left,
 ////////////////////////////////////////////////////////////
 /// @brief Returns whether `gnuplot` appears on `PATH` for optional visualization tests.
 ///
-/// @return True if `command -v gnuplot` succeeds (Unix/macOS shell probe).
+/// @return True if `command -v gnuplot` succeeds.
 ////////////////////////////////////////////////////////////
 static bool TestEncodingClinrGnuplotAvailableForTests() {
   return std::system("command -v gnuplot >/dev/null 2>&1") == 0;

@@ -23,11 +23,8 @@
 #include <iostream>
 #include <memory>
 #include <sstream>
-#include <test_paths.hpp>
-
-#if !defined(_WIN32)
 #include <sys/wait.h>
-#endif
+#include <test_paths.hpp>
 
 ////////////////////////////////////////////////////////////
 /// @brief Global test-only environment for filesystem roots under `Testing/`.
@@ -181,14 +178,10 @@ class MainTest : public ::testing::Test {
       const std::string command = "cd \"" + testDir.string() + "\" && \"" + executablePath.string() + "\" \"" +
           std::filesystem::absolute(configPath).string() + "\" > \"" + outputPath.string() + "\" 2>&1";
       const int status = std::system(command.c_str());
-#if defined(_WIN32)
-      return status;
-#else
       if (status == -1 || !WIFEXITED(status)) {
         return -1;
       }
       return WEXITSTATUS(status);
-#endif
     }
 
     ////////////////////////////////////////////////////////////
@@ -429,11 +422,9 @@ TEST_F(MainTest, StateVectorAmplitudeDampingIsNotSkipped) {
 /// @brief A CLI channel diagnostic writes nonempty PNG images with valid signatures.
 ////////////////////////////////////////////////////////////
 TEST_F(MainTest, ValidVisualizationExitsWithSuccess) {
-#if !defined(_WIN32)
   if (std::system("command -v gnuplot >/dev/null 2>&1") != 0) {
     GTEST_SKIP() << "gnuplot is not available.";
   }
-#endif
 
   const auto configPath = WriteExecutionConfig("visualization.ini", false, true, true);
 

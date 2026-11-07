@@ -88,9 +88,7 @@ endif()
 # Project-only flags (do not use add_compile_options here: FetchContent subprojects
 # inherit directory compile options and would pick up -Wall/-Wextra for stim/pymatching.)
 set(FAULTSIM_WARNING_OPTIONS)
-if(MSVC)
-  set(FAULTSIM_WARNING_OPTIONS /W4)
-elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
   set(FAULTSIM_WARNING_OPTIONS -Wall -Wextra -Wno-attributes)
   # stim/pymatching headers are included in many TUs; without these, the same third-party
   # warnings repeat once per .cpp (not "recompiling" deps—each TU parses those headers).
@@ -244,7 +242,6 @@ FetchContent_MakeAvailable(alglib_fc)
 set(ALGLIB_SRC_ROOT "${alglib_fc_SOURCE_DIR}/src")
 file(GLOB ALGLIB_SOURCES CONFIGURE_DEPENDS "${ALGLIB_SRC_ROOT}/*.cpp")
 # Mirror fetched src/ into build dir as alglib/ so #include <alglib/...> works without vendoring.
-# Uses a normal directory copy (no symlinks) so configure works on Windows without Developer Mode.
 set(_faultsim_alglib_view "${CMAKE_BINARY_DIR}/generated/alglib_fsview")
 file(MAKE_DIRECTORY "${_faultsim_alglib_view}")
 if(EXISTS "${_faultsim_alglib_view}/alglib")
@@ -371,16 +368,12 @@ function(faultsim_silence_external_target tgt)
   if(NOT TARGET "${tgt}")
     return()
   endif()
-  if(MSVC)
-    target_compile_options("${tgt}" PRIVATE /W0)
-  else()
-    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
-      # BEFORE: dependency CMake may append -Wall after our options.
-      target_compile_options("${tgt}" BEFORE PRIVATE -Wno-psabi)
-    endif()
-    # -w: mute warnings even when the dependency enables -Wall (e.g. stim).
-    target_compile_options("${tgt}" PRIVATE -w)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+    # BEFORE: dependency CMake may append -Wall after our options.
+    target_compile_options("${tgt}" BEFORE PRIVATE -Wno-psabi)
   endif()
+  # -w: mute warnings even when the dependency enables -Wall (e.g. stim).
+  target_compile_options("${tgt}" PRIVATE -w)
 endfunction()
 
 foreach(_faultsim_ext_tgt IN ITEMS libstim libpymatching scsdir scsindir libscip scip)
@@ -502,13 +495,6 @@ target_include_directories(FaultSimLib PRIVATE
 
 add_executable(FaultSim src/Main.cpp)
 
-if(WIN32)
-  # Renderer command strings use POSIX shell quoting/redirection on every host.
-  # MSYS2 supplies sh; the process implementation uses native Windows pipes.
-  find_program(FAULTSIM_SHELL sh REQUIRED)
-  target_compile_definitions(FaultSimLib PRIVATE FAULTSIM_SHELL="${FAULTSIM_SHELL}")
-endif()
-
 target_include_directories(FaultSim PRIVATE
   ${CMAKE_SOURCE_DIR}/src
   ${CMAKE_BINARY_DIR}/generated
@@ -562,6 +548,7 @@ set_target_properties(FaultSimTests PROPERTIES
 target_include_directories(FaultSimTests PRIVATE
   ${CMAKE_SOURCE_DIR}/src
   ${CMAKE_SOURCE_DIR}/tests
+  ${CMAKE_SOURCE_DIR}/cmake
   ${CMAKE_BINARY_DIR}/generated
 )
 # FetchContent gtest must resolve before Homebrew's gtest/gtest.h. GCC/clang search all -I before any -isystem.
@@ -575,6 +562,7 @@ target_include_directories(FaultSimTests BEFORE PRIVATE
 target_link_libraries(FaultSimTests
   PRIVATE
     FaultSimLib
+    PNG::PNG
     GTest::gtest_main
     GTest::gmock
     ${ALL_LIBRARIES}

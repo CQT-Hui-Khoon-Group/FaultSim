@@ -10,18 +10,22 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
+#include <FastPng.h>
 #include <Simulation/Utility/Process.hpp>
 
 #include <atomic>
+#include <cairo.h>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <future>
 #include <gtest/gtest.h>
-#include <test_paths.hpp>
-#ifndef _WIN32
+#include <png.h>
+#include <string>
 #include <sys/wait.h>
-#endif
+#include <test_paths.hpp>
+#include <vector>
 
 ////////////////////////////////////////////////////////////
 /// @brief Quotes test output paths for /bin/sh, including spaces and apostrophes.
@@ -110,51 +114,166 @@ TEST(ProcessTest, ConcurrentInputChildrenReceiveIndependentStreams) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Compares private PNG rendering for opaque and transparent pixels.
+/// @brief Appends PNG bytes from Cairo's writer or the shared writer to a string.
+///
+/// @param closure Destination string.
+/// @param data Encoded bytes.
+/// @param length Number of encoded bytes.
+/// @return Cairo success.
+////////////////////////////////////////////////////////////
+static cairo_status_t AppendPngBytes(void* closure, const unsigned char* data, unsigned int length) {
+  static_cast<std::string*>(closure)->append(reinterpret_cast<const char*>(data), length);
+  return CAIRO_STATUS_SUCCESS;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Decodes PNG bytes to straight 8-bit RGBA pixels.
+///
+/// @param bytes Encoded PNG.
+/// @return Pixels in row order, or an empty vector when the PNG cannot be read.
+////////////////////////////////////////////////////////////
+static std::vector<unsigned char> DecodeRgba(const std::string& bytes) {
+  png_image image{};
+  image.version = PNG_IMAGE_VERSION;
+  std::vector<unsigned char> pixels;
+  if (png_image_begin_read_from_memory(&image, bytes.data(), bytes.size()) == 0) {
+    return pixels;
+  }
+  image.format = PNG_FORMAT_RGBA;
+  pixels.resize(PNG_IMAGE_SIZE(image));
+  if (png_image_finish_read(&image, nullptr, pixels.data(), 0, nullptr) == 0) {
+    pixels.clear();
+  }
+  return pixels;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Returns the zlib compression-level bits of a PNG's first image data chunk.
+///
+/// The shared writer compresses at level 1 (bits 0); Cairo's writer uses zlib's default level (bits 2).
+///
+/// @param bytes Encoded PNG.
+/// @return The two FLEVEL bits of the zlib header, or -1 when the PNG has no image data chunk.
+////////////////////////////////////////////////////////////
+static int PngCompressionLevelBits(const std::string& bytes) {
+  for (std::size_t offset = 8; offset + 10 <= bytes.size();) {
+    std::size_t length = 0;
+    for (std::size_t index = offset; index < offset + 4; ++index) {
+      length = (length << 8) | static_cast<unsigned char>(bytes[index]);
+    }
+    if (bytes.compare(offset + 4, 4, "IDAT") == 0) {
+      return static_cast<unsigned char>(bytes[offset + 9]) >> 6;
+    }
+    offset += 12 + length;
+  }
+  return -1;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Checks that the shared PNG writer used by the private renderer stores the same straight RGBA pixels as
+/// Cairo's own writer, for opaque, translucent and transparent drawing on white, black and transparent backgrounds.
 ////////////////////////////////////////////////////////////
 TEST(ProcessTest, PrivatePngRendererPreservesOpaqueAndTransparentPixels) {
-  if (RunShellCommand("command -v gnuplot >/dev/null && command -v ffmpeg >/dev/null") != 0) {
-    GTEST_SKIP();
+  for (const cairo_format_t format : {CAIRO_FORMAT_ARGB32, CAIRO_FORMAT_RGB24}) {
+    for (const std::string background : {"white", "black", "transparent"}) {
+      cairo_surface_t* surface = cairo_image_surface_create(format, 320, 240);
+      cairo_t* context = cairo_create(surface);
+      if (background != "transparent") {
+        const double level = (background == "white") ? 1.0 : 0.0;
+        cairo_set_source_rgb(context, level, level, level);
+        cairo_paint(context);
+      }
+      cairo_set_source_rgba(context, 1.0, 0.0, 0.0, 0.35);
+      cairo_rectangle(context, 64.0, 48.0, 128.0, 120.0);
+      cairo_fill(context);
+      cairo_set_source_rgb(context, 0.0, 0.3, 0.8);
+      cairo_set_line_width(context, 2.0);
+      for (int x = 0; x <= 320; x += 4) {
+        cairo_line_to(context, x, 120.0 - 80.0 * std::sin(x / 32.0));
+      }
+      cairo_stroke(context);
+      cairo_set_font_size(context, 14.0);
+      cairo_move_to(context, 32.0, 24.0);
+      cairo_show_text(context, "Measurement +1");
+      cairo_destroy(context);
+      std::string shared;
+      std::string reference;
+      const cairo_status_t sharedStatus = faultsim_write_png(surface, AppendPngBytes, &shared);
+      const cairo_status_t referenceStatus = cairo_surface_write_to_png_stream(surface, AppendPngBytes, &reference);
+      cairo_surface_destroy(surface);
+      ASSERT_EQ(sharedStatus, CAIRO_STATUS_SUCCESS);
+      ASSERT_EQ(referenceStatus, CAIRO_STATUS_SUCCESS);
+      const auto pixels = DecodeRgba(shared);
+      ASSERT_EQ(pixels.size(), 320u * 240u * 4u) << background;
+      EXPECT_TRUE(pixels == DecodeRgba(reference)) << background << " background, Cairo format " << format;
+      if (format == CAIRO_FORMAT_ARGB32 && background == "transparent") {
+        bool translucent = false;
+        bool clear = false;
+        for (std::size_t alpha = 3; alpha < pixels.size(); alpha += 4) {
+          translucent = translucent || (pixels[alpha] > 0 && pixels[alpha] < 255);
+          clear = clear || (pixels[alpha] == 0);
+        }
+        EXPECT_TRUE(translucent && clear);
+      }
+    }
   }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Checks that the private renderer writes its PNGs through the shared writer, with full opacity on an opaque
+/// background and translucent and clear pixels on a transparent one.
+////////////////////////////////////////////////////////////
+TEST(ProcessTest, PrivateRendererWritesPngsThroughSharedWriter) {
   const auto directory = std::filesystem::absolute(GetTestResultsPath() / "PngRendererPixels");
   std::filesystem::create_directories(directory);
-  const auto read = [](const auto& path) {
-    std::ifstream input(path, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(input), {});
-  };
-  for (const std::string background : {"background rgb 'white'", "background rgb 'black'", "transparent"}) {
-    for (const std::string renderer : {"system", "private"}) {
-      std::ofstream source(directory / "plot.gnuplot");
-      source << "set term pngcairo size 320,240 " << background << "\nset output "
-             << QuotePath(directory / (renderer + ".png"))
-             << "\nset label 1 'Measurement +1' at graph .1,.9\nset object 1 rectangle from graph .2,.2 to graph .6,.7 "
-                "fc rgb 'red' fs transparent solid .35\nplot sin(x) lw 2\nunset output\n";
-      source.close();
-      ASSERT_EQ(
-          RunShellCommand(
-              ((renderer == "system") ? "gnuplot" : GnuplotCommand()) + " " + QuotePath(directory / "plot.gnuplot")),
-          0);
-      ASSERT_EQ(
-          RunShellCommand(
-              "ffmpeg -v error -y -i " + QuotePath(directory / (renderer + ".png")) + " -pix_fmt rgba -f rawvideo " +
-              QuotePath(directory / (renderer + ".rgba"))),
-          0);
+  for (const std::string background : {"background rgb 'white'", "transparent"}) {
+    std::ofstream source(directory / "plot.gnuplot");
+    source << "set term pngcairo size 320,240 " << background << "\nset output " << QuotePath(directory / "plot.png")
+           << "\nset label 1 'Measurement +1' at graph .1,.9\nset object 1 rectangle from graph .2,.2 to graph .6,.7 "
+              "fc rgb 'red' fs transparent solid .35\nplot sin(x) lw 2\nunset output\n";
+    source.close();
+    ASSERT_EQ(RunShellCommand(GnuplotCommand() + " " + QuotePath(directory / "plot.gnuplot")), 0);
+    std::ifstream input(directory / "plot.png", std::ios::binary);
+    const std::string bytes(std::istreambuf_iterator<char>(input), {});
+    EXPECT_EQ(PngCompressionLevelBits(bytes), 0) << background;
+    const auto pixels = DecodeRgba(bytes);
+    ASSERT_EQ(pixels.size(), 320u * 240u * 4u) << background;
+    std::size_t opaque = 0;
+    std::size_t clear = 0;
+    for (std::size_t alpha = 3; alpha < pixels.size(); alpha += 4) {
+      opaque += (pixels[alpha] == 255) ? 1 : 0;
+      clear += (pixels[alpha] == 0) ? 1 : 0;
     }
-    EXPECT_TRUE(read(directory / "system.rgba") == read(directory / "private.rgba")) << background;
+    if (background == "transparent") {
+      EXPECT_GT(clear, 0u);
+      EXPECT_LT(opaque + clear, pixels.size() / 4);
+    } else {
+      EXPECT_EQ(opaque, pixels.size() / 4);
+    }
   }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Checks that the private renderer starts without warnings in the plain C locale, whose character set has no
+/// degree sign.
+////////////////////////////////////////////////////////////
+TEST(ProcessTest, PrivateRendererStartsQuietlyInCLocale) {
+  const auto directory = std::filesystem::absolute(GetTestResultsPath() / "RendererLocale");
+  std::filesystem::create_directories(directory);
+  const auto log = directory / "startup.log";
+  ASSERT_EQ(RunShellCommand("LC_ALL=C " + GnuplotCommand() + " -e 'print 1' >" + QuotePath(log) + " 2>&1"), 0);
+  std::ifstream input(log);
+  const std::string output(std::istreambuf_iterator<char>(input), {});
+  EXPECT_EQ(output, "1\n");
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Reports child termination by signal.
 ////////////////////////////////////////////////////////////
 TEST(ProcessTest, ReportsSignalTermination) {
-#ifdef _WIN32
-  GTEST_SKIP() << "Windows exposes process exit codes, not POSIX wait signal status.";
-#else
   const int status = RunShellCommand("kill -TERM $$");
   ASSERT_TRUE(WIFSIGNALED(status));
   EXPECT_EQ(WTERMSIG(status), SIGTERM);
-#endif
 }
 
 ////////////////////////////////////////////////////////////

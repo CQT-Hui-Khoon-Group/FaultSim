@@ -60,16 +60,9 @@
 
 #include "FastPng.h"
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#endif
 
 void ValidateFaultCountExpectationPlotSeries(
     const std::vector<std::vector<double>>& plotSeries,
@@ -1545,23 +1538,6 @@ std::shared_ptr<const PlotHeaderCache::Storage::Pixels> PlotFramesLoadLayer(
     }
     RenderScratch::PublishBytes(bytes, raw);
     stagedBytes += bytes.size();
-#ifdef _WIN32
-    const HANDLE file =
-        CreateFileW(raw.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-      throw std::runtime_error("Cannot open shared plot pixels.");
-    }
-    const HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
-    CloseHandle(file);
-    if (!mapping) {
-      throw std::runtime_error("Cannot create shared plot pixel mapping.");
-    }
-    void* address = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, size);
-    CloseHandle(mapping);
-    if (!address) {
-      throw std::runtime_error("Cannot map shared plot pixels.");
-    }
-#else
     const int fd = open(raw.c_str(), O_RDONLY);
     if (fd < 0) {
       throw std::runtime_error("Cannot open shared plot pixels.");
@@ -1571,16 +1547,11 @@ std::shared_ptr<const PlotHeaderCache::Storage::Pixels> PlotFramesLoadLayer(
     if (address == MAP_FAILED) {
       throw std::runtime_error("Cannot map shared plot pixels.");
     }
-#endif
     cache.liveBytes->fetch_add(size);
     value->bytes = {
         static_cast<const char*>(address),
         [size, raw, scratch = cache.scratch, live = cache.liveBytes](const char* pixels) {
-#ifdef _WIN32
-          UnmapViewOfFile(pixels);
-#else
           munmap(const_cast<char*>(pixels), size);
-#endif
           std::error_code error;
           std::filesystem::remove(raw, error);
           if (error) {
@@ -1879,14 +1850,12 @@ RenderScratch::RenderScratch(const std::filesystem::path& root) {
     const auto candidate = root / name.str();
     std::error_code error;
     if (std::filesystem::create_directory(candidate, error)) {
-#ifndef _WIN32
       std::filesystem::permissions(candidate, std::filesystem::perms::owner_all, error);
       if (error) {
         const auto permissionError = error;
         std::filesystem::remove(candidate, error);
         throw std::filesystem::filesystem_error("Cannot protect renderer scratch", candidate, permissionError);
       }
-#endif
       directory = candidate;
       return;
     }
@@ -1928,19 +1897,6 @@ void RenderScratch::Publish(const std::filesystem::path& source, const std::file
     return;
   }
   std::error_code error;
-#ifdef _WIN32
-  if (MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-    return;
-  }
-  const DWORD moveError = GetLastError();
-  if (moveError != ERROR_NOT_SAME_DEVICE) {
-    throw std::filesystem::filesystem_error(
-        "Cannot publish renderer artifact",
-        source,
-        target,
-        std::error_code(static_cast<int>(moveError), std::system_category()));
-  }
-#else
   std::filesystem::rename(source, target, error);
   if (!error) {
     return;
@@ -1948,7 +1904,6 @@ void RenderScratch::Publish(const std::filesystem::path& source, const std::file
   if (error != std::errc::cross_device_link) {
     throw std::filesystem::filesystem_error("Cannot publish renderer artifact", source, target, error);
   }
-#endif
   RenderScratch staging(std::filesystem::absolute(target).parent_path());
   const auto partial = staging.directory / "artifact.part";
   try {

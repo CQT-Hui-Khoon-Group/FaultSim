@@ -363,14 +363,10 @@ static bool TestVisualizationPipelineIsIeeeNan(double value) {
 ///
 /// Used to `GTEST_SKIP()` when plotting cannot run, so CI without gnuplot still passes.
 ///
-/// @return True if `command -v gnuplot` succeeds (Unix/macOS); always false on other platforms.
+/// @return True if `command -v gnuplot` succeeds.
 ////////////////////////////////////////////////////////////
 static bool TestVisualizationPipelineGnuplotAvailable() {
-#if defined(__unix__) || defined(__APPLE__)
   return std::system("command -v gnuplot >/dev/null 2>&1") == 0;
-#else
-  return false;
-#endif
 }
 
 ////////////////////////////////////////////////////////////
@@ -2457,7 +2453,7 @@ TEST_F(VisualizationPipelineTest, SamplingAndQuasiDistributions_RealChannel) {
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationPipelineTest, CircuitSweepKeepsEstimatorSeriesSeparate) {
   const std::filesystem::path sweepRoot =
-      RESULTS_PATH / "Visualizations" / "Circuit(QubitCount)" / "NoisePlacement" / "AFTER";
+      RESULTS_PATH / "Visualizations" / "Circuit(QubitCount)" / "NoisePlacement" / "After";
   std::filesystem::remove_all(sweepRoot);
   const std::filesystem::path testRoot = std::filesystem::temp_directory_path() / "FaultSimCircuitEstimatorSweepViz";
   std::filesystem::remove_all(testRoot);
@@ -2528,7 +2524,7 @@ TEST_F(VisualizationPipelineTest, CircuitSweepKeepsEstimatorSeriesSeparate) {
   EXPECT_NO_THROW(TestVisualizationPipelineRunVisualizationQuiet([&] { Visualization(cfg); }));
 
   const std::filesystem::path visualizationRoot =
-      RESULTS_PATH / "Visualizations" / "Circuit(QubitCount)" / "NoisePlacement" / "AFTER";
+      RESULTS_PATH / "Visualizations" / "Circuit(QubitCount)" / "NoisePlacement" / "After";
   const auto svgFiles = TestVisualizationPipelineFilesWithExtensionUnder(visualizationRoot, ".svg");
   const auto combined = std::find_if(svgFiles.begin(), svgFiles.end(), [](const auto& path) {
     return path.filename().string().rfind("Combined_Plot_", 0) == 0;

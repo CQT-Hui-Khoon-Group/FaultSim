@@ -1,27 +1,41 @@
 #!/usr/bin/env bash
 # Installs the system packages FaultSim needs to build, draw circuit diagrams and encode videos.
 # Supports macOS (Homebrew), Debian and Ubuntu (apt), Fedora (dnf), Arch (pacman) and openSUSE (zypper).
+# On Fedora and openSUSE it adds the RPM Fusion or Packman repository for an FFmpeg with libx264.
+# Without root on Linux (for example on a cluster), --prefix installs everything into one folder instead.
 #
-# Usage: scripts/install-deps.sh [--docs] [--print]
-#   --docs   also install Doxygen and Graphviz for the docs target
-#   --print  print the install commands instead of running them
+# Usage: scripts/install-deps.sh [--docs] [--print] [--prefix DIR]
+#   --docs        also install Doxygen and Graphviz for the docs target
+#   --print       print the install commands instead of running them
+#   --prefix DIR  install into DIR without root: conda-forge packages with micromamba and TeX Live;
+#                 then run `source DIR/env.sh` before building or running FaultSim
 set -euo pipefail
 
 docs=0
 print=0
-for arg in "$@"; do
-  case "$arg" in
+prefix=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
     --docs) docs=1 ;;
     --print) print=1 ;;
+    --prefix)
+      if [ "$#" -lt 2 ]; then
+        echo "--prefix needs a folder (see --help)" >&2
+        exit 2
+      fi
+      prefix=$2
+      shift
+      ;;
     -h | --help)
-      sed -n '2,7p' "$0" | sed -E 's/^# ?//'
+      sed -n '2,11p' "$0" | sed -E 's/^# ?//'
       exit 0
       ;;
     *)
-      echo "Unknown option: $arg (see --help)" >&2
+      echo "Unknown option: $1 (see --help)" >&2
       exit 2
       ;;
   esac
+  shift
 done
 
 run() {
@@ -45,9 +59,99 @@ older() {
   [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]
 }
 
+# TeX Live package:file pairs for circuit diagrams, checked where the script installs TeX Live's basic scheme.
+latex_packages=(quantikz:quantikz.sty standalone:standalone.cls pgf:tikz.sty xcolor:xcolor.sty amsmath:amsmath.sty
+  amsfonts:cmr10.pfb xargs:xargs.sty xstring:xstring.sty l3packages:xparse.sty mathtools:mathtools.sty
+  environ:environ.sty trimspaces:trimspaces.sty tikz-cd:tikzlibrarycd.code.tex)
+
+# Sets missing to the TeX Live packages whose files kpsewhich in the bin folder $1 cannot find.
+find_missing_latex() {
+  missing=()
+  for pair in "${latex_packages[@]}"; do
+    if [ ! -x "$1/kpsewhich" ] || [ -z "$("$1/kpsewhich" "${pair#*:}" 2>/dev/null)" ]; then
+      missing+=("${pair%%:*}")
+    fi
+  done
+}
+
 notes=()
 
-if [ "$(uname -s)" = Darwin ]; then
+if [ -n "$prefix" ]; then
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) platform=linux-64 ;;
+    Linux-aarch64) platform=linux-aarch64 ;;
+    *)
+      echo "--prefix supports Linux on x86-64 or ARM64 only." >&2
+      exit 1
+      ;;
+  esac
+  case "$prefix" in
+    /*) ;;
+    *) prefix="$PWD/${prefix#./}" ;;
+  esac
+  mamba="$prefix/bin/micromamba"
+  if [ ! -x "$mamba" ]; then
+    run mkdir -p "$prefix/bin"
+    run curl -fsSL -o "$prefix/bin/micromamba.tar.bz2" "https://micro.mamba.pm/api/micromamba/$platform/latest"
+    run tar -xjf "$prefix/bin/micromamba.tar.bz2" -C "$prefix" bin/micromamba
+  fi
+  # binutils supplies ar under its plain name, which CMake looks for. expat and xorg-xorgproto supply the pkg-config
+  # files that Cairo, Pango and Poppler refer to.
+  packages=(gxx binutils cmake ninja make git pkg-config eigen tbb-devel coin-or-clp nlopt glpk zlib zstd poppler cairo
+    pango libpng libboost-headers gmp mpfr expat xorg-xorgproto ffmpeg gnuplot perl)
+  if [ "$docs" = 1 ]; then
+    packages+=(doxygen graphviz)
+  fi
+  action=create
+  if [ -d "$prefix/env/conda-meta" ]; then
+    action=install
+  fi
+  run "$mamba" "$action" --yes --root-prefix "$prefix/micromamba" --prefix "$prefix/env" \
+    --override-channels --channel conda-forge "${packages[@]}"
+  texbin="$prefix/texlive/bin/$(uname -m)-linux"
+  if [ ! -x "$texbin/pdflatex" ]; then
+    # CTAN's redirector can choose a mirror that is part-way through a sync, which fails the signature check.
+    for repository in https://mirror.ctan.org/systems/texlive/tlnet https://mirrors.mit.edu/CTAN/systems/texlive/tlnet; do
+      run rm -rf "$prefix/texlive" "$prefix/texlive-installer"
+      run mkdir -p "$prefix/texlive-installer"
+      run curl -fsSL -o "$prefix/texlive-installer.tar.gz" "$repository/install-tl-unx.tar.gz" || continue
+      run tar -xzf "$prefix/texlive-installer.tar.gz" -C "$prefix/texlive-installer" --strip-components=1
+      if [ "$print" = 1 ]; then
+        echo "write the TeX Live profile $prefix/texlive-installer/faultsim.profile"
+      else
+        printf '%s\n' "selected_scheme scheme-basic" "TEXDIR $prefix/texlive" \
+          "TEXMFLOCAL $prefix/texlive/texmf-local" "TEXMFSYSVAR $prefix/texlive/texmf-var" \
+          "TEXMFSYSCONFIG $prefix/texlive/texmf-config" "instopt_adjustpath 0" "tlpdbopt_install_docfiles 0" \
+          "tlpdbopt_install_srcfiles 0" >"$prefix/texlive-installer/faultsim.profile"
+      fi
+      if run env PATH="$prefix/env/bin:$PATH" perl "$prefix/texlive-installer/install-tl" \
+        -profile "$prefix/texlive-installer/faultsim.profile" -repository "$repository"; then
+        break
+      fi
+    done
+    if [ "$print" = 0 ] && [ ! -x "$texbin/pdflatex" ]; then
+      echo "TeX Live could not be installed from any mirror. Run the script again later." >&2
+      exit 1
+    fi
+  fi
+  find_missing_latex "$texbin"
+  if [ "${#missing[@]}" -gt 0 ]; then
+    run env PATH="$prefix/env/bin:$PATH" "$texbin/tlmgr" install "${missing[@]}"
+  fi
+  # The rpath lets programs find the folder's libraries without LD_LIBRARY_PATH. conda-forge's iconv.h is GNU
+  # libiconv's, which gnuplot does not link itself; --copy-dt-needed-entries takes it from libraries that need it.
+  if [ "$print" = 1 ]; then
+    echo "write $prefix/env.sh"
+  else
+    printf '%s\n' "# Written by scripts/install-deps.sh --prefix. Source it before building or running FaultSim." \
+      "export PATH=\"$prefix/env/bin:$texbin:\$PATH\"" \
+      "export CMAKE_PREFIX_PATH=\"$prefix/env\${CMAKE_PREFIX_PATH:+:\$CMAKE_PREFIX_PATH}\"" \
+      "export CC=\"$prefix/env/bin/gcc\" CXX=\"$prefix/env/bin/g++\"" \
+      "export LDFLAGS=\"-Wl,-rpath,$prefix/env/lib -Wl,--copy-dt-needed-entries\${LDFLAGS:+ \$LDFLAGS}\"" \
+      >"$prefix/env.sh"
+  fi
+  export PATH="$prefix/env/bin:$PATH"
+elif [ "$(uname -s)" = Darwin ]; then
   if ! xcode-select -p >/dev/null 2>&1; then
     echo "Install Apple's command line tools first: xcode-select --install" >&2
     exit 1
@@ -66,15 +170,7 @@ if [ "$(uname -s)" = Darwin ]; then
   if [ ! -x "$texbin/pdflatex" ]; then
     run brew install --cask basictex
   fi
-  latex_packages=(quantikz:quantikz.sty standalone:standalone.cls pgf:tikz.sty xcolor:xcolor.sty amsmath:amsmath.sty
-    amsfonts:cmr10.pfb xargs:xargs.sty xstring:xstring.sty l3packages:xparse.sty mathtools:mathtools.sty
-    environ:environ.sty trimspaces:trimspaces.sty tikz-cd:tikzlibrarycd.code.tex)
-  missing=()
-  for pair in "${latex_packages[@]}"; do
-    if [ ! -x "$texbin/kpsewhich" ] || [ -z "$("$texbin/kpsewhich" "${pair#*:}" 2>/dev/null)" ]; then
-      missing+=("${pair%%:*}")
-    fi
-  done
+  find_missing_latex "$texbin"
   if [ "${#missing[@]}" -gt 0 ]; then
     as_root "$texbin/tlmgr" update --self
     as_root "$texbin/tlmgr" install "${missing[@]}"
@@ -98,12 +194,11 @@ elif command -v dnf >/dev/null 2>&1; then
   if [ "$docs" = 1 ]; then
     packages+=(doxygen graphviz)
   fi
-  if dnf repolist --enabled 2>/dev/null | grep -q rpmfusion-free; then
-    as_root dnf install -y --allowerasing "${packages[@]}" ffmpeg
-  else
-    as_root dnf install -y "${packages[@]}" ffmpeg-free
-    notes+=("Fedora's ffmpeg-free has no libx264, so topology videos fail. To make them, enable RPM Fusion (https://rpmfusion.org/Configuration) and run: sudo dnf swap ffmpeg-free ffmpeg --allowerasing")
+  # Fedora's own ffmpeg-free has no libx264 for the topology videos; RPM Fusion's ffmpeg does.
+  if ! dnf repolist --enabled 2>/dev/null | grep -q rpmfusion-free; then
+    as_root dnf install -y "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
   fi
+  as_root dnf install -y --allowerasing "${packages[@]}" ffmpeg
 elif command -v pacman >/dev/null 2>&1; then
   packages=(base-devel cmake ninja git pkgconf
     eigen onetbb coin-or-clp nlopt glpk zstd poppler-glib cairo pango libpng boost gmp mpfr
@@ -118,12 +213,21 @@ elif command -v zypper >/dev/null 2>&1; then
     eigen3-devel tbb-devel coin-or-Clp-devel coin-or-CoinUtils-devel nlopt-devel glpk-devel libzstd-devel
     libpoppler-glib-devel cairo-devel pango-devel libpng16-devel libboost_headers-devel gmp-devel mpfr-devel
     texlive-latex-bin texlive-standalone texlive-pgf texlive-quantikz texlive-amsmath texlive-xcolor
-    texlive-xargs texlive-mathtools texlive-tikz-cd ffmpeg gnuplot)
+    texlive-xargs texlive-mathtools texlive-tikz-cd gnuplot)
   if [ "$docs" = 1 ]; then
     packages+=(doxygen graphviz)
   fi
   as_root zypper --non-interactive install "${packages[@]}"
-  notes+=("openSUSE's ffmpeg has no libx264, so topology videos fail. To make them, install ffmpeg from Packman (https://en.opensuse.org/Additional_package_repositories#Packman).")
+  # openSUSE's own ffmpeg has no libx264 for the topology videos; Packman's ffmpeg does.
+  packman=$(zypper --non-interactive repos --uri 2>/dev/null |
+    awk -F'|' 'tolower($NF) ~ /packman/ && alias == "" { alias = $2; gsub(/ /, "", alias); print alias }' || true)
+  if [ -z "$packman" ]; then
+    packman=packman-essentials
+    as_root zypper --non-interactive addrepo --refresh --priority 90 \
+      https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Tumbleweed/Essentials/ "$packman"
+  fi
+  as_root zypper --non-interactive --gpg-auto-import-keys refresh "$packman"
+  as_root zypper --non-interactive install --from "$packman" --allow-vendor-change ffmpeg
 else
   echo "No supported package manager found (brew, apt-get, dnf, pacman or zypper)." >&2
   echo "Install the packages listed under Installation in README.md by hand." >&2
@@ -146,4 +250,8 @@ fi
 for note in "${notes[@]+"${notes[@]}"}"; do
   echo "Note: $note"
 done
-echo "Next: cmake -S . -B build -G Ninja && cmake --build build"
+if [ -n "$prefix" ]; then
+  echo "Next: source $prefix/env.sh && cmake -S . -B build -G Ninja && cmake --build build"
+else
+  echo "Next: cmake -S . -B build -G Ninja && cmake --build build"
+fi

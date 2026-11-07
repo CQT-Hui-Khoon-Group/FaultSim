@@ -371,18 +371,38 @@ cmake --build build
 
 1. `scripts/install-deps.sh` installs the system packages with Homebrew, apt (Debian, Ubuntu),
    dnf (Fedora), pacman (Arch) or zypper (openSUSE). It asks for your password to install them.
-   Add `--print` to see the commands without running them, or `--docs` to add Doxygen and Graphviz.
+   On Fedora and openSUSE it also adds the RPM Fusion or Packman repository, whose FFmpeg can encode
+   the topology videos. Add `--print` to see the commands without running them, or `--docs` to add
+   Doxygen and Graphviz.
 2. The first `cmake` downloads the remaining C++ dependencies at fixed versions and builds SoPlex
    for SCIP, which takes a few minutes. Later runs reuse them.
 3. `cmake --build` writes `./FaultSim`. Ninja starts only as many compiles as the computer's
    memory allows, so no `-j` is needed. With another generator, give a job count such as `-j 4`;
    a bare `-j` starts every compile at once and runs out of memory.
 
+#### Without root (for example on a cluster)
+
+On Linux (x86-64 or ARM64) without root, `--prefix` installs everything into one folder you own. It needs only
+`curl`, `tar` and `bzip2` on the system.
+
+```bash
+scripts/install-deps.sh --prefix ./deps
+source ./deps/env.sh
+cmake -S . -B build -G Ninja
+cmake --build build
+```
+
+1. The script downloads micromamba into `deps/bin` and installs GCC, CMake, Ninja and the libraries listed below
+   from conda-forge into `deps/env`. It then installs TeX Live's basic scheme and the circuit-diagram packages into
+   `deps/texlive`. The folder takes about 4.5 GB. Running the script again updates it.
+2. `env.sh` puts the folder's compiler and tools first on the `PATH` and points CMake at its libraries. Source it
+   before building, and before running FaultSim so that it finds `pdflatex` and `ffmpeg`.
+
 | Requirement | Minimum | Tested |
 | --- | --- | --- |
 | Compiler | GCC 12, or Clang 18 with libstdc++ | GCC 12.4 to 16.2, Clang 18 |
 | CMake | 3.28 | 3.28 to 4.4 |
-| System | macOS with Homebrew; Ubuntu 24.04, Debian 13, Fedora 45, Arch, openSUSE Tumbleweed | the same |
+| System | macOS with Homebrew; Ubuntu 24.04, Debian 13, Fedora 45, Arch, openSUSE Tumbleweed; other Linux (x86-64, ARM64) without root through `--prefix` | the same |
 
 FaultSim's trials, collation and rendering use the C++ standard parallel algorithms, which GCC's
 library runs on TBB across all cores. Apple's compiler is not supported: its library runs loops of
@@ -398,16 +418,14 @@ The script installs these system packages, which a manual installation also need
 - **Circuit diagrams:** `pdflatex` with the `standalone`, `tikz` (pgf), `quantikz`, `amsmath`
   and `xcolor` packages, the packages `quantikz` loads (`xargs`, `xstring`, `xparse`, `mathtools`,
   `environ` and `tikz-cd`), and the Type 1 Computer Modern fonts (`amsfonts`).
-- **Plot tests:** a system `gnuplot`. FaultSim draws with its own renderer (below); some tests also need
-  `gnuplot` on the `PATH` and compare its output with that renderer's.
-- **Topology videos:** FFmpeg with the `libx264` encoder. Fedora's and openSUSE's default FFmpeg
-  lacks it; the script prints how to install a full FFmpeg from RPM Fusion or Packman.
+- **Plot tests:** a system `gnuplot`. FaultSim draws with its own renderer (below), but some tests skip
+  their plotting checks when no `gnuplot` is on the `PATH`.
+- **Topology videos:** FFmpeg with the `libx264` encoder. Fedora's and openSUSE's own FFmpeg
+  lacks it, so the script installs FFmpeg from RPM Fusion (Fedora) or Packman (openSUSE).
 
 CMake downloads and builds argparse, inipp, nlohmann-json, ALGLIB, SCS, SoPlex, SCIP, QuEST,
 PyMatching, Stim and GoogleTest. It also builds a private GNUplot renderer in `build/renderer/`
 that writes lossless PNGs faster (larger files, identical pixels); a system GNUplot is left untouched.
-On Windows, renderer process support also requires a POSIX-compatible `sh`
-executable (for example, from MSYS2), located by CMake as `FAULTSIM_SHELL`.
 
 With Doxygen and Graphviz installed, `cmake --build build --target docs` generates HTML and
 LaTeX sources. Compiling the PDF manual is a separate `make -C docs/latex` step that needs

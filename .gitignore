@@ -4,6 +4,7 @@ src/docs/
 src/FaultSim
 /FaultSim
 build/*
+/deps/
 build-cmake-test/
 vcpkg_installed/
 Data/*
