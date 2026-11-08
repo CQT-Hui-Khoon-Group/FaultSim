@@ -338,14 +338,26 @@ TEST(BoundedStretchedModelTest, CoherentOnsetScaleSkipsOtherFits) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Coherent onset constants exist for the repetition and rotated surface codes at gate levels 0 and 1 only.
+/// @brief Coherent onset constants exist for the repetition, rotated surface and Steane codes at gate and circuit
+/// levels 0 and 1, matched on the localization level alone.
 ////////////////////////////////////////////////////////////
-TEST(FidelityPredictorTest, CoherentOnsetConstantsByEncodingAndGateLevel) {
+TEST(FidelityPredictorTest, CoherentOnsetConstantsByEncodingAndLocalizationLevel) {
   const std::vector<std::tuple<std::string, std::string, double, double>> expected = {
       {"RepetitionCode(Z|3)", "GateLevel(0)", 2.28, 1.23},
       {"RepetitionCode(X|5)", "GateLevel(1)", 4.76, 1.54},
+      {"RepetitionCode(X|7)", "CircuitLevel(0)", 6.73, 1.20},
+      {"RepetitionCode(Z|9)", "CircuitLevel(1)", 8.23, 1.16},
       {"RotatedSurfaceCode(3)", "GateLevel(0)", 4.78, 1.25},
-      {"RotatedSurfaceCode(5)", "GateLevel(1)", 2.22, 1.30}};
+      {"RotatedSurfaceCode(5)", "GateLevel(1)", 2.22, 1.30},
+      {"RotatedSurfaceCode(3)", "CircuitLevel(0)", 12.8, 1.18},
+      {"RotatedSurfaceCode(5)", "CircuitLevel(1)", 6.82, 2.78},
+      {"SteaneCode(1|3)", "GateLevel(0)", 4.09, 1.16},
+      {"SteaneCode(1|3)", "GateLevel(1)", 1.79, 3.01},
+      {"SteaneCode(1|3)", "CircuitLevel(0)", 60.4, 1.15},
+      {"SteaneCode(1|3)", "CircuitLevel(1)", 55.9, 1.30},
+      {"RotatedSurfaceCode(3)", "GateLevel(1|0.1|1)", 2.22, 1.30},
+      {"RepetitionCode(X|5)", "GateLevel(1|0.1|1|SPAM)", 4.76, 1.54},
+      {"SteaneCode(1|3)", "CircuitLevel(1|0.1|1)", 55.9, 1.30}};
   for (const auto& [encoding, localization, lambda, spread] : expected) {
     SCOPED_TRACE(encoding + " " + localization);
     const auto constant = Encoding::GetCoherentOnsetConstant(encoding, localization);
@@ -353,8 +365,8 @@ TEST(FidelityPredictorTest, CoherentOnsetConstantsByEncodingAndGateLevel) {
     EXPECT_DOUBLE_EQ(constant->first, lambda);
     EXPECT_DOUBLE_EQ(constant->second, spread);
   }
-  EXPECT_FALSE(Encoding::GetCoherentOnsetConstant("SteaneCode(1|3)", "GateLevel(0)").has_value());
-  EXPECT_FALSE(Encoding::GetCoherentOnsetConstant("RotatedSurfaceCode(3)", "CircuitLevel").has_value());
+  EXPECT_FALSE(Encoding::GetCoherentOnsetConstant("FourTwoTwoCode", "GateLevel(1)").has_value());
+  EXPECT_FALSE(Encoding::GetCoherentOnsetConstant("RotatedSurfaceCode(3)", "CodeCapacity").has_value());
 }
 
 ////////////////////////////////////////////////////////////
@@ -837,6 +849,27 @@ TEST(StrengthDependentModelTest, CurveLimits) {
       EvaluateStrengthDependentFidelity(2, 0.2, 1.0, 0.1, scale, shape),
       0.64 + 0.32 * Response(1.0) + 0.04 * Response(2.0),
       1e-12);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Strengths that reuse one data set count its trials once; a data set behind one strength is unchanged.
+////////////////////////////////////////////////////////////
+TEST(StrengthDependentModelTest, SharedTrialsCountOnce) {
+  std::vector<StrengthDependentStrata> inputs(3);
+  for (auto& input : inputs) {
+    input.faultData[1] = {0.9, 1e-4};
+    input.runs[1] = 600.0;
+  }
+  CountSharedTrialsOnce(inputs, {"reference", "reference", "other"});
+  for (std::size_t index = 0; index < 2; ++index) {
+    SCOPED_TRACE(index);
+    EXPECT_DOUBLE_EQ(std::get<0>(inputs[index].faultData.at(1)), 0.9);
+    EXPECT_DOUBLE_EQ(std::get<1>(inputs[index].faultData.at(1)), 2e-4);
+    EXPECT_DOUBLE_EQ(inputs[index].runs.at(1), 300.0);
+  }
+  EXPECT_DOUBLE_EQ(std::get<1>(inputs[2].faultData.at(1)), 1e-4);
+  EXPECT_DOUBLE_EQ(inputs[2].runs.at(1), 600.0);
+  EXPECT_THROW(CountSharedTrialsOnce(inputs, {"reference"}), std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////

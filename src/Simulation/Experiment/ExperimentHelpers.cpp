@@ -921,11 +921,12 @@ std::optional<double> ComputeUnweightedFidelity(const ExperimentStats& stats) {
   if (!IsFinite(stats.totalNumTrials) || stats.totalNumTrials <= 0.0 || !IsFinite(stats.totalExpectationSum)) {
     return std::nullopt;
   }
+  constexpr double roundingTolerance = 1e-12;
   const double mean = stats.totalExpectationSum / stats.totalNumTrials;
-  if (!IsFinite(mean) || mean < 0.0 || mean > 1.0) {
+  if (!IsFinite(mean) || mean < -roundingTolerance || mean > 1.0 + roundingTolerance) {
     return std::nullopt;
   }
-  return mean;
+  return std::clamp(mean, 0.0, 1.0);
 }
 
 int ClassifyFaultStratum(

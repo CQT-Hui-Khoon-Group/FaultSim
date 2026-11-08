@@ -207,6 +207,7 @@ std::vector<std::vector<double>> GetCollatedData(
 /// configurations per fault count across the reference strengths before fitting P(A|k). Where
 /// Experiment::UsesStrengthDependentModel() holds, one strength-dependent curve is fitted to every point's
 /// strata (FitStrengthDependentModel()), its large-fault fidelity read from the pooled bounded fit at k = N.
+/// Points that reuse one sampled data set count its trials once (CountSharedTrialsOnce()).
 /// Other encodings fit each point to its own strata. Each reference strength's fault-scaling exponent comes
 /// from Experiment::GetCollationFaultProbabilityScalingExponent(). Every logical point is then summarized from
 /// its draws after each sampled curve is made nondecreasing in infidelity across points

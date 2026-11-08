@@ -1057,6 +1057,18 @@ struct StrengthDependentPoint {
 };
 
 ////////////////////////////////////////////////////////////
+/// @brief Counts each sampled data set once across strength-dependent inputs.
+///
+/// Strengths with the same source reuse one data set, so each such input's stratum variances are multiplied, and
+/// its run counts divided, by the number of inputs that share the source.
+///
+/// @param inputs Per-strength strata, in the order of @p sources.
+/// @param sources Identity of the sampled data set behind each input.
+/// @throws std::invalid_argument If @p inputs and @p sources differ in size.
+////////////////////////////////////////////////////////////
+void CountSharedTrialsOnce(std::vector<StrengthDependentStrata>& inputs, const std::vector<std::string>& sources);
+
+////////////////////////////////////////////////////////////
 /// @brief Evaluates the strength-dependent fault-count curve at one strength.
 ///
 /// Of k sampled faults, the number j that are real errors is binomial with probability d. The response to j real

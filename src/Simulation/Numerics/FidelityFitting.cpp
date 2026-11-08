@@ -1497,6 +1497,25 @@ bool IsResolvedFidelityEndpoint(double mean, double variance, double confidenceL
   return halfCI <= convergenceThreshold || (convergenceThreshold > 0.0 && halfCI / scale <= convergenceThreshold);
 }
 
+void CountSharedTrialsOnce(std::vector<StrengthDependentStrata>& inputs, const std::vector<std::string>& sources) {
+  if (inputs.size() != sources.size()) {
+    throw std::invalid_argument("CountSharedTrialsOnce: one source is required per input");
+  }
+  std::map<std::string, double> inputsPerSource;
+  for (const auto& source : sources) {
+    inputsPerSource[source] += 1.0;
+  }
+  for (std::size_t index = 0; index < inputs.size(); ++index) {
+    const double sharing = inputsPerSource.at(sources[index]);
+    for (auto& [faultCount, stats] : inputs[index].faultData) {
+      std::get<1>(stats) *= sharing;
+    }
+    for (auto& [faultCount, runs] : inputs[index].runs) {
+      runs /= sharing;
+    }
+  }
+}
+
 double EvaluateStrengthDependentFidelity(
     std::size_t k,
     double realFraction,

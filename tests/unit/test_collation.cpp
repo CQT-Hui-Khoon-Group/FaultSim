@@ -2038,6 +2038,23 @@ TEST_F(CollationTest, ComputeDirectEstimatorUsesExactExpectationMoments) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Direct estimator accepts exactly ideal trials whose fidelity sum rounds just above the trial count.
+////////////////////////////////////////////////////////////
+TEST_F(CollationTest, ComputeDirectEstimatorAcceptsRoundedIdealTrials) {
+  ExperimentStats stats;
+  stats.totalNumTrials = 3000.0;
+  stats.totalWeightSum = 3000.0;
+  stats.totalExpectationSum = 3000.0000000000005;
+  stats.totalWeightExpectSum = stats.totalExpectationSum;
+  stats.totalSqrWeightSqrExpectSum = stats.totalExpectationSum;
+  const auto [mean, variance, lower, upper] = ComputeDirectEstimator(stats, 95.0);
+  EXPECT_EQ(mean, 1.0);
+  EXPECT_EQ(variance, 0.0);
+  EXPECT_EQ(lower, 1.0);
+  EXPECT_EQ(upper, 1.0);
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Test for fault distribution analysis
 ///
 /// This test checks the fault distribution analysis functionality used

@@ -1360,6 +1360,11 @@ void CollateData(
           distributions.emplace_back(RepresentativeDouble(channelKey), faultDistributionsByChannel.at(channelKey));
           endpointFaultCount = std::max(endpointFaultCount, endpointsByChannel.at(channelKey));
         }
+        std::vector<std::string> sources;
+        for (const auto& strength : strengths) {
+          sources.push_back(strength.source);
+        }
+        CountSharedTrialsOnce(inputs, sources);
         const auto pooled = PoolStrataAcrossStrengths(strengths);
         const auto shared =
             Fit(pooled.faultData, pooled.samples, keys.front(), distributions, endpointFaultCount, false);

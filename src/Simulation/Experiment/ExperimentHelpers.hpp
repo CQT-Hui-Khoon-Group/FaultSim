@@ -443,7 +443,9 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRej
 /// @brief Computes the unweighted fidelity of accepted trials represented by sufficient statistics.
 ///
 /// Uses the expectation sum and accepted-trial count; importance weights and rejected attempts are excluded.
-/// This describes the sampled trajectories and need not equal a signed channel estimator.
+/// This describes the sampled trajectories and need not equal a signed channel estimator. A mean within 1e-12 of
+/// [0, 1] is floating-point rounding of exact trial fidelities, for example every trial of a state the noise cannot
+/// change, and is clamped into the range.
 ///
 /// @param stats Statistics for one fault count and target physical-metric value.
 /// @return Physical finite mean, or no value when the count, sum, or mean is unavailable or invalid.

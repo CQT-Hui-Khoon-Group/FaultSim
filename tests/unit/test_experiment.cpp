@@ -399,6 +399,23 @@ TEST(ExperimentHelpersTest, UnweightedFidelityUsesAcceptedExpectationTotals) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Unweighted fidelity clamps rounding just outside [0, 1] and still rejects larger excursions.
+////////////////////////////////////////////////////////////
+TEST(ExperimentHelpersTest, UnweightedFidelityClampsRoundingOutsideUnitInterval) {
+  ExperimentStats stats;
+  stats.totalNumTrials = 3000.0;
+  stats.totalExpectationSum = 3000.0000000000005;
+  EXPECT_GT(stats.totalExpectationSum / stats.totalNumTrials, 1.0);
+  EXPECT_EQ(ComputeUnweightedFidelity(stats), std::optional<double>{1.0});
+  stats.totalExpectationSum = -1e-13;
+  EXPECT_EQ(ComputeUnweightedFidelity(stats), std::optional<double>{0.0});
+  for (double sum : {3000.0 * (1.0 + 1e-9), -3000.0 * 1e-9}) {
+    stats.totalExpectationSum = sum;
+    EXPECT_FALSE(ComputeUnweightedFidelity(stats).has_value());
+  }
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Imported unweighted means use only target-retained accepted configurations.
 ////////////////////////////////////////////////////////////
 TEST(ImportCacheTest, ChecksumConsumesRemainingBytesAndRejectsReadFailures) {

@@ -146,9 +146,20 @@ std::optional<std::pair<double, double>> Encoding::GetCoherentOnsetConstant(
   static const std::map<std::pair<std::string, std::string>, std::pair<double, double>> constants = {
       {{"RepetitionCode", "GateLevel(0)"}, {2.28, 1.23}},
       {{"RepetitionCode", "GateLevel(1)"}, {4.76, 1.54}},
+      {{"RepetitionCode", "CircuitLevel(0)"}, {6.73, 1.20}},
+      {{"RepetitionCode", "CircuitLevel(1)"}, {8.23, 1.16}},
       {{"RotatedSurfaceCode", "GateLevel(0)"}, {4.78, 1.25}},
-      {{"RotatedSurfaceCode", "GateLevel(1)"}, {2.22, 1.30}}};
-  const auto constant = constants.find({ParseParameterizedIdentifier(encodingScheme).first, localizationIdentifier});
+      {{"RotatedSurfaceCode", "GateLevel(1)"}, {2.22, 1.30}},
+      {{"RotatedSurfaceCode", "CircuitLevel(0)"}, {12.8, 1.18}},
+      {{"RotatedSurfaceCode", "CircuitLevel(1)"}, {6.82, 2.78}},
+      {{"SteaneCode", "GateLevel(0)"}, {4.09, 1.16}},
+      {{"SteaneCode", "GateLevel(1)"}, {1.79, 3.01}},
+      {{"SteaneCode", "CircuitLevel(0)"}, {60.4, 1.15}},
+      {{"SteaneCode", "CircuitLevel(1)"}, {55.9, 1.30}}};
+  const auto [localizationType, localizationArgs] = ParseParameterizedIdentifier(localizationIdentifier);
+  const std::string level = localizationArgs.substr(0, localizationArgs.find('|'));
+  const auto constant =
+      constants.find({ParseParameterizedIdentifier(encodingScheme).first, localizationType + "(" + level + ")"});
   if (constant == constants.end()) {
     return std::nullopt;
   }

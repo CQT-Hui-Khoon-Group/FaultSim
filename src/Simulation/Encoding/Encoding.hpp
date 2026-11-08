@@ -177,10 +177,13 @@ class Encoding {
     /// Experiment::ModelData sets the onset scale kappa = lambda p / q^2, with q = E[K]/N at
     /// COHERENT_ONSET_REFERENCE_STRENGTH p.
     ///
+    /// The localization is matched on its type and level only, so multipliers and SPAM are ignored:
+    /// GateLevel(1|10) uses the GateLevel(1) constant.
+    ///
     /// @param encodingScheme Encoding identifier.
     /// @param localizationIdentifier Localization identifier, such as GateLevel(0).
-    /// @return lambda and spread for RepetitionCode and RotatedSurfaceCode at GateLevel(0) and GateLevel(1); no
-    ///         value otherwise.
+    /// @return lambda and spread for RepetitionCode, RotatedSurfaceCode and SteaneCode at GateLevel and
+    ///         CircuitLevel levels 0 and 1; no value otherwise.
     ////////////////////////////////////////////////////////////
     static std::optional<std::pair<double, double>> GetCoherentOnsetConstant(
         const std::string& encodingScheme,
