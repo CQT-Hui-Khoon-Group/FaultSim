@@ -22,6 +22,7 @@
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Simulation.hpp>
 #include <Simulation/Utility/DataIO.hpp>
+#include <Simulation/Utility/Process.hpp>
 #include <Simulation/Utility/Strings.hpp>
 #include <Simulation/Visualization/Visualization.hpp>
 
@@ -52,7 +53,7 @@ void Simulate(const Configurator& cfg) {
                 << "Batch Size: \t\t" << cfg.batchSize << "\n"
                 << "Number of CPU Cores: \t";
       if (cfg.parallel) {
-        std::cout << std::thread::hardware_concurrency() << "\n";
+        std::cout << UsableCoreCount() << "\n";
       } else {
         std::cout << "1\n";
       }

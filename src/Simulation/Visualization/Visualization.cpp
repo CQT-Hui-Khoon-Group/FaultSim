@@ -2928,7 +2928,7 @@ void VisualizeFaultCountInternal(const Configurator& cfg, const std::string& swe
               std::vector<std::string> sessions;
               for (const auto& group : commands) {
                 plots += group.size();
-                if (commands.size() >= std::max(1u, std::thread::hardware_concurrency())) {
+                if (commands.size() >= UsableCoreCount()) {
                   std::string session;
                   for (const auto& command : group) {
                     session += command;

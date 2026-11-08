@@ -12,11 +12,13 @@
 
 #include "Process.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <exception>
 #include <mutex>
+#include <oneapi/tbb/info.h>
 #include <system_error>
 #include <thread>
 
@@ -38,6 +40,10 @@ std::string GnuplotCommand() {
     quoted += ((c == '\'') ? "'\\''" : std::string(1, c));
   }
   return quoted + "'";
+}
+
+std::size_t UsableCoreCount() {
+  return static_cast<std::size_t>(std::max(1, tbb::info::default_concurrency()));
 }
 
 int RunShellCommand(const std::string& command) {

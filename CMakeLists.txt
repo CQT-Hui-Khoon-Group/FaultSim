@@ -122,12 +122,13 @@ try_run(FAULTSIM_PARALLEL_RUN FAULTSIM_PARALLEL_COMPILE
 #include <execution>
 #include <iostream>
 #include <numeric>
+#include <oneapi/tbb/info.h>
 #include <set>
 #include <syncstream>
 #include <thread>
 #include <vector>
 int main() {
-  if (std::thread::hardware_concurrency() < 2) {
+  if (tbb::info::default_concurrency() < 2) {
     std::osyncstream(std::cout) << "single core";
     return 0;
   }
@@ -422,6 +423,10 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(ENABLE_MULTITHREADING OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(quest_fc)
 faultsim_silence_external_target(QuEST)
+# QuEST always adds its min_example program, which FaultSim does not use.
+if(TARGET min_example)
+  set_target_properties(min_example PROPERTIES EXCLUDE_FROM_ALL TRUE)
+endif()
 
 add_library(faultsim_quest INTERFACE)
 target_link_libraries(faultsim_quest INTERFACE QuEST::QuEST)

@@ -25,6 +25,7 @@
 #include <string>
 #include <sys/wait.h>
 #include <test_paths.hpp>
+#include <thread>
 #include <vector>
 
 ////////////////////////////////////////////////////////////
@@ -310,4 +311,13 @@ TEST(ProcessTest, ChildrenCanOverlapAndStatusesRemainIndependent) {
   const int b = second.get();
   EXPECT_EQ(a, 3 << 8);
   EXPECT_EQ(b, 5 << 8);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Checks that the usable core count is at least one and at most the machine's cores.
+////////////////////////////////////////////////////////////
+TEST(ProcessTest, UsableCoreCountIsBetweenOneAndAllCores) {
+  const std::size_t cores = UsableCoreCount();
+  EXPECT_GE(cores, 1u);
+  EXPECT_LE(cores, std::thread::hardware_concurrency());
 }

@@ -13,6 +13,7 @@
 #include "LocalizationBase.hpp"
 
 #include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Utility/Process.hpp>
 
 #include <atomic>
 #include <bit>
@@ -1704,7 +1705,7 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
   const double probeUpperBound = referenceUpperBound;
   std::erase_if(channelRegionTransitions, [&](double value) { return value > probeUpperBound; });
 
-  std::size_t workerCount = std::thread::hardware_concurrency();
+  std::size_t workerCount = UsableCoreCount();
   if (workerCount == 0) {
     workerCount = 1;
   } else if (workerCount > 1) {

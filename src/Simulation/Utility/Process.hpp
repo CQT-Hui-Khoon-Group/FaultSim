@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file Process.hpp
-/// @brief Concurrent shell-command execution for external renderers.
+/// @brief Concurrent shell-command execution for external renderers, and the cores this process may use.
 ///
 /// Launches renderer commands without serializing unrelated child processes.
 /// The streaming overload feeds binary animation frames to a child and handles
@@ -13,6 +13,7 @@
 #ifndef PROCESS_HPP
 #define PROCESS_HPP
 
+#include <cstddef>
 #include <functional>
 #include <string>
 
@@ -52,5 +53,16 @@ int RunShellCommand(
 /// @return Shell-quoted path of the configured GNUplot executable.
 ////////////////////////////////////////////////////////////
 std::string GnuplotCommand();
+
+////////////////////////////////////////////////////////////
+/// @brief Counts the cores this process may run on.
+///
+/// Follows the core set and CPU-time quota that a job scheduler or taskset gives the process, as the
+/// parallel algorithms do through TBB, so worker pools match the cores a job was given rather than
+/// every core on the machine.
+///
+/// @return Number of usable cores, at least one.
+////////////////////////////////////////////////////////////
+std::size_t UsableCoreCount();
 
 #endif  // PROCESS_HPP

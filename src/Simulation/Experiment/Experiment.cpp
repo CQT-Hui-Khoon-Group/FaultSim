@@ -11,6 +11,7 @@
 
 #include <Simulation/Experiment/Experiment.hpp>
 #include <Simulation/Experiment/ExperimentHelpers.hpp>
+#include <Simulation/Utility/Process.hpp>
 #include <Simulation/Utility/Utility.hpp>
 #include <Simulation/Visualization/CircuitTrace.hpp>
 
@@ -87,7 +88,7 @@ void Experiment::Run(std::size_t batchSize, bool parallel, std::size_t maxWorker
     throw std::invalid_argument("Experiment::Run: batchSize must be positive.");
   }
 
-  std::size_t workerLimit = std::thread::hardware_concurrency();
+  std::size_t workerLimit = UsableCoreCount();
   if (workerLimit == 0) {
     workerLimit = 1;
   }
