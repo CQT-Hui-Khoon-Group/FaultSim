@@ -151,7 +151,7 @@ TEST(FourTwoTwoCodeSyndrome, ConfiguredRoundsAndClonesRespectLocalization) {
               }
             }
           }
-          EXPECT_EQ(measurements, localization == "CodeCapacity" ? 0 : 4 * rounds * touchedBlocks);
+          EXPECT_EQ(measurements, (localization == "CodeCapacity") ? 0 : 4 * rounds * touchedBlocks);
         }
       }
     }
@@ -373,9 +373,9 @@ TEST(FourTwoTwoCodeGates, ExpandedPrimitiveSingleFaultsPreserveAcceptedData) {
       }
       for (std::size_t cycle = 0; cycle < body.size(); ++cycle) {
         for (const auto& [gate, operands] : body[cycle]) {
-          const std::size_t arity = TWO_QUBIT_OPERATIONS.contains(gate) ? 2 : 1;
+          const std::size_t arity = (TWO_QUBIT_OPERATIONS.contains(gate) ? 2 : 1);
           for (std::size_t start = 0; start < operands.size(); start += arity) {
-            for (std::size_t fault = 1; fault < (arity == 2 ? 16u : 4u); ++fault) {
+            for (std::size_t fault = 1; fault < ((arity == 2) ? 16u : 4u); ++fault) {
               SCOPED_TRACE(
                   operation + " " + axis + " cycle=" + std::to_string(cycle) + " " + gate +
                   " fault=" + std::to_string(fault));
@@ -442,7 +442,7 @@ TEST(FourTwoTwoCodeProjector, OnlyDataFlipsAreLogicalFailure) {
     EXPECT_DOUBLE_EQ(
         code->DecodeObservableExpectations(decoding, disagreed, initialization, PauliOperator{false, {}})
             .at(NATIVE_DECODER_IDENTIFIER),
-        (logicalX == std::vector<QubitCoordinates>{{0, 0}, {2, 0}} ? 1.0 : -1.0));
+        ((logicalX == std::vector<QubitCoordinates>{{0, 0}, {2, 0}}) ? 1.0 : -1.0));
   }
 }
 
@@ -464,9 +464,9 @@ TEST(FourTwoTwoCodeState, VerifiedNoisyPreparationSingleFaults) {
     }
     for (std::size_t cycle = 0; cycle < body.size(); ++cycle) {
       for (const auto& [gate, operands] : body[cycle]) {
-        const std::size_t arity = TWO_QUBIT_OPERATIONS.contains(gate) ? 2 : 1;
+        const std::size_t arity = (TWO_QUBIT_OPERATIONS.contains(gate) ? 2 : 1);
         for (std::size_t start = 0; start < operands.size(); start += arity) {
-          for (std::size_t fault = 1; fault < (arity == 2 ? 16u : 4u); ++fault) {
+          for (std::size_t fault = 1; fault < ((arity == 2) ? 16u : 4u); ++fault) {
             SCOPED_TRACE(
                 std::string(1, axis) + " cycle=" + std::to_string(cycle) + " " + gate +
                 " fault=" + std::to_string(fault));
@@ -535,8 +535,9 @@ TEST(FourTwoTwoCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
         std::pair<std::string, PauliOperator>{"CZ", PauliOperator{false, {{{0}, 'X'}, {{1}, 'Z'}}}}}) {
     const std::string& operation = operationObservable.first;
     SCOPED_TRACE(operation);
-    const PauliEigenstate initialization = operation == "CZ" ? PauliEigenstate{{{0}, {'X', true}}, {{1}, {'X', true}}}
-                                                             : PauliEigenstate{{{0}, {'X', true}}, {{1}, {'Z', true}}};
+    const PauliEigenstate initialization =
+        ((operation == "CZ") ? PauliEigenstate{{{0}, {'X', true}}, {{1}, {'X', true}}}
+                             : PauliEigenstate{{{0}, {'X', true}}, {{1}, {'Z', true}}});
     const std::string circuitIdentifier = "FourTwoTwoTwoQubit(" + operation + ")";
     const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{operation, {{0}, {1}}}}}}};
     const CircuitConfigurationMap configurations = {
@@ -678,9 +679,9 @@ TEST(FourTwoTwoCodeGates, TwoBlockSingleFaultsPreserveAcceptedData) {
       }
       for (std::size_t cycle = 0; cycle < body.size(); ++cycle) {
         for (const auto& [gate, operands] : body[cycle]) {
-          const std::size_t arity = TWO_QUBIT_OPERATIONS.contains(gate) ? 2 : 1;
+          const std::size_t arity = (TWO_QUBIT_OPERATIONS.contains(gate) ? 2 : 1);
           for (std::size_t start = 0; start < operands.size(); start += arity) {
-            for (std::size_t fault = 1; fault < (arity == 2 ? 16u : 4u); ++fault) {
+            for (std::size_t fault = 1; fault < ((arity == 2) ? 16u : 4u); ++fault) {
               SCOPED_TRACE(
                   operation + " cycle=" + std::to_string(cycle) + " " + gate + " fault=" + std::to_string(fault));
               auto state = code.EncodeState(initial, noise, "StabilizerState");
@@ -853,9 +854,9 @@ TEST(RepetitionCodeGates, SupportedLogicalGatesMatchReferenceEigenstates) {
           std::pair<std::string, PauliOperator>{"CX", PauliOperator{false, {{{0}, 'X'}, {{1}, 'X'}}}},
           std::pair<std::string, PauliOperator>{"CZ", PauliOperator{false, {{{0}, 'X'}, {{1}, 'Z'}}}}}) {
       const std::string circuitIdentifier = "RepetitionTwoQubit(" + twoQubitGate.first + ")";
-      const PauliEigenstate initialization = twoQubitGate.first == "CZ"
-          ? PauliEigenstate{{{0}, {'X', true}}, {{1}, {'X', true}}}
-          : PauliEigenstate{{{0}, {'X', true}}, {{1}, {'Z', true}}};
+      const PauliEigenstate initialization =
+          ((twoQubitGate.first == "CZ") ? PauliEigenstate{{{0}, {'X', true}}, {{1}, {'X', true}}}
+                                        : PauliEigenstate{{{0}, {'X', true}}, {{1}, {'Z', true}}});
       const std::unordered_map<std::string, CircuitLayout> circuits = {
           {circuitIdentifier, {{{twoQubitGate.first, {{0}, {1}}}}}}};
       const CircuitConfigurationMap configurations = {{initialization, {{twoQubitGate.second, circuitIdentifier}}}};
@@ -905,7 +906,7 @@ TEST(RepetitionCodeNative, DecodesProtectedFaultsWithSpecifiedTieAndExposesCompl
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   for (const char checkAxis : {'X', 'Z'}) {
     for (const std::size_t distance : {2U, 3U, 5U}) {
-      const char correctionAxis = checkAxis == 'Z' ? 'X' : 'Z';
+      const char correctionAxis = ((checkAxis == 'Z') ? 'X' : 'Z');
       const std::string encodingIdentifier =
           std::string("RepetitionCode(") + checkAxis + "|" + std::to_string(distance) + ")";
       const std::string circuitIdentifier = "ProtectedFault";
@@ -927,27 +928,27 @@ TEST(RepetitionCodeNative, DecodesProtectedFaultsWithSpecifiedTieAndExposesCompl
           state().Evolve(encodedCycle);
         }
         const PauliOperator logicalZ =
-            checkAxis == 'Z' ? PauliOperator{false, {{{0, 0}, 'Z'}}} : PauliOperator{false, {{{0, 0}, 'X'}}};
+            ((checkAxis == 'Z') ? PauliOperator{false, {{{0, 0}, 'Z'}}} : PauliOperator{false, {{{0, 0}, 'X'}}});
         InstructionCycle measurement;
         for (const auto& [qubit, letter] : logicalZ.second) {
           measurement[SINGLE_QUBIT_BASIS_TO_MEASUREMENT_PRIMITIVE.at(letter)].push_back(qubit);
         }
         state().Evolve({CircuitLayout{measurement}});
         const auto registers = code->DecodeLogicalRegisters(decoding, state, PauliOperator{false, {}});
-        const int expectedSign = distance == 2 && dataIndex == 1 ? -1 : 1;
+        const int expectedSign = ((distance == 2 && dataIndex == 1) ? -1 : 1);
         EXPECT_EQ(registers.at(NATIVE_DECODER_IDENTIFIER).at({0}), expectedSign);
       }
 
       const PauliEigenstate xInitialization{{{0}, {'X', true}}};
       Simulator unprotected = code->EncodeState(xInitialization, noise, "StabilizerState");
-      const char unprotectedAxis = correctionAxis == 'X' ? 'Z' : 'X';
+      const char unprotectedAxis = ((correctionAxis == 'X') ? 'Z' : 'X');
       unprotected().Evolve({CircuitLayout{{{std::string(1, unprotectedAxis), {{0, 0}}}}}});
       for (const std::vector<CircuitLayout>& encodedCycle : code->GetEncodedCircuit()) {
         unprotected().Evolve(encodedCycle);
       }
       PauliOperator logicalX{false, {}};
       for (std::uint16_t dataIndex = 0; dataIndex < distance; ++dataIndex) {
-        logicalX.second[{dataIndex, 0}] = checkAxis == 'Z' ? 'X' : 'Z';
+        logicalX.second[{dataIndex, 0}] = ((checkAxis == 'Z') ? 'X' : 'Z');
       }
       InstructionCycle xMeasurement;
       for (const auto& [qubit, letter] : logicalX.second) {
@@ -980,11 +981,11 @@ TEST(RepetitionCodeNative, EvenDistanceTieUsesLexicographicallySmallestCorrectio
     RepetitionCode* code = dynamic_cast<RepetitionCode*>(&encoding());
     ASSERT_NE(code, nullptr);
     Simulator state = code->EncodeState(initialization, noise, "StabilizerState");
-    state().Evolve({CircuitLayout{{{checkAxis == 'Z' ? "X" : "Z", {{1, 0}}}}}});
+    state().Evolve({CircuitLayout{{{(checkAxis == 'Z') ? "X" : "Z", {{1, 0}}}}}});
     for (const std::vector<CircuitLayout>& encodedCycle : code->GetEncodedCircuit()) {
       state().Evolve(encodedCycle);
     }
-    state().Evolve({CircuitLayout{{{checkAxis == 'Z' ? "MZ" : "MX", {{0, 0}}}}}});
+    state().Evolve({CircuitLayout{{{(checkAxis == 'Z') ? "MZ" : "MX", {{0, 0}}}}}});
     Decoding decoding({"Native"});
     EXPECT_EQ(
         code->DecodeLogicalRegisters(decoding, state, PauliOperator{false, {}}).at(NATIVE_DECODER_IDENTIFIER).at({0}),
@@ -1062,9 +1063,9 @@ TEST(ErrorCorrectionCodeOperations, RejectsUnsupportedAxisChangingGates) {
   for (const std::string operation : {"H", "V", "W", "CY", "XCY"}) {
     SCOPED_TRACE("RepetitionCode " + operation);
     Encoding repetition("RepetitionCode(Z|3)");
-    const std::vector<QubitCoordinates> qubits = TWO_QUBIT_OPERATIONS.contains(operation)
-        ? std::vector<QubitCoordinates>{{0}, {1}}
-        : std::vector<QubitCoordinates>{{0}};
+    const std::vector<QubitCoordinates> qubits =
+        (TWO_QUBIT_OPERATIONS.contains(operation) ? std::vector<QubitCoordinates>{{0}, {1}}
+                                                  : std::vector<QubitCoordinates>{{0}});
     EXPECT_THROW(
         repetition().Initialize(
             {{"Unsupported", CircuitLayout{{{operation, qubits}}}}},
@@ -1080,9 +1081,9 @@ TEST(ErrorCorrectionCodeOperations, RejectsUnsupportedAxisChangingGates) {
   for (const std::string operation : {"XCY"}) {
     SCOPED_TRACE("FourTwoTwoCode " + operation);
     Encoding fourTwoTwo("FourTwoTwoCode");
-    const std::vector<QubitCoordinates> qubits = TWO_QUBIT_OPERATIONS.contains(operation)
-        ? std::vector<QubitCoordinates>{{0}, {1}}
-        : std::vector<QubitCoordinates>{{0}};
+    const std::vector<QubitCoordinates> qubits =
+        (TWO_QUBIT_OPERATIONS.contains(operation) ? std::vector<QubitCoordinates>{{0}, {1}}
+                                                  : std::vector<QubitCoordinates>{{0}});
     EXPECT_NO_THROW(
         fourTwoTwo().Initialize(
             {{"Unsupported", CircuitLayout{{{operation, qubits}}}}},
@@ -1112,7 +1113,7 @@ TEST(ErrorCorrectionCodeNoisySpam, NoiselessPhysicalSpamPreservesAllPreparedStat
               "NoisySpam(" + stateLabel + (useObservable ? "|Observable)" : "|Fidelity)");
           const PauliEigenstate initialization{{{0}, {axis, plusEigen}}};
           const PauliOperator observable =
-              useObservable ? PauliOperator{!plusEigen, {{{0}, axis}}} : PauliOperator{false, {}};
+              (useObservable ? PauliOperator{!plusEigen, {{{0}, axis}}} : PauliOperator{false, {}});
           const std::unordered_map<std::string, CircuitLayout> circuits = {
               {circuitIdentifier, {{{reset, {{0}}}}, {{"I", {{0}}}}, {{measurement, {{0}}}}}}};
           const CircuitConfigurationMap configurations = {{initialization, {{observable, circuitIdentifier}}}};
@@ -1350,12 +1351,12 @@ TEST(RepetitionCodeMwpm, BuildsFaultOutcomesForBothCheckAxes) {
     EXPECT_NO_THROW({
       const std::vector<FaultEvent>& outcomes = encoding().GetFaultOutcomes(noise, circuitIdentifier);
       EXPECT_FALSE(outcomes.empty());
-      const DetectorFamily expectedFamily = checkAxis == 'X' ? DetectorFamily::XCheck : DetectorFamily::ZCheck;
+      const DetectorFamily expectedFamily = ((checkAxis == 'X') ? DetectorFamily::XCheck : DetectorFamily::ZCheck);
       bool foundExpectedFamily = false;
       for (const FaultEvent& event : outcomes) {
         for (const FaultOutcome& outcome : event.outcomes) {
           for (const Detector& detector : outcome.detectors) {
-            foundExpectedFamily = foundExpectedFamily || detector.family == expectedFamily;
+            foundExpectedFamily = (foundExpectedFamily || detector.family == expectedFamily);
           }
         }
       }
@@ -1466,8 +1467,8 @@ TEST(FourTwoTwoCodeFaultOutcomes, DistinguishesXAndZCheckDetectorFamilies) {
   for (const FaultEvent& event : outcomes) {
     for (const FaultOutcome& outcome : event.outcomes) {
       for (const Detector& detector : outcome.detectors) {
-        foundXCheck = foundXCheck || detector.family == DetectorFamily::XCheck;
-        foundZCheck = foundZCheck || detector.family == DetectorFamily::ZCheck;
+        foundXCheck = (foundXCheck || detector.family == DetectorFamily::XCheck);
+        foundZCheck = (foundZCheck || detector.family == DetectorFamily::ZCheck);
       }
     }
   }

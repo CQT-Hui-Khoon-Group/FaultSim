@@ -54,7 +54,7 @@ TEST(ChannelCoherentExpansion, ReconstructionAndCacheLifetime) {
           Eigen::MatrixXcd matrix = Eigen::MatrixXcd::Ones(1, 1);
           for (std::size_t q = arity; q-- > 0;) {
             const auto bit = std::size_t{1} << q;
-            const Eigen::MatrixXcd factor = (term.x & bit) ? ((term.z & bit) ? Y : X) : ((term.z & bit) ? Z : I);
+            const Eigen::MatrixXcd factor = ((term.x & bit) ? ((term.z & bit) ? Y : X) : ((term.z & bit) ? Z : I));
             matrix = Eigen::kroneckerProduct(matrix, factor).eval();
           }
           reconstructed += term.coefficient * matrix;

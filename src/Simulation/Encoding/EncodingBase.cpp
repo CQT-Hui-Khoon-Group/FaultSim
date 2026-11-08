@@ -414,7 +414,7 @@ bool EncodingBase::CheckDecoderSupport(const std::vector<std::string>& decoderId
   for (const auto& decoderIdentifier : decoderIdentifiers) {
     const auto canonical = Decoding::ConstructDecoderIdentifier(decoderIdentifier);
     const auto [family, argument] = ParseParameterizedIdentifier(canonical);
-    const bool isSupported = supportedDecoderIdentifiers.contains(family == "MWPM" ? family : canonical);
+    const bool isSupported = supportedDecoderIdentifiers.contains((family == "MWPM") ? family : canonical);
     if (canonical != NATIVE_DECODER_IDENTIFIER && isSupported) {
       supportsNonNativeDecoder = true;
     }
@@ -539,7 +539,7 @@ double EncodingBase::ComputeSampleObservableExpectation(
           "EncodingBase::ComputeSampleObservableExpectation: missing measurement outcome for observable support qubit");
     }
     const std::int8_t measurementOutcome = outcomeIt->second;
-    product *= (measurementOutcome < 0) ? -1 : 1;
+    product *= ((measurementOutcome < 0) ? -1 : 1);
   }
 
   return product;

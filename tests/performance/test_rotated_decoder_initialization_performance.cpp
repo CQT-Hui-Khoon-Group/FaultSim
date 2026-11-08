@@ -76,9 +76,9 @@ TEST(DecodingPerformance, SurfaceBellSingleFaultCalibration) {
     for (const std::string label : {"H", "RX"}) {
       SampledFaultConfiguration faults;
       auto& cycle = faults[schedule[site].first.cycleIndex];
-      auto& slot = noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before
-          ? cycle.first
-          : cycle.second;
+      auto& slot =
+          ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) ? cycle.first
+                                                                                                    : cycle.second);
       slot.first.push_back(site);
       slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at(label));
       const auto start = std::chrono::steady_clock::now();

@@ -358,7 +358,7 @@ TEST(BinomialEndpoint, BinomialEndpointsRemainFinite) {
     auto values = BinomialPMF(3, p);
     for (std::size_t k = 0; k < values.size(); ++k) {
       std::cout << "binomial p=" << p << " k=" << k << " probability=" << values[k] << '\n';
-      EXPECT_DOUBLE_EQ(values[k], k == (p == 0 ? 0U : 3U) ? 1.0 : 0.0);
+      EXPECT_DOUBLE_EQ(values[k], (k == ((p == 0) ? 0U : 3U)) ? 1.0 : 0.0);
     }
   }
 }

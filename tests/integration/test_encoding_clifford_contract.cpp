@@ -128,8 +128,8 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgerySignedReadout) {
   for (const std::string operation : {"H", "S", "St", "SqrtX"}) {
     for (const bool positive : {false, true}) {
       SCOPED_TRACE(operation + (positive ? "+" : "-"));
-      const char input = operation == "SqrtX" ? 'Z' : 'X';
-      const char output = operation == "H" ? 'Z' : 'Y';
+      const char input = ((operation == "SqrtX") ? 'Z' : 'X');
+      const char output = ((operation == "H") ? 'Z' : 'Y');
       EXPECT_NEAR(
           RunLogicalGateContract("RotatedSurfaceCode(3)", operation, {input, positive}, output),
           RunLogicalGateContract("None", operation, {input, positive}, output),
@@ -150,7 +150,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgeryNoisyPreparationAndReadout) {
     for (const bool readout : {false, true}) {
       for (const bool positive : {false, true}) {
         for (const std::string operation : {"S", "H", "I"}) {
-          const char input = operation == "S" ? 'X' : 'Y';
+          const char input = ((operation == "S") ? 'X' : 'Y');
           SCOPED_TRACE(std::to_string(prepare) + std::to_string(readout) + operation + (positive ? "+" : "-"));
           CircuitLayout layout{{{operation, {{0}}}}};
           if (prepare) {
@@ -175,7 +175,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgeryNoisyPreparationAndReadout) {
             ASSERT_TRUE(trace.accepted);
             EXPECT_NEAR(
                 trace.expectations.at(NATIVE_DECODER_IDENTIFIER),
-                (operation == "H" ? !positive : positive) ? 1.0 : 0.0,
+                ((operation == "H") ? !positive : positive) ? 1.0 : 0.0,
                 1e-12);
           }
         }
@@ -194,11 +194,11 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgeryNoisyPreparationAndReadout) {
 TEST(EncodingCliffordContractSmoke, SurfaceSurgeryFaultCalibration) {
   for (const std::string gate : {"H", "S", "St", "Bell"}) {
     SCOPED_TRACE(gate);
-    const bool bell = gate == "Bell";
+    const bool bell = (gate == "Bell");
     CircuitLayout circuit =
-        bell ? CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}} : CircuitLayout{{{gate, {{0}}}}};
+        (bell ? CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}} : CircuitLayout{{{gate, {{0}}}}});
     PauliEigenstate initialization{{{0}, {bell ? 'Z' : 'X', true}}};
-    PauliOperator observable{false, {{{0}, gate == "H" ? 'Z' : 'Y'}}};
+    PauliOperator observable{false, {{{0}, (gate == "H") ? 'Z' : 'Y'}}};
     if (bell) {
       initialization[{1}] = {'Z', true};
       observable.second[{1}] = 'Y';
@@ -220,7 +220,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgeryFaultCalibration) {
       for (const auto& [qubit, letters] : outcome.observables) {
         if (observable.second.contains(qubit)) {
           for (const auto letter : letters) {
-            parity ^= letter != observable.second.at(qubit);
+            parity ^= (letter != observable.second.at(qubit));
           }
         }
       }
@@ -242,7 +242,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgerySparseFaultReplay) {
   for (const std::string gate : {"H", "S"}) {
     SCOPED_TRACE(gate);
     const PauliEigenstate initial{{{0}, {'X', true}}};
-    const PauliOperator observable{false, {{{0}, gate == "H" ? 'Z' : 'Y'}}};
+    const PauliOperator observable{false, {{{0}, (gate == "H") ? 'Z' : 'Y'}}};
     Noise noise("Depolarizing[CircuitLevel(0)]", {1e-3, 1e-3, 1});
     noise.localization().UpdateNoiseParameter(1e-3, 0);
     Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
@@ -260,9 +260,9 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgerySparseFaultReplay) {
       const std::string label(location.qubits.size(), 'X');
       SampledFaultConfiguration faults;
       auto& cycle = faults[location.cycleIndex];
-      auto& slot = noise.localization().GetEncodedLocalizedNoisePlacement(index) == NoisePlacement::before
-          ? cycle.first
-          : cycle.second;
+      auto& slot =
+          ((noise.localization().GetEncodedLocalizedNoisePlacement(index) == NoisePlacement::before) ? cycle.first
+                                                                                                     : cycle.second);
       slot.first.push_back(index);
       slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at(label));
       events.push_back(
@@ -300,7 +300,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgerySparseFaultReplay) {
         bool logicalFlip = false;
         if (outcome.observables.contains({0})) {
           for (const auto letter : outcome.observables.at({0})) {
-            logicalFlip ^= letter != observable.second.at({0});
+            logicalFlip ^= (letter != observable.second.at({0}));
           }
         }
         const auto raw = trace.expectations.at(NATIVE_DECODER_IDENTIFIER);
@@ -349,7 +349,7 @@ static void CheckSurfaceSurgeryStabilizerFaults(
     for (const auto& [qubit, letters] : flips) {
       if (observable.second.contains(qubit)) {
         for (const auto letter : letters) {
-          parity ^= letter != 'I' && letter != observable.second.at(qubit);
+          parity ^= (letter != 'I' && letter != observable.second.at(qubit));
         }
       }
     }
@@ -432,8 +432,9 @@ static void CheckSurfaceSurgeryStabilizerFaults(
     }
     SampledFaultConfiguration faults;
     auto& cycle = faults[event.circuitLocation.cycleIndex];
-    auto& slot = noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before ? cycle.first
-                                                                                                        : cycle.second;
+    auto& slot =
+        ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) ? cycle.first
+                                                                                                  : cycle.second);
     slot.first.push_back(site);
     slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at(event.faultOperationType));
     for (const std::uint64_t seed : {17, 31, 53, 97}) {
@@ -476,7 +477,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgeryMatchingRecovery) {
   for (const std::string gate : {"H", "S"}) {
     SCOPED_TRACE(gate);
     const PauliEigenstate initial{{{0}, {'X', true}}};
-    const PauliOperator observable{false, {{{0}, gate == "H" ? 'Z' : 'Y'}}};
+    const PauliOperator observable{false, {{{0}, (gate == "H") ? 'Z' : 'Y'}}};
     Noise noise("StochasticStabilizer(29|0|1|1|0)[CodeCapacity]", {1e-3, 1e-3, 1});
     noise.localization().UpdateNoiseParameter(1e-3, 0);
     Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
@@ -657,7 +658,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSymbolicCalibrationMatchesConditioned
     for (const bool noisyEnds : {false, true}) {
       SCOPED_TRACE(gate + (noisyEnds ? " noisy negative preparation/readout" : " ideal preparation/readout"));
       const PauliEigenstate initial{{{0}, {'X', !noisyEnds}}};
-      const PauliOperator observable{false, {{{0}, gate == "H" ? 'Z' : gate == "S" ? 'Y' : 'X'}}};
+      const PauliOperator observable{false, {{{0}, (gate == "H") ? 'Z' : (gate == "S") ? 'Y' : 'X'}}};
       Noise noise("StochasticStabilizer(29|0|1|1|0)[CodeCapacity]", {1e-3, 1e-3, 1});
       noise.localization().UpdateNoiseParameter(1e-3, 0);
       Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
@@ -691,9 +692,9 @@ TEST(EncodingCliffordContractSmoke, SurfaceSymbolicCalibrationMatchesConditioned
           SCOPED_TRACE(gate + " site=" + std::to_string(site) + " label=" + label);
           SampledFaultConfiguration faults;
           auto& cycle = faults[location.cycleIndex];
-          auto& slot = noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before
-              ? cycle.first
-              : cycle.second;
+          auto& slot =
+              ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) ? cycle.first
+                                                                                                        : cycle.second);
           slot.first.push_back(site);
           slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at(label));
           compare(faults);
@@ -703,11 +704,11 @@ TEST(EncodingCliffordContractSmoke, SurfaceSymbolicCalibrationMatchesConditioned
       // must be evolved jointly; XORing singleton outcome tables would lose their correlations.
       SampledFaultConfiguration joint;
       for (std::size_t i = 0; i < 3; ++i) {
-        const auto site = i == 0 ? 0 : i == 1 ? schedule.size() / 2 : schedule.size() - 1;
+        const auto site = ((i == 0) ? 0 : (i == 1) ? schedule.size() / 2 : schedule.size() - 1);
         auto& cycle = joint[schedule[site].first.cycleIndex];
-        auto& slot = noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before
-            ? cycle.first
-            : cycle.second;
+        auto& slot =
+            ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) ? cycle.first
+                                                                                                      : cycle.second);
         slot.first.push_back(site);
         slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at(std::array{"H", "RX", "WZ"}[i]));
       }
@@ -784,8 +785,8 @@ static double RunTwoBlockGateContract(
 TEST_P(EncodingCliffordContract, TwoBlockVocabularyMatchesUnencodedAction) {
   const std::string scheme = GetParam();
   for (const std::string operation : {"CNOT", "CX", "CY", "CZ", "XCY", "SWAP", "H0_CNOT"}) {
-    const bool controlHadamard = operation == "H0_CNOT";
-    const std::string gate = controlHadamard ? "CNOT" : operation;
+    const bool controlHadamard = (operation == "H0_CNOT");
+    const std::string gate = (controlHadamard ? "CNOT" : operation);
     if (scheme.starts_with("RepetitionCode") && (controlHadamard || gate == "CY" || gate == "XCY")) {
       EXPECT_THROW(RunTwoBlockGateContract(scheme, gate, controlHadamard, "XZ", "XX"), std::invalid_argument);
       continue;

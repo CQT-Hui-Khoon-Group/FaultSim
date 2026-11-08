@@ -65,7 +65,7 @@ void ProtectedFidelityCallback(
     const double z = (EvaluateProtectedFidelity(k, parameters[0], parameters[1], fit) - mean) / error;
     // log1p retains small residuals; the large branch avoids overflowing z*z.
     const double loss =
-        std::abs(z) < 1e150 ? 5.0 * std::log1p(z * z / 4.0) : 10.0 * (std::log(std::abs(z)) - std::log(2.0));
+        ((std::abs(z) < 1e150) ? 5.0 * std::log1p(z * z / 4.0) : 10.0 * (std::log(std::abs(z)) - std::log(2.0)));
     residuals[i++] = std::copysign(std::sqrt(loss), z);
   }
   residuals[i++] = (parameters[0] - fit.logScaleCenter) / 1.5;
@@ -166,8 +166,8 @@ std::vector<Eigen::Vector2d> GetProtectedFidelityParameterSamples(
     while (row + 1 < rowEnds.size() && logMasses[rowEnds[row] - 1] <= xTarget) {
       ++row;
     }
-    const std::size_t begin = row == 0 ? 0 : rowEnds[row - 1];
-    const double before = begin == 0 ? 0.0 : logMasses[begin - 1];
+    const std::size_t begin = ((row == 0) ? 0 : rowEnds[row - 1]);
+    const double before = ((begin == 0) ? 0.0 : logMasses[begin - 1]);
     // Invert the marginal and conditional CDF separately. Flattened systematic
     // resampling aliases the y grid (and can manufacture non-convergence).
     double fraction = 0.0;
@@ -179,7 +179,7 @@ std::vector<Eigen::Vector2d> GetProtectedFidelityParameterSamples(
     const double yTarget = std::min(before + fraction * (rowMassEnd - before), std::nextafter(rowMassEnd, before));
     const auto position = std::upper_bound(logMasses.begin() + begin, logMasses.begin() + rowEnds[row], yTarget);
     const std::size_t node = std::distance(logMasses.begin(), position);
-    const double cellBefore = node == 0 ? 0.0 : logMasses[node - 1];
+    const double cellBefore = ((node == 0) ? 0.0 : logMasses[node - 1]);
     const double xFraction = (xTarget - before) / (logMasses[rowEnds[row] - 1] - before);
     const double yFraction = (yTarget - cellBefore) / (logMasses[node] - cellBefore);
     // The quadrature approximates density as constant within a cell, avoiding a point
@@ -210,9 +210,10 @@ FidelityPredictor GetProtectedFidelityPredictor(const FidelityFitRequest& reques
     result.mean = [ideal = context.idealFidelity](std::size_t) { return ideal; };
     return result;
   }
-  const auto endpoint = request.explicitEndpointFaultCount.second
-      ? request.faultData.find(request.explicitEndpointFaultCount.first)
-      : (request.faultData.empty() ? request.faultData.end() : std::prev(request.faultData.end()));
+  const auto endpoint =
+      (request.explicitEndpointFaultCount.second
+           ? request.faultData.find(request.explicitEndpointFaultCount.first)
+           : (request.faultData.empty() ? request.faultData.end() : std::prev(request.faultData.end())));
   if (!request.assumeEndpoint && endpoint != request.faultData.end() && std::get<0>(endpoint->second) == 0.0 &&
       IsResolvedFidelityEndpoint(
           0.0, std::get<1>(endpoint->second), request.confidenceLevel, request.convergenceThreshold)) {

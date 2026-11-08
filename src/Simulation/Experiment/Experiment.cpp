@@ -214,7 +214,7 @@ void Experiment::Export() {
   for (auto& [decoder, decoderData] : batchData) {
     for (auto& [circuitConfig, batchTrialData] : decoderData) {
       std::filesystem::path exportPath = DATA_PATH /
-          (circuitConfig == circuit().GetCircuitIdentifier()
+          ((circuitConfig == circuit().GetCircuitIdentifier())
                ? activePaths.at(Decoding::ConstructDecoderIdentifier(decoder))
                : GetExperimentPath(
                      circuitConfig,
@@ -381,8 +381,9 @@ std::pair<bool, ProgressStats> Experiment::Converged(
   const bool faultCountEstimate = (simulatorIdentifier == "StabilizerState");
   const auto RelativeCiAgainstMeanAndComplement = [faultCountEstimate](double mean, double lowerCI, double upperCI) {
     const double CiHalfWidth = std::max(std::fabs(mean - lowerCI), std::fabs(upperCI - mean));
-    const double scale = faultCountEstimate ? std::max(std::fabs(mean), std::fabs(1.0 - mean))
-                                            : std::min(std::fabs(mean), std::fabs(1.0 - mean));
+    const double scale =
+        (faultCountEstimate ? std::max(std::fabs(mean), std::fabs(1.0 - mean))
+                            : std::min(std::fabs(mean), std::fabs(1.0 - mean)));
     const double denominator = std::max(scale, CONVERGENCE_RELATIVE_FLOOR);
     return CiHalfWidth / denominator;
   };
@@ -1066,16 +1067,17 @@ ModelDataResult Experiment::ModelData(
           "FourTwoTwo ModelData fits several physical strengths together only when every location keeps fixed "
           "fault-type ratios");
     }
-    const double parameter = !projectedFaultDistributions.empty() && projectedFaultDistributions.front().first > 0.0
-        ? projectedFaultDistributions.front().first
-        : std::get<0>(circuit().noise.localization().GetNoiseParameter());
+    const double parameter =
+        ((!projectedFaultDistributions.empty() && projectedFaultDistributions.front().first > 0.0)
+             ? projectedFaultDistributions.front().first
+             : std::get<0>(circuit().noise.localization().GetNoiseParameter()));
     request.meanFaultProbability = meanFaultProbability;
     if (!request.meanFaultProbability) {
       double expected = 0.0;
       for (const auto& [k, probability] : GetFaultDistribution(parameter)) {
         expected += k * probability;
       }
-      request.meanFaultProbability = GetFaultLocationCount() == 0 ? 0.0 : expected / GetFaultLocationCount();
+      request.meanFaultProbability = ((GetFaultLocationCount() == 0) ? 0.0 : expected / GetFaultLocationCount());
     }
     if (*request.meanFaultProbability > 0.0 && !(request.faultScalingExponent > 0.0)) {
       request.faultScalingExponent = GetFaultProbabilityScalingExponent(
@@ -1091,7 +1093,7 @@ ModelDataResult Experiment::ModelData(
   request.description = circuitConfig + " / " + decoderIdentifier;
   const auto& ideals = circuit().GetIdealCircuitObservableExpectation();
   const auto ideal = ideals.find(circuitConfig);
-  request.idealFidelity = ideal == ideals.end() ? 1.0 : std::clamp(ideal->second, 0.0, 1.0);
+  request.idealFidelity = ((ideal == ideals.end()) ? 1.0 : std::clamp(ideal->second, 0.0, 1.0));
   request.faultLocationCount = GetFaultLocationCount();
   request.faultMapDiagonal =
       circuit().noise.FaultMapIsDiagonal(std::get<0>(circuit().noise.localization().GetNoiseParameter()));
@@ -1141,7 +1143,7 @@ ModelDataResult Experiment::ModelData(
   const double tailFraction = std::clamp((100.0 - confidenceLevel) / 200.0, 0.0, 0.5);
   const std::size_t faultCountSize = faultCounts.size();
   std::vector<std::vector<double>> fitSamplesByFaultIndex(faultCountSize);
-  const bool fitSamplesAvailable = sampleCount > 0;
+  const bool fitSamplesAvailable = (sampleCount > 0);
   const bool reportsDrawMedian = (predictor.reportsDrawMedian && sampleCount > 1);
   for (std::size_t i = 0; i < faultCountSize; ++i) {
     auto& samples = fitSamplesByFaultIndex[i];
@@ -1866,8 +1868,9 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
           TrialStorageFile(GetSimulatorIdentifier(), faultCount, "cumulative_stats.bin");
       if (std::filesystem::exists(cumulativeStatsFile)) {
         alwaysAcceptStats = ReadExperimentStatsFromFile(cumulativeStatsFile);
-        loadedAlwaysAcceptStats = !tracksConfigurationAcceptance || !(alwaysAcceptStats.totalNumTrials > 0.0) ||
-            (alwaysAcceptStats.totalConfigurationAttempts > 0.0);
+        loadedAlwaysAcceptStats =
+            (!tracksConfigurationAcceptance || !(alwaysAcceptStats.totalNumTrials > 0.0) ||
+             (alwaysAcceptStats.totalConfigurationAttempts > 0.0));
         if (!loadedAlwaysAcceptStats) {
           alwaysAcceptStats = ExperimentStats{};
         }
@@ -2082,9 +2085,10 @@ std::filesystem::path Experiment::GetExperimentPath(
     const std::string& loadedNoiseIdentity) {
   std::filesystem::path experimentPath = Circuit::ConstructCircuitIdentifier(circuitConfig, true);
   experimentPath /= Encoding::ConstructEncodingIdentifier(encodingScheme, true);
-  experimentPath /= loadedNoiseIdentity.empty()
-      ? Noise::ConstructNoiseCacheIdentifier(noiseScheme, decompositionApproximationTolerance, true)
-      : FilesystemPathSanitizer(loadedNoiseIdentity);
+  experimentPath /=
+      (loadedNoiseIdentity.empty()
+           ? Noise::ConstructNoiseCacheIdentifier(noiseScheme, decompositionApproximationTolerance, true)
+           : FilesystemPathSanitizer(loadedNoiseIdentity));
   experimentPath /= FilesystemPathSanitizer(physicalMetric);
   experimentPath /= "NoisePlacement";
   experimentPath /= Noise::ConstructNoisePlacementIdentifier(noisePlacement);
@@ -2112,7 +2116,7 @@ bool Experiment::CollationUpToDate(
       decoderName,
       GetNoisePlacement(),
       circuit().noise.GetDecompositionApproximationTolerance(),
-      noiseScheme == this->noiseScheme ? circuit().noise.GetNoiseCacheIdentifier() : "");
+      (noiseScheme == this->noiseScheme) ? circuit().noise.GetNoiseCacheIdentifier() : "");
   std::vector<double> noiseParameters;
   try {
     noiseParameters = GetNoiseParameters(decoderName);
@@ -2250,7 +2254,7 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
     for (const auto& [circuitConfig, idealExpectation] : circuitIdeals) {
       (void)(idealExpectation);
       const std::filesystem::path statsFilePath = DATA_PATH /
-          (circuitConfig == circuit().GetCircuitIdentifier()
+          ((circuitConfig == circuit().GetCircuitIdentifier())
                ? activePaths.at(Decoding::ConstructDecoderIdentifier(decoder))
                : GetExperimentPath(
                      circuitConfig,

@@ -59,7 +59,7 @@ static std::map<std::vector<std::int8_t>, double> TestCliffordFaultStatisticsExa
         break;
       }
       probability *=
-          (measurement.measurementEigenvalue == 1) ? measurement.plusProbability : measurement.minusProbability;
+          ((measurement.measurementEigenvalue == 1) ? measurement.plusProbability : measurement.minusProbability);
       outcomes.push_back(measurement.measurementEigenvalue);
     }
     if (!expanded) {
@@ -275,7 +275,7 @@ TEST(CliffordFaultStatisticsTest, RandomMeasurementFrequenciesAgreeWithExactDist
   for (std::size_t sample = 0; sample < sampleCount; ++sample) {
     state().RZ({0});
     state().H({0});
-    minusCount += state().MZ({0}).at(0) < 0;
+    minusCount += (state().MZ({0}).at(0) < 0);
   }
   EXPECT_GT(minusCount, 1850U);
   EXPECT_LT(minusCount, 2250U);

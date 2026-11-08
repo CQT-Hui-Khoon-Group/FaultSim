@@ -337,9 +337,9 @@ std::vector<std::vector<double>> Memory::AggregateData(
     double deviationBound = 0.0;
     for (const auto& [context, weight] : weights) {
       const auto& values = alignedComponentResults.at(context);
-      const double variance = hasVariance
-          ? values[varianceColumn][point]
-          : std::pow(0.5 * (values[upperCIColumn][point] - values[lowerCIColumn][point]) / zScore, 2);
+      const double variance =
+          (hasVariance ? values[varianceColumn][point]
+                       : std::pow(0.5 * (values[upperCIColumn][point] - values[lowerCIColumn][point]) / zScore, 2));
       deviationBound += std::abs(weight) * std::sqrt(std::max(0.0, variance));
     }
     return deviationBound * deviationBound;
@@ -426,7 +426,7 @@ std::vector<std::vector<double>> Memory::AggregateData(
         continue;
       }
       const double aggregateVariance =
-          (hasVariance || hasLowerCI) ? AggregateVariance(physicalMetricIndex, weights) : 0.0;
+          ((hasVariance || hasLowerCI) ? AggregateVariance(physicalMetricIndex, weights) : 0.0);
       if (hasVariance) {
         aggregatedData[varianceColumn][physicalMetricIndex] = aggregateVariance;
       }

@@ -161,7 +161,7 @@ MWPM::MWPM(
     }
     const auto& literalEvents = encoding.GetFaultOutcomes(noise, circuitIdentifier, faultModelMode);
     const auto faultEvents =
-        (faultModelMode == DecoderFaultModelMode::adaptive
+        ((faultModelMode == DecoderFaultModelMode::adaptive)
              ? literalEvents
              : CanonicalizeDecoderFaults({faultModelMode, literalEvents}, noise));
     if (!loadedTopology || !TopologyMatchesFaultEvents(faultEvents)) {
@@ -1124,8 +1124,8 @@ MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(const Noise& nois
   }
 
   const double noiseParameter =
-      (faultModelMode == DecoderFaultModelMode::adaptive ? ActiveNoiseParameter(noise)
-                                                         : std::get<0>(noise.localization().GetNoiseParameter()));
+      ((faultModelMode == DecoderFaultModelMode::adaptive) ? ActiveNoiseParameter(noise)
+                                                           : std::get<0>(noise.localization().GetNoiseParameter()));
   for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
     const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
     const double configuredPhysicalMetricValue = localizedMultipliers[siteIndex];
@@ -1599,9 +1599,9 @@ std::uint64_t MWPM::DetectorDistance(std::uint64_t lhsRow, std::uint64_t rhsRow)
   for (std::size_t i = 0; i < maxSize; ++i) {
     const std::uint64_t lhsCoord = ((i < lhsQubit.size()) ? lhsQubit[i] : 0);
     const std::uint64_t rhsCoord = ((i < rhsQubit.size()) ? rhsQubit[i] : 0);
-    distance += (lhsCoord > rhsCoord) ? (lhsCoord - rhsCoord) : (rhsCoord - lhsCoord);
+    distance += ((lhsCoord > rhsCoord) ? (lhsCoord - rhsCoord) : (rhsCoord - lhsCoord));
   }
-  distance += (lhs.second > rhs.second) ? (lhs.second - rhs.second) : (rhs.second - lhs.second);
+  distance += ((lhs.second > rhs.second) ? (lhs.second - rhs.second) : (rhs.second - lhs.second));
   return distance;
 }
 

@@ -3411,7 +3411,7 @@ TEST_F(ExperimentTest, ConvergedPhysicalNoiseLimitedVarianceMustWorsenToStall) {
         {MakeNisBatchTotals(1000.0, 0.5, 1.0), MakeNisBatchTotals(1000.0, 0.5, nextVariance)});
     const auto [finished, stats] = experiment.Converged(0.1, 99.0, {"NIS"});
     EXPECT_EQ(finished, nextVariance > 1.0);
-    EXPECT_EQ(ProgressStatsFor(stats, decoder, "Memory(+Z|+Z)").at("Status"), nextVariance > 1.0 ? 3.0 : 0.0);
+    EXPECT_EQ(ProgressStatsFor(stats, decoder, "Memory(+Z|+Z)").at("Status"), (nextVariance > 1.0) ? 3.0 : 0.0);
   }
 }
 
@@ -7553,7 +7553,7 @@ TEST(ExperimentDataExport, SharedCovarianceIncludesRejectedAndExtraAcceptedPropo
       proposals << nlohmann::json(group).dump() << '\n';
     }
     std::vector<TrialData> rows;
-    for (const auto& [seed, fidelity] : context == "A"
+    for (const auto& [seed, fidelity] : (context == "A")
              ? std::vector<std::pair<std::uint64_t, double>>{{1, 1}, {3, 0}, {4, 1}}
              : std::vector<std::pair<std::uint64_t, double>>{{11, 0}, {12, 0}, {13, 1}, {14, 1}}) {
       TrialData row;

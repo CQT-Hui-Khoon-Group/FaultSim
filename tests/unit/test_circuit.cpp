@@ -436,7 +436,7 @@ TEST(BellPairCircuitTest, IdentifiersAndSingleComponentMetadata) {
 ////////////////////////////////////////////////////////////
 TEST(BellPairCircuitTest, SignedInputsReadoutsAndClone) {
   for (const std::string target : {"Phi+", "Phi-", "Psi+", "Psi-"}) {
-    const bool plus0 = target.back() == '+', plus1 = target.starts_with("Phi");
+    const bool plus0 = (target.back() == '+'), plus1 = target.starts_with("Phi");
     for (const std::string suffix : {"", "|XX", "|YY", "|ZZ"}) {
       const auto id = "BellPair(" + target + suffix + ")";
       Circuit circuit(
@@ -460,7 +460,7 @@ TEST(BellPairCircuitTest, SignedInputsReadoutsAndClone) {
       } else {
         const char axis = suffix[1];
         EXPECT_EQ(obs.second, (std::map<QubitCoordinates, char>{{{0}, axis}, {{1}, axis}}));
-        EXPECT_EQ(obs.first, axis == 'X' ? !plus0 : axis == 'Z' ? !plus1 : plus0 == plus1);
+        EXPECT_EQ(obs.first, (axis == 'X') ? !plus0 : (axis == 'Z') ? !plus1 : plus0 == plus1);
       }
       EXPECT_DOUBLE_EQ(circuit().GetIdealCircuitObservableExpectation().at(id), 1.0);
       Circuit clone(circuit);
@@ -494,7 +494,7 @@ TEST_F(CircuitTest, BellPairLocalizationBoundaries) {
             "StabilizerState",
             false);
         const auto& layout = circuit().encoding().GetLogicalCircuit();
-        const std::size_t init = noisyInit ? 1 : 0;
+        const std::size_t init = (noisyInit ? 1 : 0);
         EXPECT_EQ(layout.size(), 2U + init + (noisyReadout ? (suffix.empty() ? 3 : 1) : 0));
         if (noisyInit) {
           EXPECT_EQ(layout.front().at(INITIALIZATION_OPERATIONS.at("-Z")), (std::vector<QubitCoordinates>{{0}, {1}}));

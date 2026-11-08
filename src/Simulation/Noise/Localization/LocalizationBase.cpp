@@ -1170,9 +1170,9 @@ bool LocalizationBase::IsStrengthReachable(const Noise& noise, double parameter)
     for (std::size_t index = 0; index < encodedLocalizedInfo.size(); ++index) {
       const auto& [location, channelIndex] = encodedLocalizedInfo[index];
       const std::size_t arity =
-          location.qubits.size() == 2 && useTwoQubitChannels && TWO_QUBIT_OPERATIONS.contains(location.operationType)
-          ? 2
-          : 1;
+          ((location.qubits.size() == 2 && useTwoQubitChannels && TWO_QUBIT_OPERATIONS.contains(location.operationType))
+               ? 2
+               : 1);
       const double value = encodedLocalizedMultipliers[index] * parameter;
       if (!checked.emplace(channelIndex, arity, QuantizeDouble(value)).second) {
         continue;
@@ -1211,7 +1211,7 @@ std::pair<double, double> LocalizationBase::GetReferenceSearchRange(const Noise&
   if (!IsValid(upper)) {
     upper = GetMaximumReachableStrength(noise, requestedUpper, upper);
   }
-  double lower = std::min(requestedLower > 0.0 ? requestedLower : 1e-9, 1e-9);
+  double lower = std::min((requestedLower > 0.0) ? requestedLower : 1e-9, 1e-9);
   while (!IsValid(lower) && lower < requestedUpper) {
     lower = std::min(requestedUpper, lower * 10.0);
   }
@@ -2115,9 +2115,10 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
                ? std::numeric_limits<std::int64_t>::min()
                : QuantizeDouble(std::get<2>(candidateIntervals[bestIntervalIndex])));
       const std::int64_t lowerBoundaryLane = QuantizeDouble(lowerBoundary);
-      const std::int64_t bestLowerBoundaryLane = bestIntervalIndex == candidateIntervals.size()
-          ? std::numeric_limits<std::int64_t>::max()
-          : QuantizeDouble(std::get<1>(candidateIntervals[bestIntervalIndex]));
+      const std::int64_t bestLowerBoundaryLane =
+          ((bestIntervalIndex == candidateIntervals.size())
+               ? std::numeric_limits<std::int64_t>::max()
+               : QuantizeDouble(std::get<1>(candidateIntervals[bestIntervalIndex])));
       const std::int64_t worstAcceptanceLane = QuantizeDouble(worstAcceptance);
       const std::int64_t bestWorstAcceptanceLane =
           ((bestIntervalIndex == candidateIntervals.size())

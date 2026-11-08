@@ -306,7 +306,7 @@ void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::s
   }
   std::size_t simulatorSeriesCount = 0;
   for (const auto& simulatorIdentifier : cfg.simulators) {
-    simulatorSeriesCount += (simulatorIdentifier == "StabilizerState") ? cfg.estimators.size() : 1;
+    simulatorSeriesCount += ((simulatorIdentifier == "StabilizerState") ? cfg.estimators.size() : 1);
   }
   numPlotTasks *= cfg.decoders.size() * cfg.noises.size() * cfg.encodings.size() * simulatorSeriesCount;
   ProgressBar progressBar(numPlotTasks + 1);
@@ -440,7 +440,7 @@ void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::s
     const bool singleton = std::all_of(channelInfidelities.begin(), channelInfidelities.end(), [&](double x) {
       return x == channelInfidelities.front();
     });
-    const bool shadeUncertainty = cfg.displayShadedUncertainty && !singleton;
+    const bool shadeUncertainty = (cfg.displayShadedUncertainty && !singleton);
 
     PlotCommandConfig plotCommandConfig;
     plotCommandConfig.darkMode = cfg.darkMode;
@@ -1983,7 +1983,7 @@ void VisualizeSweepFactorCurves(
   }
   std::size_t simulatorSeriesCount = 0;
   for (const auto& simulator : cfg.simulators) {
-    simulatorSeriesCount += (simulator == "StabilizerState") ? cfg.estimators.size() : 1;
+    simulatorSeriesCount += ((simulator == "StabilizerState") ? cfg.estimators.size() : 1);
   }
   numConfigs *= simulatorSeriesCount;
 
@@ -2072,8 +2072,8 @@ void VisualizeSweepFactorCurves(
                   std::any_of(componentSweepFactor.begin(), componentSweepFactor.end(), [&](const auto& entry) {
                     const auto& decoders = GetVisualizationDecoders(
                         cfg,
-                        sweepFactorRoot == "Encoding" ? entry.first : outermostFactor,
-                        sweepFactorRoot == "Circuit" ? entry.first : outermostFactor,
+                        (sweepFactorRoot == "Encoding") ? entry.first : outermostFactor,
+                        (sweepFactorRoot == "Circuit") ? entry.first : outermostFactor,
                         simulator,
                         decoderSelections);
                     return std::find(decoders.begin(), decoders.end(), decoder) != decoders.end();
@@ -2457,7 +2457,7 @@ std::string BuildGnuplotCommand(const PlotCommandConfig& cfg, bool withBoxes) {
         xMin /= 2.0;
         xMax *= 2.0;
       } else if (!cfg.xLogScale) {
-        const double padding = (xMin == 0.0) ? 0.5 : std::abs(xMin) * 0.05;
+        const double padding = ((xMin == 0.0) ? 0.5 : std::abs(xMin) * 0.05);
         xMin -= padding;
         xMax += padding;
       }
@@ -2837,7 +2837,8 @@ void VisualizeFaultCountInternal(const Configurator& cfg, const std::string& swe
                         if (!composite || target != circuit) {
                           const auto leafEncodings = Encoding::GetComponentEncodingSchemes(
                               requestedEncoding, target, {parameter, parameter, 1});
-                          leaf = std::find(leafEncodings.begin(), leafEncodings.end(), encoding) != leafEncodings.end();
+                          leaf =
+                              (std::find(leafEncodings.begin(), leafEncodings.end(), encoding) != leafEncodings.end());
                         }
                         if (leaf && !std::filesystem::exists(file.parent_path())) {
                           continue;
@@ -2848,7 +2849,8 @@ void VisualizeFaultCountInternal(const Configurator& cfg, const std::string& swe
                         // Remove only named derived figures for an unavailable aggregate.
                         // Raw records and valid constituent products are never touched.
                         const auto directory = output / context(target) / strength;
-                        const auto prefix = composite && target == circuit ? "Combined" : SanitizeFilenameToken(target);
+                        const auto prefix =
+                            ((composite && target == circuit) ? "Combined" : SanitizeFilenameToken(target));
                         for (const auto* suffix :
                              {"_FaultCountExpectation", "_FaultCountVariance", "_AcceptanceProbability"}) {
                           std::filesystem::remove(directory / (prefix + suffix + "." + cfg.plotExtension));

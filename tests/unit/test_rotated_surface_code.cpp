@@ -93,13 +93,13 @@ TEST(RotatedSurfaceSpacetime, IdealMemoryBoundaries) {
       double last = 0;
       for (const auto& face : first.spacetimeDefects) {
         caps += face.temporal;
-        idealSides += face.ideal && !face.temporal;
+        idealSides += (face.ideal && !face.temporal);
         if (face.temporal) {
           EXPECT_TRUE(face.ideal);
           if (axis == 'Y') {
             EXPECT_TRUE(face.type == 'X' || face.type == 'Z');
           } else {
-            EXPECT_EQ(face.type, axis == 'X' ? 'Z' : 'X');
+            EXPECT_EQ(face.type, (axis == 'X') ? 'Z' : 'X');
           }
           if (face.label.starts_with("Preparation")) {
             EXPECT_NE(face.label.find(std::string(positive ? "+" : "-") + axis), std::string::npos);
@@ -109,7 +109,7 @@ TEST(RotatedSurfaceSpacetime, IdealMemoryBoundaries) {
           last = std::max(last, p[2]);
         }
       }
-      EXPECT_EQ(caps, axis == 'Y' ? 4U : 2U);
+      EXPECT_EQ(caps, (axis == 'Y') ? 4U : 2U);
       EXPECT_GT(idealSides, 0U);
       double depth = first.preparation.size() + first.readout.size();
       for (const auto& batch : first.batches) {
@@ -183,8 +183,8 @@ TEST(RotatedSurfaceSpacetime, HadamardHasFourContinuousCornerPaths) {
         }
         const auto& adjacent = graph.at(p);
         if (adjacent.size() == 1) {
-          initialEnds += p[2] == start;
-          finalEnds += p[2] == end;
+          initialEnds += (p[2] == start);
+          finalEnds += (p[2] == end);
         } else {
           EXPECT_EQ(adjacent.size(), 2U);
         }
@@ -240,7 +240,7 @@ TEST(RotatedSurfaceSpacetime, YReadoutTopologyClosesWithoutBranchesOrCapHoles) {
       const PauliEigenstate initial{{{0}, {noisy ? 'Y' : 'X', true}}};
       const PauliOperator observable{false, {{{0}, 'Y'}}};
       const CircuitLayout circuit =
-          noisy ? CircuitLayout{{{"RY", {{0}}}}, {{"I", {{0}}}}, {{"MY", {{0}}}}} : CircuitLayout{{{"S", {{0}}}}};
+          (noisy ? CircuitLayout{{{"RY", {{0}}}}, {{"I", {{0}}}}, {{"MY", {{0}}}}} : CircuitLayout{{{"S", {{0}}}}});
       encoding().Initialize(
           {{"test", circuit}}, {{initial, {{observable, "test"}}}}, noise, noisy, noisy, "StabilizerState");
       noise.localization().Initialize(encoding, noise);
@@ -302,7 +302,7 @@ TEST(RotatedSurfaceSpacetime, PartialAndJointObservation) {
         }
       }
     }
-    EXPECT_EQ(outputs, observable.second.size() == 1 ? 1U : 2U);
+    EXPECT_EQ(outputs, (observable.second.size() == 1) ? 1U : 2U);
   }
 }
 
@@ -316,9 +316,9 @@ TEST(RotatedSurfaceSpacetime, PartialAndJointObservation) {
 TEST(RotatedSurfaceSurgery, CompiledSpacetimeUsesPhysicalTiming) {
   for (const std::string operation : {"H", "S", "Bell"}) {
     SCOPED_TRACE(operation);
-    const bool bell = operation == "Bell";
+    const bool bell = (operation == "Bell");
     const CircuitLayout logical =
-        bell ? CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}} : CircuitLayout{{{operation, {{0}}}}};
+        (bell ? CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}} : CircuitLayout{{{operation, {{0}}}}});
     const auto stages = RotatedSurfaceCode::BuildCliffordSurgery(
         3, logical, bell ? std::vector<QubitCoordinates>{{0}, {1}} : std::vector<QubitCoordinates>{{0}});
     std::size_t depth = 0;
@@ -530,7 +530,7 @@ TEST(RotatedSurfaceSurgery, HadamardStagesPreserveLocalGeometry) {
         EXPECT_GE(check.support.size(), 2);
         EXPECT_LE(check.support.size(), 4);
         EXPECT_EQ(check.support.size(), check.scheduleOrder.size());
-        const auto& readout = stage.circuit.back().at(check.pauliType == 'X' ? "MX" : "MZ");
+        const auto& readout = stage.circuit.back().at((check.pauliType == 'X') ? "MX" : "MZ");
         EXPECT_NE(std::find(readout.begin(), readout.end(), check.ancilla), readout.end());
       }
       for (const auto& layer : stage.circuit) {
@@ -574,10 +574,11 @@ TEST(RotatedSurfaceSurgery, CompactCompilerRetainsOnlyRequiredWorkspace) {
     for (const std::string name : {"H", "S", "Bell", "S-CX-St"}) {
       SCOPED_TRACE(d);
       SCOPED_TRACE(name);
-      const bool two = name == "Bell" || name == "S-CX-St";
-      const CircuitLayout logical = name == "Bell" ? CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}}
-          : name == "S-CX-St" ? CircuitLayout{{{"S", {{0}}}}, {{"CNOT", {{1}, {0}}}}, {{"St", {{1}}}}}
-                              : CircuitLayout{{{name, {{0}}}}};
+      const bool two = (name == "Bell" || name == "S-CX-St");
+      const CircuitLayout logical =
+          ((name == "Bell")          ? CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}}
+               : (name == "S-CX-St") ? CircuitLayout{{{"S", {{0}}}}, {{"CNOT", {{1}, {0}}}}, {{"St", {{1}}}}}
+                                     : CircuitLayout{{{name, {{0}}}}});
       const auto stages = RotatedSurfaceCode::BuildCliffordSurgery(
           d, logical, two ? std::vector<QubitCoordinates>{{0}, {1}} : std::vector<QubitCoordinates>{{0}});
       EXPECT_EQ(stages.back().data.size(), (two ? 2 : 1) * d * d);
@@ -586,7 +587,7 @@ TEST(RotatedSurfaceSurgery, CompactCompilerRetainsOnlyRequiredWorkspace) {
       std::size_t idle = 0;
       std::map<QubitCoordinates, std::set<QubitCoordinates>> neighbors;
       for (const auto& stage : stages) {
-        cnots += stage.label == "CNOT: prepare X ancilla";
+        cnots += (stage.label == "CNOT: prepare X ancilla");
         idle += stage.serialIdleCycles;
         EXPECT_EQ(stage.label.find("resource"), std::string::npos);
         if (name == "S") {
@@ -639,14 +640,15 @@ TEST(RotatedSurfaceSurgery, CliffordStagesPreserveSignedLogicalAction) {
   constexpr auto width = stim::MAX_BITWORD_WIDTH;
   for (const std::size_t distance : {3, 5, 7}) {
     for (const std::string logicalOperation : {"H", "CNOT", "S"}) {
-      const bool cnot = logicalOperation == "CNOT";
-      const bool phase = logicalOperation == "S";
+      const bool cnot = (logicalOperation == "CNOT");
+      const bool phase = (logicalOperation == "S");
       SCOPED_TRACE(distance);
       SCOPED_TRACE(logicalOperation);
       CircuitLayout physical;
-      const auto stages = cnot ? RotatedSurfaceCode::BuildCnotSurgery(distance)
-          : phase              ? RotatedSurfaceCode::BuildPhaseSurgery(distance)
-                               : RotatedSurfaceCode::BuildHadamardSurgery(distance);
+      const auto stages =
+          (cnot        ? RotatedSurfaceCode::BuildCnotSurgery(distance)
+               : phase ? RotatedSurfaceCode::BuildPhaseSurgery(distance)
+                       : RotatedSurfaceCode::BuildHadamardSurgery(distance));
       for (const auto& stage : stages) {
         physical.insert(physical.end(), stage.circuit.begin(), stage.circuit.end());
       }
@@ -663,10 +665,10 @@ TEST(RotatedSurfaceSurgery, CliffordStagesPreserveSignedLogicalAction) {
       for (std::size_t cycle = 0; cycle < physical.size(); ++cycle) {
         for (const auto& [operation, targets] : physical[cycle]) {
           text
-              << (operation == "CNOT"         ? "CX"
-                      : operation == "SqrtXt" ? "SQRT_X_DAG"
-                      : operation == "SqrtX"  ? "SQRT_X"
-                                              : operation);
+              << ((operation == "CNOT")         ? "CX"
+                      : (operation == "SqrtXt") ? "SQRT_X_DAG"
+                      : (operation == "SqrtX")  ? "SQRT_X"
+                                                : operation);
           for (const auto& target : targets) {
             text << ' ' << indices.at(target);
             if (operation[0] == 'M') {
@@ -680,16 +682,16 @@ TEST(RotatedSurfaceSurgery, CliffordStagesPreserveSignedLogicalAction) {
       const stim::Circuit circuit(text.str());
       std::vector<stim::Flow<width>> flows;
       for (std::size_t generator = 0; generator < (cnot ? 4U : 2U); ++generator) {
-        const char axis = generator % 2 == 0 ? 'X' : 'Z';
+        const char axis = ((generator % 2 == 0) ? 'X' : 'Z');
         PauliOperator input{false, {}};
         PauliOperator output{false, {}};
         for (std::uint16_t i = 1; i < 2 * distance; i += 2) {
           if (cnot || phase) {
             const auto offset = static_cast<std::uint16_t>(2 * distance + 2);
-            const QubitCoordinates control = axis == 'X' ? QubitCoordinates{i, 1} : QubitCoordinates{1, i};
+            const QubitCoordinates control = ((axis == 'X') ? QubitCoordinates{i, 1} : QubitCoordinates{1, i});
             const QubitCoordinates target{
                 static_cast<std::uint16_t>(control[0] + offset), static_cast<std::uint16_t>(control[1] + offset)};
-            const auto& source = generator < 2 ? control : target;
+            const auto& source = ((generator < 2) ? control : target);
             input.second[source] = axis;
             output.second[source] = axis;
             if (cnot && generator == 0) {
@@ -709,19 +711,19 @@ TEST(RotatedSurfaceSurgery, CliffordStagesPreserveSignedLogicalAction) {
           const QubitCoordinates row{i, static_cast<std::uint16_t>(2 * distance + 1)};
           const QubitCoordinates column{
               static_cast<std::uint16_t>(2 * distance - 1), static_cast<std::uint16_t>(2 * distance + i)};
-          input.second[axis == 'X' ? row : column] = axis;
-          output.second[axis == 'X' ? column : row] = axis == 'X' ? 'Z' : 'X';
+          input.second[(axis == 'X') ? row : column] = axis;
+          output.second[(axis == 'X') ? column : row] = ((axis == 'X') ? 'Z' : 'X');
         }
         const auto resolved = RotatedSurfaceCode::GetSurgeryMeasurementParity(physical, input, output);
         stim::PauliString<width> start(indices.size());
         stim::PauliString<width> end(indices.size());
         for (const auto& [coordinate, letter] : input.second) {
-          start.xs[indices.at(coordinate)] = letter == 'X' || letter == 'Y';
-          start.zs[indices.at(coordinate)] = letter == 'Z' || letter == 'Y';
+          start.xs[indices.at(coordinate)] = (letter == 'X' || letter == 'Y');
+          start.zs[indices.at(coordinate)] = (letter == 'Z' || letter == 'Y');
         }
         for (const auto& [coordinate, letter] : output.second) {
-          end.xs[indices.at(coordinate)] = letter == 'X' || letter == 'Y';
-          end.zs[indices.at(coordinate)] = letter == 'Z' || letter == 'Y';
+          end.xs[indices.at(coordinate)] = (letter == 'X' || letter == 'Y');
+          end.zs[indices.at(coordinate)] = (letter == 'Z' || letter == 'Y');
         }
         start.sign = resolved.negative;
         std::vector<std::int32_t> parity;
@@ -757,10 +759,11 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
   constexpr auto width = stim::MAX_BITWORD_WIDTH;
   for (const std::string operation : {"H", "S", "CNOT", "RY"}) {
     SCOPED_TRACE(operation);
-    const auto stages = operation == "H" ? RotatedSurfaceCode::BuildHadamardSurgery(3)
-        : operation == "S"               ? RotatedSurfaceCode::BuildPhaseSurgery(3)
-        : operation == "RY"              ? RotatedSurfaceCode::BuildYPreparationSurgery(3)
-                                         : RotatedSurfaceCode::BuildCnotSurgery(3);
+    const auto stages =
+        ((operation == "H")        ? RotatedSurfaceCode::BuildHadamardSurgery(3)
+             : (operation == "S")  ? RotatedSurfaceCode::BuildPhaseSurgery(3)
+             : (operation == "RY") ? RotatedSurfaceCode::BuildYPreparationSurgery(3)
+                                   : RotatedSurfaceCode::BuildCnotSurgery(3));
     std::vector<PauliOperator> initial;
     for (const auto& check : stages.back().checks) {
       PauliOperator pauli{false, {}};
@@ -790,8 +793,8 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
       stim::PauliString<width> value(indices.size());
       value.sign = pauli.first;
       for (const auto& [site, axis] : pauli.second) {
-        value.xs[indices.at(site)] = axis == 'X' || axis == 'Y';
-        value.zs[indices.at(site)] = axis == 'Z' || axis == 'Y';
+        value.xs[indices.at(site)] = (axis == 'X' || axis == 'Y');
+        value.zs[indices.at(site)] = (axis == 'Z' || axis == 'Y');
       }
       return value;
     };
@@ -812,7 +815,7 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
     std::map<std::pair<std::uint64_t, QubitCoordinates>, std::int32_t> records;
     for (std::size_t cycle = 0; cycle < physical.size(); ++cycle) {
       for (const auto& [name, targets] : physical[cycle]) {
-        text << (name == "CNOT" ? "CX" : name == "SqrtXt" ? "SQRT_X_DAG" : name == "SqrtX" ? "SQRT_X" : name);
+        text << ((name == "CNOT") ? "CX" : (name == "SqrtXt") ? "SQRT_X_DAG" : (name == "SqrtX") ? "SQRT_X" : name);
         for (const auto& site : targets) {
           text << ' ' << indices.at(site);
           if (name[0] == 'M') {
@@ -847,20 +850,25 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
         stim::sample_if_circuit_has_stabilizer_flows<width>(256, rng, circuit, flows),
         std::vector<bool>(flows.size(), true));
 
-    for (std::size_t generator = 0; generator < (operation == "CNOT" ? 4U : operation == "RY" ? 1U : 2U); ++generator) {
-      const char axis = generator % 2 == 0 ? 'X' : 'Z';
+    for (std::size_t generator = 0; generator < ((operation == "CNOT")     ? 4U
+                                                     : (operation == "RY") ? 1U
+                                                                           : 2U);
+         ++generator) {
+      const char axis = ((generator % 2 == 0) ? 'X' : 'Z');
       SCOPED_TRACE(generator);
       PauliOperator input{false, {}}, output{false, {}};
       for (std::uint16_t i = 1; i < 6; i += 2) {
         if (operation == "H") {
-          input.second[axis == 'X' ? QubitCoordinates{i, 7} : QubitCoordinates{5, static_cast<std::uint16_t>(6 + i)}] =
+          input
+              .second[(axis == 'X') ? QubitCoordinates{i, 7} : QubitCoordinates{5, static_cast<std::uint16_t>(6 + i)}] =
               axis;
-          output.second[axis == 'X' ? QubitCoordinates{5, static_cast<std::uint16_t>(6 + i)} : QubitCoordinates{i, 7}] =
-              axis == 'X' ? 'Z' : 'X';
+          output
+              .second[(axis == 'X') ? QubitCoordinates{5, static_cast<std::uint16_t>(6 + i)} : QubitCoordinates{i, 7}] =
+              ((axis == 'X') ? 'Z' : 'X');
         } else {
-          const std::uint16_t offset = generator >= 2 ? 8 : 0;
+          const std::uint16_t offset = ((generator >= 2) ? 8 : 0);
           input.second
-              [axis == 'X'
+              [(axis == 'X')
                    ? QubitCoordinates{static_cast<std::uint16_t>(i + offset), static_cast<std::uint16_t>(1 + offset)}
                    : QubitCoordinates{static_cast<std::uint16_t>(1 + offset), static_cast<std::uint16_t>(i + offset)}] =
               axis;
@@ -902,7 +910,7 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
           idle.insert(site);
         }
         for (const auto& [name, targets] : layer) {
-          const auto noiseName = TWO_QUBIT_OPERATIONS.contains(name) ? "DEPOLARIZE2(0.001)" : "DEPOLARIZE1(0.001)";
+          const auto noiseName = (TWO_QUBIT_OPERATIONS.contains(name) ? "DEPOLARIZE2(0.001)" : "DEPOLARIZE1(0.001)");
           const auto emit = [&](const std::string& gate) {
             noisy << gate;
             for (const auto& site : targets) {
@@ -913,7 +921,7 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
           if (name[0] == 'M') {
             emit(noiseName);
           }
-          emit(name == "CNOT" ? "CX" : name == "SqrtXt" ? "SQRT_X_DAG" : name == "SqrtX" ? "SQRT_X" : name);
+          emit((name == "CNOT") ? "CX" : (name == "SqrtXt") ? "SQRT_X_DAG" : (name == "SqrtX") ? "SQRT_X" : name);
           if (name[0] != 'M') {
             emit(noiseName);
           }
@@ -1139,7 +1147,7 @@ TEST(RotatedSurfaceSurgery, YTransitionPreservesSignedLogicalParity) {
       std::int32_t measurement = 0;
       for (std::size_t cycle = 0; cycle < physical.size(); ++cycle) {
         for (const auto& [operation, targets] : physical[cycle]) {
-          const auto name = operation == "CNOT" ? "CX" : operation == "SqrtX" ? "SQRT_X" : operation;
+          const auto name = ((operation == "CNOT") ? "CX" : (operation == "SqrtX") ? "SQRT_X" : operation);
           text << name;
           for (const auto& target : targets) {
             text << ' ' << indices.at(target);
@@ -3087,7 +3095,7 @@ TEST_F(RotatedSurfaceCodeTest, ConcurrentFaultOutcomeCacheMissesReturnMatchingOu
   std::size_t removedArtifacts = 0;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(RESOURCES_PATH)) {
     if (entry.is_regular_file() && entry.path().filename() == "FaultOutcomes.bin") {
-      removedArtifacts += std::filesystem::remove(entry.path()) ? 1U : 0U;
+      removedArtifacts += (std::filesystem::remove(entry.path()) ? 1U : 0U);
     }
   }
   ASSERT_GT(removedArtifacts, 0U);

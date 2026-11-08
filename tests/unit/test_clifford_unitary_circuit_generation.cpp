@@ -532,7 +532,7 @@ static unsigned int TestCliffordUnitaryCircuitGenerationMallowsExponent(const Br
   for (std::size_t i = 0; i < layers.numQubits; ++i) {
     const auto it = std::find(remaining.begin(), remaining.end(), layers.permutation[i]);
     const auto k = static_cast<unsigned int>(it - remaining.begin() + 1);
-    exponent += TestCliffordUnitaryCircuitGenerationPackedBit(layers.hadamards, i) ? 2 * remaining.size() - k : k - 1;
+    exponent += (TestCliffordUnitaryCircuitGenerationPackedBit(layers.hadamards, i) ? 2 * remaining.size() - k : k - 1);
     remaining.erase(it);
   }
   return exponent;

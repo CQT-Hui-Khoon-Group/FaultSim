@@ -28,7 +28,7 @@ SimulatorBase::LocalizedChannel SimulatorBase::ResolveLocalizedChannel(
     const std::size_t index) {
   const auto& [location, channelIndex] = noise.localization().GetEncodedLocalizedSchedule().at(index);
   const auto multiplier = noise.localization().GetEncodedLocalizedMultipliers().at(index);
-  const auto physicalMetric = noise.RelativePhysicalMetricValues() ? multiplier * strength : multiplier;
+  const auto physicalMetric = (noise.RelativePhysicalMetricValues() ? multiplier * strength : multiplier);
   AddQubits(QubitSet(location.qubits.begin(), location.qubits.end()));
   LocalizedChannel result{&noise.GetChannel(channelIndex)(), {}, 0.0};
   result.targets.reserve(location.qubits.size());
@@ -142,13 +142,13 @@ SimulatorBase::MeasurementControl SimulatorBase::PrepareMeasurement(
   }
 
   MeasurementControl control;
-  control.resetMeasurement = resetMeasurementDepth > 0;
+  control.resetMeasurement = (resetMeasurementDepth > 0);
   if (postselectedMeasurementsActive && !control.resetMeasurement && postselectedMeasurementProbability > 0.0) {
     const auto coordinate = qubitIDToCoordinate.find(qubitID);
     if (coordinate != qubitIDToCoordinate.end()) {
       const auto required = postselectedMeasurementEigenvalues.find(coordinate->second);
       if (required != postselectedMeasurementEigenvalues.end()) {
-        const double probability = std::clamp(required->second > 0 ? plusProbability : minusProbability, 0.0, 1.0);
+        const double probability = std::clamp((required->second > 0) ? plusProbability : minusProbability, 0.0, 1.0);
         if (probability <= MEASUREMENT_BRANCH_TOLERANCE) {
           postselectedMeasurementProbability = 0.0;
         } else {

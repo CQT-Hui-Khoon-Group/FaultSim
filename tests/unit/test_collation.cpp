@@ -1036,13 +1036,13 @@ TEST_F(CollationTest, AcceptanceAccountingDistinguishesInvalidAndZeroCounts) {
     SCOPED_TRACE("accepted=" + std::to_string(accepted) + ", attempted=" + std::to_string(attempts));
     std::filesystem::remove_all(collatedDirectory);
     for (const std::size_t k : {1u, 2u, 3u}) {
-      const std::size_t count = k == 2 ? accepted : 64;
+      const std::size_t count = ((k == 2) ? accepted : 64);
       ExperimentStats stats;
       std::vector<TrialData> trials;
       for (std::size_t i = 0; i < count; ++i) {
         TrialData trial;
         trial.trialWeight = 1.0;
-        trial.trialExpectation = k == 1 ? 0.9 : 0.4;
+        trial.trialExpectation = ((k == 1) ? 0.9 : 0.4);
         trial.SetFaultConfiguration({});
         AccumulateExperimentStats(stats, 1.0, trial.trialExpectation, 1.0, 1.0);
         trials.push_back(std::move(trial));
@@ -1052,7 +1052,7 @@ TEST_F(CollationTest, AcceptanceAccountingDistinguishesInvalidAndZeroCounts) {
       WriteCompressedTrialDataBatch(raw, trials);
       std::ofstream rejected(directory / (std::to_string(k) + "_rejected_configurations.bin.zst"), std::ios::binary);
       ASSERT_TRUE(rejected.is_open());
-      const std::size_t rejectedCount = k == 2 && valid && attempts >= accepted ? attempts - accepted : 0;
+      const std::size_t rejectedCount = ((k == 2 && valid && attempts >= accepted) ? attempts - accepted : 0);
       WriteCompressedRejectedConfigurationBatch(rejected, std::vector<RejectedTrialData>(rejectedCount));
       if (k == 2) {
         stats.totalConfigurationAttempts = attempts;
@@ -1714,7 +1714,7 @@ TEST_F(CollationTest, NISEndpointRecoveryRetainsMeasuredStatistics) {
   const auto endpoint = experiment.GetFaultLocationCount();
   ASSERT_GT(endpoint, 4u);
   for (std::size_t k : {1u, 2u, 3u, 4u}) {
-    const double mean = (k == 1 ? 1.0 : 0.5 + 0.5 * std::exp(-std::pow((k - 1.0) / 2.0, 2.0)));
+    const double mean = ((k == 1) ? 1.0 : 0.5 + 0.5 * std::exp(-std::pow((k - 1.0) / 2.0, 2.0)));
     std::vector<double> observations(100, mean);
     if (k > 1) {
       for (std::size_t i = 0; i < observations.size(); ++i) {

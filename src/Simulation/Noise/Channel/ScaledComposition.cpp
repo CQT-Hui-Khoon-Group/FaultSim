@@ -56,15 +56,15 @@ std::vector<std::string> ScaledComposition::SplitTerms(const std::string& args) 
 
 std::string ScaledComposition::NormalizeArgumentFormat(const std::string& args) {
   auto terms = SplitTerms(args);
-  bool average = terms.front() == "AVG";
-  const bool explicitWorst = terms.front() == "WRST";
+  bool average = (terms.front() == "AVG");
+  const bool explicitWorst = (terms.front() == "WRST");
   if (average || explicitWorst) {
     terms.erase(terms.begin());
   }
   if (terms.size() < 4 || terms.size() % 2 != 0) {
     throw std::invalid_argument("ScaledComposition: expected at least two multiplier/channel pairs.");
   }
-  std::string result = average ? "AVG|" : (explicitWorst ? "WRST|" : "");
+  std::string result = (average ? "AVG|" : (explicitWorst ? "WRST|" : ""));
   bool positive = false;
   for (std::size_t i = 0; i < terms.size(); i += 2) {
     double weight = 0;
@@ -73,14 +73,14 @@ std::string ScaledComposition::NormalizeArgumentFormat(const std::string& args) 
         weight < 0) {
       throw std::invalid_argument("ScaledComposition: multipliers must be finite and nonnegative.");
     }
-    positive |= weight > 0;
+    positive |= (weight > 0);
     const auto child = Channel::ConstructChannelIdentifier(terms[i + 1]);
     const auto [type, unused] = ParseParameterizedIdentifier(child);
     if (std::find(CHANNEL_SUBMODULES.begin(), CHANNEL_SUBMODULES.end(), type) == CHANNEL_SUBMODULES.end()) {
       throw std::invalid_argument("ScaledComposition: unknown child channel.");
     }
     char buffer[64];
-    auto formatted = std::to_chars(buffer, buffer + sizeof(buffer), weight == 0 ? 0.0 : weight);
+    auto formatted = std::to_chars(buffer, buffer + sizeof(buffer), (weight == 0) ? 0.0 : weight);
     if (i != 0) {
       result += '|';
     }

@@ -3557,11 +3557,11 @@ TEST_F(MixedUnitaryChannelTest, JointCompositionMatchesOrderedChildChannels) {
     const double finalWrst = CalculateChannelInfidelity(composedKraus);
     const double finalAverage = CalculateAverageChannelInfidelity(composedKraus);
     const double independentWrst =
-        numQubits == 1 ? IndependentOneQubitWrst(composedKraus) : IndependentTwoQubitWrst(composedKraus);
+        ((numQubits == 1) ? IndependentOneQubitWrst(composedKraus) : IndependentTwoQubitWrst(composedKraus));
     EXPECT_NEAR(
         finalWrst,
         independentWrst,
-        numQubits == 1 ? std::max(2e-8, finalWrst * 2e-3) : std::max(2e-6, finalWrst * 2e-2));
+        (numQubits == 1) ? std::max(2e-8, finalWrst * 2e-3) : std::max(2e-6, finalWrst * 2e-2));
     EXPECT_NEAR(finalAverage, IndependentAverageInfidelity(composedKraus), 1e-12);
 
     const auto calibratedKraus = composition.GetKrausOperators(finalWrst, numQubits);
@@ -3698,8 +3698,9 @@ TEST_F(MixedUnitaryChannelTest, JointCompositionMetricVerificationAcrossComponen
       EXPECT_NEAR(directWrst, requestedWrst, std::max(1e-10, requestedWrst * 1e-3));
       EXPECT_NEAR(directAverage, IndependentAverageInfidelity(krausOperators), 1e-12);
       const double independentWrst =
-          numQubits == 1 ? IndependentOneQubitWrst(krausOperators) : IndependentTwoQubitWrst(krausOperators);
-      const double tolerance = numQubits == 1 ? std::max(2e-8, directWrst * 2e-3) : std::max(2e-6, directWrst * 2e-2);
+          ((numQubits == 1) ? IndependentOneQubitWrst(krausOperators) : IndependentTwoQubitWrst(krausOperators));
+      const double tolerance =
+          ((numQubits == 1) ? std::max(2e-8, directWrst * 2e-3) : std::max(2e-6, directWrst * 2e-2));
       std::ostringstream diagnostic;
       if (!std::isfinite(directWrst) || !std::isfinite(independentWrst) ||
           std::abs(directWrst - independentWrst) > tolerance) {
@@ -4569,7 +4570,7 @@ TEST(ChannelConfiguration, RandomSeedClearingRespectsFamilyAndVariantScope) {
     Channel original(base, range);
     Channel sibling(variant, range);
     Channel unrelated(family + "(2|71992)", range);
-    const auto seedName = family == "Nonunitary" ? "KrausSeed.bin" : "NonidentityRatios.bin";
+    const auto seedName = ((family == "Nonunitary") ? "KrausSeed.bin" : "NonidentityRatios.bin");
     const auto seed = GetChannelDir() / original().GetChannelIdentifier(true) / seedName;
     const auto otherSeed = GetChannelDir() / unrelated().GetChannelIdentifier(true) / seedName;
     const auto before = TestChannelImplementationsReadBinaryFile(seed);
@@ -4577,7 +4578,7 @@ TEST(ChannelConfiguration, RandomSeedClearingRespectsFamilyAndVariantScope) {
     const auto oldPtm = ComputePauliTransferMatrix(original().GetKrausOperators(0.02, 1));
     sibling().GetKrausOperators(0.02, 2);
     const auto correlatedSeed = seed.parent_path() / "TwoQubitSeeds" /
-        (family == "Nonunitary" ? "TwoQubitKrausSeed_2_1_4.bin" : "TwoQubitCorrelatedLabels_2_1_4.bin");
+        ((family == "Nonunitary") ? "TwoQubitKrausSeed_2_1_4.bin" : "TwoQubitCorrelatedLabels_2_1_4.bin");
     ASSERT_TRUE(std::filesystem::exists(correlatedSeed));
     const auto wrapperPath = GetChannelDir() / FilesystemPathSanitizer("PauliTwirling(" + variant + ")");
     std::filesystem::create_directories(wrapperPath);

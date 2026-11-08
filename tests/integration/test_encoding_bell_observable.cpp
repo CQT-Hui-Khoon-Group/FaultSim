@@ -67,7 +67,7 @@ TEST(BellPairIntegration, EncodedSignedTargetsAndSurfaceMwpm) {
       for (const std::string suffix : {"", "|YY"}) {
         const auto id = "BellPair(" + target + suffix + ")";
         SCOPED_TRACE(encoding + " " + id);
-        const std::string decoder = encoding.starts_with("RotatedSurfaceCode") ? "MWPM" : NATIVE_DECODER_IDENTIFIER;
+        const std::string decoder = (encoding.starts_with("RotatedSurfaceCode") ? "MWPM" : NATIVE_DECODER_IDENTIFIER);
         Circuit circuit(
             id,
             "Depolarizing[CodeCapacity]",
@@ -150,7 +150,7 @@ TEST(BellPairIntegration, FinalPauliErrorsDistinguishFidelityFromParity) {
           EXPECT_DOUBLE_EQ(result, 0);
         } else {
           successes += result;
-          EXPECT_DOUBLE_EQ(result, suffix[1] == fault[0] ? 1 : 0);
+          EXPECT_DOUBLE_EQ(result, (suffix[1] == fault[0]) ? 1 : 0);
         }
       }
       EXPECT_DOUBLE_EQ(fidelity, (successes - 1) / 2);
@@ -189,9 +189,9 @@ TEST(BellPairIntegration, ExplicitPreparationAndAnalysisAcrossBackends) {
         SCOPED_TRACE(id + " " + encoding + " " + backend);
         // Surface preparation/readout is checked through the internal uncorrected
         // baseline; this zero-fault test does not require decoder calibration.
-        const std::vector<std::string> decoders = encoding.starts_with("RotatedSurfaceCode")
-            ? std::vector<std::string>{}
-            : std::vector<std::string>{NATIVE_DECODER_IDENTIFIER};
+        const std::vector<std::string> decoders =
+            (encoding.starts_with("RotatedSurfaceCode") ? std::vector<std::string>{}
+                                                        : std::vector<std::string>{NATIVE_DECODER_IDENTIFIER});
         Circuit circuit(id, noiseId, {0, 0, 1}, "ChannelInfidelity(WRST)", encoding, decoders, backend, false);
         circuit().noise.localization().UpdateNoiseParameter(0, 0);
         circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
@@ -257,7 +257,7 @@ TEST(BellPairIntegration, DepolarizingFidelityMatchesDensityReference) {
         std::mt19937_64 rng(731);
         double sum = 0;
         for (std::size_t shot = 0; shot < shots; ++shot) {
-          const auto k = backend == "StabilizerState" ? distribution.at(sample(rng)).first : 0;
+          const auto k = ((backend == "StabilizerState") ? distribution.at(sample(rng)).first : 0);
           circuit().noise.localization().UpdateNoiseParameter(strength, k);
           const auto result = circuit().Run(backend);
           const auto& trial = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0);

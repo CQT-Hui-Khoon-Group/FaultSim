@@ -50,11 +50,11 @@ static Eigen::MatrixXd UniformTestPtm(DecoderFaultModelMode mode, int arity, boo
 TEST(DecoderFaultModel, CatalogueReductionAndMetrics) {
   for (int arity : {1, 2}) {
     const int dimension = 1 << arity;
-    const int count = (arity == 1 ? 29 : 11549);
+    const int count = ((arity == 1) ? 29 : 11549);
     const auto full = DecoderUniformEndpoint(DecoderFaultModelMode::uniformGeneral, arity, true);
     const auto compact = DecoderUniformEndpoint(DecoderFaultModelMode::uniformGeneral, arity);
     ASSERT_EQ(full.size(), count + 1);
-    ASSERT_EQ(compact.size(), arity == 1 ? 10 : 46);
+    ASSERT_EQ(compact.size(), (arity == 1) ? 10 : 46);
     for (const auto& [label, probability] : compact) {
       if (label.starts_with("R")) {
         EXPECT_DOUBLE_EQ(probability, full.at(label));
@@ -168,11 +168,11 @@ TEST(DecoderFaultModel, BellDetectorGraphEquivalence) {
   for (int arity : {1, 2}) {
     Encoding encoding("None");
     Noise noise(
-        arity == 1 ? "AmplitudeDamping[GateLevel]" : "AmplitudeDamping[GateLevel(1)]",
+        (arity == 1) ? "AmplitudeDamping[GateLevel]" : "AmplitudeDamping[GateLevel(1)]",
         {.001, .001, 1},
         "ChannelInfidelity(AVG)");
     const PauliEigenstate initialization{{{0}, {'Z', true}}, {{1}, {'Z', true}}};
-    const CircuitLayout layout = (arity == 1 ? CircuitLayout{{{"I", {{0}}}}} : CircuitLayout{{{"CNOT", {{0}, {1}}}}});
+    const CircuitLayout layout = ((arity == 1) ? CircuitLayout{{{"I", {{0}}}}} : CircuitLayout{{{"CNOT", {{0}, {1}}}}});
     encoding().Initialize(
         {{"probe", layout}},
         {{initialization, {{{false, {{{0}, 'Z'}}}, "probe"}}}},
@@ -341,8 +341,8 @@ TEST(DecoderFaultModel, HeterogeneousLocalMetrics) {
         event.faultOperationType = label;
         FaultOutcome clean;
         FaultOutcome error;
-        clean.probability = (label == "I" ? 1.0 : .75);
-        error.probability = (label == "I" ? 0.0 : .25);
+        clean.probability = ((label == "I") ? 1.0 : .75);
+        error.probability = ((label == "I") ? 0.0 : .25);
         error.branchId = 1;
         error.detectors = {Detector{{QubitCoordinates{static_cast<std::uint16_t>(site)}, {0}}}};
         event.outcomes = {clean, error};
@@ -383,7 +383,7 @@ TEST(DecoderFaultModel, SixStateLazyContextsAndCrossReadout) {
           false);
       const auto result = memory.Run("StabilizerState");
       EXPECT_EQ(result.acceptedTrials.size(), 3);
-      const auto expected = (context == "Memory(AVG)" ? 6U : 1U);
+      const auto expected = ((context == "Memory(AVG)") ? 6U : 1U);
       for (const std::string mode : {"MWPM", "MWPM(UniformGeneral)", "MWPM(UniformPauli)"}) {
         EXPECT_EQ(result.acceptedTrials.at(mode).size(), expected);
       }
@@ -399,11 +399,11 @@ TEST(DecoderFaultModel, EncodedLiteralCatalogueEquivalence) {
     for (auto placement : {NoisePlacement::before, NoisePlacement::after}) {
       for (char axis : {'X', 'Y', 'Z'}) {
         for (bool positive : {false, true}) {
-          for (char measured : {axis, axis == 'X' ? 'Y' : 'X'}) {
+          for (char measured : {axis, (axis == 'X') ? 'Y' : 'X'}) {
             SCOPED_TRACE(
                 std::to_string(arity) + NoisePlacementToString(placement) + axis + (positive ? "+" : "-") + measured);
             Noise noise(
-                arity == 1 ? "Depolarizing[CircuitLevel]" : "Depolarizing[CircuitLevel(1)]",
+                (arity == 1) ? "Depolarizing[CircuitLevel]" : "Depolarizing[CircuitLevel(1)]",
                 {.001, .001, 1},
                 "ChannelInfidelity(WRST)",
                 placement);
@@ -433,7 +433,7 @@ TEST(DecoderFaultModel, EncodedLiteralCatalogueEquivalence) {
               SampledFaultConfiguration configuration;
               auto& cycle = configuration[site->first.cycleIndex];
               auto& slot =
-                  (noise.localization().GetEncodedLocalizedNoisePlacement(siteIndex) == NoisePlacement::before
+                  ((noise.localization().GetEncodedLocalizedNoisePlacement(siteIndex) == NoisePlacement::before)
                        ? cycle.first
                        : cycle.second);
               slot.first.push_back(siteIndex);

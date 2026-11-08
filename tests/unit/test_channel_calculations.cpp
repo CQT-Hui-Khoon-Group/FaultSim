@@ -981,7 +981,7 @@ TEST_F(ChannelCalculationsTest, PureStateFidelityObjectiveAndGradient) {
       Eigen::VectorXcd state(dimension);
       double product = 1.0;
       for (Eigen::Index i = 0; i < dimension; ++i) {
-        state(i) = product * (i + 1 < dimension ? std::cos(angles[i] / 4.0) : 1.0);
+        state(i) = product * ((i + 1 < dimension) ? std::cos(angles[i] / 4.0) : 1.0);
         if (i > 0) {
           state(i) *= std::exp(std::complex<double>(0.0, angles[dimension + i - 2]));
         }
@@ -2402,7 +2402,7 @@ TEST_F(ChannelCalculationsTest, ApproximateNonstabilizerReconstructionsAreCptp) 
   certificationReport << std::scientific << std::setprecision(6);
 
   for (const std::string& channelIdentifier : channelIdentifiers) {
-    const double targetInfidelity = channelIdentifier == "Unitary(Z)" ? 0.03 : 1e-3;
+    const double targetInfidelity = ((channelIdentifier == "Unitary(Z)") ? 0.03 : 1e-3);
     Channel channel(channelIdentifier, noiseRange);
     for (const std::size_t numQubits : {1u, 2u}) {
       SCOPED_TRACE(channelIdentifier + " arity=" + std::to_string(numQubits));

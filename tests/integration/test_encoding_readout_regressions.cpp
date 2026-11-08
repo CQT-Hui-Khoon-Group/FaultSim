@@ -129,7 +129,7 @@ static std::vector<ReadoutContextCase> CrossPauliCases() {
               {id,
                initialization,
                {!outputPlus, {{{0, 0}, output}}},
-               input == output ? double(inputPlus == outputPlus) : .5});
+               (input == output) ? double(inputPlus == outputPlus) : .5});
         }
       }
     }
@@ -270,7 +270,7 @@ TEST(EncodingReadoutRegression, CrossPauliMemoryComponents) {
         }
         for (const auto& test : cases) {
           auto complement = test.id;
-          complement[3] = complement[3] == '+' ? '-' : '+';
+          complement[3] = ((complement[3] == '+') ? '-' : '+');
           EXPECT_NEAR(probabilities.at(test.id) + probabilities.at(complement), 1., 1e-10);
         }
       }
@@ -329,9 +329,9 @@ TEST(EncodingReadoutRegression, CrossPauliLogicalPhaseGate) {
       for (auto test : CrossPauliCases()) {
         const char input = test.id[1];
         const char projection = test.id[4];
-        const char output = input == 'X' ? 'Y' : input == 'Y' ? 'X' : 'Z';
-        const bool outputPlus = (test.id[0] == '+') != (input == 'Y');
-        const double expected = projection == output ? double((test.id[3] == '+') == outputPlus) : .5;
+        const char output = ((input == 'X') ? 'Y' : (input == 'Y') ? 'X' : 'Z');
+        const bool outputPlus = ((test.id[0] == '+') != (input == 'Y'));
+        const double expected = ((projection == output) ? double((test.id[3] == '+') == outputPlus) : .5);
         SCOPED_TRACE(test.id);
         Noise noise("Depolarizing[CodeCapacity]", {.001, .001, 1});
         Encoding encoding(scheme, backend);
@@ -390,7 +390,7 @@ TEST(EncodingReadoutRegression, CrossPauliSampledReadout) {
           ASSERT_TRUE(value == 0. || value == 1.);
           sum += value;
         }
-        EXPECT_NEAR(sum / samples, test.probability, test.probability == .5 ? tolerance : 1e-10);
+        EXPECT_NEAR(sum / samples, test.probability, (test.probability == .5) ? tolerance : 1e-10);
       }
     }
   }
@@ -580,10 +580,10 @@ TEST(EncodingReadoutRegression, AsymmetricStructuralNoiseSupport) {
     for (const char axis : types) {
       correctable = std::min(correctable, static_cast<std::size_t>((code.GetCodeDistances().at(axis) - 1U) / 2U));
     }
-    EXPECT_EQ(correctable, (types == std::set<char>{'Z'} ? 2U : 0U));
+    EXPECT_EQ(correctable, ((types == std::set<char>{'Z'}) ? 2U : 0U));
     code.SetAsymmetricSupportFixture({{{"I", {{0}}}}, {{"H", {{0}}}}});
     const auto propagated = code.GetRelevantErrorTypes(noise, "support");
-    EXPECT_TRUE(propagated.contains(std::string(channel) == "Depolarizing(X)" ? 'Z' : 'X'));
+    EXPECT_TRUE(propagated.contains((std::string(channel) == "Depolarizing(X)") ? 'Z' : 'X'));
     code.SetAsymmetricSupportFixture({{{"I", {{0}}}}, {{"CNOT", {{0}, {1}}}}});
     EXPECT_EQ(code.GetRelevantErrorTypes(noise, "support"), (std::set<char>{'X', 'Z'}));
   }
@@ -753,10 +753,10 @@ TEST(EncodingReadoutRegression, ContextLocalFaultRecovery) {
           "FourTwoTwoCode(1)",
           "FourTwoTwoCode(2)"}) {
       const bool detects = scheme.starts_with("FourTwoTwo");
-      const char fault = scheme.starts_with("RepetitionCode(X") ? 'Z' : 'X';
+      const char fault = (scheme.starts_with("RepetitionCode(X") ? 'Z' : 'X');
       const std::string noiseName = std::string("Depolarizing(") + fault + ")[CodeCapacity]";
       const std::vector<std::string> decoders =
-          detects ? std::vector<std::string>{"NATIVE"} : std::vector<std::string>{"NATIVE", "MWPM"};
+          (detects ? std::vector<std::string>{"NATIVE"} : std::vector<std::string>{"NATIVE", "MWPM"});
       SCOPED_TRACE(backend + scheme);
       auto cases = CrossPauliCases();
       for (char axis : {'X', 'Y', 'Z'}) {
@@ -833,7 +833,7 @@ TEST(EncodingReadoutRegression, ContextLocalFrameFaultRecovery) {
         const auto registers = code.DecodeLogicalRegisters(decoding, state, test.observable, test.initialization);
         for (const auto& decoder : {"NATIVE", "MWPM"}) {
           const auto target = test.initialization.find({0, 0});
-          const int expectedSign = target == test.initialization.end() || target->second.second ? 1 : -1;
+          const int expectedSign = ((target == test.initialization.end() || target->second.second) ? 1 : -1);
           EXPECT_EQ(registers.at(decoder).at({0, 0}), expectedSign) << decoder;
         }
       } else {
@@ -849,7 +849,7 @@ TEST(EncodingReadoutRegression, ContextLocalFrameFaultRecovery) {
     for (int distance : {3, 5}) {
       const std::string args = std::string(1, checks) + "|" + std::to_string(distance);
       ReadoutProbe<RepetitionCode> code(args, backend);
-      run(code, "RepetitionCode(" + args + ")", checks == 'X' ? 'Z' : 'X', false);
+      run(code, "RepetitionCode(" + args + ")", (checks == 'X') ? 'Z' : 'X', false);
     }
   }
   for (int rounds : {1, 2}) {
@@ -1627,17 +1627,18 @@ TEST(EncodingReadoutRegression, RepetitionProtectedDataFaults) {
           const std::string id = std::string("Memory(") + sign + axis + ")";
           const std::string code = std::string("RepetitionCode(") + checks + "|" + std::to_string(distance) + ")";
           SCOPED_TRACE(code + id);
-          const std::string noiseName = std::string("Depolarizing(") + (checks == 'X' ? 'Z' : 'X') + ")[CodeCapacity]";
+          const std::string noiseName =
+              std::string("Depolarizing(") + ((checks == 'X') ? 'Z' : 'X') + ")[CodeCapacity]";
           Circuit circuit(id, noiseName, {.001, .001, 1}, "ChannelInfidelity(WRST)", code, {"Native", "MWPM"});
           auto& noise = circuit().noise;
           noise.localization().UpdateNoiseParameter(.001, 0);
           for (std::uint16_t q = 0; q < distance; ++q) {
-            const auto first = TestEncodingReadoutRegressionsDataFault(noise, q, checks == 'X' ? 'Z' : 'X');
+            const auto first = TestEncodingReadoutRegressionsDataFault(noise, q, (checks == 'X') ? 'Z' : 'X');
             std::vector<SampledFaultConfiguration> configurations{first};
             if (distance == 5) {
               for (std::uint16_t r = q + 1; r < distance; ++r) {
                 auto pair = first;
-                const auto second = TestEncodingReadoutRegressionsDataFault(noise, r, checks == 'X' ? 'Z' : 'X');
+                const auto second = TestEncodingReadoutRegressionsDataFault(noise, r, (checks == 'X') ? 'Z' : 'X');
                 for (const auto& [cycle, slots] : second) {
                   pair[cycle].second.first.insert(
                       pair[cycle].second.first.end(), slots.second.first.begin(), slots.second.first.end());
@@ -1706,10 +1707,10 @@ TEST(EncodingReadoutRegression, RepetitionFidelityInverseAndTerminalRecovery) {
           ASSERT_TRUE(last.has_value());
           const auto cycle = schedule[*last].first.cycleIndex;
           const auto indices = noise.localization().GetEncodedLocalizedScheduleIndices(cycle);
-          const bool pre = std::find(indices.first.begin(), indices.first.end(), *last) != indices.first.end();
+          const bool pre = (std::find(indices.first.begin(), indices.first.end(), *last) != indices.first.end());
           SampledFaultConfiguration faults;
-          auto& slot = pre ? faults[cycle].first : faults[cycle].second;
-          slot = {{*last}, {GetSerializedFaultOperationLabelIndexMap().at(checks == 'X' ? "Z" : "X")}};
+          auto& slot = (pre ? faults[cycle].first : faults[cycle].second);
+          slot = {{*last}, {GetSerializedFaultOperationLabelIndexMap().at((checks == 'X') ? "Z" : "X")}};
           SCOPED_TRACE(std::string(1, checks) + axis + gate + std::to_string(q));
           const auto trace =
               encoding().TraceFaultConfiguration("terminal", faults, noise, decoding, "StabilizerState", 42);
@@ -1730,7 +1731,7 @@ TEST(EncodingReadoutRegression, RepetitionRecoveredExpectationBackends) {
     for (const std::string backend : {"StateVector", "FrameFactoredStateVector"}) {
       const std::string args = std::string(1, checks) + "|3";
       SCOPED_TRACE(args + backend);
-      Noise noise(std::string("Unitary(") + (checks == 'X' ? 'Z' : 'X') + ")[CodeCapacity]", {.03, .03, 1});
+      Noise noise(std::string("Unitary(") + ((checks == 'X') ? 'Z' : 'X') + ")[CodeCapacity]", {.03, .03, 1});
       Encoding wrapper("RepetitionCode(" + args + ")", backend);
       wrapper().Initialize(
           {{"coherent-repetition", {{{"I", {{0}}}}}}},
@@ -1791,8 +1792,8 @@ TEST(EncodingReadoutRegression, RepetitionMatchingResidualParity) {
       noise.localization().Initialize(wrapper, noise);
       ReadoutProbe<RepetitionCode> code(args);
       code.Initialize({{"residual", body}}, {{init, {{obs, "residual"}}}}, noise, false, false, "StabilizerState");
-      auto faults = TestEncodingReadoutRegressionsDataFault(noise, 0, checks == 'X' ? 'Z' : 'X');
-      const auto second = TestEncodingReadoutRegressionsDataFault(noise, 1, checks == 'X' ? 'Z' : 'X');
+      auto faults = TestEncodingReadoutRegressionsDataFault(noise, 0, (checks == 'X') ? 'Z' : 'X');
+      const auto second = TestEncodingReadoutRegressionsDataFault(noise, 1, (checks == 'X') ? 'Z' : 'X');
       faults[0].second.first.push_back(second.at(0).second.first.front());
       faults[0].second.second.push_back(second.at(0).second.second.front());
       const auto outcomes = code.ComputeFaultConfigurationOutcomes(faults, noise, init, obs);
@@ -1829,7 +1830,7 @@ TEST(EncodingReadoutRegression, RepetitionMixedNoiseSyndromeAmbiguity) {
     noise.localization().Initialize(encoding, noise);
     auto& code = dynamic_cast<RepetitionCode&>(encoding());
     const auto protectedOutcomes = code.ComputeFaultConfigurationOutcomes(
-        TestEncodingReadoutRegressionsDataFault(noise, 0, checks == 'X' ? 'Z' : 'X'), noise, init, obs);
+        TestEncodingReadoutRegressionsDataFault(noise, 0, (checks == 'X') ? 'Z' : 'X'), noise, init, obs);
     const auto mixedOutcomes = code.ComputeFaultConfigurationOutcomes(
         TestEncodingReadoutRegressionsDataFault(noise, 0, 'Y'), noise, init, obs);
     ASSERT_EQ(protectedOutcomes.size(), 1U);
@@ -1864,14 +1865,14 @@ TEST(EncodingReadoutRegression, RepetitionTerminalRecoveryPauliOracle) {
           unsigned unprotectedCount = 0;
           for (unsigned q = 0; q < 3; ++q) {
             const char letter = "IXYZ"[(mask >> (2 * q)) & 3];
-            protectedCount += letter == 'Y' || letter == (checks == 'X' ? 'Z' : 'X');
-            unprotectedCount += letter == 'Y' || letter == checks;
+            protectedCount += (letter == 'Y' || letter == ((checks == 'X') ? 'Z' : 'X'));
+            unprotectedCount += (letter == 'Y' || letter == checks);
             if (letter != 'I') {
               state().Evolve(CircuitLayout{{{std::string(1, letter), {{static_cast<std::uint16_t>(q), 0}}}}});
             }
           }
           const bool flip = ((axis != 'X') && protectedCount > 1) ^ ((axis != 'Z') && (unprotectedCount % 2));
-          const double expected = flip ? -1.0 : 1.0;
+          const double expected = (flip ? -1.0 : 1.0);
           EXPECT_NEAR(analytical.DecodeObservableExpectations(native, state, init, obs).at("NATIVE"), expected, 1e-12);
           sampled.Readout(state, init, fid);
           EXPECT_EQ(sampled.DecodeLogicalRegisters(native, state, fid, init).at("NATIVE").at({0}), expected);

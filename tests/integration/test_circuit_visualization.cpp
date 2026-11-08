@@ -51,7 +51,7 @@ TEST(BellPairVisualization, ConceptualAndSurfaceSpacetimeExports) {
         {0, 0, 1},
         "ChannelInfidelity(WRST)",
         encoding,
-        {encoding == "None" ? NATIVE_DECODER_IDENTIFIER : "MWPM"},
+        {(encoding == "None") ? NATIVE_DECODER_IDENTIFIER : "MWPM"},
         "StabilizerState",
         false);
     const auto description =

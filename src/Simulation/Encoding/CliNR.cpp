@@ -87,7 +87,7 @@ std::function<double(std::size_t)> CliNR::GetAcceptancePredictor(
     throw std::invalid_argument("CliNR acceptance: missing positive-fault observations");
   }
   if (accepted == total || accepted == 0) {
-    return [allAccepted = (accepted == total)](std::size_t k) { return k == 0 || allAccepted ? 1.0 : 0.0; };
+    return [allAccepted = (accepted == total)](std::size_t k) { return (k == 0 || allAccepted) ? 1.0 : 0.0; };
   }
   return FitStretchedAcceptance(rows);
 }
@@ -603,7 +603,7 @@ EncodingRunResult CliNR::RunImpl(
                 analysis.outcomes.at(measurement.symbolicOutcomeId.value()), requiredEigenvalue < 0);
           }
           configurationAcceptanceProbability *=
-              (requiredEigenvalue > 0) ? measurement.plusProbability : measurement.minusProbability;
+              ((requiredEigenvalue > 0) ? measurement.plusProbability : measurement.minusProbability);
           if (measurement.measurementEigenvalue != requiredEigenvalue) {
             reject = true;
             break;
@@ -1278,7 +1278,7 @@ void CliNR::WriteStabilizersToFile(
       CheckedIntegerCast<std::uint32_t>(data.size() + generators.size(), "CliNR::WriteStabilizersToFile record count");
   WriteBinaryPod(out, n);
   for (std::size_t index = 0; index < n; ++index) {
-    const auto& p = index < generators.size() ? generators[index] : data[index - generators.size()];
+    const auto& p = ((index < generators.size()) ? generators[index] : data[index - generators.size()]);
     const std::uint8_t signByte = (p.first ? 1 : 0);
     out.write(reinterpret_cast<const char*>(&signByte), sizeof(signByte));
     const std::uint32_t m =

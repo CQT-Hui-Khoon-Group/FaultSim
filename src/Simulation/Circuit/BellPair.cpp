@@ -14,7 +14,7 @@ std::pair<bool, bool> BellPair::GetBoundaryNoise(const std::string& args, const 
   bool noisyReadout = false;
   for (std::uint64_t q = 0; q < 2; ++q) {
     const auto qubit = EncodeFlatQubitIndex(q);
-    const bool positive = q == 0 ? target.back() == '+' : target.starts_with("Phi");
+    const bool positive = ((q == 0) ? target.back() == '+' : target.starts_with("Phi"));
     const auto& reset = INITIALIZATION_OPERATIONS.at(positive ? "+Z" : "-Z");
     const std::string measurement = "M" + std::string(1, readout.empty() ? 'Z' : readout.front());
     noisyInit |= noise.localization().IsNoisyOperation({0, reset, {qubit}}, "Logical");
@@ -51,13 +51,13 @@ BellPair::BellPair(
   const auto [target, readout] = SplitStringFirstDelimiter(args, '|');
   const auto q0 = EncodeFlatQubitIndex(0);
   const auto q1 = EncodeFlatQubitIndex(1);
-  const bool plus0 = target.back() == '+', plus1 = target.starts_with("Phi");
+  const bool plus0 = (target.back() == '+'), plus1 = target.starts_with("Phi");
   const PauliEigenstate initialization{{q0, {'Z', plus0}}, {q1, {'Z', plus1}}};
   PauliOperator observable{false, {}};
   if (!readout.empty()) {
     const char axis = readout.front();
     // YY = -XX*ZZ on the Bell basis; the sign selects target-projector success.
-    observable.first = axis == 'X' ? !plus0 : axis == 'Z' ? !plus1 : plus0 == plus1;
+    observable.first = ((axis == 'X') ? !plus0 : (axis == 'Z') ? !plus1 : plus0 == plus1);
     observable.second = {{q0, axis}, {q1, axis}};
   }
   CircuitLayout body{{{"H", {q0}}}, {{"CNOT", {q0, q1}}}};

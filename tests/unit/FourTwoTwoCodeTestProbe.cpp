@@ -43,7 +43,7 @@ const std::vector<SampledFaultConfiguration>& FourTwoTwoCodeTestProbe::GetAttemp
 
 std::size_t FourTwoTwoCodeTestProbe::GetAttemptCount(const PauliEigenstate& initialization) const {
   const auto found = attemptCounts.find(initialization);
-  return found == attemptCounts.end() ? 0 : found->second;
+  return (found == attemptCounts.end()) ? 0 : found->second;
 }
 
 double FourTwoTwoCodeTestProbe::CheckFourTwoTwoAcceptance(
@@ -64,7 +64,7 @@ double FourTwoTwoCodeTestProbe::EvolveAttemptAndConditionOnAcceptance(
   ++finalizeAttemptCallCount;
   attemptFaults[initialization].push_back(faultConfiguration);
   const auto override = rejectionOverrides.find(initialization);
-  const auto rejected = (override == rejectionOverrides.end() ? rejectionsPerInitialization : override->second);
+  const auto rejected = ((override == rejectionOverrides.end()) ? rejectionsPerInitialization : override->second);
   if (++attemptCounts[initialization] <= rejected) {
     return 0.0;
   }

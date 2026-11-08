@@ -578,8 +578,8 @@ TEST_F(SimulationTest, DirectSimulationKeepsBeforeAndAfterRawDataSeparate) {
   const std::string noiseScheme = "Unitary(X)";
   const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
   for (const std::string simulatorIdentifier : {"StateVector", "FrameFactoredStateVector"}) {
-    const bool parallel = simulatorIdentifier == "FrameFactoredStateVector";
-    const std::size_t batchSize = parallel ? 4 : 1;
+    const bool parallel = (simulatorIdentifier == "FrameFactoredStateVector");
+    const std::size_t batchSize = (parallel ? 4 : 1);
     for (const NoisePlacement placement : {NoisePlacement::before, NoisePlacement::after}) {
       DirectSimulation(
           circuitName,

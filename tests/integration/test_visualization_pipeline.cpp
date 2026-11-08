@@ -60,7 +60,7 @@ TEST(SpacetimeVisualization, MemoryLocalizationDeterminesEndpointModes) {
     for (const bool circuitLevel : {false, true}) {
       for (const std::string state : {"+X", "-X", "+Y", "-Y", "+Z", "-Z"}) {
         const std::string config = "Memory(" + state + ")";
-        const std::string scheme = circuitLevel ? "Depolarizing[CircuitLevel(0)]" : "Depolarizing[CodeCapacity]";
+        const std::string scheme = (circuitLevel ? "Depolarizing[CircuitLevel(0)]" : "Depolarizing[CodeCapacity]");
         SCOPED_TRACE(config + " " + scheme + " d=" + std::to_string(distance));
         // Geometry-only probe: decoder calibration does not affect the description.
         Memory memory(
@@ -112,7 +112,7 @@ TEST(SpacetimeVisualization, MemoryLocalizationDeterminesEndpointModes) {
           }
           bodyFaces += !face.ideal;
         }
-        EXPECT_EQ(caps, state[1] == 'Y' ? 4U : 2U);
+        EXPECT_EQ(caps, (state[1] == 'Y') ? 4U : 2U);
         EXPECT_EQ(bodyFaces, 4U);
         const auto mesh = BuildCircuitSpacetimeMesh(description);
         EXPECT_TRUE(
@@ -193,8 +193,8 @@ TEST(SpacetimeVisualization, BoundaryStylesRenderInBothThemes) {
         const int red = (pixel >> 16) & 255;
         const int green = (pixel >> 8) & 255;
         const int blue = pixel & 255;
-        opaqueRed += std::abs(red - 242) <= 1 && std::abs(green - 15) <= 1 && std::abs(blue - 9) <= 1;
-        opaqueBlue += std::abs(red - 41) <= 1 && std::abs(green - 77) <= 1 && std::abs(blue - 255) <= 1;
+        opaqueRed += (std::abs(red - 242) <= 1 && std::abs(green - 15) <= 1 && std::abs(blue - 9) <= 1);
+        opaqueBlue += (std::abs(red - 41) <= 1 && std::abs(green - 77) <= 1 && std::abs(blue - 255) <= 1);
       }
     }
     EXPECT_GT(opaqueRed, 1000U);
@@ -213,9 +213,9 @@ TEST(SpacetimeVisualization, BoundaryStylesRenderInBothThemes) {
 TEST(SpacetimeVisualization, SurfaceCompilerExportsDeferredGeometry) {
   for (const std::string operation : {"H", "S", "Bell", "I"}) {
     SCOPED_TRACE(operation);
-    const bool bell = operation == "Bell";
+    const bool bell = (operation == "Bell");
     const CircuitLayout circuit =
-        bell ? CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}} : CircuitLayout{{{operation, {{0}}}}};
+        (bell ? CircuitLayout{{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}} : CircuitLayout{{{operation, {{0}}}}});
     PauliEigenstate initial{{{0}, {'Z', true}}};
     if (bell) {
       initial[{1}] = {'Z', true};
@@ -2827,7 +2827,7 @@ TEST_F(VisualizationPipelineTest, FaultCountCompositeReusesContextsAcrossStrengt
     output = capture.Output();
   }
   EXPECT_NE(output.find("distribution contexts=0;"), std::string::npos);
-  const auto expectedSessions = (std::thread::hardware_concurrency() <= 3 ? 3 : 42);
+  const auto expectedSessions = ((std::thread::hardware_concurrency() <= 3) ? 3 : 42);
   EXPECT_NE(output.find("42 plots in " + std::to_string(expectedSessions) + " sessions"), std::string::npos);
   EXPECT_NE(output.find("FaultCount: rendering "), std::string::npos);
   EXPECT_EQ(output.find("FaultCount: rendering "), output.rfind("FaultCount: rendering "));
@@ -2856,8 +2856,9 @@ TEST_F(VisualizationPipelineTest, FaultCountCompositeReusesContextsAcrossStrengt
         cfg.decompositionApproximationTolerance);
     for (const double parameter : parameters) {
       const auto directory = plotRoot / ToScientificString(parameter);
-      const auto filename = (circuit == "Memory(AVG)") ? "FaultProbability_Data.txt"
-                                                       : SanitizeFilenameToken(circuit) + "_FaultProbability_Data.txt";
+      const auto filename =
+          ((circuit == "Memory(AVG)") ? "FaultProbability_Data.txt"
+                                      : SanitizeFilenameToken(circuit) + "_FaultProbability_Data.txt");
       const auto actual = ReadData(directory / filename);
       const auto expected = experiment.GetFaultDistribution(parameter);
       ASSERT_EQ(actual.size(), 2u);

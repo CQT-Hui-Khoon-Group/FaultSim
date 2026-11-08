@@ -56,22 +56,22 @@ std::map<std::string, double> DecoderUniformEndpoint(DecoderFaultModelMode mode,
   if ((arity != 1 && arity != 2) || mode == DecoderFaultModelMode::adaptive) {
     throw std::invalid_argument("Uniform decoder catalogue requires one or two qubits and a uniform mode.");
   }
-  const double paulis = (arity == 1 ? 4.0 : 16.0);
-  const double cliffords = (arity == 1 ? 24.0 : 11520.0);
-  const double resets = (arity == 1 ? 6.0 : 30.0);
+  const double paulis = ((arity == 1) ? 4.0 : 16.0);
+  const double cliffords = ((arity == 1) ? 24.0 : 11520.0);
+  const double resets = ((arity == 1) ? 6.0 : 30.0);
   const double count = cliffords - 1.0 + resets;
   std::map<std::string, double> result;
   if (fullCatalogue && mode == DecoderFaultModelMode::uniformGeneral) {
     for (const auto& [label, layout] : GetStabilizerChannelCircuitLayouts(arity)) {
-      result[label] = (label == "I" ? 0.0 : 1.0 / count);
+      result[label] = ((label == "I") ? 0.0 : 1.0 / count);
     }
     return result;
   }
   for (const auto& [label, matrix] : GetOrderedPauliBasis(arity)) {
     result[label] =
-        (mode == DecoderFaultModelMode::uniformPauli
-             ? (label == "I" ? 0.0 : 1.0 / (paulis - 1.0))
-             : (label == "I" ? (cliffords / paulis - 1.0) / count : cliffords / paulis / count));
+        ((mode == DecoderFaultModelMode::uniformPauli)
+             ? ((label == "I") ? 0.0 : 1.0 / (paulis - 1.0))
+             : ((label == "I") ? (cliffords / paulis - 1.0) / count : cliffords / paulis / count));
   }
   if (mode == DecoderFaultModelMode::uniformGeneral) {
     // Keep exactly the reset catalogue's axis/sign convention, including its 2Q translation.

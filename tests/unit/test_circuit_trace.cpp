@@ -208,7 +208,7 @@ TEST(CircuitTraceTest, AnimationLayersReleaseAtLastUse) {
   const auto first = scratch.directory / "first.png", second = scratch.directory / "second.png";
   const auto header = scratch.directory / "header.png";
   for (const auto& path : {first, second, header}) {
-    auto image = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 32, path == header ? 8 : 32);
+    auto image = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 32, (path == header) ? 8 : 32);
     auto context = cairo_create(image);
     cairo_set_source_rgb(context, 1, 1, 1);
     cairo_paint(context);
@@ -1809,7 +1809,7 @@ TEST(CircuitTraceTest, SharedDecoderBodiesPreserveEveryFrame) {
     EXPECT_THROW(ComposePlotFrames({{body, header}}, {composed / "blocked.png"}), std::runtime_error);
     for (const std::string name : {"first", "second", "changed"}) {
       std::vector<std::string> hashes;
-      for (const auto& path : {directory / (name == "changed" ? "changed-baseline" : "baseline"), directory / name}) {
+      for (const auto& path : {directory / ((name == "changed") ? "changed-baseline" : "baseline"), directory / name}) {
         TestCircuitTraceDecoderFrames(path);
         const auto checksum = directory / "frames.md5";
         ASSERT_EQ(
@@ -2313,9 +2313,9 @@ TEST(CircuitTraceTest, TopologyUsesCodeGeometry) {
       for (const auto& region : description.topologyRegions) {
         ASSERT_EQ(region.ancillas.size(), 1U);
         EXPECT_TRUE(region.pauliType == 'X' || region.pauliType == 'Z');
-        xChecks += region.pauliType == 'X';
-        zChecks += region.pauliType == 'Z';
-        boundaryChecks += region.boundary.size() == 2;
+        xChecks += (region.pauliType == 'X');
+        zChecks += (region.pauliType == 'Z');
+        boundaryChecks += (region.boundary.size() == 2);
         EXPECT_TRUE(region.boundary.size() == 2 || region.boundary.size() == 4);
         if (region.boundary.size() == 2) {
           const auto check = description.positions.at(region.ancillas.front());

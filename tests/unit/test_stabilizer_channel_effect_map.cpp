@@ -85,7 +85,7 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
       preparation.push_back({{"H", {data[0], data[1], data[2], data[3]}}});
     }
     if (!plusEigen) {
-      preparation.push_back({{axis == 'Z' ? "X" : "Z", {data[1], data[2]}}});
+      preparation.push_back({{(axis == 'Z') ? "X" : "Z", {data[1], data[2]}}});
     }
     return preparation;
   };
@@ -157,7 +157,7 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
       effects.first.insert('Z');
     }
 
-    const double expectedLogicalSign = plusEigen ? 1.0 : -1.0;
+    const double expectedLogicalSign = (plusEigen ? 1.0 : -1.0);
     for (const PauliOperator& logical : internalLogicalOperators.at(logicalAxis)) {
       if (expectedLogicalSign * state().PeekPauliExpectation(logical) < 1.0 - 1e-12) {
         effects.second.insert(logicalAxis);
@@ -178,7 +178,7 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
     EXPECT_DOUBLE_EQ(clean().PeekPauliExpectation(zCheck), 1.0);
     EXPECT_DOUBLE_EQ(clean().PeekPauliExpectation(PauliOperator{false, {{xAncilla, 'Z'}}}), 1.0);
     EXPECT_DOUBLE_EQ(clean().PeekPauliExpectation(PauliOperator{false, {{zAncilla, 'Z'}}}), 1.0);
-    const double expectedSign = plusEigen ? 1.0 : -1.0;
+    const double expectedSign = (plusEigen ? 1.0 : -1.0);
     for (const PauliOperator& logical : internalLogicalOperators.at(axis)) {
       EXPECT_DOUBLE_EQ(clean().PeekPauliExpectation(logical), expectedSign);
     }
@@ -188,7 +188,7 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
   const std::array<std::size_t, 2> arities = {1, 2};
   for (const std::size_t arity : arities) {
     const auto& channelLayouts = GetStabilizerChannelCircuitLayouts(arity);
-    ASSERT_EQ(channelLayouts.size(), arity == 1 ? 30U : 11550U);
+    ASSERT_EQ(channelLayouts.size(), (arity == 1) ? 30U : 11550U);
     std::vector<std::string> labels;
     labels.reserve(channelLayouts.size());
     for (const auto& [label, layout] : channelLayouts) {
@@ -211,13 +211,13 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
         }
       }
     }
-    ASSERT_EQ(dataPlacements.size(), arity == 1 ? 4U : 12U);
+    ASSERT_EQ(dataPlacements.size(), (arity == 1) ? 4U : 12U);
 
     for (std::size_t labelIndex = 0; labelIndex < labels.size(); ++labelIndex) {
       const std::string& label = labels[labelIndex];
       const CircuitLayout& faultLayout = channelLayouts.at(label);
-      const bool resetChannel = !label.empty() && label[0] == 'R';
-      const std::size_t samplesPerBatch = resetChannel ? 64U : 1U;
+      const bool resetChannel = (!label.empty() && label[0] == 'R');
+      const std::size_t samplesPerBatch = (resetChannel ? 64U : 1U);
 
       for (std::size_t stateIndex = 0; stateIndex < logicalStates.size(); ++stateIndex) {
         const auto& [stateLabel, stateDescription] = logicalStates[stateIndex];
@@ -228,7 +228,7 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
 
         for (std::size_t placementIndex = 0; placementIndex < dataPlacements.size(); ++placementIndex) {
           for (std::size_t batchIndex = 0; batchIndex < 2; ++batchIndex) {
-            const std::size_t sampleCount = resetChannel ? samplesPerBatch : (batchIndex == 0 ? 1U : 0U);
+            const std::size_t sampleCount = (resetChannel ? samplesPerBatch : ((batchIndex == 0) ? 1U : 0U));
             for (std::size_t sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
               std::uint64_t seed = 1469598103934665603ULL;
               const std::array<std::uint64_t, 6> seedParts = {

@@ -278,7 +278,7 @@ TEST_F(DecodingTest, MWPMModeSpecificCacheInvalidation) {
           BuildMWPMTopologyCacheRoot(encoding(), noise, circuitId, initialization, observable, mode) / "Topology.bin";
       ASSERT_TRUE(std::filesystem::exists(path));
       const bool expectedClear =
-          target == "MWPM" || target == "Decoding" || target == DecoderFaultModelIdentifier(mode);
+          (target == "MWPM" || target == "Decoding" || target == DecoderFaultModelIdentifier(mode));
       EXPECT_EQ(std::filesystem::last_write_time(path) != timestamps[i], expectedClear);
     }
   }
@@ -844,7 +844,7 @@ TEST_F(DecodingTest, SurfaceCalibrationIsIndependentOfExecutionBackend) {
         const std::string id = "BackendCalibration" + std::string(1, axis) + (noisy ? "Noisy" : "Ideal") +
             (fidelity ? "Fidelity" : "Projector");
         const PauliEigenstate init{{{0, 0}, {axis, true}}};
-        const PauliOperator observable = fidelity ? PauliOperator{false, {}} : PauliOperator{false, {{{0, 0}, axis}}};
+        const PauliOperator observable = (fidelity ? PauliOperator{false, {}} : PauliOperator{false, {{{0, 0}, axis}}});
         std::vector<FaultEvent> baselineEvents;
         DecoderDiagnostic baselineGraph;
         std::vector<QubitPauliCorrections> baselineFlips;
@@ -1625,14 +1625,14 @@ TEST_F(DecodingTest, MWPMSelectsReadoutsBeforeCacheCoalescing) {
   for (const bool fidelity : {false, true}) {
     Encoding encoding("None", "StabilizerState");
     Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {0.001, 0.001, 1});
-    const PauliOperator second = fidelity ? PauliOperator{false, {}} : z;
+    const PauliOperator second = (fidelity ? PauliOperator{false, {}} : z);
     encoding().Initialize(
         {{xId, body}, {zId, body}}, {{initial, {{x, xId}, {second, zId}}}}, noise, false, false, "StabilizerState");
     noise.localization().Initialize(encoding, noise);
     DecodingReadoutFixture code;
     static_cast<None&>(code) = dynamic_cast<const None&>(encoding());
     for (const char correction : {'X', 'Z'}) {
-      const std::uint16_t offset = correction == 'X' ? 0 : 3;
+      const std::uint16_t offset = ((correction == 'X') ? 0 : 3);
       auto event =
           BuildSingleDetectorMwpmFaultEvent(Detector{{{offset, 0}, {0}}}, {0}, 0.5, {{{0}, {correction}}}, offset);
       event.outcomes[0].detectors.push_back(Detector{{{static_cast<std::uint16_t>(offset + 1), 0}, {0}}});
@@ -1693,7 +1693,7 @@ TEST_F(DecodingTest, MWPMJointParityResolvesEquivalentBellLabels) {
   bool flip = false;
   for (const auto& [q, letters] : correction) {
     for (const char letter : letters) {
-      flip ^= letter != 'Z';
+      flip ^= (letter != 'Z');
     }
   }
   EXPECT_TRUE(flip);
@@ -1754,7 +1754,7 @@ TEST_F(DecodingTest, MWPMJointParityPreservesAllRequestedObservables) {
         continue;
       }
       for (const auto letter : letters) {
-        flip ^= letter != 'I' && letter != axis->second;
+        flip ^= (letter != 'I' && letter != axis->second);
       }
     }
     return flip;

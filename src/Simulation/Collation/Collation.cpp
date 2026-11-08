@@ -956,7 +956,7 @@ void CollateData(
     const auto channelInfidelities = experiment.GetChannelInfidelityList();
     ProgressBar progressBar(resolution);
     const bool encodingSupportsRejection = Encoding::CheckRejectionSupport(encodingScheme);
-    const bool protectedFidelity = ParseParameterizedIdentifier(encodingScheme).first == "FourTwoTwoCode";
+    const bool protectedFidelity = (ParseParameterizedIdentifier(encodingScheme).first == "FourTwoTwoCode");
     std::map<std::int64_t, std::vector<std::pair<std::size_t, double>>> faultDistributionsByChannel;
     std::map<std::int64_t, std::map<std::size_t, std::pair<double, std::optional<double>>>> stratumSamplesByChannel;
     std::map<std::int64_t, double> meanFaultProbabilities;
@@ -1063,7 +1063,7 @@ void CollateData(
             expected += k * probability;
           }
           const auto locationCount = experiment.GetFaultLocationCount();
-          meanFaultProbabilities[quantizedChannelInfidelity] = locationCount == 0 ? 0.0 : expected / locationCount;
+          meanFaultProbabilities[quantizedChannelInfidelity] = ((locationCount == 0) ? 0.0 : expected / locationCount);
         }
         if (encodingSupportsRejection) {
           std::vector<std::pair<std::size_t, double>> successesByFaultCount;

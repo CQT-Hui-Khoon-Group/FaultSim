@@ -785,10 +785,10 @@ TEST(BoundedStretchedModelTest, CurveContradictionNeedsResolvedMass) {
     request.strata[k] = {1000.0, false};
   }
   const auto represented = GetRepresentedMass(request.faultData, 0, {{2, 0.3}, {3, 0.1}, {4, 0.05}});
-  const auto close = [](std::size_t k) { return k == 2 ? 0.801 : k == 4 ? 0.598 : 0.5; };
+  const auto close = [](std::size_t k) { return (k == 2) ? 0.801 : (k == 4) ? 0.598 : 0.5; };
   EXPECT_FALSE(IsBoundedCurveContradicted(request.faultData, close, 0, request, represented))
       << "k = 200 misses but carries no mass";
-  const auto off = [](std::size_t k) { return k == 2 ? 0.70 : k == 4 ? 0.598 : 0.5; };
+  const auto off = [](std::size_t k) { return (k == 2) ? 0.70 : (k == 4) ? 0.598 : 0.5; };
   EXPECT_TRUE(IsBoundedCurveContradicted(request.faultData, off, 0, request, represented));
 }
 

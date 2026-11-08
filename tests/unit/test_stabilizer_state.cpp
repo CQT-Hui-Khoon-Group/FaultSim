@@ -261,7 +261,7 @@ TEST(StabilizerStateBatchTest, ResetBatchPreservesGHZPartnerDistribution) {
     state.CNOT({0, 1, 1, 2});
     state.RZ({1, 0});
     EXPECT_EQ(state.MZ({0, 1}), (std::vector<std::int8_t>{1, 1}));
-    negative += state.MZ({2})[0] < 0;
+    negative += (state.MZ({2})[0] < 0);
   }
   EXPECT_NEAR(double(negative) / 2048, 0.5, 0.055);
 }

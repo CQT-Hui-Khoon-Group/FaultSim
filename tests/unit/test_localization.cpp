@@ -1590,7 +1590,7 @@ TEST_F(LocalizationTest, FixedCountTablesAndSamplesMatchConditionalBernoulliLaw)
         }
         ++subsetSize;
         const double odds = probabilities[index] / (1.0 - probabilities[index]);
-        subsetMass *= sampleFaults ? odds : 1.0 / odds;
+        subsetMass *= (sampleFaults ? odds : 1.0 / odds);
       }
       if (subsetSize == tableDepth) {
         enumeratedSelectionMass += subsetMass;
@@ -1605,8 +1605,8 @@ TEST_F(LocalizationTest, FixedCountTablesAndSamplesMatchConditionalBernoulliLaw)
       double probability = 1.0;
       for (std::size_t index = 0; index < probabilities.size(); ++index) {
         const bool selected = ((subset & (std::size_t{1} << index)) != 0);
-        subsetSize += selected ? 1 : 0;
-        probability *= selected ? probabilities[index] : 1.0 - probabilities[index];
+        subsetSize += (selected ? 1 : 0);
+        probability *= (selected ? probabilities[index] : 1.0 - probabilities[index]);
       }
       if (subsetSize == selectedCount) {
         expectedProbabilities[subset] = probability;
@@ -2887,7 +2887,7 @@ TEST_F(LocalizationTest, ImportEnvelopePreservesComposedPauliTargetLaw) {
       SampledFaultConfiguration configuration;
       for (std::size_t index = 0; index < 5; ++index) {
         configuration[index].second.first.push_back(index);
-        configuration[index].second.second.push_back(labels.at(index < x ? "X" : index < x + y ? "Y" : "Z"));
+        configuration[index].second.second.push_back(labels.at((index < x) ? "X" : (index < x + y) ? "Y" : "Z"));
       }
       trial.SetFaultConfiguration(configuration);
       const double ratio = localization.GetEventLogProbability(noise, target, trial) -
@@ -3246,8 +3246,8 @@ TEST(FaultEventProbability, MixedDeterministicAndStochasticEventProbabilitiesNor
     SampledFaultConfiguration configuration;
     double expected = 1.0;
     for (std::size_t i = 0; i < sites.size(); ++i) {
-      const bool fault = (mask & (1U << i)) != 0;
-      expected *= fault ? multipliers[i] : 1.0 - multipliers[i];
+      const bool fault = ((mask & (1U << i)) != 0);
+      expected *= (fault ? multipliers[i] : 1.0 - multipliers[i]);
       if (fault) {
         configuration[i].second = {{i}, {label}};
       }

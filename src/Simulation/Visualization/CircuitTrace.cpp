@@ -64,7 +64,7 @@ std::string CoordinateText(const QubitCoordinates& qubit) {
 std::string ShellPath(const std::filesystem::path& path) {
   std::string result = "'";
   for (const char c : path.string()) {
-    result += (c == '\'') ? "'\\''" : std::string(1, c);
+    result += ((c == '\'') ? "'\\''" : std::string(1, c));
   }
   return result + "'";
 }
@@ -86,7 +86,7 @@ std::string PlotText(const std::string& text) {
     if (c == '\\' || c == '"') {
       result += '\\';
     }
-    result += (c == '\r') ? ' ' : c;
+    result += ((c == '\r') ? ' ' : c);
   }
   return result + "\"";
 }
@@ -3045,7 +3045,7 @@ void CircuitRenderContext::Render(const std::vector<CircuitRenderRecord>& record
   auto& state = *storage;
   const auto& description = state.description;
   const auto pageCache =
-      (state.submissions == 0 ? state.cache : state.cache / ("submission-" + std::to_string(state.submissions)));
+      ((state.submissions == 0) ? state.cache : state.cache / ("submission-" + std::to_string(state.submissions)));
   ++state.submissions;
   std::vector<std::filesystem::path> directories;
   for (const auto& [trace, directory, source] : records) {

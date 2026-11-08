@@ -132,7 +132,7 @@ std::string BuildLogScaleTics(double axisMin, double axisMax, const std::string&
     for (int decade = minDecade; decade <= maxDecade; ++decade) {
       const double decadeScale = std::pow(10.0, decade);
       const bool labelDecade =
-          decade >= firstLabeledDecade && ((decade - firstLabeledDecade) % labelStride == 0 || decade == maxDecade);
+          (decade >= firstLabeledDecade && ((decade - firstLabeledDecade) % labelStride == 0 || decade == maxDecade));
       AddLogTic(tics, decadeScale, labelDecade ? FormatTicLabel(decadeScale, labelFormat) : "", 0, axisMin, axisMax);
       for (int mantissa = 2; mantissa <= 9; ++mantissa) {
         AddLogTic(tics, mantissa * decadeScale, "", 1, axisMin, axisMax);
@@ -294,7 +294,7 @@ std::string FormatGnuplotHeading(const std::string& text, const std::string& plo
       if (c == '\\' || c == '"') {
         quoted += '\\';
       }
-      quoted += (c == '\r') ? ' ' : c;
+      quoted += ((c == '\r') ? ' ' : c);
     }
   }
   return quoted + '"';
@@ -1615,7 +1615,7 @@ void PlotFramesConvertRow(
     bool clamp) {
   for (int x = 0; x < width; ++x) {
     const auto pixel = source[x];
-    const unsigned a = (format == CAIRO_FORMAT_RGB24 ? 255 : pixel >> 24);
+    const unsigned a = ((format == CAIRO_FORMAT_RGB24) ? 255 : pixel >> 24);
     if (a == 255) {
       target[x * channels] = (pixel >> 16) & 255;
       target[x * channels + 1] = (pixel >> 8) & 255;
@@ -1686,7 +1686,7 @@ std::string PlotFramesWriteLayers(
       PNG_FILTER_TYPE_DEFAULT);
   png_write_info(png, info);
   for (int y = 0; y < body.height; ++y) {
-    const auto& layer = (y < header.height ? header : body);
+    const auto& layer = ((y < header.height) ? header : body);
     const auto source = reinterpret_cast<const std::uint32_t*>(layer.bytes.get()) + y * body.width;
     PlotFramesConvertRow(source, row.data(), body.width, body.format, channels, false);
     png_write_row(png, row.data());
@@ -1799,7 +1799,7 @@ void ComposePlotFrames(
           chunk.resize(rows * stride);
           for (int r = 0; r < rows; ++r) {
             const int y = first + r;
-            const auto& layer = (y < header->height ? header : body);
+            const auto& layer = ((y < header->height) ? header : body);
             PlotFramesConvertRow(
                 reinterpret_cast<const std::uint32_t*>(layer->bytes.get()) + y * body->width,
                 reinterpret_cast<unsigned char*>(chunk.data()) + r * stride,

@@ -501,8 +501,8 @@ TEST(RandomCircuit, GateLevelSPAMPreservesIdealBenchmark) {
       std::size_t checkMeasurements = 0;
       for (const auto& location : actualSPAMSites) {
         if (location.qubits == std::vector<QubitCoordinates>{{0}}) {
-          checkResets += location.operationType == "RX";
-          checkMeasurements += location.operationType == "MZ";
+          checkResets += (location.operationType == "RX");
+          checkMeasurements += (location.operationType == "MZ");
         }
       }
       EXPECT_GT(checkResets, 0u);

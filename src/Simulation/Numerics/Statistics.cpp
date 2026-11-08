@@ -145,7 +145,7 @@ double NormalDistributionQuantile(double confidenceLevel) {
 std::vector<double> BinomialPMF(std::size_t numTrials, double successProbability) {
   std::vector<double> pmf(numTrials + 1);
   if (numTrials == 0 || successProbability == 0.0 || successProbability == 1.0) {
-    pmf[successProbability == 1.0 ? numTrials : 0] = 1.0;
+    pmf[(successProbability == 1.0) ? numTrials : 0] = 1.0;
     return pmf;
   }
   const double logP = std::log(successProbability);

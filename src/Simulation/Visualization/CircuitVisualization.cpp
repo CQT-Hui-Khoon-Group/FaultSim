@@ -69,7 +69,7 @@ void RebuildCircuitSpacetimeTwists(std::vector<CircuitSpacetimeDefect>& defects)
       continue;
     }
     for (const auto& b : defects) {
-      if (b.type != (a.type == 'X' ? 'Z' : 'X') || b.vertices.size() < 3) {
+      if (b.type != ((a.type == 'X') ? 'Z' : 'X') || b.vertices.size() < 3) {
         continue;
       }
       auto normal = cross(subtract(b.vertices[1], b.vertices[0]), subtract(b.vertices[2], b.vertices[0]));
@@ -133,10 +133,11 @@ void RebuildCircuitSpacetimeTwists(std::vector<CircuitSpacetimeDefect>& defects)
           }
           bool contains = true;
           for (const auto& point : {p, q}) {
-            contains &= std::abs(dot(n, subtract(point, wall.vertices[0]))) <= 1e-8 * norm;
+            contains &= (std::abs(dot(n, subtract(point, wall.vertices[0]))) <= 1e-8 * norm);
             for (std::size_t j = 0; j < wall.vertices.size(); ++j) {
-              contains &= dot(cross(n, subtract(wall.vertices[(j + 1) % wall.vertices.size()], wall.vertices[j])),
-                              subtract(point, wall.vertices[j])) >= -1e-8 * norm;
+              contains &=
+                  (dot(cross(n, subtract(wall.vertices[(j + 1) % wall.vertices.size()], wall.vertices[j])),
+                       subtract(point, wall.vertices[j])) >= -1e-8 * norm);
             }
           }
           wallJunction |= contains;
@@ -144,8 +145,8 @@ void RebuildCircuitSpacetimeTwists(std::vector<CircuitSpacetimeDefect>& defects)
         if (wallJunction) {
           continue;
         }
-        const bool ideal = a.ideal && b.ideal;
-        const std::string label = a.label == "Physical transfer" && b.label == a.label ? a.label : "X/Z junction";
+        const bool ideal = (a.ideal && b.ideal);
+        const std::string label = ((a.label == "Physical transfer" && b.label == a.label) ? a.label : "X/Z junction");
         const auto [it, inserted] =
             segments.try_emplace(std::pair{p, q}, CircuitSpacetimeDefect{'Y', {p, q}, false, label, ideal});
         if (!inserted) {
@@ -245,7 +246,7 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
       for (std::size_t corner = 0; corner < 4; ++corner) {
         for (std::size_t j = 0; j < 3; ++j) {
           p[4 * end + corner][j] = (end ? b[j] : a[j]) +
-              radius * ((corner == 0 || corner == 3 ? 1 : -1) * v[j] + (corner < 2 ? 1 : -1) * w[j]);
+              radius * (((corner == 0 || corner == 3) ? 1 : -1) * v[j] + ((corner < 2) ? 1 : -1) * w[j]);
         }
       }
     }
@@ -308,7 +309,7 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
     twistJoints.insert(b);
   };
   for (const auto& defect : defects) {
-    const bool line = defect.type == 'Y' && !defect.temporal;
+    const bool line = (defect.type == 'Y' && !defect.temporal);
     if (std::string_view("XZHYP").find(defect.type) == std::string_view::npos ||
         defect.vertices.size() < (line ? 2U : 3U) || (defect.type == 'P' && !defect.temporal)) {
       throw std::invalid_argument("Invalid spacetime defect type or vertex count.");
@@ -319,17 +320,18 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
         if (!std::isfinite(vertex[j])) {
           throw std::invalid_argument("Non-finite spacetime coordinate.");
         }
-        vertex[j] /= d * (j == 2 ? round : 1.0);
+        vertex[j] /= d * ((j == 2) ? round : 1.0);
         if (std::abs(vertex[j]) > std::numeric_limits<float>::max()) {
           throw std::invalid_argument("Spacetime coordinate exceeds the USDA point3f range.");
         }
       }
     }
-    const std::array<double, 4> color = defect.type == 'X' ? std::array{.95, .06, .035, defect.ideal ? .28 : 1.0}
-        : defect.type == 'Z'                               ? std::array{.16, .30, 1.0, defect.ideal ? .28 : 1.0}
-        : defect.type == 'H'                               ? std::array{1.0, .70, .015, defect.ideal ? .28 : 1.0}
-        : defect.type == 'P'                               ? std::array{.55, .55, .55, defect.ideal ? .28 : 1.0}
-                             : std::array{.95, .0, .95, line ? 1.0 : (defect.ideal ? .65 : 1.0)};
+    const std::array<double, 4> color =
+        ((defect.type == 'X')       ? std::array{.95, .06, .035, defect.ideal ? .28 : 1.0}
+             : (defect.type == 'Z') ? std::array{.16, .30, 1.0, defect.ideal ? .28 : 1.0}
+             : (defect.type == 'H') ? std::array{1.0, .70, .015, defect.ideal ? .28 : 1.0}
+             : (defect.type == 'P') ? std::array{.55, .55, .55, defect.ideal ? .28 : 1.0}
+                                    : std::array{.95, .0, .95, line ? 1.0 : (defect.ideal ? .65 : 1.0)});
     if (line) {
       // Opaque twists remain depth-tested behind translucent ideal sheets.
       // Making both translucent lets native viewers sort an entire line mesh
@@ -346,7 +348,7 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
     // Keep a visible border on every eligible spatial sheet, including views
     // rotated in Preview. Thin strips have no useful interior to cut away.
     constexpr double inset = .06;  // Constant distance measured in normalized model coordinates.
-    bool window = !defect.temporal && (defect.type == 'X' || defect.type == 'Z') && p.size() == 4;
+    bool window = (!defect.temporal && (defect.type == 'X' || defect.type == 'Z') && p.size() == 4);
     auto inner = p;
     if (window) {
       std::array<std::array<double, 3>, 4> edges{};
@@ -358,7 +360,7 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
         const double length = std::hypot(edges[i][0], edges[i][1], edges[i][2]);
         // Short transfer/hold strips stay solid: a tiny window would obscure
         // the continuity that the sloped sheet is intended to communicate.
-        window &= length > 6 * inset;
+        window &= (length > 6 * inset);
         if (length > 0) {
           for (auto& value : edges[i]) {
             value /= length;
@@ -370,7 +372,7 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
         normal[j] = edges[0][(j + 1) % 3] * edges[1][(j + 2) % 3] - edges[0][(j + 2) % 3] * edges[1][(j + 1) % 3];
       }
       const double norm = std::hypot(normal[0], normal[1], normal[2]);
-      window &= norm > 1e-10;
+      window &= (norm > 1e-10);
       if (window) {
         for (auto& value : normal) {
           value /= norm;
@@ -399,7 +401,7 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
           for (std::size_t j = 0; j < 3; ++j) {
             remaining += (inner[(i + 1) % 4][j] - inner[i][j]) * edges[i][j];
           }
-          window &= remaining > 2 * inset;
+          window &= (remaining > 2 * inset);
         }
       }
     }
@@ -516,8 +518,8 @@ std::vector<CircuitSpacetimeTriangle> GetCircuitSpacetimeDrawOrder(
           distances[i] += (tri.vertices[i][j] - origin[j]) * normal[j];
         }
       }
-      const bool positive = *std::max_element(distances.begin(), distances.end()) > 1e-9;
-      const bool negative = *std::min_element(distances.begin(), distances.end()) < -1e-9;
+      const bool positive = (*std::max_element(distances.begin(), distances.end()) > 1e-9);
+      const bool negative = (*std::min_element(distances.begin(), distances.end()) < -1e-9);
       if (!positive && !negative) {
         coplanar.push_back(tri);
         continue;
@@ -546,16 +548,16 @@ std::vector<CircuitSpacetimeTriangle> GetCircuitSpacetimeDrawOrder(
             polygon.push_back(p);
           }
         }
-        auto& side = sign > 0 ? front : back;
+        auto& side = ((sign > 0) ? front : back);
         for (std::size_t i = 1; i + 1 < polygon.size(); ++i) {
           side.push_back({{polygon[0], polygon[i], polygon[i + 1]}, tri.color});
         }
       }
     }
     const double facing = std::inner_product(normal.begin(), normal.end(), viewDirection.begin(), 0.0);
-    self(self, std::move(facing >= 0 ? back : front));
+    self(self, std::move((facing >= 0) ? back : front));
     result.insert(result.end(), coplanar.begin(), coplanar.end());
-    self(self, std::move(facing >= 0 ? front : back));
+    self(self, std::move((facing >= 0) ? front : back));
   };
   partition(partition, mesh);
   return result;
@@ -618,7 +620,7 @@ void WriteCircuitSpacetimeUsd(
         << "/Shader.outputs:surface>\n";
     // Cairo uses display sRGB; USD shader colors are scene-linear. Writing sRGB
     // directly here washed out the colors in native color-managed viewers.
-    const auto linear = [](double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); };
+    const auto linear = [](double c) { return (c <= .04045) ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); };
     out << "  def Shader \"Shader\" {\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = ("
         << linear(color[0]) << "," << linear(color[1]) << "," << linear(color[2]) << ")\n";
     out << " float inputs:opacity = " << color[3]
@@ -665,7 +667,7 @@ void WriteCircuitSpacetimeUsd(
         x /= norm;
       }
       for (const auto& smooth : tri->normals) {
-        const auto& value = smooth == std::array<double, 3>{} ? n : smooth;
+        const auto& value = ((smooth == std::array<double, 3>{}) ? n : smooth);
         if (!first) {
           out << ',';
         }
@@ -723,8 +725,8 @@ void RenderCircuitSpacetime(
       cairo_recording_surface_create(CAIRO_CONTENT_COLOR_ALPHA, nullptr), cairo_surface_destroy);
   NativeCircuitPdfContext context(cairo_create(recording.get()), cairo_destroy);
   auto* cr = context.get();
-  const double background = darkMode ? 0.0 : 1.0;
-  const double foreground = darkMode ? 1.0 : 0.12;
+  const double background = (darkMode ? 0.0 : 1.0);
+  const double foreground = (darkMode ? 1.0 : 0.12);
   cairo_set_source_rgb(cr, background, background, background);
   cairo_paint(cr);
   cairo_select_font_face(cr, "Arial", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
@@ -854,7 +856,7 @@ void RenderCircuitSpacetime(
     for (const auto& p : defect.vertices) {
       for (std::size_t j = 0; j < 3; ++j) {
         const double v =
-            p[j] / (description.spacetimeCodeDistance * (j == 2 ? description.spacetimeReferenceRoundCycles : 1.0));
+            p[j] / (description.spacetimeCodeDistance * ((j == 2) ? description.spacetimeReferenceRoundCycles : 1.0));
         lower[j] = std::min(lower[j], v);
         upper[j] = std::max(upper[j], v);
       }
@@ -1613,8 +1615,8 @@ void CircuitPdfWriteFaultOutline(std::ostream& out, double width, double height)
   const auto w = static_cast<std::int64_t>(std::llround(width * 65536));
   const auto h = static_cast<std::int64_t>(std::llround(height * 65536));
   const std::int64_t verticalFirstEdgeLengths[] = {std::abs(h), std::abs(w), std::abs(h), std::abs(w)};
-  const int dx[] = {0, (w >= 0 ? 1 : -1), 0, (w >= 0 ? -1 : 1)};
-  const int dy[] = {(h >= 0 ? 1 : -1), 0, (h >= 0 ? -1 : 1), 0};
+  const int dx[] = {0, ((w >= 0) ? 1 : -1), 0, ((w >= 0) ? -1 : 1)};
+  const int dy[] = {((h >= 0) ? 1 : -1), 0, ((h >= 0) ? -1 : 1), 0};
   const std::int64_t x[] = {0, 0, w, w}, y[] = {0, h, h, 0};
   constexpr std::int64_t half = 98304;
   constexpr std::int64_t quarter = 49152;
@@ -1733,7 +1735,7 @@ std::string CircuitPdfComposePage(
     }
     const auto key = match[3].str() + (match[4].matched ? "." + match[4].str() : "");
     const auto it = anchors.find(key);
-    return (it == anchors.end() ? std::pair<std::string, std::string>{} : it->second);
+    return ((it == anchors.end()) ? std::pair<std::string, std::string>{} : it->second);
   };
   std::ostringstream commands;
   commands << std::fixed << std::setprecision(8) << "\\FSBegin%\n";
@@ -1751,7 +1753,8 @@ std::string CircuitPdfComposePage(
     }
     std::smatch match;
     const auto pathStyleEnd = (line.starts_with("\\draw[") ? line.find("] ") : std::string::npos);
-    const auto pathAttributes = (pathStyleEnd == std::string::npos ? std::string{} : line.substr(6, pathStyleEnd - 6));
+    const auto pathAttributes =
+        ((pathStyleEnd == std::string::npos) ? std::string{} : line.substr(6, pathStyleEnd - 6));
     if (line.starts_with("\\begin{scope}") && std::regex_match(line, match, recoveryScope)) {
       // Reuse only the exact generated flowchart; arbitrary scopes retain the fallback.
       std::string actual;
@@ -2608,7 +2611,7 @@ bool RenderNativeCircuitBatch(
       NativeCircuitPdfBeginPage(
           output.get(),
           context.get(),
-          (border > 0 ? width : bounds.width) + 2 * border,
+          ((border > 0) ? width : bounds.width) + 2 * border,
           bounds.height + 2 * border,
           dark);
       NativeCircuitPdfPaint(context.get(), pictures[index].get(), border, border);

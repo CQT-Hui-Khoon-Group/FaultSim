@@ -43,7 +43,7 @@ TEST(SpacetimeMesh, CrossingFacesRequireSplitting) {
         visible = tri.color;
       }
     }
-    EXPECT_EQ(visible, x > 0 ? red : blue);
+    EXPECT_EQ(visible, (x > 0) ? red : blue);
   }
 }
 
@@ -85,8 +85,8 @@ TEST(SpacetimeMesh, WindowsAndIdealCaps) {
   std::size_t opaque = 0;
   std::size_t ideal = 0;
   for (const auto& tri : mesh) {
-    opaque += tri.color[3] == 1;
-    ideal += tri.color[3] == .28;
+    opaque += (tri.color[3] == 1);
+    ideal += (tri.color[3] == .28);
     for (const auto& p : tri.vertices) {
       for (double v : p) {
         EXPECT_TRUE(std::isfinite(v));
@@ -228,7 +228,7 @@ TEST(SpacetimeMesh, RoundTwistJoins) {
       const double first = std::hypot(p[0], p[1], p[2] - std::clamp(p[2], 0.0, 1.0));
       const double second = std::hypot(p[0] - std::clamp(p[0], 0.0, 1.0), p[1], p[2] - 1);
       EXPECT_LE(std::min(first, second), .016 + 1e-12);
-      roundedOutsideCorner |= p[0] < -.005 && p[2] > 1.005;
+      roundedOutsideCorner |= (p[0] < -.005 && p[2] > 1.005);
     }
   }
   EXPECT_TRUE(roundedOutsideCorner);

@@ -819,12 +819,13 @@ const std::vector<StableChannelDistributionRegion>& ChannelBase::GetStableChanne
 
   std::vector<StableChannelDistributionRegion> regions;
   try {
-    regions = cachedIt != cache.end() ? cachedIt->second
-                                      : LoadStableChannelDistributionRegionsFromFile(
-                                            numQubits,
-                                            0.0,
-                                            approximationTolerance,
-                                            std::max(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY, minimumChannelInfidelity));
+    regions =
+        ((cachedIt != cache.end()) ? cachedIt->second
+                                   : LoadStableChannelDistributionRegionsFromFile(
+                                         numQubits,
+                                         0.0,
+                                         approximationTolerance,
+                                         std::max(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY, minimumChannelInfidelity)));
   } catch (const std::runtime_error&) {
     regions = ConstructStableChannelDistributionRegions(
         numQubits, maximumChannelInfidelity, approximationTolerance, minimumChannelInfidelity);
@@ -896,7 +897,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
     double approximationTolerance,
     double minimumChannelInfidelity) const {
   const std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "StableDistributionRegions" /
-      (approximationTolerance > 0.0 ? "Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance)) : "") /
+      ((approximationTolerance > 0.0) ? "Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance)) : "") /
       (std::to_string(numQubits) + "q.bin");
   std::ifstream file(filePath, std::ios::binary);
   if (!file) {
@@ -1043,7 +1044,7 @@ void ChannelBase::SaveStableChannelDistributionRegionsToFile(
     double approximationTolerance) const {
   std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
   const std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "StableDistributionRegions" /
-      (approximationTolerance > 0.0 ? "Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance)) : "") /
+      ((approximationTolerance > 0.0) ? "Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance)) : "") /
       (std::to_string(numQubits) + "q.bin");
   std::filesystem::create_directories(filePath.parent_path());
   const std::filesystem::path temporaryPath = filePath.string() + ".tmp";
@@ -1137,7 +1138,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       std::sort(zeroNegativityLanes.begin(), zeroNegativityLanes.end(), [lane](auto left, auto right) {
         const auto leftDistance = std::abs(left - lane);
         const auto rightDistance = std::abs(right - lane);
-        return leftDistance == rightDistance ? left < right : leftDistance < rightDistance;
+        return (leftDistance == rightDistance) ? left < right : leftDistance < rightDistance;
       });
       for (const auto cachedLane : zeroNegativityLanes) {
         auto candidate = unrestrictedDistributions.at(cachedLane);
@@ -1166,7 +1167,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       std::sort(continuationLanes.begin(), continuationLanes.end(), [lane](auto left, auto right) {
         const auto leftDistance = std::abs(left - lane);
         const auto rightDistance = std::abs(right - lane);
-        return leftDistance == rightDistance ? left < right : leftDistance < rightDistance;
+        return (leftDistance == rightDistance) ? left < right : leftDistance < rightDistance;
       });
       for (const auto cachedLane : continuationLanes) {
         auto candidate = unrestrictedDistributions.at(cachedLane);
@@ -1397,13 +1398,14 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
               return *calibrated;
             }
           }
-          auto reducedDistribution = approximationTolerance > 0.0
-              ? CalculateRestrictedChannelDistribution(
-                    ReconstructDistributionPTM(distribution, stabilizerPTMs, channelPTM.rows()),
-                    infidelity,
-                    reducedSupport,
-                    stabilizerPTMs)
-              : CalculateRestrictedMinimum(channelPTM, infidelity, BuildBasis(reducedSupport));
+          auto reducedDistribution =
+              ((approximationTolerance > 0.0)
+                   ? CalculateRestrictedChannelDistribution(
+                         ReconstructDistributionPTM(distribution, stabilizerPTMs, channelPTM.rows()),
+                         infidelity,
+                         reducedSupport,
+                         stabilizerPTMs)
+                   : CalculateRestrictedMinimum(channelPTM, infidelity, BuildBasis(reducedSupport)));
           const double reducedNegativity = CalculateDistributionProxyNegativity(reducedDistribution);
           if (NormalizedReconstructionError(reducedDistribution, channelPTM) <=
                   STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE &&
@@ -1645,9 +1647,10 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
             }
           }
           candidate["I"] = 1.0 - nonidentity;
-          const double bound = referenceNegativity == 0.0
-              ? 0.0
-              : CalculateDistributionProxyNegativity(GetUnrestrictedDistribution(infidelity)) + 1e-10;
+          const double bound =
+              ((referenceNegativity == 0.0)
+                   ? 0.0
+                   : CalculateDistributionProxyNegativity(GetUnrestrictedDistribution(infidelity)) + 1e-10);
           if (CertifyApproximateDistribution(
                   candidate, bound, stabilizerPTMs, GetChannelPTM(infidelity), infidelity, approximationTolerance)) {
             return candidate;
@@ -1934,7 +1937,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       if (label == "I" || weight == 0.0) {
         continue;
       }
-      const double referenceWeight = reference.contains(label) ? std::abs(reference.at(label)) : 0.0;
+      const double referenceWeight = (reference.contains(label) ? std::abs(reference.at(label)) : 0.0);
       if (!(referenceWeight > 0.0)) {
         return std::numeric_limits<double>::infinity();
       }

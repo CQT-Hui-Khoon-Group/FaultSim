@@ -172,7 +172,7 @@ void FrameFactoredStateVector::ChangeCoordinates(
       if (x) {
         zs[firstByte] ^= aMask;
       }
-      return x && (gate == 'S' ? z : !z);
+      return x && ((gate == 'S') ? z : !z);
     } else if (gate == 'X') {
       return z;
     } else if (gate == 'W') {
@@ -217,7 +217,7 @@ void FrameFactoredStateVector::ChangeCoordinates(
     return;
   }
   const std::size_t a = std::size_t{1} << first;
-  const std::size_t b = (gate == 'C' || gate == 'W') ? std::size_t{1} << second : 0;
+  const std::size_t b = ((gate == 'C' || gate == 'W') ? std::size_t{1} << second : 0);
   for (std::size_t i = 0; i < amplitudes.size(); ++i) {
     if (gate == 'H' && !(i & a)) {
       const auto u = amplitudes[i];
@@ -225,7 +225,7 @@ void FrameFactoredStateVector::ChangeCoordinates(
       amplitudes[i] = (u + v) * std::sqrt(0.5);
       amplitudes[i | a] = (u - v) * std::sqrt(0.5);
     } else if ((gate == 'S' || gate == 'D') && (i & a)) {
-      amplitudes[i] *= std::complex<double>{0, gate == 'S' ? 1.0 : -1.0};
+      amplitudes[i] *= std::complex<double>{0, (gate == 'S') ? 1.0 : -1.0};
     } else if (gate == 'X' && !(i & a)) {
       std::swap(amplitudes[i], amplitudes[i | a]);
     } else if (gate == 'C' && (i & a) && !(i & b)) {
@@ -301,14 +301,14 @@ double FrameFactoredStateVector::Expectation(const Pauli& pauli) const {
         const auto& u = amplitudes[i];
         const auto& v = amplitudes[i ^ x];
         const double value =
-            imaginary ? v.real() * u.imag() - v.imag() * u.real() : v.real() * u.real() + v.imag() * u.imag();
+            (imaginary ? v.real() * u.imag() - v.imag() * u.real() : v.real() * u.real() + v.imag() * u.imag());
         result.Add((std::popcount(i & z) & 1) ? -value : value);
       }
     }
     return result.Value();
   };
-  return phase.imag() == 0 ? 2.0 * phase.real() * accumulate.template operator()<false>()
-                           : -2.0 * phase.imag() * accumulate.template operator()<true>();
+  return (phase.imag() == 0) ? 2.0 * phase.real() * accumulate.template operator()<false>()
+                             : -2.0 * phase.imag() * accumulate.template operator()<true>();
 }
 
 double FrameFactoredStateVector::PeekPauliExpectation(const PauliOperator& pauli) const {
@@ -328,8 +328,8 @@ double FrameFactoredStateVector::PeekPauliExpectation(const PauliOperator& pauli
       throw std::invalid_argument("FrameFactoredStateVector: invalid Pauli letter");
     }
     const auto q = qubitCoordinateToID.at(coordinate);
-    physical.xs[q] = letter != 'Z';
-    physical.zs[q] = letter != 'X';
+    physical.xs[q] = (letter != 'Z');
+    physical.zs[q] = (letter != 'X');
   }
   return Expectation(inverseFrame(physical));
 }
@@ -350,7 +350,7 @@ std::vector<std::int8_t> FrameFactoredStateVector::MZ(const std::vector<std::uin
     } else if (plus <= MEASUREMENT_BRANCH_TOLERANCE) {
       outcome = -1;
     } else if (minus > MEASUREMENT_BRANCH_TOLERANCE) {
-      outcome = std::bernoulli_distribution(std::clamp(minus, 0.0, 1.0))(rng) ? -1 : 1;
+      outcome = (std::bernoulli_distribution(std::clamp(minus, 0.0, 1.0))(rng) ? -1 : 1);
     }
     ProjectPauli(std::move(pauli), outcome);
     results.push_back(CompleteMeasurement(control, outcome, plus, minus, target));
@@ -474,12 +474,12 @@ double FrameFactoredStateVector::ApplySum(
         }
         for (std::size_t i = 0; i < count; ++i) {
           sources[i][t] = i ^ shifts[t];
-          weights[i][t] = (std::popcount(offsets[sources[i][t]] & zs[t]) & 1) ? -cs[t] : cs[t];
+          weights[i][t] = ((std::popcount(offsets[sources[i][t]] & zs[t]) & 1) ? -cs[t] : cs[t]);
         }
       }
       const auto freeMask = (amplitudes.size() - 1) & ~pivots;
       const auto apply = [&]<bool real, std::size_t tileSize, std::size_t fixedTerms>() {
-        const auto termCount = fixedTerms ? fixedTerms : end - begin;
+        const auto termCount = (fixedTerms ? fixedTerms : end - begin);
         StableSum norm;
         for (std::size_t base = 0;; base = (base - freeMask) & freeMask) {
           for (std::size_t i = 0; i < tileSize; ++i) {
@@ -487,7 +487,7 @@ double FrameFactoredStateVector::ApplySum(
           }
           std::array<double, 16> signs{};
           for (std::size_t t = 0; t < termCount; ++t) {
-            signs[t] = (std::popcount(base & zs[t]) & 1) ? -1.0 : 1.0;
+            signs[t] = ((std::popcount(base & zs[t]) & 1) ? -1.0 : 1.0);
           }
           // Output-major accumulation retains each output's term order while
           // avoiding repeated scatter updates and complex multiply helpers.
@@ -621,7 +621,7 @@ double FrameFactoredStateVector::ApplyPauliPair(
         const bool high = std::popcount(base & z) & 1;
         for (std::size_t k = 0; k < period; ++k) {
           const auto i = base + k;
-          amplitudes[i] *= (high ^ parity[k]) ? minus : plus;
+          amplitudes[i] *= ((high ^ parity[k]) ? minus : plus);
           norm.Add(std::norm(amplitudes[i]));
         }
       }
@@ -641,9 +641,9 @@ double FrameFactoredStateVector::ApplyPauliPair(
             const auto j = partner + offset;
             const auto u = amplitudes[i];
             const auto v = amplitudes[j];
-            const auto signedB = (high ^ parity[k]) ? -b : b;
+            const auto signedB = ((high ^ parity[k]) ? -b : b);
             if constexpr (imaginary) {
-              const auto firstB = flip ? -signedB : signedB;
+              const auto firstB = (flip ? -signedB : signedB);
               amplitudes[i] = {a * u.real() - firstB * v.imag(), a * u.imag() + firstB * v.real()};
               amplitudes[j] = {a * v.real() - signedB * u.imag(), a * v.imag() + signedB * u.real()};
             } else {
@@ -716,7 +716,7 @@ double FrameFactoredStateVector::ChannelProbability(
           same = false;
           break;
         }
-        dormantYs += paulis[term].xs[q] && paulis[term].zs[q];
+        dormantYs += (paulis[term].xs[q] && paulis[term].zs[q]);
       }
       if (!same) {
         continue;
@@ -778,9 +778,9 @@ const FrameFactoredStateVector::ChannelPlan* FrameFactoredStateVector::GetProbab
     for (std::size_t j = 0; equal && j < expansion.size(); ++j) {
       const auto& a = it->key[j];
       const auto& b = expansion[j].terms;
-      equal = a.size() == b.size();
+      equal = (a.size() == b.size());
       for (std::size_t t = 0; equal && t < a.size(); ++t) {
-        equal = a[t].x == b[t].x && a[t].z == b[t].z && a[t].coefficient == b[t].coefficient;
+        equal = (a[t].x == b[t].x && a[t].z == b[t].z && a[t].coefficient == b[t].coefficient);
       }
     }
     if (equal) {
@@ -885,7 +885,7 @@ double FrameFactoredStateVector::EvaluateProbability(
     const auto evaluate = [&]<std::size_t fixedSize>() {
       // Common two/four-moment batches expose independent accumulators to the
       // compiler without changing the contribution order within each moment.
-      const auto batchSize = fixedSize ? fixedSize : size;
+      const auto batchSize = (fixedSize ? fixedSize : size);
       std::array<StableSum, fixedSize ? fixedSize : 16> sums;
       const auto x = xs[first];
       if (x == 0) {
@@ -905,7 +905,7 @@ double FrameFactoredStateVector::EvaluateProbability(
             const double imaginary = v.real() * u.imag() - v.imag() * u.real();
             for (std::size_t k = 0; k < batchSize; ++k) {
               const auto member = group[k];
-              const double value = signs[member].imag() == 0.0 ? real : imaginary;
+              const double value = ((signs[member].imag() == 0.0) ? real : imaginary);
               sums[k].Add((std::popcount(i & zs[member]) & 1) ? -value : value);
             }
           }
@@ -914,7 +914,7 @@ double FrameFactoredStateVector::EvaluateProbability(
       for (std::size_t k = 0; k < batchSize; ++k) {
         const auto member = group[k];
         const auto sign = signs[member];
-        const double scale = x == 0 ? sign.real() : sign.imag() == 0.0 ? 2.0 * sign.real() : -2.0 * sign.imag();
+        const double scale = ((x == 0) ? sign.real() : (sign.imag() == 0.0) ? 2.0 * sign.real() : -2.0 * sign.imag());
         moments[indices[member]] = scale * sums[k].Value();
         validMoments |= std::uint16_t{1} << indices[member];
       }
@@ -958,15 +958,16 @@ void FrameFactoredStateVector::ApplyChannel(
     return branch.terms.empty() || !branch.inverseCliffordImages.empty();
   });
   if (pauliChannel || cliffordChannel) {
-    double draw = expansion.size() == 1 ? 0.0 : std::generate_canonical<double, 53>(rng);
+    double draw = ((expansion.size() == 1) ? 0.0 : std::generate_canonical<double, 53>(rng));
     double total = 0.0;
     std::optional<std::size_t> selected;
     std::optional<std::size_t> lastPositive;
     for (std::size_t j = 0; j < expansion.size(); ++j) {
       const auto& branch = expansion[j];
-      const double probability = branch.terms.empty()
-          ? 0.0
-          : (pauliChannel ? std::norm(branch.terms.front().coefficient) : branch.cliffordProbability);
+      const double probability =
+          (branch.terms.empty()
+               ? 0.0
+               : (pauliChannel ? std::norm(branch.terms.front().coefficient) : branch.cliffordProbability));
       total += probability;
       if (probability == 0) {
         continue;
@@ -992,7 +993,7 @@ void FrameFactoredStateVector::ApplyChannel(
       for (std::size_t generator = 0; generator < 2 * targets.size(); ++generator) {
         const auto& image = branch.inverseCliffordImages.at(generator);
         Pauli mapped(targets.size());
-        mapped.sign = image.coefficient.real() < 0;
+        mapped.sign = (image.coefficient.real() < 0);
         for (std::size_t q = 0; q < targets.size(); ++q) {
           const auto bit = std::size_t{1} << (targets.size() - 1 - q);
           mapped.xs[q] = bool(image.x & bit);
@@ -1018,12 +1019,13 @@ void FrameFactoredStateVector::ApplyChannel(
     }
     boundaries.push_back(paulis.size());
   }
-  double draw = expansion.size() == 1 ? 0.0 : std::generate_canonical<double, 53>(rng);
+  double draw = ((expansion.size() == 1) ? 0.0 : std::generate_canonical<double, 53>(rng));
   const double originalDraw = draw;
-  const auto* plan = expansion.size() > 1 &&
-          std::any_of(expansion.begin(), expansion.end(), [](const auto& branch) { return branch.terms.size() > 2; })
-      ? GetProbabilityPlan(expansion, targets.size())
-      : nullptr;
+  const auto* plan =
+      ((expansion.size() > 1 &&
+        std::any_of(expansion.begin(), expansion.end(), [](const auto& branch) { return branch.terms.size() > 2; }))
+           ? GetProbabilityPlan(expansion, targets.size())
+           : nullptr);
   double uncertainty = 0.0;
   std::array<double, 16> moments{};
   std::uint16_t validMoments = 0;
@@ -1043,7 +1045,7 @@ void FrameFactoredStateVector::ApplyChannel(
       }
     } else {
       probability =
-          expansion.size() == 1 ? 1.0 : ChannelProbability(paulis, coefficients, boundaries[j], boundaries[j + 1]);
+          ((expansion.size() == 1) ? 1.0 : ChannelProbability(paulis, coefficients, boundaries[j], boundaries[j + 1]));
     }
     if (uncertainty > 0 && std::abs(draw - probability) <= uncertainty) {
       // Recompute the cumulative sampling boundary from positive norms without
@@ -1090,7 +1092,7 @@ void FrameFactoredStateVector::ApplyChannel(
     paulis = std::vector<Pauli>(paulis.begin() + begin, paulis.begin() + end);
     coefficients = std::vector<std::complex<double>>(coefficients.begin() + begin, coefficients.begin() + end);
   }
-  const bool factored = paulis.size() > 1;
+  const bool factored = (paulis.size() > 1);
   if (factored) {
     // K = P0 sum_j a_j P0 Pj. Keep the common physical Pauli in the
     // Clifford frame; only relative flips require active amplitudes.
@@ -1103,8 +1105,9 @@ void FrameFactoredStateVector::ApplyChannel(
     paulis[0] = Pauli(GetNumQubits());
   }
   Promote(paulis);
-  const double probability = paulis.size() == 2 ? ApplyPauliPair(paulis[1], coefficients[0], coefficients[1])
-                                                : ApplySum(paulis, coefficients, 0, paulis.size(), true);
+  const double probability =
+      ((paulis.size() == 2) ? ApplyPauliPair(paulis[1], coefficients[0], coefficients[1])
+                            : ApplySum(paulis, coefficients, 0, paulis.size(), true));
   if (!(probability > 0) || !std::isfinite(probability)) {
     throw std::runtime_error("FrameFactoredStateVector: selected zero-probability Kraus branch");
   }
@@ -1126,7 +1129,7 @@ void FrameFactoredStateVector::ContractChannelOutput(
   }
   const auto& stabilizer = *branch.outputStabilizer;
   Pauli physical(GetNumQubits());
-  physical.sign = stabilizer.coefficient.real() < 0;
+  physical.sign = (stabilizer.coefficient.real() < 0);
   for (std::size_t q = 0; q < targets.size(); ++q) {
     const auto bit = std::size_t{1} << (targets.size() - 1 - q);
     physical.xs[targets[q]] = bool(stabilizer.x & bit);

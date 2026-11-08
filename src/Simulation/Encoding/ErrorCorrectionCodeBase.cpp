@@ -220,7 +220,7 @@ EncodingRunResult ErrorCorrectionCodeBase::RunImpl(
               trialSample = ComputeSampleFidelity(initialization, logicalQubits, logicalRegister);
             } else {
               trialSample = ComputeSampleObservableExpectation(observable, logicalRegister);
-              const int eigenspaceSign = observable.first ? -1 : 1;
+              const int eigenspaceSign = (observable.first ? -1 : 1);
               trialSample = std::abs(1.0 + (eigenspaceSign * trialSample)) / 2.0;
             }
             TrialData decoderTrialData = trialData;
@@ -244,7 +244,7 @@ EncodingRunResult ErrorCorrectionCodeBase::RunImpl(
               DecodeObservableExpectations(decoding, readoutState, initialization, observable);
           for (const auto& decoderIdentifier : decoding.GetDecoderIdentifiers()) {
             const double logicalExpectation = decoderLogicalExpectations.at(decoderIdentifier);
-            const int eigenspaceSign = observable.first ? -1 : 1;
+            const int eigenspaceSign = (observable.first ? -1 : 1);
             TrialData decoderTrialData = trialData;
             decoderTrialData.trialExpectation = std::abs(1.0 + (eigenspaceSign * logicalExpectation)) / 2.0;
             results.acceptedTrials[decoderIdentifier][circuitConfig].push_back(std::move(decoderTrialData));
@@ -963,8 +963,9 @@ std::vector<FaultOutcome> ErrorCorrectionCodeBase::BuildFaultConfigurationOutcom
     }
   }
 
-  const bool symbolic = UsesSymbolicFaultCalibration() &&
-      (noisyInitalization || dynamic_cast<const StabilizerState*>(&referenceState()) != nullptr);
+  const bool symbolic =
+      (UsesSymbolicFaultCalibration() &&
+       (noisyInitalization || dynamic_cast<const StabilizerState*>(&referenceState()) != nullptr));
   std::vector<std::pair<FaultOutcome, AffineBit>> symbolicParities;
   const auto SimulateBranch = [&](const std::vector<bool>& forcedOutcomes) {
     Simulator state = MakeReferenceState();
@@ -1847,9 +1848,9 @@ std::vector<std::string> FaultOutcomeOperationLabels(
 
   const auto& channel = noise.GetChannel(channelIndex);
   const auto AddSamplingSupport = [&](const double configuredNoiseParameter) {
-    const double effectivePhysicalMetricValue = noise.RelativePhysicalMetricValues()
-        ? (configuredPhysicalMetricValue * configuredNoiseParameter)
-        : configuredPhysicalMetricValue;
+    const double effectivePhysicalMetricValue =
+        (noise.RelativePhysicalMetricValues() ? (configuredPhysicalMetricValue * configuredNoiseParameter)
+                                              : configuredPhysicalMetricValue);
     const double channelInfidelity =
         channel().ResolveChannelInfidelity(effectivePhysicalMetricValue, channelQubitArity, noise.GetPhysicalMetric());
     const auto& samplingDistribution = channel().GetSamplingDistribution(
@@ -1873,9 +1874,9 @@ std::vector<std::string> FaultOutcomeOperationLabels(
       !channel().ComputesQuasiDistributionDirectly(channelQubitArity)) {
     double maximumChannelInfidelity = 0.0;
     for (const double configuredNoiseParameter : configuredNoiseParameters) {
-      const double effectivePhysicalMetricValue = noise.RelativePhysicalMetricValues()
-          ? (configuredPhysicalMetricValue * configuredNoiseParameter)
-          : configuredPhysicalMetricValue;
+      const double effectivePhysicalMetricValue =
+          (noise.RelativePhysicalMetricValues() ? (configuredPhysicalMetricValue * configuredNoiseParameter)
+                                                : configuredPhysicalMetricValue);
       maximumChannelInfidelity = std::max(
           maximumChannelInfidelity,
           channel().ResolveChannelInfidelity(
@@ -2223,8 +2224,8 @@ std::filesystem::path BuildMWPMTopologyCacheRoot(
                                         : std::string("PauliFrame")));
   return GetEncodingsPath() / encoding.GetEncodingIdentifier(true) / "ExplicitReadout" /
       noise.localization().GetLocalizationIdentifier(true) / BuildDecodingCircuitCacheKey(circuitIdentifier) /
-      (mode == DecoderFaultModelMode::adaptive ? BuildNoiseChannelCacheKey(noise)
-                                               : BuildFaultOutcomeModelCacheKey(noise, mode)) /
+      ((mode == DecoderFaultModelMode::adaptive) ? BuildNoiseChannelCacheKey(noise)
+                                                 : BuildFaultOutcomeModelCacheKey(noise, mode)) /
       "NoisePlacement" / noise.GetNoisePlacementIdentifier() / "MWPM" /
       (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") /
       BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) /
@@ -2245,8 +2246,8 @@ std::string BuildMWPMTopologyCacheContextKey(
                                         : std::string("PauliFrame")));
   return encoding.GetEncodingIdentifier(true) + "|" + noise.localization().GetLocalizationIdentifier(true) + "|" +
       BuildDecodingCircuitCacheKey(circuitIdentifier) + "|" +
-      (mode == DecoderFaultModelMode::adaptive ? BuildNoiseChannelCacheKey(noise)
-                                               : BuildFaultOutcomeModelCacheKey(noise, mode)) +
+      ((mode == DecoderFaultModelMode::adaptive) ? BuildNoiseChannelCacheKey(noise)
+                                                 : BuildFaultOutcomeModelCacheKey(noise, mode)) +
       "|" + "NoisePlacement=" + noise.GetNoisePlacementIdentifier() + "|" +
       (encoding.HasNoisyInitalization() ? "InitNoisy" : "InitIdeal") + "|" +
       BuildDensePauliEigenstateCacheKey(encoding.GetLogicalQubits(), initialization) + "|" +
