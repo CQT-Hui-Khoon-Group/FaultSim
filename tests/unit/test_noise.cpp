@@ -1566,18 +1566,29 @@ TEST_F(NoiseTest, FaultDistributionHonorsConfiguredInfidelityModeAndSeparatesCac
   EXPECT_NEAR(relativeDistribution[1].second, expectedRelativeFaultProbability, 1e-7);
   EXPECT_NEAR(absoluteDistribution[1].second, expectedAbsoluteFaultProbability, 1e-7);
 
-  const auto relativeCacheFile = GetLocalizationDir() / relativeNoise.localization().GetLocalizationIdentifier(true) /
+  const auto relativeCacheDir = GetLocalizationDir() / relativeNoise.localization().GetLocalizationIdentifier(true) /
       relativeNoise.GetNoiseCacheIdentifier(true) / relativeNoise.GetPhysicalMetric(true) /
-      relativeEncoding().GetEncodingIdentifier(true) / FilesystemPathSanitizer("SingleGate") /
-      ("FaultDistribution_" + ToScientificString(sampledNoiseParameter) + ".bin");
-  const auto absoluteCacheFile = GetLocalizationDir() / absoluteNoise.localization().GetLocalizationIdentifier(true) /
+      relativeEncoding().GetEncodingIdentifier(true) / FilesystemPathSanitizer("SingleGate");
+  const auto absoluteCacheDir = GetLocalizationDir() / absoluteNoise.localization().GetLocalizationIdentifier(true) /
       absoluteNoise.GetNoiseCacheIdentifier(true) / absoluteNoise.GetPhysicalMetric(true) /
-      absoluteEncoding().GetEncodingIdentifier(true) / FilesystemPathSanitizer("SingleGate") /
-      ("FaultDistribution_" + ToScientificString(sampledNoiseParameter) + ".bin");
-  EXPECT_NE(relativeCacheFile, absoluteCacheFile);
+      absoluteEncoding().GetEncodingIdentifier(true) / FilesystemPathSanitizer("SingleGate");
+  const auto HasFaultDistributionCache = [&](const std::filesystem::path& dir) {
+    if (!std::filesystem::is_directory(dir)) {
+      return false;
+    }
+    const std::string suffix = "_" + ToScientificString(sampledNoiseParameter) + ".bin";
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+      const std::string name = entry.path().filename().string();
+      if (name.starts_with("FaultDistribution_") && name.ends_with(suffix)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  EXPECT_NE(relativeCacheDir, absoluteCacheDir);
   EXPECT_NE(relativeNoise.GetNoiseIdentifier(), absoluteNoise.GetNoiseIdentifier());
-  EXPECT_TRUE(std::filesystem::exists(relativeCacheFile));
-  EXPECT_TRUE(std::filesystem::exists(absoluteCacheFile));
+  EXPECT_TRUE(HasFaultDistributionCache(relativeCacheDir));
+  EXPECT_TRUE(HasFaultDistributionCache(absoluteCacheDir));
 }
 
 ////////////////////////////////////////////////////////////

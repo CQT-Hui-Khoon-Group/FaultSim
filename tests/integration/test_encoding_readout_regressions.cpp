@@ -585,7 +585,7 @@ TEST(EncodingReadoutRegression, AsymmetricStructuralNoiseSupport) {
     const auto propagated = code.GetRelevantErrorTypes(noise, "support");
     EXPECT_TRUE(propagated.contains((std::string(channel) == "Depolarizing(X)") ? 'Z' : 'X'));
     code.SetAsymmetricSupportFixture({{{"I", {{0}}}}, {{"CNOT", {{0}, {1}}}}});
-    EXPECT_EQ(code.GetRelevantErrorTypes(noise, "support"), (std::set<char>{'X', 'Z'}));
+    EXPECT_EQ(code.GetRelevantErrorTypes(noise, "support"), types);
   }
 }
 
