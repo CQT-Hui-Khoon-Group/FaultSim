@@ -75,6 +75,10 @@ require_distribution() {
 latex_packages=(quantikz:quantikz.sty standalone:standalone.cls pgf:tikz.sty xcolor:xcolor.sty amsmath:amsmath.sty
   amsfonts:cmr10.pfb xargs:xargs.sty xstring:xstring.sty l3packages:xparse.sty mathtools:mathtools.sty
   environ:environ.sty trimspaces:trimspaces.sty tikz-cd:tikzlibrarycd.code.tex)
+# Doxygen's formula images load newunicodechar, which the basic scheme lacks.
+if [ "$docs" = 1 ]; then
+  latex_packages+=(newunicodechar:newunicodechar.sty)
+fi
 
 # Sets missing to the TeX Live packages whose files kpsewhich in the bin folder $1 cannot find.
 find_missing_latex() {
@@ -111,8 +115,9 @@ if [ -n "$prefix" ]; then
   # files that Cairo, Pango and Poppler refer to.
   packages=(gxx binutils cmake ninja make git pkg-config eigen tbb-devel coin-or-clp nlopt glpk zlib zstd poppler cairo
     pango libpng libboost-headers gmp mpfr expat xorg-xorgproto ffmpeg gnuplot perl)
+  # Doxygen converts formulas to images with Ghostscript.
   if [ "$docs" = 1 ]; then
-    packages+=(doxygen graphviz)
+    packages+=(doxygen graphviz ghostscript)
   fi
   action=create
   if [ -d "$prefix/env/conda-meta" ]; then
