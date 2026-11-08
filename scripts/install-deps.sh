@@ -59,6 +59,18 @@ older() {
   [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]
 }
 
+# Stops unless /etc/os-release names the distribution $1 (called $2) whose $3 package names this script uses.
+require_distribution() {
+  local id name
+  id=$(. /etc/os-release 2>/dev/null && echo "${ID:-unknown}")
+  name=$(. /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-another distribution}")
+  if [ "$id" != "$1" ]; then
+    echo "The $3 packages this script installs are $2's, and this system is $name." >&2
+    echo "Install everything into one folder instead: scripts/install-deps.sh --prefix ./deps" >&2
+    exit 1
+  fi
+}
+
 # TeX Live package:file pairs for circuit diagrams, checked where the script installs TeX Live's basic scheme.
 latex_packages=(quantikz:quantikz.sty standalone:standalone.cls pgf:tikz.sty xcolor:xcolor.sty amsmath:amsmath.sty
   amsfonts:cmr10.pfb xargs:xargs.sty xstring:xstring.sty l3packages:xparse.sty mathtools:mathtools.sty
@@ -186,6 +198,7 @@ elif command -v apt-get >/dev/null 2>&1; then
   as_root apt-get update
   as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
 elif command -v dnf >/dev/null 2>&1; then
+  require_distribution fedora Fedora dnf
   packages=(gcc gcc-c++ make cmake ninja-build git pkgconf-pkg-config
     eigen3-devel tbb-devel coin-or-Clp-devel NLopt-devel glpk-devel libzstd-devel
     poppler-glib-devel cairo-devel pango-devel libpng-devel boost-devel gmp-devel mpfr-devel
@@ -209,6 +222,7 @@ elif command -v pacman >/dev/null 2>&1; then
   fi
   as_root pacman -Syu --needed --noconfirm "${packages[@]}"
 elif command -v zypper >/dev/null 2>&1; then
+  require_distribution opensuse-tumbleweed "openSUSE Tumbleweed" zypper
   packages=(gcc-c++ make cmake ninja git pkgconf
     eigen3-devel tbb-devel coin-or-Clp-devel coin-or-CoinUtils-devel nlopt-devel glpk-devel libzstd-devel
     libpoppler-glib-devel cairo-devel pango-devel libpng16-devel libboost_headers-devel gmp-devel mpfr-devel
@@ -219,8 +233,12 @@ elif command -v zypper >/dev/null 2>&1; then
   fi
   as_root zypper --non-interactive install "${packages[@]}"
   # openSUSE's own ffmpeg has no libx264 for the topology videos; Packman's ffmpeg does.
-  packman=$(zypper --non-interactive repos --uri 2>/dev/null |
-    awk -F'|' 'tolower($NF) ~ /packman/ && alias == "" { alias = $2; gsub(/ /, "", alias); print alias }' || true)
+  packman=""
+  while IFS='|' read -r _ alias _ _ _ _ uri; do
+    if [ -z "$packman" ] && [[ "${uri,,}" == *packman* ]]; then
+      packman=${alias// /}
+    fi
+  done < <(zypper --non-interactive repos --uri 2>/dev/null || true)
   if [ -z "$packman" ]; then
     packman=packman-essentials
     as_root zypper --non-interactive addrepo --refresh --priority 90 \
