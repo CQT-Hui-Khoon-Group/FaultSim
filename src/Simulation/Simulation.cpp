@@ -37,7 +37,8 @@ void FaultSimulation(
     const std::size_t minFaultCount,
     const std::size_t maxFaultCount,
     NoisePlacement noisePlacement,
-    const double decompositionApproximationTolerance) {
+    const double decompositionApproximationTolerance,
+    const std::size_t maxWorkers) {
   Experiment experiment(
       circuitName,
       noiseScheme,
@@ -81,7 +82,7 @@ void FaultSimulation(
         do {
           progressBar.StartBatch(convergenceStats);
 
-          experiment.Run(batchSize, parallel);
+          experiment.Run(batchSize, parallel, maxWorkers);
           experiment.Export();
           std::tie(converged, convergenceStats) =
               experiment.Converged(convergenceThreshold, confidenceLevel, estimators);
@@ -116,7 +117,8 @@ void DirectSimulation(
     const std::vector<std::string>& estimators,
     const bool parallel,
     NoisePlacement noisePlacement,
-    const double decompositionApproximationTolerance) {
+    const double decompositionApproximationTolerance,
+    const std::size_t maxWorkers) {
   Experiment experiment(
       circuitName,
       noiseScheme,
@@ -154,7 +156,7 @@ void DirectSimulation(
     do {
       progressBar.StartBatch(convergenceStats);
 
-      experiment.Run(batchSize, parallel);
+      experiment.Run(batchSize, parallel, maxWorkers);
       experiment.Export();
       std::tie(converged, convergenceStats) = experiment.Converged(convergenceThreshold, confidenceLevel, estimators);
 

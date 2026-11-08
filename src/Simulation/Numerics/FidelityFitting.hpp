@@ -4,7 +4,8 @@
 ///
 /// Shares estimator-observation fitting without coupling numerical models to
 /// experiment ownership. None, CliNR, repetition, Steane and surface codes use the bounded
-/// stretched model (GetBoundedStretchedFidelityPredictor). FourTwoTwo uses a protected robust
+/// stretched model (GetBoundedStretchedFidelityPredictor), or for unitary noise where nothing is corrected a
+/// strength-dependent model (FitStrengthDependentModel). FourTwoTwo uses a protected robust
 /// decay with bounded likelihood/penalty quadrature.
 /// Draw indices remain paired across k for subsequent probability projection.
 ///
@@ -114,7 +115,7 @@ struct FidelityFitRequest {
     std::map<std::size_t, std::tuple<double, double>> faultData;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Existing objective weights before inverse-variance scaling.
+    /// @brief P(k) mass by fault count, with which the bounded stretched model judges which strata are represented.
     ////////////////////////////////////////////////////////////
     std::vector<std::pair<std::size_t, double>> faultCountFitWeights;
 
@@ -212,6 +213,13 @@ struct FidelityFitRequest {
     bool faultMapDiagonal = false;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Coherent onset scale kappa and its spread factor; absent leaves the fitted coherent rise.
+    ///
+    /// Sets the six-state average onset 1 - F(2t + 2) = (kappa / N)^(t + 1) of coherent bounded fits.
+    ////////////////////////////////////////////////////////////
+    std::optional<std::pair<double, double>> coherentOnsetScale;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Large-fault fidelity L of the bounded stretched model (0.5 memories, 0 circuits).
     ////////////////////////////////////////////////////////////
     double tailFidelity = 0.5;
@@ -292,8 +300,8 @@ struct FidelityPredictor {
 ////////////////////////////////////////////////////////////
 /// @brief Numerical state for the protected robust model, independent of noise identifiers.
 ///
-/// Observations retain their estimator means and variances. Objective weights affect
-/// fitting influence only; subsequent logical projection still uses P(k|A) unchanged.
+/// Observations retain their estimator means and variances, and every observation counts equally in the fit;
+/// the logical projection uses P(k|A).
 ////////////////////////////////////////////////////////////
 struct ProtectedFidelityFitContext {
     ////////////////////////////////////////////////////////////
@@ -327,20 +335,26 @@ struct ProtectedFidelityFitContext {
     double logScaleCenter = 0.0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Observed k, estimator mean, standard error and mixed objective weight.
+    /// @brief Observed k, estimator mean and standard error.
     ///
     /// The standard error uses the numerical variance floor; stored statistics
     /// are unchanged, including zero empirical variance and out-of-range means.
     ////////////////////////////////////////////////////////////
-    std::vector<std::tuple<double, double, double, double>> observations;
+    std::vector<std::tuple<double, double, double>> observations;
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Evaluates a protected stretched decay with density-dependent weak-noise suppression.
+/// @brief Evaluates a protected decay whose hazard rises as a rising factorial, with density-dependent weak-noise
+///        suppression.
+///
+/// Beyond the protected count m, F(k) = A + (F0 - A) exp(-h) with
+/// h = lambda^(-beta) Gamma(x + beta) / (Gamma(x) Gamma(beta + 1)) times the suppression, x = k - m. The hazard grows
+/// as the number of fault pairs C(k - m + 1, 2) for beta = 2 and as k - m for beta = 1, and equals (1/lambda)^beta at
+/// x = 1.
 ///
 /// @param k Nonnegative fault count.
 /// @param logScale Finite log(lambda), with lambda the positive transition scale.
-/// @param beta Positive stretch exponent.
+/// @param beta Positive rise exponent.
 /// @param context Protection, density, scaling and asymptote metadata.
 /// @return Conditional fidelity, exactly ideal at zero density or within the protected prefix.
 /// @throws std::invalid_argument If model inputs are invalid.
@@ -382,7 +396,7 @@ std::vector<Eigen::Vector2d> GetProtectedFidelityParameterSamples(
 /// Constants and rules are shared across channels. This effective model is not a
 /// direct-backend inverse reconstruction and does not guarantee accuracy for every noise.
 ///
-/// @param request Estimator observations, conditional objective weights and raw density metadata.
+/// @param request Estimator observations, each counted equally, and raw density metadata.
 /// @param protectedFaultCount Circuit faults harmless conditional on acceptance.
 /// @return Owned nominal predictor and jointly paired uncertainty draws.
 /// @throws std::runtime_error If optimization or quadrature refinement fails.
@@ -406,6 +420,11 @@ inline constexpr double BOUNDED_EXACT_PREFIX_RUNS = 256.0;
 inline constexpr double BOUNDED_RATE_LIKELIHOOD_RATIO = 3.84;
 
 ////////////////////////////////////////////////////////////
+/// @brief Standard errors below F0 a stratum within the code-distance guarantee must sit to count as failing.
+////////////////////////////////////////////////////////////
+inline constexpr double GUARANTEE_FAILURE_STANDARD_ERRORS = 3.0;
+
+////////////////////////////////////////////////////////////
 /// @brief Slope-cap multiplier kappa for diagonal (dephasing-type) fault maps.
 ////////////////////////////////////////////////////////////
 inline constexpr double BOUNDED_DIAGONAL_CAP_KAPPA = 6.0;
@@ -419,6 +438,16 @@ inline constexpr double BOUNDED_CAP_KAPPA = 12.0;
 /// @brief Factor by which uncertainty draws vary the slope-cap width either side of its nominal value.
 ////////////////////////////////////////////////////////////
 inline constexpr double BOUNDED_CAP_SPREAD = 2.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Weak physical strength at which the coherent onset scale reads the fault probability E[K]/N.
+////////////////////////////////////////////////////////////
+inline constexpr double COHERENT_ONSET_REFERENCE_STRENGTH = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Six-state average infidelity a coherent onset saturates at.
+////////////////////////////////////////////////////////////
+inline constexpr double COHERENT_ONSET_SATURATION = 1.0 / 3.0;
 
 ////////////////////////////////////////////////////////////
 /// @brief Cells per axis of the coarse grid that locates the bounded model's likelihood.
@@ -566,6 +595,19 @@ struct BoundedCurve {
     ////////////////////////////////////////////////////////////
     double operator()(std::size_t k) const;
 };
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluates a coherent bounded curve whose hazard grows with the number of fault combinations.
+///
+/// F(k) = F0 for k <= held, else L + (F0 - L) exp(-C(k, m + 1) / lambda^beta), clamped to [0, 1]. At k = m + 1 it
+/// equals the stretched curve, so the capped rate there is kept; above it 1 - F(k) rises with the C(k, m + 1) ways
+/// to choose m + 1 of the k faults instead of with a power of k - m.
+///
+/// @param curve Fitted curve supplying F0, L, m, the held range and (log lambda, log beta).
+/// @param k Fault count.
+/// @return Fidelity at @p k.
+////////////////////////////////////////////////////////////
+double GetCombinatorialFidelity(const BoundedCurve& curve, std::size_t k);
 
 ////////////////////////////////////////////////////////////
 /// @struct BoundedCellGrid
@@ -898,15 +940,17 @@ FidelityPredictor GetMonotoneStrataPredictor(
 /// The protected range is the larger of GetBoundedProtectedRange and the observed exact prefix (strata whose
 /// BOUNDED_EXACT_PREFIX_RUNS or more runs all equal F0); without a stratum beyond it, the stated guarantee alone sets
 /// it. Coherent fits (m > t >= 1) have beta in [t + 1, t + 2] and the rate capped at kappa m h(beta) unless a free
-/// rate lowers chi-square by BOUNDED_RATE_LIKELIHOOD_RATIO; other fits have beta >= 0.1. Rows above m are weighted by
-/// P(k) over their floored variance. Contradicting strata replace the model only for fits that are not coherent: a
-/// coherent fit's signed strata beyond m cancel and stay unresolved, and the cap is the structure validated against
-/// direct simulation. Coherent fits report the median of their draws. With L > 0, an assumed endpoint row is dropped.
-/// When every measured stratum,
-/// including the fully faulted one (k = N), is exactly F0, the curve is F0 at every k: a non-increasing F(k) admits
-/// no other curve.
+/// rate lowers chi-square by BOUNDED_RATE_LIKELIHOOD_RATIO; other fits have beta >= 0.1. Rows above m count equally,
+/// each over its floored variance. Contradicting strata replace the model only for fits that are not coherent: a
+/// coherent fit's signed strata beyond m cancel and stay unresolved, so it keeps the capped rate. Coherent fits keep
+/// the fitted rate at m + 1 and rise above it with the number of fault combinations (GetCombinatorialFidelity), for
+/// the nominal curve and every draw, and report the median of their draws. With L > 0, an assumed endpoint row is
+/// dropped. A coherent fit with coherentOnsetScale (kappa, s) keeps F0 through 2t + 1 and takes its rate at 2t + 2
+/// from the onset (F0 - L)(1 - exp(-(kappa / N)^(t + 1) / COHERENT_ONSET_SATURATION)) in place of the cap; its draws
+/// spread kappa uniformly in log over [kappa / s, kappa s]. When every measured stratum, including the fully faulted
+/// one (k = N), is exactly F0, the curve is F0 at every k: a non-increasing F(k) admits no other curve.
 ///
-/// @param request Observations, P(k) weights, stratum summaries, N, t, alpha, diagonal flag, tail and draw count.
+/// @param request Observations, P(k) mass, stratum summaries, N, t, alpha, diagonal flag, tail and draw count.
 /// @return Owned nominal predictor, paired draws and assumption curves.
 /// @throws std::invalid_argument If N or the ideal or tail fidelity is invalid.
 /// @throws std::runtime_error If the nominal optimization does not converge, or assumeEndpoint has no explicit
@@ -915,22 +959,26 @@ FidelityPredictor GetMonotoneStrataPredictor(
 FidelityPredictor FitBoundedStretchedModel(const FidelityFitRequest& request);
 
 ////////////////////////////////////////////////////////////
-/// @brief First sampled stratum within the code-distance guarantee (1 <= k <= t) with a trial off the ideal value.
+/// @brief First sampled stratum within the code-distance guarantee (1 <= k <= t) that measurably fails.
 ///
-/// @param request Fit inputs holding t and the stratum summaries.
-/// @return That fault count, or no value when every sampled stratum within the guarantee is exact.
+/// A stratum fails when it is not exact and its mean sits more than GUARANTEE_FAILURE_STANDARD_ERRORS standard
+/// errors below F0; a single off-ideal signed trial is not enough.
+///
+/// @param request Fit inputs holding t, the observations and the stratum summaries.
+/// @return That fault count, or no value when no sampled stratum within the guarantee measurably fails.
 ////////////////////////////////////////////////////////////
 std::optional<std::size_t> FindFailingGuaranteedStratum(const FidelityFitRequest& request);
 
 ////////////////////////////////////////////////////////////
 /// @brief Fits the bounded stretched fault-count model with paired parameter draws.
 ///
-/// F(k) = F0 for k <= m, else L + (F0 - L) exp(-((k - m)/lambda)^beta) (FitBoundedStretchedModel). Measured strata
+/// F(k) = F0 for k <= m, else L + (F0 - L) exp(-((k - m)/lambda)^beta), with the combinatorial rise for coherent
+/// fits (FitBoundedStretchedModel). Measured strata
 /// that contradict the curve replace it (GetMonotoneStrataPredictor). When a stratum within the code-distance
 /// guarantee fails (FindFailingGuaranteedStratum), the strata up to t keep their measured values, drawn within their
 /// errors, and the decay beyond t starts from the measured F(t).
 ///
-/// @param request Observations, P(k) weights, stratum summaries, N, t, alpha, diagonal flag, tail and draw count.
+/// @param request Observations, P(k) mass, stratum summaries, N, t, alpha, diagonal flag, tail and draw count.
 /// @return Owned nominal predictor, paired draws and assumption curves.
 /// @throws std::invalid_argument If N or the ideal or tail fidelity is invalid.
 /// @throws std::runtime_error If the nominal optimization does not converge, or assumeEndpoint has no explicit
@@ -949,5 +997,117 @@ FidelityPredictor GetBoundedStretchedFidelityPredictor(const FidelityFitRequest&
 /// @return Pooled strata; the source is empty.
 ////////////////////////////////////////////////////////////
 StrengthStrata PoolStrataAcrossStrengths(const std::vector<StrengthStrata>& strengths);
+
+////////////////////////////////////////////////////////////
+/// @brief Parameter draws the strength-dependent model reports.
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t STRENGTH_DEPENDENT_DRAWS = 200;
+
+////////////////////////////////////////////////////////////
+/// @brief Metropolis steps the strength-dependent model discards while it tunes its step size.
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t STRENGTH_DEPENDENT_BURN_IN = 1000;
+
+////////////////////////////////////////////////////////////
+/// @brief Metropolis steps between kept strength-dependent draws.
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t STRENGTH_DEPENDENT_THINNING = 10;
+
+////////////////////////////////////////////////////////////
+/// @struct StrengthDependentStrata
+/// @brief Fault distribution and measured strata at one strength, as input to the strength-dependent model.
+////////////////////////////////////////////////////////////
+struct StrengthDependentStrata {
+    ////////////////////////////////////////////////////////////
+    /// @brief Fault-count distribution used to project the logical fidelity (P(k), or its accepted form when
+    ///        rejecting).
+    ////////////////////////////////////////////////////////////
+    std::vector<std::pair<std::size_t, double>> distribution;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Estimator means and variances by observed fault count.
+    ////////////////////////////////////////////////////////////
+    std::map<std::size_t, std::tuple<double, double>> faultData;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Accepted trials by observed fault count; sets the 1/n^2 variance floor.
+    ////////////////////////////////////////////////////////////
+    std::map<std::size_t, double> runs;
+};
+
+////////////////////////////////////////////////////////////
+/// @struct StrengthDependentPoint
+/// @brief Strength-dependent model results at one strength.
+////////////////////////////////////////////////////////////
+struct StrengthDependentPoint {
+    ////////////////////////////////////////////////////////////
+    /// @brief Logical fidelity of every parameter draw, in draw order.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> logicalDraws;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Median, sample variance and central-interval bounds of the logical-fidelity draws.
+    ////////////////////////////////////////////////////////////
+    std::array<double, 4> logicalSummary = {0.0, 0.0, 0.0, 0.0};
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Fit series {k, median, variance, lower, upper} of this strength's F(k) over the requested fault counts.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::vector<double>> fitSeries;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluates the strength-dependent fault-count curve at one strength.
+///
+/// Of k sampled faults, the number j that are real errors is binomial with probability d. The response to j real
+/// errors, G(0) = F0 and G(j) = L + (F0 - L) exp(-(j/lambda)^beta), does not depend on strength, so
+/// F(k) = sum_j Binom(j; k, d) G(j).
+///
+/// @param k Fault count.
+/// @param realFraction Probability d that a sampled fault is a real error; clamped to [0, 1].
+/// @param ideal Ideal fidelity F0.
+/// @param tail Large-fault fidelity L.
+/// @param logScale log(lambda).
+/// @param logShape log(beta).
+/// @return F(k) at that strength.
+////////////////////////////////////////////////////////////
+double EvaluateStrengthDependentFidelity(
+    std::size_t k,
+    double realFraction,
+    double ideal,
+    double tail,
+    double logScale,
+    double logShape);
+
+////////////////////////////////////////////////////////////
+/// @brief Fits one strength-dependent fault-count curve to the strata of every strength, with sampled parameters.
+///
+/// For unitary noise where nothing is corrected, a sampled fault is a real error only part of the time, and that
+/// fraction grows with strength: d_p = min(1, c q_p), with q_p = E_p[K]/N read from the strength's distribution.
+/// F_p(k) follows EvaluateStrengthDependentFidelity(). The numbers (log c, log lambda, log beta) are fitted to every
+/// measured stratum 0 < k < N at every strength by chi-square with each variance floored at 1/n^2, inside the box
+/// log c in [-7, -log max q_p] (so d_p stays a probability), lambda in [0.05, 10N], beta in [0.5, 16]. They are then
+/// sampled by random-walk Metropolis from exp(-chi-square/2) in that box: STRENGTH_DEPENDENT_BURN_IN tuning steps,
+/// then STRENGTH_DEPENDENT_DRAWS draws taken every STRENGTH_DEPENDENT_THINNING steps, seeded from the inputs. Every
+/// sampled curve's logical infidelity rises with strength. Nothing about the channel enters except P(k).
+///
+/// @param strengths Distribution and strata at each strength.
+/// @param ideal Ideal fidelity F0.
+/// @param tail Large-fault fidelity L.
+/// @param locations Fault-location count N.
+/// @param confidenceLevel Two-sided interval level in percent.
+/// @param faultCounts Fault counts for each strength's fit series.
+/// @return Results in the order of @p strengths.
+/// @throws std::invalid_argument If N is zero, no strength has a positive mean fault fraction, or no stratum is
+///         observed.
+/// @throws std::runtime_error If no optimizer start converges.
+////////////////////////////////////////////////////////////
+std::vector<StrengthDependentPoint> FitStrengthDependentModel(
+    const std::vector<StrengthDependentStrata>& strengths,
+    double ideal,
+    double tail,
+    std::size_t locations,
+    double confidenceLevel,
+    const std::vector<std::size_t>& faultCounts);
 
 #endif

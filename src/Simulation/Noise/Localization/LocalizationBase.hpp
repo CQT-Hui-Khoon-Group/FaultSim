@@ -59,8 +59,8 @@ std::filesystem::path GetLocalizationDir();
 ////////////////////////////////////////////////////////////
 /// @brief Clears localization caches that depend on an explicitly cleared channel seed.
 ///
-/// Uses recorded channel dependencies, direct identifiers and current file-backed
-/// configurations to locate affected caches. Simulation data is outside this tree.
+/// Uses recorded channel dependencies and direct identifiers to locate affected caches.
+/// Simulation data is outside this tree.
 ///
 /// @param seedIdentifier Canonical shared-seed or derived-variant identifier.
 ////////////////////////////////////////////////////////////
@@ -501,6 +501,19 @@ class LocalizationBase {
         double relativeTolerance) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Checks that every encoded fault location's channel has strength-independent fault-type ratios.
+    ///
+    /// True when the decomposition is exact and, for every encoded location, the channel's sampling distribution
+    /// conditioned on a nonidentity outcome does not depend on its strength at the location's arity
+    /// (ChannelBase::HasParameterIndependentConditionalDistribution). Unlike CheckLocalizedSamplingDistributionEquality
+    /// it does not require every location's fault odds to change by a common factor.
+    ///
+    /// @param noise Noise model providing the channels.
+    /// @return Whether every location keeps fixed normalized fault-type ratios at every strength.
+    ////////////////////////////////////////////////////////////
+    bool HasFixedFaultTypeRatios(const Noise& noise) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Preloads channel sampling distributions for parallel importance sampling.
     ///
     /// For each noise parameter in @p noiseParameters, touches every encoded localized site using the
@@ -721,10 +734,9 @@ class LocalizationBase {
     /// @brief Constructs one rejection partition over an explicitly supplied uncovered range.
     ///
     /// @note Changes to the search domain, reference selection, rejection envelope, or coverage
-    /// validation require clearing affected `Acceptance_<lane>/*.bin` partitions and any legacy
-    /// `Range_*_Acceptance_<lane>/NoiseParameters.bin` snapshots. Clear dependent imported statistics
-    /// and collation products when assignments or rejection semantics change. Changing only the
-    /// requested output grid uses the existing incremental coverage workflow.
+    /// validation require clearing affected `Acceptance_<lane>/*.bin` partitions. Clear dependent
+    /// imported statistics and collation products when assignments or rejection semantics change.
+    /// Changing only the requested output grid uses the existing incremental coverage workflow.
     ///
     /// @param circuitIdentifier Initialized circuit identifier.
     /// @param noise Noise model used to evaluate sampling distributions.

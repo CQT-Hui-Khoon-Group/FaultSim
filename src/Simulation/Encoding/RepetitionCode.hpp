@@ -83,8 +83,10 @@ struct RepetitionSyndromeMeasurementRecord {
 /// @class RepetitionCode
 /// @brief Repetition code with mandatory X- or Z-type adjacent checks.
 ///
-/// Z checks protect against X faults. X checks are the local-H conjugate and
-/// protect against Z faults. The optional configured round count is used only
+/// Z checks protect against X faults. X checks protect against Z faults and are
+/// measured natively: each ancilla is prepared in |+>, controls CNOTs onto its
+/// two data qubits and is read out in X, so the data are never rotated and a Z
+/// fault stays detectable. The optional configured round count is used only
 /// when the active localization requires fault-tolerant repeated syndrome.
 ////////////////////////////////////////////////////////////
 class RepetitionCode : public ErrorCorrectionCodeBase {

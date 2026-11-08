@@ -156,7 +156,7 @@ class DecodingTest : public ::testing::Test {
 
       std::filesystem::path encodingConfigPath = testDir / "test_encoding_config.txt";
       std::ofstream encodingFile(encodingConfigPath);
-      encodingFile << "RotatedSurfaceCode(qubits=5,depth=10)\n";
+      encodingFile << "RotatedSurfaceCode(distance=5)\n";
       encodingFile.close();
     }
 
@@ -724,9 +724,9 @@ TEST_F(DecodingTest, MWPMConcurrentWorkersShareOneSetupBuild) {
 /// @brief Distance-three surface code that exposes the model fields a saved setup depends on.
 ////////////////////////////////////////////////////////////
 struct DecodingEditableSurface : DecodingCountedSurface {
-    using ErrorCorrectionCodeBase::detectors;
     using EncodingBase::encodedCircuit;
     using EncodingBase::encodedIdealInitalizationStates;
+    using ErrorCorrectionCodeBase::detectors;
 };
 
 ////////////////////////////////////////////////////////////
@@ -1296,9 +1296,9 @@ TEST_F(DecodingTest, MWPMTwoQubitTopologyUsesDirectlyComputedChannelSupport) {
       ASSERT_TRUE(channel().ComputesQuasiDistributionDirectly(2));
       std::set<std::string> sampledLabels;
       for (const double noiseParameter : noiseParameters) {
-        const double physicalMetricValue = noise.RelativePhysicalMetricValues()
-            ? (localizedMultipliers[siteIndex] * noiseParameter)
-            : localizedMultipliers[siteIndex];
+        const double physicalMetricValue =
+            (noise.RelativePhysicalMetricValues() ? (localizedMultipliers[siteIndex] * noiseParameter)
+                                                  : localizedMultipliers[siteIndex]);
         const double channelInfidelity =
             channel().ResolveChannelInfidelity(physicalMetricValue, 2, noise.GetPhysicalMetric());
         for (const auto& [label, probability] : channel().GetSamplingDistribution(channelInfidelity, 2, 0.0)) {
@@ -2054,8 +2054,11 @@ static void InitializeFamilyFixture(Encoding& encoding, Noise& noise, const std:
 
 ////////////////////////////////////////////////////////////
 /// @brief Correlated rewrites keep the sign of an edge above probability one half.
+///
+/// The rare joint fault gives P(x edge | z edge) = 0.2, below both 1/2 and P(x edge) = 0.75. The likely
+/// joint fault gives P(x edge | z edge) = 0.92, above P(x edge) = 0.75.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, CorrelatedRewriteKeepsNegativeEdgeSign) {
+TEST(MWPMMatching, CorrelatedRewriteKeepsNegativeEdgeSign) {
   RESOURCES_PATH /= "CorrelatedRewriteKeepsNegativeEdgeSign";
   Encoding encoding("None");
   Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {0.8, 0.8, 1}, "ChannelInfidelity(WRST)");
@@ -2064,13 +2067,11 @@ TEST(RevisedFixes, CorrelatedRewriteKeepsNegativeEdgeSign) {
   const Detector x = BuildFamilyDetector(1, DetectorFamily::XCheck);
   const QubitPauliCorrections flip = {{{0}, {'X'}}};
 
-  // The rare joint fault gives P(x edge | z edge) = 0.2, below both 1/2 and P(x edge) = 0.75.
   MWPM belowOneHalf({BuildFamilyFaultEvent(0, 0.1, {z, x}, flip), BuildFamilyFaultEvent(1, 1.0, {x})}, noise);
   EXPECT_NO_THROW(belowOneHalf.Decode({z}));
   EXPECT_EQ(belowOneHalf.Decode({z}), flip);
   EXPECT_TRUE(belowOneHalf.Decode({}).empty());
 
-  // The likely joint fault gives P(x edge | z edge) = 0.92, above P(x edge) = 0.75.
   MWPM aboveMarginal({BuildFamilyFaultEvent(0, 1.0, {z, x}, flip), BuildFamilyFaultEvent(1, 0.1, {x})}, noise);
   EXPECT_NO_THROW(aboveMarginal.Decode({z, x}));
   EXPECT_EQ(aboveMarginal.Decode({z, x}), flip);
@@ -2081,19 +2082,23 @@ TEST(RevisedFixes, CorrelatedRewriteKeepsNegativeEdgeSign) {
 /// @brief Correlated matching cannot override the correction of up to (d-1)/2 faults.
 ///
 /// A common fault pairs a Z-check edge with every X-check edge except the rare ones, so selecting
-/// that Z-check edge makes the longer logical path cheaper than the correct rare edges.
+/// that Z-check edge makes the longer logical path cheaper than the correct rare edges. At distance 3
+/// (boundary -(flip)- x0 - x1 - boundary) one fault stays correctable; at distance 5
+/// (boundary -(flip)- x0 - x1 - x2 - x3 - boundary) two faults do.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, EdgeCountCheckKeepsCorrectableFaults) {
+TEST(MWPMMatching, EdgeCountCheckKeepsCorrectableFaults) {
   RESOURCES_PATH /= "EdgeCountCheckKeepsCorrectableFaults";
   Encoding encoding("None");
   Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {1e-6, 1e-6, 1}, "ChannelInfidelity(WRST)");
   InitializeFamilyFixture(encoding, noise, 5);
-  const auto x = [](const std::uint16_t index) { return BuildFamilyDetector(index, DetectorFamily::XCheck); };
+  const auto XDetector = [](const std::uint16_t index) {
+    return BuildFamilyDetector(index, DetectorFamily::XCheck);
+  };
   const Detector first = BuildFamilyDetector(10, DetectorFamily::ZCheck);
   const Detector second = BuildFamilyDetector(11, DetectorFamily::ZCheck);
   const QubitPauliCorrections flip = {{{0}, {'Z'}}};
 
-  const auto expectCorrect = [&](const std::vector<FaultEvent>& events, const std::size_t faults) {
+  const auto ExpectCorrect = [&](const std::vector<FaultEvent>& events, const std::size_t faults) {
     MWPM decoder(events, noise);
     for (std::size_t i = 0; i < events.size(); ++i) {
       const auto& a = events[i].outcomes.front();
@@ -2112,29 +2117,27 @@ TEST(RevisedFixes, EdgeCountCheckKeepsCorrectableFaults) {
     }
   };
 
-  // Distance 3: boundary -(flip)- x0 - x1 - boundary. One fault must stay correctable.
-  expectCorrect(
-      {BuildFamilyFaultEvent(0, 1.0, {first, x(0)}, flip),
-       BuildFamilyFaultEvent(1, 1.0, {first, x(0), x(1)}),
-       BuildFamilyFaultEvent(2, 0.02, {first, x(1)}),
+  ExpectCorrect(
+      {BuildFamilyFaultEvent(0, 1.0, {first, XDetector(0)}, flip),
+       BuildFamilyFaultEvent(1, 1.0, {first, XDetector(0), XDetector(1)}),
+       BuildFamilyFaultEvent(2, 0.02, {first, XDetector(1)}),
        BuildFamilyFaultEvent(3, 1.0, {}),
        BuildFamilyFaultEvent(4, 1.0, {})},
       1);
 
-  // Distance 5: boundary -(flip)- x0 - x1 - x2 - x3 - boundary. Two faults must stay correctable.
-  expectCorrect(
-      {BuildFamilyFaultEvent(0, 1.0, {first, x(0)}, flip),
-       BuildFamilyFaultEvent(1, 1.0, {first, x(0), x(1)}),
-       BuildFamilyFaultEvent(2, 1.0, {second, x(1), x(2)}),
-       BuildFamilyFaultEvent(3, 0.02, {first, x(2), x(3)}),
-       BuildFamilyFaultEvent(4, 0.02, {second, x(3)})},
+  ExpectCorrect(
+      {BuildFamilyFaultEvent(0, 1.0, {first, XDetector(0)}, flip),
+       BuildFamilyFaultEvent(1, 1.0, {first, XDetector(0), XDetector(1)}),
+       BuildFamilyFaultEvent(2, 1.0, {second, XDetector(1), XDetector(2)}),
+       BuildFamilyFaultEvent(3, 0.02, {first, XDetector(2), XDetector(3)}),
+       BuildFamilyFaultEvent(4, 0.02, {second, XDetector(3)})},
       2);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief A synthetic boundary edge keeps probability 1e-12 even when it carries an active fault label.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, SyntheticBoundaryKeepsFixedProbability) {
+TEST(MWPMMatching, SyntheticBoundaryKeepsFixedProbability) {
   RESOURCES_PATH /= "SyntheticBoundaryKeepsFixedProbability";
   Encoding encoding("None");
   Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {0.001, 0.1, 2}, "ChannelInfidelity(WRST)");

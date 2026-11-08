@@ -233,8 +233,8 @@ void StochasticStabilizer::LoadStabilizerRatiosFromFile(const std::filesystem::p
     if (!file.read(
             label.data(), CheckedIntegerCast<std::streamsize>(labelLength, "StochasticStabilizer ratio label bytes")) ||
         !file.read(reinterpret_cast<char*>(&weight), sizeof(weight)) || !ChannelBaseIsFiniteChannelDouble(weight) ||
-        weight <= 0.0 ||
-        label == "I" || !GetStabilizerChannelPTMs(1).contains(label) || !loadedRatios.emplace(label, weight).second) {
+        weight <= 0.0 || label == "I" || !GetStabilizerChannelPTMs(1).contains(label) ||
+        !loadedRatios.emplace(label, weight).second) {
       throw std::runtime_error("StochasticStabilizer::LoadStabilizerRatiosFromFile: invalid ratio entry.");
     }
   }

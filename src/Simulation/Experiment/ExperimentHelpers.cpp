@@ -750,7 +750,7 @@ std::optional<std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>> Re
   if (!input) {
     throw std::runtime_error("Cannot read complete import-cache payload.");
   }
-  // Counts, ordered keys, length and checksum have been checked before the legacy parser runs.
+  // Counts, ordered keys, length and checksum have been checked before the stratified parser runs.
   return ReadStratifiedRejectionResults(payloadPath);
 }
 

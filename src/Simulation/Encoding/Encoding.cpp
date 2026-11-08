@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 
 std::vector<std::string> Encoding::FilterSupportedDecoders(
@@ -137,6 +138,21 @@ double Encoding::GetLargeFaultFidelity(const std::string& encodingScheme) {
   const auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingScheme);
   (void)(encodingArgs);
   return (encodingType == "None" || encodingType == "CliNR") ? 0.0 : 0.5;
+}
+
+std::optional<std::pair<double, double>> Encoding::GetCoherentOnsetConstant(
+    const std::string& encodingScheme,
+    const std::string& localizationIdentifier) {
+  static const std::map<std::pair<std::string, std::string>, std::pair<double, double>> constants = {
+      {{"RepetitionCode", "GateLevel(0)"}, {2.28, 1.23}},
+      {{"RepetitionCode", "GateLevel(1)"}, {4.76, 1.54}},
+      {{"RotatedSurfaceCode", "GateLevel(0)"}, {4.78, 1.25}},
+      {{"RotatedSurfaceCode", "GateLevel(1)"}, {2.22, 1.30}}};
+  const auto constant = constants.find({ParseParameterizedIdentifier(encodingScheme).first, localizationIdentifier});
+  if (constant == constants.end()) {
+    return std::nullopt;
+  }
+  return constant->second;
 }
 
 std::function<double(std::size_t)> Encoding::GetAcceptancePredictor(

@@ -200,11 +200,18 @@ std::vector<std::vector<double>> GetCollatedData(
 /// (BuildSignedAcceptancePredictor()), so non-stabilizer channels can give negative entries, which are
 /// retained; FourTwoTwo keeps P(k)P(A|k). IS/RIS strata are conditional fidelities only for unit weights.
 /// Each physical point is projected over only its own fault distribution. Bounded-model encodings
-/// without rejection fit one curve to the strata pooled across points (PoolStrataAcrossStrengths()),
-/// weighted by the P(k) mass summed over every point, and use it at every point; an assumed endpoint
-/// leaves the pool when the model's tail is positive. Other encodings fit each point to its own
-/// strata. Each reference strength's fault-scaling exponent comes from
-/// Experiment::GetCollationFaultProbabilityScalingExponent().
+/// without rejection fit one curve to the strata pooled across points (PoolStrataAcrossStrengths())
+/// and use it at every point; an assumed endpoint leaves the pool when the model's tail is positive.
+/// FourTwoTwo pools the same way when every location keeps fixed fault-type ratios
+/// (Experiment::HasFixedFaultTypeRatios()), and then also pools its accepted and attempted
+/// configurations per fault count across the reference strengths before fitting P(A|k). Where
+/// Experiment::UsesStrengthDependentModel() holds, one strength-dependent curve is fitted to every point's
+/// strata (FitStrengthDependentModel()), its large-fault fidelity read from the pooled bounded fit at k = N.
+/// Other encodings fit each point to its own strata. Each reference strength's fault-scaling exponent comes
+/// from Experiment::GetCollationFaultProbabilityScalingExponent(). Every logical point is then summarized from
+/// its draws after each sampled curve is made nondecreasing in infidelity across points
+/// (ProjectLogicalDrawsMonotone()); a reused point contributes its stored draws, and is rewritten when that
+/// changes it.
 /// Each fit selects its endpoint from the largest imported fault count with accepted trials.
 /// NIS may instead recover a measured full-fault endpoint from reference statistics when the
 /// reference and target share the same conditional fault distribution; the recovered endpoint keeps
@@ -434,6 +441,26 @@ std::function<double(std::size_t)> BuildSignedAcceptancePredictor(
     const std::function<double(std::size_t)>& acceptancePredictor,
     const std::map<std::size_t, ExperimentStats>& faultData,
     const std::function<double(std::size_t)>& weightDenormalization,
+    double confidenceLevel);
+
+////////////////////////////////////////////////////////////
+/// @brief Makes every sampled logical curve nondecreasing in infidelity and summarizes each point from its draws.
+///
+/// Draw @c s of every point, taken in increasing physical-metric key order, forms one sampled curve. Each curve
+/// is replaced by its least-squares closest curve in log logical infidelity that never decreases with the
+/// physical metric (pool-adjacent violators, equal weights); draws outside a pooled block keep their values.
+/// A point without a full set of draws enters every curve as its own mean. Each point's mean becomes the median of
+/// its projected draws, its variance their sample variance, and its bounds their central @p confidenceLevel
+/// interval; the projected draws replace the point's draws. Nothing changes when no point has two or more draws.
+///
+/// @param stats Logical-fidelity summaries keyed by quantized physical metric; updated in place.
+/// @param draws Logical-fidelity draws keyed by quantized physical metric; updated in place.
+/// @param confidenceLevel Two-sided interval level in percent.
+/// @return Keys whose summary or draws changed.
+////////////////////////////////////////////////////////////
+std::set<std::int64_t> ProjectLogicalDrawsMonotone(
+    std::map<std::int64_t, EstimatorStats>& stats,
+    std::map<std::int64_t, std::vector<double>>& draws,
     double confidenceLevel);
 
 ////////////////////////////////////////////////////////////

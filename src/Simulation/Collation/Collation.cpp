@@ -350,12 +350,11 @@ void Collation(
                 infidelities.push_back(1.0 - fidelity);
               }
             }
-            if (infidelities.size() < 2) {
-              break;
-            }
             parameterDraws[context] = std::move(infidelities);
           }
-          if (parameterDraws.size() == components.size()) {
+          if (std::any_of(parameterDraws.begin(), parameterDraws.end(), [](const auto& entry) {
+                return entry.second.size() >= 2;
+              })) {
             draws[parameter] = std::move(parameterDraws);
             uncertainty["drawParameters"].push_back(parameter);
           }
@@ -777,6 +776,83 @@ std::function<double(std::size_t)> BuildSignedAcceptancePredictor(
   };
 }
 
+std::set<std::int64_t> ProjectLogicalDrawsMonotone(
+    std::map<std::int64_t, EstimatorStats>& stats,
+    std::map<std::int64_t, std::vector<double>>& draws,
+    double confidenceLevel) {
+  std::size_t drawCount = 0;
+  for (const auto& [key, values] : draws) {
+    if (stats.contains(key)) {
+      drawCount = std::max(drawCount, values.size());
+    }
+  }
+  std::set<std::int64_t> changed;
+  if (drawCount < 2) {
+    return changed;
+  }
+  std::vector<std::int64_t> keys;
+  std::vector<std::vector<double>> fidelities;
+  for (const auto& [key, point] : stats) {
+    const auto found = draws.find(key);
+    const bool sampled = (found != draws.end() && found->second.size() == drawCount);
+    keys.push_back(key);
+    fidelities.push_back(sampled ? found->second : std::vector<double>(drawCount, point.mean));
+  }
+  std::vector<std::vector<double>> projected = fidelities;
+  for (std::size_t draw = 0; draw < drawCount; ++draw) {
+    std::vector<double> value;
+    std::vector<std::size_t> count;
+    for (const auto& lane : fidelities) {
+      value.push_back(std::log(std::max(1.0 - lane[draw], 1e-300)));
+      count.push_back(1);
+      while (value.size() > 1 && value[value.size() - 2] > value.back()) {
+        const std::size_t merged = count[count.size() - 2] + count.back();
+        const double pooled = (value[value.size() - 2] * count[count.size() - 2] + value.back() * count.back()) /
+            static_cast<double>(merged);
+        value.pop_back();
+        count.pop_back();
+        value.back() = pooled;
+        count.back() = merged;
+      }
+    }
+    std::size_t index = 0;
+    for (std::size_t block = 0; block < value.size(); ++block) {
+      for (std::size_t member = 0; member < count[block]; ++member) {
+        if (count[block] > 1) {
+          projected[index][draw] = std::clamp(1.0 - std::exp(value[block]), 0.0, 1.0);
+        }
+        ++index;
+      }
+    }
+  }
+  const double tailFraction = std::clamp((100.0 - confidenceLevel) / 200.0, 0.0, 0.5);
+  for (std::size_t lane = 0; lane < keys.size(); ++lane) {
+    std::vector<double> sorted = projected[lane];
+    std::sort(sorted.begin(), sorted.end());
+    const double median =
+        ((drawCount % 2) ? sorted[drawCount / 2] : 0.5 * (sorted[drawCount / 2 - 1] + sorted[drawCount / 2]));
+    const double average = std::accumulate(sorted.begin(), sorted.end(), 0.0) / static_cast<double>(drawCount);
+    double squares = 0.0;
+    for (const double fidelity : sorted) {
+      squares += (fidelity - average) * (fidelity - average);
+    }
+    EstimatorStats summary = stats.at(keys[lane]);
+    summary.mean = median;
+    summary.variance = squares / static_cast<double>(drawCount - 1);
+    summary.lowerCI = sorted[static_cast<std::size_t>(std::floor(tailFraction * (drawCount - 1)))];
+    summary.upperCI = sorted[static_cast<std::size_t>(std::ceil((1.0 - tailFraction) * (drawCount - 1)))];
+    auto& point = stats.at(keys[lane]);
+    const auto found = draws.find(keys[lane]);
+    if (point.mean != summary.mean || point.variance != summary.variance || point.lowerCI != summary.lowerCI ||
+        point.upperCI != summary.upperCI || found == draws.end() || found->second != projected[lane]) {
+      changed.insert(keys[lane]);
+    }
+    point = summary;
+    draws[keys[lane]] = std::move(projected[lane]);
+  }
+  return changed;
+}
+
 void CollateData(
     Experiment& experiment,
     const std::string& circuitConfig,
@@ -883,7 +959,6 @@ void CollateData(
     const bool protectedFidelity = ParseParameterizedIdentifier(encodingScheme).first == "FourTwoTwoCode";
     std::map<std::int64_t, std::vector<std::pair<std::size_t, double>>> faultDistributionsByChannel;
     std::map<std::int64_t, std::map<std::size_t, std::pair<double, std::optional<double>>>> stratumSamplesByChannel;
-    std::map<std::int64_t, std::vector<std::pair<std::size_t, double>>> proposalDistributionsByChannel;
     std::map<std::int64_t, double> meanFaultProbabilities;
     std::map<std::int64_t, CollatedSeries> acceptanceByChannel;
     std::map<std::int64_t, CollatedSeries> acceptanceObservationsByChannel;
@@ -905,6 +980,34 @@ void CollateData(
       }
     }
 
+    const bool pooledProtected = (protectedFidelity && experiment.HasFixedFaultTypeRatios());
+    std::map<std::int64_t, std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>> importedByReference;
+    std::map<std::size_t, ExperimentStats> pooledAcceptance;
+    if (pooledProtected && encodingSupportsRejection) {
+      for (const double noiseParameter : noiseParameters) {
+        const auto relevantFaultCounts = experiment.GetFaultCountsWithDataOnDisk(noiseParameter, decoderName);
+        if (relevantFaultCounts.empty()) {
+          continue;
+        }
+        if (useIS || useRIS) {
+          experiment.UpdateNoiseParameter(noiseParameter, *relevantFaultCounts.begin());
+        }
+        auto imported = experiment.Import(
+            noiseParameter,
+            experiment.GetChannelInfidelityList(noiseParameter),
+            relevantFaultCounts,
+            decoderName,
+            batchSize);
+        if (!imported.empty()) {
+          for (const auto& [faultCount, stats] : imported.begin()->second) {
+            pooledAcceptance[faultCount].totalNumTrials += stats.totalNumTrials;
+            pooledAcceptance[faultCount].totalConfigurationAttempts += stats.totalConfigurationAttempts;
+          }
+        }
+        importedByReference[QuantizeDouble(noiseParameter)] = std::move(imported);
+      }
+    }
+
     for (const double noiseParameter : noiseParameters) {
       const auto coveredChannelInfidelities = experiment.GetChannelInfidelityList(noiseParameter);
       const auto relevantFaultCounts = experiment.GetFaultCountsWithDataOnDisk(noiseParameter, decoderName);
@@ -920,7 +1023,7 @@ void CollateData(
           experiment.GetExperimentPaths().at(Decoding::ConstructDecoderIdentifier(decoderName)) /
           ToScientificString(noiseParameter);
       std::ostringstream sourceState;
-      sourceState << "collation-v10:" << std::setprecision(17) << noiseParameter << ':' << confidenceLevel << ':'
+      sourceState << "collation:" << std::setprecision(17) << noiseParameter << ':' << confidenceLevel << ':'
                   << convergenceThreshold << ':';
       for (const auto count : relevantFaultCounts) {
         sourceState << count << ':'
@@ -934,8 +1037,12 @@ void CollateData(
         pointDataSets[QuantizeDouble(target)] = sourceState.str();
         pointScalingExponents[QuantizeDouble(target)] = referenceScalingExponent;
       }
+      const auto imported = importedByReference.find(QuantizeDouble(noiseParameter));
       const auto allResults =
-          experiment.Import(noiseParameter, coveredChannelInfidelities, relevantFaultCounts, decoderName, batchSize);
+          ((imported != importedByReference.end())
+               ? std::move(imported->second)
+               : experiment.Import(
+                     noiseParameter, coveredChannelInfidelities, relevantFaultCounts, decoderName, batchSize));
 
       for (const double channelInfidelity : coveredChannelInfidelities) {
         const std::int64_t quantizedChannelInfidelity = QuantizeDouble(channelInfidelity);
@@ -965,7 +1072,8 @@ void CollateData(
           std::vector<double> acceptanceFaultCountValues;
           std::vector<double> rawAcceptanceRates;
           std::vector<double> fittedAcceptanceRates;
-          for (const auto& [faultCount, stats] : channelFaultData) {
+          const auto& acceptanceData = (pooledProtected ? pooledAcceptance : channelFaultData);
+          for (const auto& [faultCount, stats] : acceptanceData) {
             const double configurationAttempts = stats.totalConfigurationAttempts;
             const double numAccepted = stats.totalNumTrials;
             if (!std::isfinite(numAccepted) || !std::isfinite(configurationAttempts) || numAccepted < 0.0 ||
@@ -1028,11 +1136,9 @@ void CollateData(
                 circuitConfig + " / " + encodingScheme + " at channel infidelity " +
                 ToScientificString(channelInfidelity) + "; the physical acceptance probability is unresolved.");
           }
-          proposalDistributionsByChannel[quantizedChannelInfidelity] =
-              BuildConditionalFaultDistribution(faultDistribution, acceptancePredictor);
           faultDistribution =
               (signedProjection ? BuildConditionalFaultDistribution(faultDistribution, signedAcceptancePredictor)
-                                : proposalDistributionsByChannel[quantizedChannelInfidelity]);
+                                : BuildConditionalFaultDistribution(faultDistribution, acceptancePredictor));
         }
 
         faultDistributionsByChannel[quantizedChannelInfidelity] = faultDistribution;
@@ -1114,8 +1220,10 @@ void CollateData(
     }
 
     const bool poolStrata =
-        (Encoding::UsesBoundedStretchedModel(encodingScheme) && !encodingSupportsRejection && !protectedFidelity);
-    if (poolStrata) {
+        ((Encoding::UsesBoundedStretchedModel(encodingScheme) && !encodingSupportsRejection && !protectedFidelity) ||
+         pooledProtected);
+    const bool strengthDependent = experiment.UsesStrengthDependentModel(decoderName, circuitConfig);
+    if (poolStrata || strengthDependent) {
       std::set<std::string> dataSets;
       for (const auto& [key, dataSet] : pointDataSets) {
         dataSets.insert(dataSet);
@@ -1160,8 +1268,6 @@ void CollateData(
 
       using Samples = std::map<std::size_t, std::pair<double, std::optional<double>>>;
       using Distributions = std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>>;
-      const auto& fitWeightsByChannel =
-          (encodingSupportsRejection ? proposalDistributionsByChannel : faultDistributionsByChannel);
       const auto ReuseStoredPoint = [&](std::int64_t channelKey) {
         const auto pointDirectory = collatedDataDir / ToScientificString(RepresentativeDouble(channelKey));
         std::ifstream pointIn(pointDirectory / (estimator + "_Point.txt"));
@@ -1173,6 +1279,18 @@ void CollateData(
             storedSource != pointSourceStates.at(channelKey) ||
             !FaultCountDataMatches(pointDirectory / (estimator + "_FaultCount.bin"), confidenceLevel)) {
           return false;
+        }
+        std::string line;
+        std::getline(pointIn, line);
+        std::vector<double> storedDraws;
+        if (std::getline(pointIn, line)) {
+          std::istringstream values(line);
+          for (double fidelity; values >> fidelity;) {
+            storedDraws.push_back(fidelity);
+          }
+        }
+        if (storedDraws.size() >= 2) {
+          logicalDrawsByEstimator[estimator][channelKey] = std::move(storedDraws);
         }
         estimatorStatsByPhysicalMetric[channelKey] = storedStats;
         reusedPoints[estimator].insert(channelKey);
@@ -1190,7 +1308,7 @@ void CollateData(
             circuitConfig,
             decoderName,
             faultCounts,
-            protectedFidelity ? fitWeightsByChannel.at(channelKey) : std::vector<std::pair<std::size_t, double>>{},
+            {},
             {endpointFaultCount, true},
             distributions,
             convergenceThreshold,
@@ -1207,6 +1325,59 @@ void CollateData(
         }
         return fittedSeries;
       };
+
+      if (strengthDependent && faultDataByChannel.size() > 1) {
+        bool reusable = true;
+        for (const auto& [channelKey, channelData] : faultDataByChannel) {
+          (void)channelData;
+          reusable = (ReuseStoredPoint(channelKey) && reusable);
+        }
+        if (reusable) {
+          return;
+        }
+        std::vector<StrengthStrata> strengths;
+        std::vector<StrengthDependentStrata> inputs;
+        std::vector<std::int64_t> keys;
+        Distributions distributions;
+        std::size_t endpointFaultCount = 0;
+        for (const auto& [channelKey, channelData] : faultDataByChannel) {
+          reusedPoints[estimator].erase(channelKey);
+          const auto samplesIt = stratumSamplesByChannel.find(channelKey);
+          const Samples samples = ((samplesIt == stratumSamplesByChannel.end()) ? Samples{} : samplesIt->second);
+          const auto dataSet = pointDataSets.find(channelKey);
+          strengths.push_back(
+              {((dataSet == pointDataSets.end()) ? std::to_string(channelKey) : dataSet->second),
+               channelData,
+               samples});
+          StrengthDependentStrata input;
+          input.distribution = faultDistributionsByChannel.at(channelKey);
+          input.faultData = channelData;
+          for (const auto& [faultCount, sample] : samples) {
+            input.runs[faultCount] = sample.first;
+          }
+          inputs.push_back(std::move(input));
+          keys.push_back(channelKey);
+          distributions.emplace_back(RepresentativeDouble(channelKey), faultDistributionsByChannel.at(channelKey));
+          endpointFaultCount = std::max(endpointFaultCount, endpointsByChannel.at(channelKey));
+        }
+        const auto pooled = PoolStrataAcrossStrengths(strengths);
+        const auto shared =
+            Fit(pooled.faultData, pooled.samples, keys.front(), distributions, endpointFaultCount, false);
+        const auto points = FitStrengthDependentModel(
+            inputs,
+            shared[1].front(),
+            shared[1].back(),
+            experiment.GetFaultLocationCount(),
+            confidenceLevel,
+            faultCounts);
+        for (std::size_t index = 0; index < keys.size(); ++index) {
+          const auto& [median, variance, lower, upper] = points[index].logicalSummary;
+          estimatorStatsByPhysicalMetric[keys[index]] = {median, variance, lower, upper};
+          logicalDrawsByEstimator[estimator][keys[index]] = points[index].logicalDraws;
+          fitSeriesByChannel[keys[index]] = points[index].fitSeries;
+        }
+        return;
+      }
 
       if (poolStrata && faultDataByChannel.size() > 1) {
         bool reusable = true;
@@ -1281,6 +1452,11 @@ void CollateData(
           logicalEstimatorStatsByEstimator[estimator],
           fitSeriesByEstimator[estimator]);
     }
+    std::map<std::string, std::set<std::int64_t>> reprojectedPointsByEstimator;
+    for (const auto& estimator : estimators) {
+      reprojectedPointsByEstimator[estimator] = ProjectLogicalDrawsMonotone(
+          logicalEstimatorStatsByEstimator[estimator], logicalDrawsByEstimator[estimator], confidenceLevel);
+    }
     if (!Quiet()) {
       for (const auto& [estimator, failing] : guaranteeFailsAtByEstimator) {
         if (failing) {
@@ -1340,7 +1516,8 @@ void CollateData(
         probability[1].push_back(p);
       }
       for (const auto& estimator : estimators) {
-        if (!reusedPoints[estimator].contains(quantizedChannelInfidelity)) {
+        const bool reused = reusedPoints[estimator].contains(quantizedChannelInfidelity);
+        if (!reused) {
           WriteFaultCountData(
               collatedDataDir / channelInfidelityString / (estimator + "_FaultCount.bin"),
               {exactSeriesByEstimator.at(estimator).at(quantizedChannelInfidelity),
@@ -1352,6 +1529,8 @@ void CollateData(
                encodingSupportsRejection ? acceptanceByChannel.at(quantizedChannelInfidelity) : CollatedSeries(3),
                encodingSupportsRejection ? acceptanceObservationsByChannel.at(quantizedChannelInfidelity)
                                          : CollatedSeries(3)});
+        }
+        if (!reused || reprojectedPointsByEstimator[estimator].contains(quantizedChannelInfidelity)) {
           const auto& pointStats = logicalEstimatorStatsByEstimator.at(estimator).at(quantizedChannelInfidelity);
           const auto pointFile = collatedDataDir / channelInfidelityString / (estimator + "_Point.txt");
           std::ofstream pointOut(pointFile.string() + ".tmp");
@@ -1393,15 +1572,15 @@ void CollateData(
           yUpperCIValuesByEstimator.at(estimator));
     }
 
-    const std::filesystem::path legacyCollatedDataFile = collatedDataDir / "Collated_Data.txt";
-    const std::filesystem::path legacyFitDataFile = collatedDataDir / "Fit_Data.txt";
+    const std::filesystem::path singleCollatedDataFile = collatedDataDir / "Collated_Data.txt";
+    const std::filesystem::path singleFitDataFile = collatedDataDir / "Fit_Data.txt";
     if (estimators.size() == 1) {
       const auto& [collatedSeries, fitSeries] = physicalSeriesByEstimator.at(estimators.front());
-      WriteData(legacyCollatedDataFile, collatedSeries);
-      WriteData(legacyFitDataFile, fitSeries);
+      WriteData(singleCollatedDataFile, collatedSeries);
+      WriteData(singleFitDataFile, fitSeries);
     } else {
-      std::filesystem::remove(legacyCollatedDataFile);
-      std::filesystem::remove(legacyFitDataFile);
+      std::filesystem::remove(singleCollatedDataFile);
+      std::filesystem::remove(singleFitDataFile);
     }
   }
 }

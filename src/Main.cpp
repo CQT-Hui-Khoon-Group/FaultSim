@@ -130,7 +130,8 @@ void Simulate(const Configurator& cfg) {
                       cfg.minFaultCount,
                       cfg.maxFaultCount,
                       cfg.noisePlacement,
-                      cfg.decompositionApproximationTolerance);
+                      cfg.decompositionApproximationTolerance,
+                      cfg.maxWorkers);
                 } else {
                   DirectSimulation(
                       resolvedCircuitConfig,
@@ -146,7 +147,8 @@ void Simulate(const Configurator& cfg) {
                       cfg.estimators,
                       cfg.parallel,
                       cfg.noisePlacement,
-                      cfg.decompositionApproximationTolerance);
+                      cfg.decompositionApproximationTolerance,
+                      cfg.maxWorkers);
                 }
 
                 if (!Quiet()) {

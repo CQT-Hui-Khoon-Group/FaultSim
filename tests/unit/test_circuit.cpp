@@ -2016,7 +2016,8 @@ TEST_F(CircuitTest, MemoryDataAggregation) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Component draws set the AVG band draw by draw, keeping skewed intervals off zero.
+/// @brief Component draws set the AVG curve and band draw by draw (median and quantiles), keeping skewed intervals
+///        off zero.
 ////////////////////////////////////////////////////////////
 TEST_F(CircuitTest, MemoryAverageBandUsesComponentDraws) {
   std::vector<double> drawsA;
@@ -2037,10 +2038,34 @@ TEST_F(CircuitTest, MemoryAverageBandUsesComponentDraws) {
     combined.push_back(0.5 * (drawsA[i] + drawsB[i]));
   }
   std::sort(combined.begin(), combined.end());
-  EXPECT_DOUBLE_EQ(drawn[1][0], 0.01);
-  EXPECT_DOUBLE_EQ(drawn[3][0], std::min(combined[static_cast<std::size_t>(std::floor(0.025 * 199))], 0.01));
-  EXPECT_DOUBLE_EQ(drawn[4][0], std::max(combined[static_cast<std::size_t>(std::ceil(0.975 * 199))], 0.01));
+  EXPECT_DOUBLE_EQ(drawn[1][0], 0.5 * (combined[99] + combined[100]));
+  EXPECT_DOUBLE_EQ(drawn[3][0], combined[static_cast<std::size_t>(std::floor(0.025 * 199))]);
+  EXPECT_DOUBLE_EQ(drawn[4][0], combined[static_cast<std::size_t>(std::ceil(0.975 * 199))]);
   EXPECT_GT(drawn[3][0], 0.008);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A component without draws (an exact fit) enters every AVG draw as its own value.
+////////////////////////////////////////////////////////////
+TEST_F(CircuitTest, MemoryAverageBandHoldsExactComponentConstant) {
+  std::vector<double> drawsA;
+  for (int i = 0; i < 200; ++i) {
+    drawsA.push_back(0.008 + 0.0002 * (i % 20));
+  }
+  std::unordered_map<std::string, std::vector<std::vector<double>>> data;
+  data["Memory(+X)"] = {{0.01}, {0.01}, {0.03}, {0.008}, {0.4}};
+  data["Memory(-X)"] = {{0.01}, {0.002}, {0.0}, {0.002}, {0.002}};
+  const ComponentDraws draws = {{0.01, {{"Memory(+X)", drawsA}, {"Memory(-X)", {}}}}};
+  const auto drawn = Memory::AggregateData(MEMORY_AVG, data, {2, 3, 4}, 95.0, nullptr, &draws);
+  std::vector<double> combined;
+  for (const double draw : drawsA) {
+    combined.push_back(0.5 * (draw + 0.002));
+  }
+  std::sort(combined.begin(), combined.end());
+  EXPECT_DOUBLE_EQ(drawn[1][0], 0.5 * (combined[99] + combined[100]));
+  EXPECT_DOUBLE_EQ(drawn[3][0], combined[static_cast<std::size_t>(std::floor(0.025 * 199))]);
+  EXPECT_DOUBLE_EQ(drawn[4][0], combined[static_cast<std::size_t>(std::ceil(0.975 * 199))]);
+  EXPECT_GT(drawn[3][0], 0.0) << "the lower band edge comes from the combined draws";
 }
 
 ////////////////////////////////////////////////////////////
@@ -2322,7 +2347,7 @@ TEST_F(CircuitTest, RandomDataAggregation) {
 ////////////////////////////////////////////////////////////
 /// @brief Full 36-context covariance propagates a common shift through the worst-state projection.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, WorstMemoryUsesCrossPauliCovariance) {
+TEST(WorstMemoryCovariance, WorstMemoryUsesCrossPauliCovariance) {
   std::unordered_map<std::string, std::vector<std::vector<double>>> series;
   ComponentCovariances covariance;
   const auto contexts = Memory::GetComponentCircuitConfigurations("WRST");

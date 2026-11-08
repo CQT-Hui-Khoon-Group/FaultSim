@@ -220,8 +220,7 @@ std::vector<Eigen::MatrixXcd> JointComposition::GenerateKrausOperators(double ch
     const {
   const double maximumLatentStrength = GetMaximumLatentStrength();
   const double strengthTolerance = 64.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, maximumLatentStrength);
-  if (channelStrength < 0.0 ||
-      channelStrength > maximumLatentStrength + strengthTolerance) {
+  if (channelStrength < 0.0 || channelStrength > maximumLatentStrength + strengthTolerance) {
     throw std::invalid_argument(
         "JointComposition::GenerateKrausOperators: latent strength is outside the ratio-constrained interval.");
   }
@@ -260,8 +259,7 @@ std::vector<Eigen::MatrixXcd> JointComposition::GenerateKrausOperators(double ch
     Eigen::MatrixXcd childCompleteness = Eigen::MatrixXcd::Zero(operatorDimension, operatorDimension);
     for (const Eigen::MatrixXcd& krausOperator : childKraus) {
       if (krausOperator.rows() != operatorDimension || krausOperator.cols() != operatorDimension) {
-        throw std::runtime_error(
-            "JointComposition::GenerateKrausOperators: child Kraus dimensions are invalid.");
+        throw std::runtime_error("JointComposition::GenerateKrausOperators: child Kraus dimensions are invalid.");
       }
       childCompleteness += krausOperator.adjoint() * krausOperator;
     }
@@ -293,8 +291,7 @@ std::vector<Eigen::MatrixXcd> JointComposition::GenerateKrausOperators(double ch
     for (const auto& childKraus : childKrausSets) {
       const Eigen::MatrixXd childPtm = ComputePauliTransferMatrix(childKraus);
       if (childPtm.rows() != ptmDimension || childPtm.cols() != ptmDimension) {
-        throw std::runtime_error(
-            "JointComposition::GenerateKrausOperators: child PTM dimensions are invalid.");
+        throw std::runtime_error("JointComposition::GenerateKrausOperators: child PTM dimensions are invalid.");
       }
       composedPtm *= childPtm;
     }
@@ -304,8 +301,7 @@ std::vector<Eigen::MatrixXcd> JointComposition::GenerateKrausOperators(double ch
   Eigen::MatrixXcd completeness = Eigen::MatrixXcd::Zero(operatorDimension, operatorDimension);
   for (const Eigen::MatrixXcd& krausOperator : composedKrausOperators) {
     if (krausOperator.rows() != operatorDimension || krausOperator.cols() != operatorDimension) {
-      throw std::runtime_error(
-          "JointComposition::GenerateKrausOperators: completed Kraus dimensions are invalid.");
+      throw std::runtime_error("JointComposition::GenerateKrausOperators: completed Kraus dimensions are invalid.");
     }
     completeness += krausOperator.adjoint() * krausOperator;
   }

@@ -140,9 +140,11 @@ class Experiment {
     ///
     /// @param batchSize Number of encoding runs to execute.
     /// @param parallel Indicator for parallel execution (if true) or serial execution (if false).
+    /// @param maxWorkers Upper bound on parallel workers, each holding its own circuit and decoder copy;
+    ///        0 uses one fewer than the hardware threads.
     /// @throws std::invalid_argument If @p batchSize is zero.
     ////////////////////////////////////////////////////////////
-    void Run(std::size_t batchSize, bool parallel);
+    void Run(std::size_t batchSize, bool parallel, std::size_t maxWorkers = 0);
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves reference noise parameters for this experiment.
@@ -324,9 +326,10 @@ class Experiment {
     /// @brief Fits the encoding-selected model to configured-estimator fault-count observations.
     ///
     /// None, CliNR, repetition, Steane and surface codes use the bounded stretched model
-    /// (GetBoundedStretchedFidelityPredictor()); FourTwoTwo uses its protected robust decay. The left
-    /// asymptote is the circuit ideal for @p circuitConfig. Fits remain constituent-specific,
-    /// including parameter-dependent channels.
+    /// (GetBoundedStretchedFidelityPredictor()); FourTwoTwo uses its protected robust decay, fitted to several
+    /// strengths together only when every location keeps fixed fault-type ratios (HasFixedFaultTypeRatios()). The left
+    /// asymptote is the circuit ideal for @p circuitConfig.
+    /// Fits remain constituent-specific, including parameter-dependent channels.
     /// Curve samples retain their common sample index across fault counts during projection.
     /// Fitted-grid percentile selection operates on copies so it does not reorder those samples.
     /// Reported values are the nominal fit, or the draws' median when the predictor reports it (coherent bounded fits).
@@ -340,7 +343,8 @@ class Experiment {
     /// @param decoderIdentifier Decoder name or canonical identifier used for the fitted fault-count data.
     /// @param faultCounts      @c k grid for fit export and curve uncertainty samples. Empty
     ///                         disables curve sampling and leaves the fit series empty.
-    /// @param faultCountFitWeights Optional @c {k, weight} pairs for the fit objective.
+    /// @param faultCountFitWeights Optional @c {k, P(k) mass} pairs with which the bounded stretched model judges
+    ///        which strata are represented; when empty it sums P(k) over @p projectedFaultDistributions.
     /// @param explicitEndpointFaultCount Optional inclusive right endpoint for the fitted
     ///        fault-count domain as @c {k, enabled}. When disabled, the largest observed
     ///        @p faultData key is used.
@@ -358,7 +362,7 @@ class Experiment {
     ///        weights sum to zero. Requires an explicit endpoint; the assumed value is never
     ///        treated as a measured observation.
     /// @param meanFaultProbability Optional unconditional E[K]/Kmax for protected fitting.
-    ///        If absent, FourTwoTwo derives it from the single target's raw distribution
+    ///        If absent, FourTwoTwo derives it from the first target's raw distribution
     ///        (or the active reference in adaptive checks), never from P(k|A).
     /// @param stratumSamples Accepted trials and constant trial expectation (if every accepted
     ///        trial agreed) per fault count. The bounded stretched model uses them for its exact
@@ -539,6 +543,28 @@ class Experiment {
     ///         also true for fewer than two parameters. This does not compare P(k) itself.
     ////////////////////////////////////////////////////////////
     bool HasSharedConditionalFaultDistribution(const std::vector<double>& noiseParameters) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether every noisy location keeps fixed normalized fault-type ratios at every strength.
+    ///
+    /// See LocalizationBase::HasFixedFaultTypeRatios(). FourTwoTwo then fits one F(k) and one P(A|k) to all strengths.
+    ///
+    /// @return Whether the fault-type ratios are strength independent.
+    ////////////////////////////////////////////////////////////
+    bool HasFixedFaultTypeRatios() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether collation fits the strength-dependent fault-count model (FitStrengthDependentModel()).
+    ///
+    /// True for bounded-model encodings when every noise channel is unitary and nothing is corrected (the encoding
+    /// advertises no code distance, or its correctable fault count is zero): there a sampled fault is a real error
+    /// only part of the time, and that fraction grows with strength, so F(k) cannot be one curve across strengths.
+    ///
+    /// @param decoderIdentifier Requested decoder identifier.
+    /// @param circuitIdentifier Constituent circuit context.
+    /// @return Whether the strength-dependent model applies.
+    ////////////////////////////////////////////////////////////
+    bool UsesStrengthDependentModel(const std::string& decoderIdentifier, const std::string& circuitIdentifier) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Importance-sampling denormalization factor for the active fault-count stratum.

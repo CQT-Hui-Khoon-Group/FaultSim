@@ -82,7 +82,7 @@ std::string Experiment::GetCollationContext(const std::vector<double>& noisePara
   return context.str();
 }
 
-void Experiment::Run(std::size_t batchSize, bool parallel) {
+void Experiment::Run(std::size_t batchSize, bool parallel, std::size_t maxWorkers) {
   if (batchSize == 0) {
     throw std::invalid_argument("Experiment::Run: batchSize must be positive.");
   }
@@ -93,6 +93,9 @@ void Experiment::Run(std::size_t batchSize, bool parallel) {
   }
   if (workerLimit > 1) {
     --workerLimit;
+  }
+  if (maxWorkers > 0) {
+    workerLimit = std::min(workerLimit, maxWorkers);
   }
 
   std::size_t threadCount = 1;
@@ -722,6 +725,20 @@ std::optional<std::size_t> Experiment::GetCorrectableFaultCount(
   return count;
 }
 
+bool Experiment::HasFixedFaultTypeRatios() const {
+  return circuit().noise.localization().HasFixedFaultTypeRatios(circuit().noise);
+}
+
+bool Experiment::UsesStrengthDependentModel(
+    const std::string& decoderIdentifier,
+    const std::string& circuitIdentifier) const {
+  if (!Encoding::UsesBoundedStretchedModel(encodingScheme) || circuit().noise.ContainsNonunitaryEffects()) {
+    return false;
+  }
+  const auto correctable = GetCorrectableFaultCount(decoderIdentifier, circuitIdentifier);
+  return (circuit().encoding().GetCodeDistances().empty() || (correctable && *correctable == 0));
+}
+
 std::size_t Experiment::GetMinimumSampledFaultCount() const {
   return 1;
 }
@@ -1044,8 +1061,10 @@ ModelDataResult Experiment::ModelData(
   request.faultScalingExponent =
       (faultScalingExponent ? *faultScalingExponent : GetFaultProbabilityScalingExponent(projectedFaultDistributions));
   if (ParseParameterizedIdentifier(encodingScheme).first == "FourTwoTwoCode") {
-    if (projectedFaultDistributions.size() > 1) {
-      throw std::invalid_argument("FourTwoTwo ModelData requires a separate fit per physical strength");
+    if (projectedFaultDistributions.size() > 1 && !HasFixedFaultTypeRatios()) {
+      throw std::invalid_argument(
+          "FourTwoTwo ModelData fits several physical strengths together only when every location keeps fixed "
+          "fault-type ratios");
     }
     const double parameter = !projectedFaultDistributions.empty() && projectedFaultDistributions.front().first > 0.0
         ? projectedFaultDistributions.front().first
@@ -1057,9 +1076,6 @@ ModelDataResult Experiment::ModelData(
         expected += k * probability;
       }
       request.meanFaultProbability = GetFaultLocationCount() == 0 ? 0.0 : expected / GetFaultLocationCount();
-    }
-    if (request.faultCountFitWeights.empty() && !projectedFaultDistributions.empty()) {
-      request.faultCountFitWeights = projectedFaultDistributions.front().second;
     }
     if (*request.meanFaultProbability > 0.0 && !(request.faultScalingExponent > 0.0)) {
       request.faultScalingExponent = GetFaultProbabilityScalingExponent(
@@ -1079,6 +1095,22 @@ ModelDataResult Experiment::ModelData(
   request.faultLocationCount = GetFaultLocationCount();
   request.faultMapDiagonal =
       circuit().noise.FaultMapIsDiagonal(std::get<0>(circuit().noise.localization().GetNoiseParameter()));
+  const auto onsetConstant =
+      Encoding::GetCoherentOnsetConstant(encodingScheme, circuit().noise.localization().GetLocalizationIdentifier());
+  const std::size_t stated = request.correctableFaultCount.value_or(0);
+  if (onsetConstant && stated >= 1 && *request.faultLocationCount > 0 &&
+      GetBoundedProtectedRange(stated, request.faultScalingExponent) == 2 * stated + 1) {
+    double expected = 0.0;
+    for (const auto& [k, probability] : GetFaultDistribution(COHERENT_ONSET_REFERENCE_STRENGTH)) {
+      expected += static_cast<double>(k) * probability;
+    }
+    const double faultProbability = expected / static_cast<double>(*request.faultLocationCount);
+    if (faultProbability > 0.0) {
+      request.coherentOnsetScale = {
+          {onsetConstant->first * COHERENT_ONSET_REFERENCE_STRENGTH / (faultProbability * faultProbability),
+           onsetConstant->second}};
+    }
+  }
   for (const auto& [faultCount, sample] : stratumSamples) {
     const auto& [runs, constant] = sample;
     request.strata[faultCount] = {runs, (constant.has_value() && *constant == request.idealFidelity)};
@@ -1462,15 +1494,13 @@ std::set<std::size_t> Experiment::AdaptiveSamples(double confidenceLevel, double
           const double onset = correctable.value_or(0) + GetMinimumFitShift(correctable, scalingExponent);
           constexpr std::size_t minimumObservedStrata = 4;
           std::size_t observed = 0;
-          bool constantIdeal = (!curveState.assumedEndpoint && std::abs(referenceIdeal - endpointAnchorMean) <= 1e-12);
-          for (const auto& [k, stats] : faultData) {
-            const auto [mean, variance] = stats;
-            constantIdeal = (constantIdeal && std::abs(mean - referenceIdeal) <= 1e-12 && variance <= 1e-12);
+          for (const auto& observation : faultData) {
+            const std::size_t k = observation.first;
             if (k >= adaptiveLowK && k <= adaptiveHighK && static_cast<double>(k) > onset) {
               ++observed;
             }
           }
-          if (!constantIdeal && observed < minimumObservedStrata) {
+          if (observed < minimumObservedStrata) {
             for (std::size_t k = adaptiveLowK; k <= adaptiveHighK; ++k) {
               if (static_cast<double>(k) > onset && !sampledFaultCounts.contains(k)) {
                 curveState.hasPendingK = true;

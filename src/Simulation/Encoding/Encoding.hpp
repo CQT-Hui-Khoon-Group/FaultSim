@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <regex>
 #include <stdexcept>
 #include <string>
@@ -169,6 +170,21 @@ class Encoding {
     /// @return Large-fault fidelity L.
     ////////////////////////////////////////////////////////////
     static double GetLargeFaultFidelity(const std::string& encodingScheme);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Coherent onset constant lambda and its spread factor for an encoding and localization.
+    ///
+    /// Experiment::ModelData sets the onset scale kappa = lambda p / q^2, with q = E[K]/N at
+    /// COHERENT_ONSET_REFERENCE_STRENGTH p.
+    ///
+    /// @param encodingScheme Encoding identifier.
+    /// @param localizationIdentifier Localization identifier, such as GateLevel(0).
+    /// @return lambda and spread for RepetitionCode and RotatedSurfaceCode at GateLevel(0) and GateLevel(1); no
+    ///         value otherwise.
+    ////////////////////////////////////////////////////////////
+    static std::optional<std::pair<double, double>> GetCoherentOnsetConstant(
+        const std::string& encodingScheme,
+        const std::string& localizationIdentifier);
 
     ////////////////////////////////////////////////////////////
     /// @brief Fits the encoding-owned acceptance model for one concrete constituent.

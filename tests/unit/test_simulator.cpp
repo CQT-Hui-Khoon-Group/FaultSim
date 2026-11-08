@@ -3,7 +3,7 @@
 /// @brief Tests for simulator-facing workflows and stabilizer-backed experiment glue code
 ///
 /// Covers backend and prepared-circuit ownership, mapping compatibility, measurement RNGs,
-/// resets, noise placement, and template dispatch. Legacy statistics cases exercise Mean
+/// resets, noise placement, and template dispatch. Statistics cases exercise Mean
 /// independently of simulation.
 /// Analytical asymmetric-channel cases check tensor target ordering on both QuEST backends,
 /// including prepared execution and nonconsecutive coordinate mappings.
@@ -2408,7 +2408,7 @@ TEST(SimulatorPostselection, ConditionsBeforeLaterGatesAndKeepsSessionsSeparate)
 ////////////////////////////////////////////////////////////
 /// @brief Checks coordinate registration reuses allocated qubits and preserves their state.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, RegisteringCoordinatesUsesExistingCapacity) {
+TEST(SimulatorAllocation, RegisteringCoordinatesUsesExistingCapacity) {
   for (const std::string backend : {"StabilizerState", "FrameFactoredStateVector", "StateVector", "DensityMatrix"}) {
     SCOPED_TRACE(backend);
     Simulator state(backend, 3);
@@ -2445,7 +2445,7 @@ class ReviewRepetition : public RepetitionCode {
 ////////////////////////////////////////////////////////////
 /// @brief Checks repetition preparation allocates only the declared data and ancilla qubits.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, RepetitionDoesNotAllocateUnusedAncillaCopies) {
+TEST(SimulatorAllocation, RepetitionDoesNotAllocateUnusedAncillaCopies) {
   for (const std::size_t distance : {3U, 5U}) {
     ReviewRepetition encoding("Z|" + std::to_string(distance), "StabilizerState");
     Noise noise("Depolarizing[CodeCapacity]", {0.001, 0.001, 1});

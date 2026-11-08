@@ -334,7 +334,6 @@ std::vector<std::vector<double>> Memory::AggregateData(
       }
       return std::max(0.0, variance);
     }
-    // Cauchy-Schwarz bounds unknown cross-component covariance, including historical data.
     double deviationBound = 0.0;
     for (const auto& [context, weight] : weights) {
       const auto& values = alignedComponentResults.at(context);
@@ -346,9 +345,8 @@ std::vector<std::vector<double>> Memory::AggregateData(
     return deviationBound * deviationBound;
   };
   const double tailFraction = std::clamp((100.0 - confidenceLevel) / 200.0, 0.0, 0.5);
-  const auto AggregateDraws = [&](std::size_t point,
-                                  const std::map<std::string, double>& weights,
-                                  double mean) -> std::optional<std::array<double, 3>> {
+  const auto AggregateDraws =
+      [&](std::size_t point, const std::map<std::string, double>& weights) -> std::optional<std::array<double, 4>> {
     if (!componentDraws) {
       return std::nullopt;
     }
@@ -356,25 +354,26 @@ std::vector<std::vector<double>> Memory::AggregateData(
     if (parameter == componentDraws->end()) {
       return std::nullopt;
     }
-    std::vector<double> combined;
+    std::size_t drawCount = 0;
+    for (const auto& [context, weight] : weights) {
+      const auto draws = parameter->second.find(context);
+      if (weight != 0.0 && draws != parameter->second.end()) {
+        drawCount = std::max(drawCount, draws->second.size());
+      }
+    }
+    if (drawCount < 2) {
+      return std::nullopt;
+    }
+    std::vector<double> combined(drawCount, 0.0);
     for (const auto& [context, weight] : weights) {
       if (weight == 0.0) {
         continue;
       }
       const auto draws = parameter->second.find(context);
-      if (draws == parameter->second.end() || draws->second.size() < 2 ||
-          (!combined.empty() && draws->second.size() != combined.size())) {
-        return std::nullopt;
+      const bool sampled = (draws != parameter->second.end() && draws->second.size() == drawCount);
+      for (std::size_t draw = 0; draw < drawCount; ++draw) {
+        combined[draw] += weight * (sampled ? draws->second[draw] : alignedComponentResults.at(context)[1][point]);
       }
-      if (combined.empty()) {
-        combined.assign(draws->second.size(), 0.0);
-      }
-      for (std::size_t draw = 0; draw < combined.size(); ++draw) {
-        combined[draw] += weight * draws->second[draw];
-      }
-    }
-    if (combined.size() < 2) {
-      return std::nullopt;
     }
     const double drawMean = std::accumulate(combined.begin(), combined.end(), 0.0) / combined.size();
     double squares = 0.0;
@@ -384,10 +383,9 @@ std::vector<std::vector<double>> Memory::AggregateData(
     std::sort(combined.begin(), combined.end());
     const auto lower = combined[static_cast<std::size_t>(std::floor(tailFraction * (combined.size() - 1)))];
     const auto upper = combined[static_cast<std::size_t>(std::ceil((1.0 - tailFraction) * (combined.size() - 1)))];
-    return std::array<double, 3>{
-        squares / (combined.size() - 1),
-        std::clamp(std::min(lower, mean), 0.0, 1.0),
-        std::clamp(std::max(upper, mean), 0.0, 1.0)};
+    const std::size_t middle = combined.size() / 2;
+    const double median = ((combined.size() % 2) ? combined[middle] : 0.5 * (combined[middle - 1] + combined[middle]));
+    return std::array<double, 4>{squares / (combined.size() - 1), lower, upper, median};
   };
 
   if (normalizedArgs == MEMORY_WRST) {
@@ -416,13 +414,14 @@ std::vector<std::vector<double>> Memory::AggregateData(
           Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(alignedComponentResults, physicalMetricIndex, 1);
       aggregatedData[1][physicalMetricIndex] =
           selectedStateCoefficients.dot(pointInfidelityMatrix * selectedStateCoefficients);
-      if (const auto drawn = AggregateDraws(physicalMetricIndex, weights, aggregatedData[1][physicalMetricIndex])) {
+      if (const auto drawn = AggregateDraws(physicalMetricIndex, weights)) {
+        const double value = aggregatedData[1][physicalMetricIndex];
         if (hasVariance) {
           aggregatedData[varianceColumn][physicalMetricIndex] = (*drawn)[0];
         }
         if (hasLowerCI) {
-          aggregatedData[lowerCIColumn][physicalMetricIndex] = (*drawn)[1];
-          aggregatedData[upperCIColumn][physicalMetricIndex] = (*drawn)[2];
+          aggregatedData[lowerCIColumn][physicalMetricIndex] = std::clamp(std::min((*drawn)[1], value), 0.0, 1.0);
+          aggregatedData[upperCIColumn][physicalMetricIndex] = std::clamp(std::max((*drawn)[2], value), 0.0, 1.0);
         }
         continue;
       }
@@ -471,14 +470,14 @@ std::vector<std::vector<double>> Memory::AggregateData(
 
   if (hasVariance || hasLowerCI) {
     for (std::size_t k = 0; k < numDataPoints; k++) {
-      if (const auto drawn =
-              AggregateDraws(k, {componentWeight.begin(), componentWeight.end()}, aggregatedData[1][k])) {
+      if (const auto drawn = AggregateDraws(k, {componentWeight.begin(), componentWeight.end()})) {
+        aggregatedData[1][k] = (*drawn)[3];
         if (hasVariance) {
           aggregatedData[varianceColumn][k] = (*drawn)[0];
         }
         if (hasLowerCI) {
-          aggregatedData[lowerCIColumn][k] = (*drawn)[1];
-          aggregatedData[upperCIColumn][k] = (*drawn)[2];
+          aggregatedData[lowerCIColumn][k] = std::clamp((*drawn)[1], 0.0, 1.0);
+          aggregatedData[upperCIColumn][k] = std::clamp((*drawn)[2], 0.0, 1.0);
         }
         continue;
       }
@@ -789,8 +788,7 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(const Eigen::MatrixXd&
     const double primalBound = SCIPgetPrimalbound(scip);
     const double dualBound = SCIPgetDualbound(scip);
     const bool acceptedStatus = (status == SCIP_STATUS_OPTIMAL || status == SCIP_STATUS_GAPLIMIT);
-    const bool acceptedGap =
-        (std::fabs(primalBound - dualBound) <= MEMORY_SCIP_ABSOLUTE_GAP);
+    const bool acceptedGap = (std::fabs(primalBound - dualBound) <= MEMORY_SCIP_ABSOLUTE_GAP);
     if (!acceptedStatus && !acceptedGap) {
       throw std::runtime_error(
           "Memory::SolveWorstInfidelityStateWithScip: SCIP did not reach an acceptable global solution");
@@ -1052,8 +1050,7 @@ Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
     const double primalBound = SCIPgetPrimalbound(scip);
     const double dualBound = SCIPgetDualbound(scip);
     const bool acceptedStatus = (status == SCIP_STATUS_OPTIMAL || status == SCIP_STATUS_GAPLIMIT);
-    const bool acceptedGap =
-        (std::fabs(primalBound - dualBound) <= MEMORY_SCIP_ABSOLUTE_GAP);
+    const bool acceptedGap = (std::fabs(primalBound - dualBound) <= MEMORY_SCIP_ABSOLUTE_GAP);
     if (!acceptedStatus && !acceptedGap) {
       throw std::runtime_error(
           "Memory::SolveLowestVarianceWorstStateWithScip: SCIP did not reach an acceptable global solution");
@@ -1269,8 +1266,7 @@ Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
     const double primalBound = SCIPgetPrimalbound(scip);
     const double dualBound = SCIPgetDualbound(scip);
     const bool acceptedStatus = (status == SCIP_STATUS_OPTIMAL || status == SCIP_STATUS_GAPLIMIT);
-    const bool acceptedGap =
-        (std::fabs(primalBound - dualBound) <= MEMORY_SCIP_ABSOLUTE_GAP);
+    const bool acceptedGap = (std::fabs(primalBound - dualBound) <= MEMORY_SCIP_ABSOLUTE_GAP);
     if (!acceptedStatus && !acceptedGap) {
       throw std::runtime_error(
           "Memory::SolveMinimumVarianceDecompositionWithScip: SCIP did not reach an acceptable global solution");

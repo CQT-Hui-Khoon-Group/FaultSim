@@ -16,6 +16,7 @@
 #include <Simulation/Utility/Pauli.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <limits>
@@ -187,22 +188,23 @@ CircuitLayout RepetitionCode::BuildSyndromeRound(
     const bool registerDetectors) {
   const auto data = GetDataQubits(logicalBlockId);
   const auto ancillas = GetAncillaryQubits(logicalBlockId);
-  CircuitLayout syndrome = BuildToCanonicalBasis(logicalBlockId);
-  syndrome.push_back({{"RZ", ancillas}});
+  const bool xChecks = (stabilizerCheckType == 'X');
+  CircuitLayout syndrome;
+  syndrome.push_back({{xChecks ? "RX" : "RZ", ancillas}});
   InstructionCycle leftInteractions;
   InstructionCycle rightInteractions;
   for (std::size_t check = 0; check < ancillas.size(); ++check) {
-    leftInteractions["CNOT"].push_back(data[check]);
-    leftInteractions["CNOT"].push_back(ancillas[check]);
-    rightInteractions["CNOT"].push_back(data[check + 1]);
-    rightInteractions["CNOT"].push_back(ancillas[check]);
+    const std::array<QubitCoordinates, 2> left = {data[check], ancillas[check]};
+    const std::array<QubitCoordinates, 2> right = {data[check + 1], ancillas[check]};
+    leftInteractions["CNOT"].push_back(left[xChecks ? 1 : 0]);
+    leftInteractions["CNOT"].push_back(left[xChecks ? 0 : 1]);
+    rightInteractions["CNOT"].push_back(right[xChecks ? 1 : 0]);
+    rightInteractions["CNOT"].push_back(right[xChecks ? 0 : 1]);
   }
   syndrome.push_back(std::move(leftInteractions));
   syndrome.push_back(std::move(rightInteractions));
-  syndrome.push_back({{"MZ", ancillas}});
+  syndrome.push_back({{xChecks ? "MX" : "MZ", ancillas}});
   const std::size_t measurementCycle = syndrome.size() - 1;
-  const CircuitLayout fromCanonical = BuildFromCanonicalBasis(logicalBlockId);
-  syndrome.insert(syndrome.end(), fromCanonical.begin(), fromCanonical.end());
 
   if (registerDetectors) {
     for (std::size_t check = 0; check < ancillas.size(); ++check) {

@@ -386,8 +386,7 @@ std::set<char> ErrorCorrectionCodeBase::GetRelevantErrorTypes(const Noise& noise
   // Separate from fault-outcome construction: this never invokes reference selection.
   static std::mutex supportMutex;
   const std::lock_guard lock(supportMutex);
-  const std::string identity =
-      GetFaultCalibrationIdentity(noise, {}) + circuitIdentifier +
+  const std::string identity = GetFaultCalibrationIdentity(noise, {}) + circuitIdentifier +
       nlohmann::json(noise.GetChannelInfidelityRange()).dump();
   if (const auto found = relevantErrorTypesByIdentity.find(identity); found != relevantErrorTypesByIdentity.end()) {
     return found->second;
@@ -423,69 +422,151 @@ std::set<char> ErrorCorrectionCodeBase::GetRelevantErrorTypes(const Noise& noise
     cliffords.emplace("St", S.adjoint());
     cliffords.emplace("SqrtX", hadamard * S * hadamard);
     cliffords.emplace("SqrtXt", hadamard * S.adjoint() * hadamard);
+    const auto& twoQubitCliffords = GetCliffordOperators(2);
+    std::vector<std::pair<char, Eigen::Matrix2cd>> pauliFactors = {{'I', I}, {'X', X}, {'Y', Y}, {'Z', Z}};
+    std::set<QubitCoordinates> reusedQubits;
+    for (const auto& cycle : layout) {
+      for (const auto& [operation, qubits] : cycle) {
+        if (SINGLE_QUBIT_RESET_PRIMITIVE_TO_PAULI_EIGENSTATE.contains(operation)) {
+          reusedQubits.insert(qubits.begin(), qubits.end());
+        }
+      }
+    }
+    using Parts = std::pair<bool, bool>;
+    const auto AddAxis = [](Parts& parts, char axis) {
+      parts.first = (parts.first || axis == 'X' || axis == 'Y');
+      parts.second = (parts.second || axis == 'Z' || axis == 'Y');
+    };
     std::set<char> relevant;
+    const auto Record = [&](const Parts& parts) {
+      if (parts.first) {
+        relevant.insert('X');
+      }
+      if (parts.second) {
+        relevant.insert('Z');
+      }
+    };
     for (std::size_t index = 0; index < schedule.size(); ++index) {
       const auto& [location, channelIndex] = schedule[index];
-      if (location.qubits.size() != 1 || location.cycleIndex >= layout.size()) {
+      const std::size_t arity = location.qubits.size();
+      if ((arity != 1 && arity != 2) || location.cycleIndex >= layout.size()) {
         return conservative;
       }
-      std::set<char> components;
+      std::map<QubitCoordinates, Parts> tracked;
       for (const double target : targets) {
         const double physical =
             (noise.RelativePhysicalMetricValues() ? multipliers.at(index) * target : multipliers.at(index));
         const auto& channel = noise.GetChannel(channelIndex)();
-        const double infidelity = channel.ResolveChannelInfidelity(physical, 1, noise.GetPhysicalMetric());
+        const double infidelity = channel.ResolveChannelInfidelity(physical, arity, noise.GetPhysicalMetric());
         const auto& distribution =
-            channel.GetSamplingDistribution(infidelity, 1, noise.GetDecompositionApproximationTolerance());
+            channel.GetSamplingDistribution(infidelity, arity, noise.GetDecompositionApproximationTolerance());
         for (const auto& [operation, probability] : distribution) {
           if (probability == 0.0 || operation == "I") {
             continue;
           }
-          const auto found = cliffords.find(operation);
-          if (found == cliffords.end()) {
+          if (arity == 1) {
+            const auto found = cliffords.find(operation);
+            if (found == cliffords.end()) {
+              return conservative;
+            }
+            for (const char axis : {'X', 'Y', 'Z'}) {
+              if ((paulis.at(std::string(1, axis)) * found->second).trace() != std::complex<double>(0.0, 0.0)) {
+                AddAxis(tracked[location.qubits.front()], axis);
+              }
+            }
+            continue;
+          }
+          const auto found = twoQubitCliffords.find(operation);
+          if (found == twoQubitCliffords.end()) {
             return conservative;
           }
-          // Exact zeros establish absence; even a tiny residual retains its sector.
-          for (const char axis : {'X', 'Y', 'Z'}) {
-            if ((paulis.at(std::string(1, axis)) * found->second).trace() != std::complex<double>(0.0, 0.0)) {
-              components.insert(axis);
+          for (const auto& [first, firstMatrix] : pauliFactors) {
+            for (const auto& [second, secondMatrix] : pauliFactors) {
+              const Eigen::Matrix4cd pauli = Eigen::kroneckerProduct(firstMatrix, secondMatrix).eval();
+              if (std::abs((pauli.adjoint() * found->second).trace()) <= 1e-10) {
+                continue;
+              }
+              if (first != 'I') {
+                AddAxis(tracked[location.qubits[0]], first);
+              }
+              if (second != 'I') {
+                AddAxis(tracked[location.qubits[1]], second);
+              }
             }
           }
         }
       }
       const std::size_t firstCycle = location.cycleIndex +
-          (noise.localization().GetEncodedLocalizedNoisePlacement(index) == NoisePlacement::after ? 1U : 0U);
-      for (std::size_t cycle = firstCycle; cycle < layout.size() && !components.empty(); ++cycle) {
+          ((noise.localization().GetEncodedLocalizedNoisePlacement(index) == NoisePlacement::after) ? 1U : 0U);
+      for (std::size_t cycle = firstCycle; cycle < layout.size() && !tracked.empty(); ++cycle) {
         for (const auto& [operation, qubits] : layout[cycle]) {
-          if (std::find(qubits.begin(), qubits.end(), location.qubits.front()) == qubits.end()) {
+          if (TWO_QUBIT_OPERATIONS.contains(operation)) {
+            for (std::size_t pair = 0; pair + 1 < qubits.size(); pair += 2) {
+              const auto& control = qubits[pair];
+              const auto& targetQubit = qubits[pair + 1];
+              if (!tracked.contains(control) && !tracked.contains(targetQubit)) {
+                continue;
+              }
+              Parts first = (tracked.contains(control) ? tracked.at(control) : Parts{false, false});
+              Parts second = (tracked.contains(targetQubit) ? tracked.at(targetQubit) : Parts{false, false});
+              if (operation == "CNOT" || operation == "CX") {
+                second.first = (second.first || first.first);
+                first.second = (first.second || second.second);
+              } else if (operation == "CZ") {
+                const Parts before = first;
+                first.second = (first.second || second.first);
+                second.second = (second.second || before.first);
+              } else if (operation == "SWAP") {
+                std::swap(first, second);
+              } else {
+                const bool any = (first.first || first.second || second.first || second.second);
+                first = second = Parts{any, any};
+              }
+              tracked[control] = first;
+              tracked[targetQubit] = second;
+            }
             continue;
           }
-          const auto gate = cliffords.find(operation);
-          if (gate == cliffords.end() || TWO_QUBIT_OPERATIONS.contains(operation)) {
-            return conservative;
-          }
-          std::set<char> propagated;
-          for (const char input : components) {
-            const Eigen::MatrixXcd output = gate->second * paulis.at(std::string(1, input)) * gate->second.adjoint();
-            for (const char axis : {'X', 'Y', 'Z'}) {
-              if ((paulis.at(std::string(1, axis)) * output).trace() != std::complex<double>(0.0, 0.0)) {
-                propagated.insert(axis);
+          for (const auto& qubit : qubits) {
+            const auto it = tracked.find(qubit);
+            if (it == tracked.end()) {
+              continue;
+            }
+            if (SINGLE_QUBIT_MEASUREMENT_PRIMITIVE_TO_BASIS.contains(operation)) {
+              if (!reusedQubits.contains(qubit)) {
+                Record(it->second);
+              }
+              tracked.erase(it);
+              continue;
+            }
+            if (SINGLE_QUBIT_RESET_PRIMITIVE_TO_PAULI_EIGENSTATE.contains(operation)) {
+              tracked.erase(it);
+              continue;
+            }
+            const auto gate = cliffords.find(operation);
+            if (gate == cliffords.end()) {
+              return conservative;
+            }
+            Parts propagated{false, false};
+            for (const char input : {'X', 'Z'}) {
+              if ((input == 'X' && !it->second.first) || (input == 'Z' && !it->second.second)) {
+                continue;
+              }
+              const Eigen::MatrixXcd output = gate->second * paulis.at(std::string(1, input)) * gate->second.adjoint();
+              for (const char axis : {'X', 'Y', 'Z'}) {
+                if ((paulis.at(std::string(1, axis)) * output).trace() != std::complex<double>(0.0, 0.0)) {
+                  AddAxis(propagated, axis);
+                }
               }
             }
+            it->second = propagated;
           }
-          components = std::move(propagated);
         }
       }
-      for (const char component : components) {
-        if (component == 'Y') {
-          relevant.insert({'X', 'Z'});
-        } else {
-          relevant.insert(component);
-        }
+      for (const auto& [qubit, parts] : tracked) {
+        Record(parts);
       }
     }
-    // These are operator-support unions, independent of the preparation/readout probe.
-    // Products on independent wires remain in the same sector algebra.
     return relevant;
   };
   const auto result = AnalyzeSupport();

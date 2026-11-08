@@ -70,8 +70,7 @@ std::string ShellPath(const std::filesystem::path& path) {
 }
 
 void RequireAnimationEncoder() {
-  static const bool available =
-      (RunShellCommand("ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx264") == 0);
+  static const bool available = (RunShellCommand("ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx264") == 0);
   if (!available) {
     throw std::runtime_error("Circuit animations require FFmpeg with the libx264 encoder for MP4 output.");
   }

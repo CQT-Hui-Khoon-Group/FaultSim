@@ -2946,7 +2946,7 @@ void RotatedSurfaceCode::DescribeExperimentSpacetime(
       ", readout=" + std::to_string(static_cast<std::size_t>(readout)) + ".");
   std::vector<RotatedSurgeryStage> patches = surgeryInputPatches;
   if (patches.empty()) {
-    // Legacy idle-memory coordinates are not the surgery grid. Convert only this
+    // Idle-memory coordinates are not the surgery grid. Convert only this
     // disposable description, leaving stored gates, qubit identifiers and caches alone.
     for (std::size_t block = 0; block < logicalQubits.size(); ++block) {
       RotatedSurgeryStage patch;
@@ -3796,7 +3796,7 @@ std::vector<std::pair<FaultOutcome, AffineBit>> RotatedSurfaceCode::ExtractSymbo
     if (registered.contains(cycle)) {
       return analyzed.RegisteredSymbolicOutcome(cycle, q);
     }
-    // Preparation preceding analysis is fixed, including the legacy memory
+    // Preparation preceding analysis is fixed, including the memory
     // calibration prelude. Only records strictly before the analyzed body may
     // be treated as constants; missing body occurrences remain an error.
     const auto& records = state().GetMeasurementRegister();
@@ -4381,36 +4381,10 @@ std::size_t ExtractRotatedDistanceValue(const std::string& encodingArgs) {
     return ParsePositiveSize(trimmedArgs, "RotatedSurfaceCode::NormalizeArgumentFormat distance");
   }
 
-  const auto ExtractNamedValue = [&trimmedArgs](const std::string& key) -> std::string {
-    const std::size_t keyPosition = trimmedArgs.find(key);
-    if (keyPosition == std::string::npos) {
-      return {};
-    }
-    const std::size_t valueBegin = keyPosition + key.size();
-    std::size_t valueEnd = trimmedArgs.find_first_of(",|", valueBegin);
-    if (valueEnd == std::string::npos) {
-      valueEnd = trimmedArgs.size();
-    }
-    return trimmedArgs.substr(valueBegin, valueEnd - valueBegin);
-  };
-
-  std::string distanceValue = ExtractNamedValue("distance=");
-  if (distanceValue.empty()) {
-    distanceValue = ExtractNamedValue("qubits=");
-  }
-  if (!distanceValue.empty()) {
+  const std::string distanceKey = "distance=";
+  if (trimmedArgs.starts_with(distanceKey)) {
     return ParsePositiveSize(
-        TrimRotatedArgument(distanceValue), "RotatedSurfaceCode::NormalizeArgumentFormat distance");
-  }
-
-  if (trimmedArgs.find(':') != std::string::npos) {
-    const std::size_t delimiter = trimmedArgs.find(':');
-    std::size_t valueEnd = trimmedArgs.find('|', delimiter + 1);
-    if (valueEnd == std::string::npos) {
-      valueEnd = trimmedArgs.size();
-    }
-    return ParsePositiveSize(
-        TrimRotatedArgument(trimmedArgs.substr(delimiter + 1, valueEnd - delimiter - 1)),
+        TrimRotatedArgument(trimmedArgs.substr(distanceKey.size())),
         "RotatedSurfaceCode::NormalizeArgumentFormat distance");
   }
 

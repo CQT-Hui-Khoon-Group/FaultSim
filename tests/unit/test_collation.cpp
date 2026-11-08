@@ -29,6 +29,7 @@
 #include <Simulation/Utility/Types.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -116,6 +117,32 @@ static std::string TestCollationWriteDirectCollationNoiseConfig(const std::strin
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Logical infidelity at the median of a stored point's draws.
+///
+/// @param pointFile Stored `<estimator>_Point.txt`.
+/// @return One minus the median drawn fidelity, or NaN when the point stores fewer than two draws.
+////////////////////////////////////////////////////////////
+static double TestCollationMedianDrawInfidelity(const std::filesystem::path& pointFile) {
+  std::ifstream in(pointFile);
+  std::string line;
+  std::getline(in, line);
+  std::getline(in, line);
+  std::vector<double> draws;
+  if (std::getline(in, line)) {
+    std::istringstream values(line);
+    for (double fidelity; values >> fidelity;) {
+      draws.push_back(fidelity);
+    }
+  }
+  if (draws.size() < 2) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  std::sort(draws.begin(), draws.end());
+  const std::size_t middle = draws.size() / 2;
+  return 1.0 - ((draws.size() % 2) ? draws[middle] : 0.5 * (draws[middle - 1] + draws[middle]));
 }
 
 ////////////////////////////////////////////////////////////
@@ -1214,8 +1241,15 @@ TEST_F(CollationTest, FourTwoTwoCollationUsesConditionalFaultDistribution) {
   const auto collatedData = ReadData(collatedDirectory / "NIS_Collated_Data.txt");
   ASSERT_GE(collatedData.size(), 2u);
   ASSERT_EQ(collatedData[1].size(), 1u);
-  EXPECT_NEAR(collatedData[1][0], 1.0 - conditionalFidelity, 1e-12);
-  EXPECT_GT(std::abs((1.0 - unconditionalFidelity) - collatedData[1][0]), 1e-8);
+  EXPECT_NEAR(
+      collatedData[1][0],
+      TestCollationMedianDrawInfidelity(collatedDirectory / ToScientificString(channelInfidelity) / "NIS_Point.txt"),
+      1e-12)
+      << "the reported point is the median of its projected draws";
+  EXPECT_LT(
+      std::abs(collatedData[1][0] - (1.0 - conditionalFidelity)),
+      std::abs(collatedData[1][0] - (1.0 - unconditionalFidelity)))
+      << "the draws are projected over P(k|A), not P(k)";
 }
 
 ////////////////////////////////////////////////////////////
@@ -1402,8 +1436,12 @@ TEST_F(CollationTest, RejectingCollationNormalizesBySignedAcceptedMass) {
     const auto isCollated = ReadData(collatedDirectory / "IS_Collated_Data.txt");
     ASSERT_EQ(nisCollated[1].size(), 1u);
     ASSERT_EQ(isCollated[1].size(), 1u);
-    EXPECT_NEAR(nisCollated[1][0], 1.0 - expectedNIS, 1e-12);
-    EXPECT_NEAR(isCollated[1][0], 1.0 - expectedIS, 1e-12);
+    for (const auto& [estimator, collated, expected] :
+         {std::tuple{std::string("NIS"), nisCollated[1][0], expectedNIS},
+          std::tuple{std::string("IS"), isCollated[1][0], expectedIS}}) {
+      const double median = TestCollationMedianDrawInfidelity(pointDirectory / (estimator + "_Point.txt"));
+      EXPECT_NEAR(collated, (std::isnan(median) ? 1.0 - expected : median), 1e-12) << estimator;
+    }
     if (signedProjection) {
       EXPECT_GT(std::abs(expectedNIS - proposalNormalizedNIS), 1e-4)
           << "The former P(A|k) normalization must be distinguishable for this signed fixture.";
@@ -1740,7 +1778,8 @@ TEST_F(CollationTest, NISEndpointRecoveryRetainsMeasuredStatistics) {
   const auto fit = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Fit.txt");
   ASSERT_EQ(fit.size(), 5u);
   EXPECT_NEAR(fit[1].back(), expectedFit[1].back(), 1e-10);
-  EXPECT_NEAR(fit[1].back(), 0.5, 0.01);
+  EXPECT_GT(fit[1].back(), 0.5) << "the measured endpoint row counts like every other stratum";
+  EXPECT_LT(fit[1].back(), endpointMean) << "the bounded decay still runs toward the 1/2 tail";
 
   CollateData(
       experiment,
@@ -2257,4 +2296,36 @@ TEST_F(CollationTest, ImportedEstimatorsUseTargetWeightDenormalization) {
   EXPECT_NEAR(std::get<0>(is.at(1)), targetScale * 0.5, 1e-12);
   EXPECT_NEAR(std::get<0>(ris.at(1)), targetScale * 0.5, 1e-12);
   EXPECT_DOUBLE_EQ(experiment.GetTrialWeightDenormalizationFactor(1), referenceScale);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Each sampled logical curve is made nondecreasing in log infidelity; untouched draws keep their values, a
+///        point without draws enters as its mean, and every point is summarized from its draws.
+////////////////////////////////////////////////////////////
+TEST(LogicalDrawProjectionTest, DrawsBecomeMonotoneAndSummarizePoints) {
+  std::map<std::int64_t, EstimatorStats> stats = {
+      {1, {0.984375, 0.0, 0.984375, 0.984375}},
+      {2, {0.96875, 0.0, 0.96875, 0.96875}},
+      {3, {0.875, 0.0, 0.875, 0.875}},
+      {4, {0.5, 0.0, 0.5, 0.5}}};
+  std::map<std::int64_t, std::vector<double>> draws = {
+      {1, {0.984375, 0.984375, 0.984375, 0.984375}},
+      {2, {0.96875, 0.9921875, 0.96875, 0.96875}},
+      {3, {0.875, 0.875, 0.875, 0.875}}};
+  const auto changed = ProjectLogicalDrawsMonotone(stats, draws, 95.0);
+  const double pooled = 1.0 - std::sqrt(0.015625 * 0.0078125);
+  EXPECT_NEAR(draws.at(1)[1], pooled, 1e-12);
+  EXPECT_NEAR(draws.at(2)[1], pooled, 1e-12);
+  EXPECT_EQ(draws.at(1)[0], 0.984375) << "draws outside a pooled block keep their exact values";
+  EXPECT_EQ(draws.at(3), (std::vector<double>{0.875, 0.875, 0.875, 0.875}));
+  EXPECT_EQ(draws.at(4), (std::vector<double>{0.5, 0.5, 0.5, 0.5})) << "a point without draws enters as its mean";
+  EXPECT_EQ(stats.at(1).mean, 0.984375);
+  EXPECT_EQ(stats.at(1).lowerCI, 0.984375);
+  EXPECT_NEAR(stats.at(1).upperCI, pooled, 1e-12);
+  EXPECT_GT(stats.at(1).variance, 0.0);
+  EXPECT_EQ(stats.at(2).mean, 0.96875);
+  EXPECT_NEAR(stats.at(2).upperCI, pooled, 1e-12);
+  EXPECT_EQ(changed, (std::set<std::int64_t>{1, 2, 4}));
+  std::map<std::int64_t, std::vector<double>> again = draws;
+  EXPECT_TRUE(ProjectLogicalDrawsMonotone(stats, again, 95.0).empty()) << "a second pass changes nothing";
 }

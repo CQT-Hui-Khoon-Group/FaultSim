@@ -143,6 +143,13 @@ class Configurator {
     bool parallel;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Upper bound on parallel trial workers; 0 uses one fewer than the hardware threads.
+    ///
+    /// Each worker holds its own circuit and decoder copy, so lowering the bound limits memory.
+    ////////////////////////////////////////////////////////////
+    std::size_t maxWorkers = 0;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Batch size for simulation.
     ////////////////////////////////////////////////////////////
     std::size_t batchSize;

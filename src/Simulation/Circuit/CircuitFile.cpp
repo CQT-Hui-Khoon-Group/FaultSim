@@ -741,14 +741,12 @@ CircuitLayout ParseQasmCircuit(const std::filesystem::path& filePath) {
   ////////////////////////////////////////////////////////////
   /// @brief Captures the kind, name, and size of a QASM 2 register declaration.
   ////////////////////////////////////////////////////////////
-  static const std::regex legacyRegisterRegex(
-      R"(^(qreg|creg)\s+([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]$)", std::regex::icase);
+  static const std::regex qasm2RegisterRegex(R"(^(qreg|creg)\s+([A-Za-z_][A-Za-z0-9_]*)\[(\d+)\]$)", std::regex::icase);
 
   ////////////////////////////////////////////////////////////
   /// @brief Captures the kind, size, and name of a QASM 3 register declaration.
   ////////////////////////////////////////////////////////////
-  static const std::regex modernRegisterRegex(
-      R"(^(qubit|bit)\[(\d+)\]\s+([A-Za-z_][A-Za-z0-9_]*)$)", std::regex::icase);
+  static const std::regex qasm3RegisterRegex(R"(^(qubit|bit)\[(\d+)\]\s+([A-Za-z_][A-Za-z0-9_]*)$)", std::regex::icase);
 
   ////////////////////////////////////////////////////////////
   /// @brief Captures quantum source and classical destination in arrow-form measurement.
@@ -798,7 +796,7 @@ CircuitLayout ParseQasmCircuit(const std::filesystem::path& filePath) {
           "FaultSim is not compatible with classically controlled operations. Found QASM statement: " + statement);
     }
 
-    if (std::regex_match(statement, match, legacyRegisterRegex)) {
+    if (std::regex_match(statement, match, qasm2RegisterRegex)) {
       const std::string registerType = ToUpperCopy(match[1].str());
       const std::string registerName = match[2].str();
       const std::size_t registerSize = ParseSize(match[3].str(), "CircuitFile QASM register size");
@@ -812,7 +810,7 @@ CircuitLayout ParseQasmCircuit(const std::filesystem::path& filePath) {
       continue;
     }
 
-    if (std::regex_match(statement, match, modernRegisterRegex)) {
+    if (std::regex_match(statement, match, qasm3RegisterRegex)) {
       const std::string registerType = ToUpperCopy(match[1].str());
       const std::size_t registerSize = ParseSize(match[2].str(), "CircuitFile QASM register size");
       const std::string registerName = match[3].str();

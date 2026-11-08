@@ -3,9 +3,10 @@
 /// @brief Shared encoding-selected fidelity fitting and paired uncertainty propagation.
 ///
 /// Implements the bounded stretched model for None, CliNR, repetition, Steane and surface
-/// codes, with likelihood-grid draws and a measured-strata fallback, and a protected robust
+/// codes, with likelihood-grid draws and a measured-strata fallback, a protected robust
 /// decay for FourTwoTwo whose uncertainty integrates the bounded likelihood and shared
-/// penalties without reusing a Gaussian fit covariance.
+/// penalties without reusing a Gaussian fit covariance, and a strength-dependent model for
+/// unitary noise where nothing is corrected, sampled by Metropolis.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -45,7 +46,9 @@ double EvaluateProtectedFidelity(double k, double logScale, double beta, const P
   const double deficit = std::max(0.0, (context.protectedFaultCount + 1.0) / context.scalingExponent - k);
   // One density crossover is shared across channels and AVG/WRST metrics.
   const double logSuppression = deficit * std::log(std::min(1.0, context.meanFaultProbability / 0.3));
-  const double logHazard = beta * (std::log(k - context.protectedFaultCount) - logScale) + logSuppression;
+  const double excess = k - static_cast<double>(context.protectedFaultCount);
+  const double logHazard =
+      -beta * logScale + std::lgamma(excess + beta) - std::lgamma(excess) - std::lgamma(beta + 1.0) + logSuppression;
   if (logHazard > std::log(745.0)) {
     return context.asymptote;
   }
@@ -58,12 +61,12 @@ void ProtectedFidelityCallback(
     void* context) {
   const auto& fit = *static_cast<const ProtectedFidelityFitContext*>(context);
   std::size_t i = 0;
-  for (const auto& [k, mean, error, weight] : fit.observations) {
+  for (const auto& [k, mean, error] : fit.observations) {
     const double z = (EvaluateProtectedFidelity(k, parameters[0], parameters[1], fit) - mean) / error;
     // log1p retains small residuals; the large branch avoids overflowing z*z.
     const double loss =
         std::abs(z) < 1e150 ? 5.0 * std::log1p(z * z / 4.0) : 10.0 * (std::log(std::abs(z)) - std::log(2.0));
-    residuals[i++] = std::copysign(std::sqrt(weight * loss), z);
+    residuals[i++] = std::copysign(std::sqrt(loss), z);
   }
   residuals[i++] = (parameters[0] - fit.logScaleCenter) / 1.5;
   residuals[i] = (parameters[1] - 1.5) / 0.75;
@@ -222,29 +225,15 @@ FidelityPredictor GetProtectedFidelityPredictor(const FidelityFitRequest& reques
   // Reuse the existing 1e-3 order tolerance at near-integer scaling boundaries.
   const double scaledPrefix = std::max<double>(protectedFaultCount, std::ceil(scaledOrder - 1e-3) - 1);
   context.logScaleCenter = std::log(2.0 * (scaledPrefix + 1.0));
-  std::map<std::size_t, double> weights;
-  for (const auto& [k, weight] : request.faultCountFitWeights) {
-    if (!std::isfinite(weight) || weight < 0.0) {
-      throw std::invalid_argument("Protected fidelity fit: invalid objective weight");
-    }
-    weights[k] += weight;
-  }
-  double weightSum = 0.0;
   for (const auto& [k, stats] : request.faultData) {
     const auto [mean, variance] = stats;
     if (k == 0 || !std::isfinite(mean) || !std::isfinite(variance) || variance < 0.0) {
       continue;
     }
-    const double weight = weights.empty() ? 1.0 : weights[k];
-    context.observations.emplace_back(k, mean, std::sqrt(std::max(variance, FitVarianceFloor)), weight);
-    weightSum += weight;
+    context.observations.emplace_back(k, mean, std::sqrt(std::max(variance, FitVarianceFloor)));
   }
   if (context.observations.empty()) {
     throw std::runtime_error("Protected fidelity fit: no finite observations for " + request.description);
-  }
-  const double averageWeight = weightSum / context.observations.size();
-  for (auto& observation : context.observations) {
-    std::get<3>(observation) = averageWeight > 0 ? 0.1 + 0.9 * std::get<3>(observation) / averageWeight : 1.0;
   }
   alglib::real_1d_array lower = "[-5,0.25]", upper = "[10,4]", parameters, residuals;
   parameters.setlength(2);
@@ -1061,7 +1050,6 @@ FidelityPredictor FitBoundedStretchedModel(const FidelityFitRequest& request) {
     }
   }
   std::vector<std::array<double, 3>> rows;
-  std::vector<double> masses;
   for (const auto& [k, stats] : faultData) {
     const auto [mean, variance] = stats;
     if (k <= origin || !std::isfinite(mean) || !std::isfinite(variance) || variance < 0.0) {
@@ -1069,9 +1057,7 @@ FidelityPredictor FitBoundedStretchedModel(const FidelityFitRequest& request) {
     }
     const double standardError = GetStratumStandardError(request, k, variance);
     rows.push_back({static_cast<double>(k - origin), mean, standardError * standardError});
-    masses.push_back(projectedMass.contains(k) ? projectedMass.at(k) : 0.0);
   }
-  const double totalMass = std::accumulate(masses.begin(), masses.end(), 0.0);
   const auto ExactlyIdeal = [&](const auto& entry) {
     const auto& [k, stats] = entry;
     const auto stratum = request.strata.find(k);
@@ -1084,6 +1070,37 @@ FidelityPredictor FitBoundedStretchedModel(const FidelityFitRequest& request) {
        std::all_of(faultData.begin(), faultData.end(), ExactlyIdeal));
 
   FidelityPredictor result;
+  if (constrained && statedCorrectable >= 1 && request.coherentOnsetScale && ideal != tail && !idealThroughEndpoint) {
+    const auto [scale, spread] = *request.coherentOnsetScale;
+    if (!std::isfinite(scale) || scale <= 0.0 || !std::isfinite(spread) || spread < 1.0) {
+      throw std::invalid_argument(
+          "GetBoundedStretchedFidelityPredictor: coherent onset scale must be positive with spread >= 1: " +
+          request.description);
+    }
+    const std::size_t onsetOrigin = 2 * statedCorrectable + 1;
+    const std::size_t onsetHeld = std::max(onsetOrigin, exactPrefix);
+    const double exponent = static_cast<double>(statedCorrectable) + 1.0;
+    const auto Curve = [&](double logKappa) {
+      const double logScale = std::log(COHERENT_ONSET_SATURATION) - exponent * (logKappa - std::log(locations));
+      return BoundedCurve{ideal, tail, onsetOrigin, onsetHeld, Eigen::Vector2d(logScale, 0.0)};
+    };
+    const BoundedCurve nominal = Curve(std::log(scale));
+    result.mean = [nominal](std::size_t k) { return GetCombinatorialFidelity(nominal, k); };
+    result.reportsDrawMedian = true;
+    result.parameterCIs = {{nominal.natural[0], exponent * std::log(spread)}, {0.0, 0.0}};
+    if (!request.faultCounts.empty() && request.bootstrapDraws > 0) {
+      auto curves = std::make_shared<std::vector<BoundedCurve>>();
+      for (std::size_t draw = 0; draw < request.bootstrapDraws; ++draw) {
+        const double position = (static_cast<double>(draw) + 0.5) / static_cast<double>(request.bootstrapDraws);
+        curves->push_back(Curve(std::log(scale) + (2.0 * position - 1.0) * std::log(spread)));
+      }
+      result.sample = [curves](std::size_t k, std::size_t draw) {
+        return GetCombinatorialFidelity(curves->at(draw), k);
+      };
+      result.sampleCount = curves->size();
+    }
+    return result;
+  }
   if (rows.empty() || ideal == tail || idealThroughEndpoint) {
     result.mean = BoundedCurve{ideal, tail, origin, std::numeric_limits<std::size_t>::max(), Eigen::Vector2d::Zero()};
     return result;
@@ -1094,8 +1111,8 @@ FidelityPredictor FitBoundedStretchedModel(const FidelityFitRequest& request) {
     problem.ideal = ideal;
     problem.tail = tail;
     problem.capWidth = capWidth;
+    const double weight = 1.0 / static_cast<double>(rows.size());
     for (std::size_t row = 0; row < rows.size(); ++row) {
-      const double weight = ((totalMass > 0.0) ? masses[row] / totalMass : 1.0);
       problem.rows.push_back({rows[row][0], rows[row][1], weight / rows[row][2]});
     }
     const double largestLogScale = std::log(10.0 * locations);
@@ -1150,7 +1167,11 @@ FidelityPredictor FitBoundedStretchedModel(const FidelityFitRequest& request) {
   if (!constrained && IsBoundedCurveContradicted(faultData, nominal, held, request, represented)) {
     return GetMonotoneStrataPredictor(faultData, ideal, held, request, represented);
   }
-  result.mean = nominal;
+  if (constrained) {
+    result.mean = [nominal](std::size_t k) { return GetCombinatorialFidelity(nominal, k); };
+  } else {
+    result.mean = nominal;
+  }
   result.reportsDrawMedian = constrained;
   result.parameterCIs = {{natural[0], 0.0}, {natural[1], 0.0}};
   if (constrained) {
@@ -1171,7 +1192,7 @@ FidelityPredictor FitBoundedStretchedModel(const FidelityFitRequest& request) {
     return result;
   }
 
-  const double likelihoodScale = ((totalMass > 0.0) ? static_cast<double>(rows.size()) : 1.0);
+  const double likelihoodScale = static_cast<double>(rows.size());
   auto curves = std::make_shared<std::vector<BoundedCurve>>();
   for (const auto& coordinates : SampleBoundedCoordinates(
            nominalFit, capWidth, likelihoodScale, request.bootstrapDraws, GetFitDrawSeed(request))) {
@@ -1188,9 +1209,28 @@ FidelityPredictor FitBoundedStretchedModel(const FidelityFitRequest& request) {
     const double upper = values[static_cast<std::size_t>(std::ceil((1.0 - tailFraction) * (values.size() - 1)))];
     std::get<1>(result.parameterCIs[axis]) = std::max(std::abs(natural[axis] - lower), std::abs(natural[axis] - upper));
   }
-  result.sample = [curves](std::size_t k, std::size_t draw) { return curves->at(draw)(k); };
+  if (constrained) {
+    result.sample = [curves](std::size_t k, std::size_t draw) { return GetCombinatorialFidelity(curves->at(draw), k); };
+  } else {
+    result.sample = [curves](std::size_t k, std::size_t draw) { return curves->at(draw)(k); };
+  }
   result.sampleCount = curves->size();
   return result;
+}
+
+double GetCombinatorialFidelity(const BoundedCurve& curve, std::size_t k) {
+  if (k <= curve.held || curve.ideal == curve.tail) {
+    return curve.ideal;
+  }
+  const double beta = std::exp(curve.natural[1]);
+  const double origin = static_cast<double>(curve.origin);
+  const double count = static_cast<double>(k);
+  const double logHazard =
+      -beta * curve.natural[0] + std::lgamma(count + 1.0) - std::lgamma(origin + 2.0) - std::lgamma(count - origin);
+  if (logHazard > std::log(745.0)) {
+    return curve.tail;
+  }
+  return std::clamp(curve.tail + (curve.ideal - curve.tail) * std::exp(-std::exp(logHazard)), 0.0, 1.0);
 }
 
 StrengthStrata PoolStrataAcrossStrengths(const std::vector<StrengthStrata>& strengths) {
@@ -1246,7 +1286,15 @@ StrengthStrata PoolStrataAcrossStrengths(const std::vector<StrengthStrata>& stre
 std::optional<std::size_t> FindFailingGuaranteedStratum(const FidelityFitRequest& request) {
   for (std::size_t k = 1; k <= request.correctableFaultCount.value_or(0); ++k) {
     const auto stratum = request.strata.find(k);
-    if (stratum != request.strata.end() && stratum->second.runs > 0.0 && !stratum->second.exactAtIdeal) {
+    if (stratum == request.strata.end() || !(stratum->second.runs > 0.0) || stratum->second.exactAtIdeal) {
+      continue;
+    }
+    const auto data = request.faultData.find(k);
+    if (data == request.faultData.end()) {
+      continue;
+    }
+    const double error = GetStratumStandardError(request, k, std::get<1>(data->second));
+    if (request.idealFidelity - std::get<0>(data->second) > GUARANTEE_FAILURE_STANDARD_ERRORS * error) {
       return k;
     }
   }
@@ -1446,4 +1494,313 @@ bool IsResolvedFidelityEndpoint(double mean, double variance, double confidenceL
   const double halfCI = NormalDistributionQuantile(confidenceLevel) * std::sqrt(variance);
   const double scale = std::max(std::min(mean, 1.0 - mean), CONVERGENCE_RELATIVE_FLOOR);
   return halfCI <= convergenceThreshold || (convergenceThreshold > 0.0 && halfCI / scale <= convergenceThreshold);
+}
+
+double EvaluateStrengthDependentFidelity(
+    std::size_t k,
+    double realFraction,
+    double ideal,
+    double tail,
+    double logScale,
+    double logShape) {
+  const double fraction = std::clamp(realFraction, 0.0, 1.0);
+  const double scale = std::exp(logScale);
+  const double shape = std::exp(logShape);
+  const auto Response = [&](std::size_t real) {
+    return (
+        (real == 0) ? ideal : tail + (ideal - tail) * std::exp(-std::pow(static_cast<double>(real) / scale, shape)));
+  };
+  if (k == 0 || fraction == 0.0) {
+    return ideal;
+  }
+  if (fraction == 1.0) {
+    return Response(k);
+  }
+  const double count = static_cast<double>(k);
+  double total = 0.0;
+  for (std::size_t real = 0; real <= k; ++real) {
+    const double chosen = static_cast<double>(real);
+    const double logWeight = std::lgamma(count + 1.0) - std::lgamma(chosen + 1.0) - std::lgamma(count - chosen + 1.0) +
+        chosen * std::log(fraction) + (count - chosen) * std::log1p(-fraction);
+    total += std::exp(logWeight) * Response(real);
+  }
+  return total;
+}
+
+std::vector<StrengthDependentPoint> FitStrengthDependentModel(
+    const std::vector<StrengthDependentStrata>& strengths,
+    double ideal,
+    double tail,
+    std::size_t locations,
+    double confidenceLevel,
+    const std::vector<std::size_t>& faultCounts) {
+  if (locations == 0) {
+    throw std::invalid_argument("FitStrengthDependentModel: positive fault-location count required");
+  }
+  const double locationCount = static_cast<double>(locations);
+  std::vector<double> meanFractions;
+  std::vector<std::vector<std::array<double, 3>>> observations;
+  std::size_t largest = 0;
+  std::size_t observationCount = 0;
+  for (const auto& strength : strengths) {
+    double expected = 0.0;
+    for (const auto& [k, probability] : strength.distribution) {
+      expected += static_cast<double>(k) * probability;
+      largest = std::max(largest, k);
+    }
+    meanFractions.push_back(expected / locationCount);
+    auto& rows = observations.emplace_back();
+    for (const auto& [k, stats] : strength.faultData) {
+      const auto [mean, variance] = stats;
+      if (k == 0 || k >= locations || !std::isfinite(mean) || !std::isfinite(variance)) {
+        continue;
+      }
+      const auto runs = strength.runs.find(k);
+      const double trials = std::max(((runs == strength.runs.end()) ? 0.0 : runs->second), 1.0);
+      rows.push_back({static_cast<double>(k), mean, std::max(variance, 1.0 / (trials * trials))});
+      largest = std::max(largest, k);
+      ++observationCount;
+    }
+  }
+  for (const std::size_t k : faultCounts) {
+    largest = std::max(largest, k);
+  }
+  const double largestFraction =
+      (meanFractions.empty() ? 0.0 : *std::max_element(meanFractions.begin(), meanFractions.end()));
+  if (!(largestFraction > 0.0) || observationCount == 0) {
+    throw std::invalid_argument(
+        "FitStrengthDependentModel: needs a positive mean fault fraction and an observed stratum");
+  }
+  const Eigen::Vector3d lower(-7.0, std::log(0.05), std::log(0.5));
+  const Eigen::Vector3d upper(-std::log(largestFraction), std::log(10.0 * locationCount), std::log(16.0));
+
+  std::vector<double> logFactorial(largest + 1, 0.0);
+  for (std::size_t k = 1; k <= largest; ++k) {
+    logFactorial[k] = logFactorial[k - 1] + std::log(static_cast<double>(k));
+  }
+  const auto Response = [&](const Eigen::Vector3d& parameters, std::size_t upTo) {
+    const double scale = std::exp(parameters[1]);
+    const double shape = std::exp(parameters[2]);
+    std::vector<double> response(upTo + 1, ideal);
+    for (std::size_t real = 1; real <= upTo; ++real) {
+      response[real] = tail + (ideal - tail) * std::exp(-std::pow(static_cast<double>(real) / scale, shape));
+    }
+    return response;
+  };
+  const auto Fidelity = [&](std::size_t k, double fraction, const std::vector<double>& response) {
+    if (k == 0 || !(fraction > 0.0)) {
+      return ideal;
+    }
+    if (fraction >= 1.0) {
+      return response[k];
+    }
+    const double logFraction = std::log(fraction);
+    const double logRest = std::log1p(-fraction);
+    double total = 0.0;
+    for (std::size_t real = 0; real <= k; ++real) {
+      total += std::exp(
+                   logFactorial[k] - logFactorial[real] - logFactorial[k - real] +
+                   static_cast<double>(real) * logFraction + static_cast<double>(k - real) * logRest) *
+          response[real];
+    }
+    return total;
+  };
+  const auto Inside = [&](const Eigen::Vector3d& parameters) {
+    return ((parameters.array() >= lower.array()).all() && (parameters.array() <= upper.array()).all());
+  };
+  std::size_t largestObserved = 0;
+  for (const auto& rows : observations) {
+    for (const auto& row : rows) {
+      largestObserved = std::max(largestObserved, static_cast<std::size_t>(row[0]));
+    }
+  }
+  const auto Residuals = [&](const Eigen::Vector3d& parameters, std::vector<double>& residuals) {
+    const auto response = Response(parameters, largestObserved);
+    const double factor = std::exp(parameters[0]);
+    residuals.clear();
+    for (std::size_t strength = 0; strength < observations.size(); ++strength) {
+      const double fraction = std::min(1.0, factor * meanFractions[strength]);
+      for (const auto& [k, mean, variance] : observations[strength]) {
+        residuals.push_back((Fidelity(static_cast<std::size_t>(k), fraction, response) - mean) / std::sqrt(variance));
+      }
+    }
+  };
+  const auto ChiSquare = [&](const Eigen::Vector3d& parameters) {
+    if (!Inside(parameters)) {
+      return std::numeric_limits<double>::infinity();
+    }
+    std::vector<double> residuals;
+    Residuals(parameters, residuals);
+    double total = 0.0;
+    for (const double residual : residuals) {
+      total += residual * residual;
+    }
+    return total;
+  };
+
+  std::function<void(const alglib::real_1d_array&, alglib::real_1d_array&)> objective =
+      [&](const alglib::real_1d_array& x, alglib::real_1d_array& fi) {
+        std::vector<double> residuals;
+        Residuals(Eigen::Vector3d(x[0], x[1], x[2]), residuals);
+        for (std::size_t i = 0; i < residuals.size(); ++i) {
+          fi[static_cast<alglib::ae_int_t>(i)] = residuals[i];
+        }
+      };
+  alglib::real_1d_array lowerBounds;
+  alglib::real_1d_array upperBounds;
+  lowerBounds.setcontent(3, lower.data());
+  upperBounds.setcontent(3, upper.data());
+  Eigen::Vector3d best = Eigen::Vector3d::Zero();
+  double bestChiSquare = std::numeric_limits<double>::infinity();
+  for (const Eigen::Vector3d& start :
+       {Eigen::Vector3d(0.0, 0.0, 0.0),
+        Eigen::Vector3d(1.0, 1.0, 0.5),
+        Eigen::Vector3d(-1.0, 0.5, 1.0),
+        Eigen::Vector3d(2.0, 2.0, 0.0)}) {
+    const Eigen::Vector3d inside =
+        start.cwiseMax(lower + Eigen::Vector3d::Constant(1e-6)).cwiseMin(upper - Eigen::Vector3d::Constant(1e-6));
+    alglib::real_1d_array parameters;
+    parameters.setcontent(3, inside.data());
+    alglib::minlmstate state;
+    alglib::minlmreport report;
+    alglib::minlmcreatev(static_cast<alglib::ae_int_t>(observationCount), parameters, 1e-6, state);
+    alglib::minlmsetbc(state, lowerBounds, upperBounds);
+    alglib::minlmsetcond(state, 1e-10, 2000);
+    alglib::minlmoptimize(
+        state,
+        [](const alglib::real_1d_array& x, alglib::real_1d_array& fi, void* context) {
+          (*static_cast<std::function<void(const alglib::real_1d_array&, alglib::real_1d_array&)>*>(context))(x, fi);
+        },
+        nullptr,
+        &objective);
+    alglib::minlmresults(state, parameters, report);
+    if (report.terminationtype <= 0) {
+      continue;
+    }
+    const Eigen::Vector3d candidate(parameters[0], parameters[1], parameters[2]);
+    const double value = ChiSquare(candidate);
+    if (value < bestChiSquare) {
+      bestChiSquare = value;
+      best = candidate;
+    }
+  }
+  if (!std::isfinite(bestChiSquare)) {
+    throw std::runtime_error("FitStrengthDependentModel: no optimizer start converged");
+  }
+
+  std::size_t seed = 0x9e3779b97f4a7c15ULL;
+  const auto Mix = [&seed](double value) {
+    seed ^= std::hash<double>{}(value) + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
+  };
+  for (std::size_t strength = 0; strength < observations.size(); ++strength) {
+    Mix(meanFractions[strength]);
+    for (const auto& row : observations[strength]) {
+      Mix(row[0]);
+      Mix(row[1]);
+      Mix(row[2]);
+    }
+  }
+  Mix(ideal);
+  Mix(tail);
+  std::mt19937_64 rng(seed);
+  std::normal_distribution<double> unit(0.0, 1.0);
+  std::uniform_real_distribution<double> uniform(0.0, 1.0);
+  Eigen::Vector3d current = best;
+  double currentChiSquare = bestChiSquare;
+  Eigen::Vector3d step = Eigen::Vector3d::Constant(0.1);
+  std::vector<Eigen::Vector3d> recent;
+  std::size_t accepted = 0;
+  std::vector<Eigen::Vector3d> draws;
+  const std::size_t total = STRENGTH_DEPENDENT_BURN_IN + STRENGTH_DEPENDENT_DRAWS * STRENGTH_DEPENDENT_THINNING;
+  for (std::size_t iteration = 0; iteration < total; ++iteration) {
+    const Eigen::Vector3d proposal = current + step.cwiseProduct(Eigen::Vector3d(unit(rng), unit(rng), unit(rng)));
+    const double proposalChiSquare = ChiSquare(proposal);
+    if (std::log(uniform(rng)) < -(proposalChiSquare - currentChiSquare) / 2.0) {
+      current = proposal;
+      currentChiSquare = proposalChiSquare;
+      ++accepted;
+    }
+    recent.push_back(current);
+    if (iteration < STRENGTH_DEPENDENT_BURN_IN && iteration % 100 == 99) {
+      const double rate = static_cast<double>(accepted) / 100.0;
+      step *= std::exp(rate - 0.3);
+      Eigen::Vector3d average = Eigen::Vector3d::Zero();
+      for (const auto& point : recent) {
+        average += point;
+      }
+      average /= static_cast<double>(recent.size());
+      Eigen::Vector3d spread = Eigen::Vector3d::Zero();
+      for (const auto& point : recent) {
+        spread += (point - average).cwiseAbs2();
+      }
+      spread = (spread / static_cast<double>(recent.size())).cwiseSqrt();
+      for (int axis = 0; axis < 3; ++axis) {
+        const double tuned =
+            ((spread[axis] > 0.0) ? 0.5 * step[axis] + 0.5 * 2.4 / std::sqrt(3.0) * spread[axis] : step[axis]);
+        step[axis] = std::clamp(tuned, 1e-3, 2.0);
+      }
+      accepted = 0;
+      recent.clear();
+    }
+    if (iteration >= STRENGTH_DEPENDENT_BURN_IN &&
+        (iteration - STRENGTH_DEPENDENT_BURN_IN) % STRENGTH_DEPENDENT_THINNING == 0) {
+      draws.push_back(current);
+    }
+  }
+
+  const double tailFraction = std::clamp((100.0 - confidenceLevel) / 200.0, 0.0, 0.5);
+  const auto Summarize = [tailFraction](std::vector<double> values) {
+    std::sort(values.begin(), values.end());
+    const std::size_t count = values.size();
+    const double median = ((count % 2) ? values[count / 2] : 0.5 * (values[count / 2 - 1] + values[count / 2]));
+    const double average = std::accumulate(values.begin(), values.end(), 0.0) / static_cast<double>(count);
+    double squares = 0.0;
+    for (const double value : values) {
+      squares += (value - average) * (value - average);
+    }
+    return std::array<double, 4>{
+        median,
+        squares / static_cast<double>(count - 1),
+        values[static_cast<std::size_t>(std::floor(tailFraction * (count - 1)))],
+        values[static_cast<std::size_t>(std::ceil((1.0 - tailFraction) * (count - 1)))]};
+  };
+  std::vector<StrengthDependentPoint> points(strengths.size());
+  std::vector<std::vector<std::vector<double>>> curveDraws(
+      strengths.size(), std::vector<std::vector<double>>(faultCounts.size()));
+  for (const auto& draw : draws) {
+    const auto response = Response(draw, largest);
+    const double factor = std::exp(draw[0]);
+    for (std::size_t strength = 0; strength < strengths.size(); ++strength) {
+      const double fraction = std::min(1.0, factor * meanFractions[strength]);
+      std::vector<double> curve(largest + 1);
+      for (std::size_t k = 0; k <= largest; ++k) {
+        curve[k] = Fidelity(k, fraction, response);
+      }
+      double logical = 0.0;
+      for (const auto& [k, probability] : strengths[strength].distribution) {
+        logical += probability * curve[k];
+      }
+      points[strength].logicalDraws.push_back(std::min(logical, 1.0));
+      for (std::size_t index = 0; index < faultCounts.size(); ++index) {
+        curveDraws[strength][index].push_back(curve[faultCounts[index]]);
+      }
+    }
+  }
+  for (std::size_t strength = 0; strength < strengths.size(); ++strength) {
+    auto& point = points[strength];
+    point.logicalSummary = Summarize(point.logicalDraws);
+    if (faultCounts.empty()) {
+      continue;
+    }
+    point.fitSeries.assign(5, {});
+    for (std::size_t index = 0; index < faultCounts.size(); ++index) {
+      const auto summary = Summarize(curveDraws[strength][index]);
+      point.fitSeries[0].push_back(static_cast<double>(faultCounts[index]));
+      point.fitSeries[1].push_back(summary[0]);
+      point.fitSeries[2].push_back(summary[1]);
+      point.fitSeries[3].push_back(summary[2]);
+      point.fitSeries[4].push_back(summary[3]);
+    }
+  }
+  return points;
 }

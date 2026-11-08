@@ -1464,7 +1464,6 @@ TEST(CircuitTraceTest, LayerPixelsOutliveCacheAndMatchMixedAlphaPng) {
           EXPECT_EQ(height, 32);
           produce = pixels;
         }));
-    // Source PNGs are no longer needed by this cached producer.
     std::filesystem::remove(body);
     std::filesystem::remove(header);
   }

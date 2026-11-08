@@ -18,6 +18,8 @@
 
 #include <gtest/gtest.h>
 #include <limits>
+#include <map>
+#include <set>
 #include <tuple>
 
 #include "FourTwoTwoCodeTestProbe.hpp"
@@ -63,7 +65,7 @@ TEST(FourTwoTwoCodeReplay, AcceptedAndRejectedAttemptsReproduce) {
 ////////////////////////////////////////////////////////////
 /// @brief Default encoding identities retain the expected rejection and decoder capabilities.
 ////////////////////////////////////////////////////////////
-TEST(NewErrorCorrectionCodeFactory, CanonicalIdentifiersAndRejectionSupport) {
+TEST(ErrorCorrectionCodeFactory, CanonicalIdentifiersAndRejectionSupport) {
   Encoding fourTwoTwo("FourTwoTwoCode");
   EXPECT_EQ(fourTwoTwo().GetEncodingIdentifier(), "FourTwoTwoCode(2)");
   EXPECT_EQ(fourTwoTwo().GetEncodingIdentifier(true), "FourTwoTwoCode_2_");
@@ -89,7 +91,7 @@ TEST(NewErrorCorrectionCodeFactory, CanonicalIdentifiersAndRejectionSupport) {
 ////////////////////////////////////////////////////////////
 /// @brief Periodic syndrome counts are positive integers with an explicit default identity.
 ////////////////////////////////////////////////////////////
-TEST(NewErrorCorrectionCodeFactory, NormalizesAndValidatesFourTwoTwoRounds) {
+TEST(ErrorCorrectionCodeFactory, NormalizesAndValidatesFourTwoTwoRounds) {
   for (const std::string scheme : {"FourTwoTwoCode", "FourTwoTwoCode()", "FourTwoTwoCode( 002 )"}) {
     SCOPED_TRACE(scheme);
     Encoding encoding(scheme);
@@ -270,7 +272,7 @@ TEST(FourTwoTwoCodeState, StabilizersAndInternalLogicalRepresentativesMatchEvery
 ////////////////////////////////////////////////////////////
 /// @brief Malformed RepetitionCode arguments are rejected.
 ////////////////////////////////////////////////////////////
-TEST(NewErrorCorrectionCodeFactory, RejectsMalformedRepetitionArguments) {
+TEST(ErrorCorrectionCodeFactory, RejectsMalformedRepetitionArguments) {
   EXPECT_THROW(Encoding("RepetitionCode"), std::invalid_argument);
   EXPECT_THROW(Encoding("RepetitionCode(Z|1)"), std::invalid_argument);
   EXPECT_THROW(Encoding("RepetitionCode(Y|3)"), std::invalid_argument);
@@ -287,7 +289,7 @@ TEST(NewErrorCorrectionCodeFactory, RejectsMalformedRepetitionArguments) {
 ////////////////////////////////////////////////////////////
 /// @brief Cloning preserves nondefault FourTwoTwo rounds and axis-specific correction metadata.
 ////////////////////////////////////////////////////////////
-TEST(NewErrorCorrectionCodeFactory, ClonePreservesIdentifiersAndDistances) {
+TEST(ErrorCorrectionCodeFactory, ClonePreservesIdentifiersAndDistances) {
   Encoding fourTwoTwo("FourTwoTwoCode(3)");
   std::unique_ptr<EncodingBase> fourClone = fourTwoTwo().Clone();
   EXPECT_EQ(fourClone->GetEncodingIdentifier(), "FourTwoTwoCode(3)");
@@ -993,7 +995,7 @@ TEST(RepetitionCodeNative, EvenDistanceTieUsesLexicographicallySmallestCorrectio
 ////////////////////////////////////////////////////////////
 /// @brief Each localization schedules the expected syndrome measurements, including flag measurements.
 ////////////////////////////////////////////////////////////
-TEST(NewErrorCorrectionCodeScheduling, LocalizationSelectsSyndromeRoundsIncludingFlags) {
+TEST(ErrorCorrectionCodeScheduling, LocalizationSelectsSyndromeRoundsIncludingFlags) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   const std::string circuitIdentifier = "Scheduling";
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
@@ -1052,7 +1054,7 @@ TEST(NewErrorCorrectionCodeScheduling, LocalizationSelectsSyndromeRoundsIncludin
 ////////////////////////////////////////////////////////////
 /// @brief Gates that change the protected axis are rejected.
 ////////////////////////////////////////////////////////////
-TEST(NewErrorCorrectionCodeOperations, RejectsUnsupportedAxisChangingGates) {
+TEST(ErrorCorrectionCodeOperations, RejectsUnsupportedAxisChangingGates) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
   const CircuitConfigurationMap configurations = {{initialization, {{PauliOperator{false, {}}, "Unsupported"}}}};
@@ -1095,7 +1097,7 @@ TEST(NewErrorCorrectionCodeOperations, RejectsUnsupportedAxisChangingGates) {
 ////////////////////////////////////////////////////////////
 /// @brief Noiseless physical SPAM preserves every prepared state and observable.
 ////////////////////////////////////////////////////////////
-TEST(NewErrorCorrectionCodeNoisySpam, NoiselessPhysicalSpamPreservesAllPreparedStatesAndObservables) {
+TEST(ErrorCorrectionCodeNoisySpam, NoiselessPhysicalSpamPreservesAllPreparedStatesAndObservables) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
   for (const std::string& encodingIdentifier :
        {std::string("FourTwoTwoCode"), std::string("RepetitionCode(Z|3)"), std::string("RepetitionCode(X|3)")}) {
@@ -1362,6 +1364,64 @@ TEST(RepetitionCodeMwpm, BuildsFaultOutcomesForBothCheckAxes) {
       decoding.Initialize(encoding, noise, circuitIdentifier);
     });
   }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Biased noise leaves only its own error sector on repetition codes, through every CNOT.
+///
+/// X-only noise on Z checks and Z-only noise on X checks reach the code only as X or Z errors respectively,
+/// at gate level 0 (single-qubit channels after each gate) and 1 (two-qubit channels on each CNOT); unbiased
+/// noise keeps both sectors, so the repetition code corrects nothing for it.
+////////////////////////////////////////////////////////////
+TEST(RepetitionCodeMwpm, RelevantErrorTypesFollowBiasThroughCnots) {
+  const std::tuple<double, double, std::size_t> range = {1e-5, 1e-3, 3};
+  const std::string circuitIdentifier = "Memory(+Z)";
+  const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{"I", {{0, 0}}}}}}};
+  const PauliEigenstate initialization;
+  const PauliOperator observable{false, {{{0, 0}, 'Z'}}};
+  const CircuitConfigurationMap configurations = {{initialization, {{observable, circuitIdentifier}}}};
+  for (const auto& [encodingIdentifier, noiseIdentifier, expected] :
+       std::vector<std::tuple<std::string, std::string, std::set<char>>>{
+           {"RepetitionCode(Z|5)", "Depolarizing(X:1|Y:0|Z:0)[GateLevel(0)]", {'X'}},
+           {"RepetitionCode(Z|5)", "Depolarizing(X:1|Y:0|Z:0)[GateLevel(1)]", {'X'}},
+           {"RepetitionCode(Z|5)", "Unitary(X)[GateLevel(1)]", {'X'}},
+           {"RepetitionCode(X|5)", "Depolarizing(X:0|Y:0|Z:1)[GateLevel(1)]", {'Z'}},
+           {"RepetitionCode(X|5)", "Unitary(Z)[GateLevel(0)]", {'Z'}},
+           {"RepetitionCode(Z|5)", "Depolarizing[GateLevel(1)]", {'X', 'Z'}}}) {
+    SCOPED_TRACE(encodingIdentifier + " " + noiseIdentifier);
+    Encoding encoding(encodingIdentifier);
+    Noise noise(noiseIdentifier, range);
+    encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
+    noise.localization().Initialize(encoding, noise);
+    EXPECT_EQ(encoding().GetRelevantErrorTypes(noise, circuitIdentifier), expected);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief X checks are measured without rotating the data, so both check axes have the same noisy locations.
+///
+/// The X-check round prepares each ancilla in |+>, applies CNOTs from the ancilla to the data and reads it out in X;
+/// no Hadamard acts on the data, so gate-level noise sees the mirror image of the Z-check round.
+////////////////////////////////////////////////////////////
+TEST(RepetitionCodeMwpm, XCheckRoundsMirrorZCheckLocations) {
+  const std::tuple<double, double, std::size_t> range = {1e-5, 1e-3, 3};
+  const std::string circuitIdentifier = "Memory(+Z)";
+  const std::unordered_map<std::string, CircuitLayout> circuits = {{circuitIdentifier, {{{"I", {{0, 0}}}}}}};
+  const PauliEigenstate initialization;
+  const PauliOperator observable{false, {{{0, 0}, 'Z'}}};
+  const CircuitConfigurationMap configurations = {{initialization, {{observable, circuitIdentifier}}}};
+  std::map<char, std::map<std::string, std::size_t>> operationCounts;
+  for (const char checkAxis : {'X', 'Z'}) {
+    Encoding encoding(std::string("RepetitionCode(") + checkAxis + "|5)");
+    Noise noise("Depolarizing[GateLevel(1)]", range);
+    encoding().Initialize(circuits, configurations, noise, false, false, "StabilizerState");
+    noise.localization().Initialize(encoding, noise);
+    for (const auto& [location, channelIndex] : noise.localization().GetEncodedLocalizedSchedule()) {
+      ++operationCounts[checkAxis][location.operationType + "/" + std::to_string(location.qubits.size())];
+    }
+  }
+  EXPECT_FALSE(operationCounts['X'].contains("H/1"));
+  EXPECT_EQ(operationCounts['X'], operationCounts['Z']);
 }
 
 ////////////////////////////////////////////////////////////

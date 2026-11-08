@@ -269,18 +269,6 @@ Configurator::Configurator(int argc, char** argv) {
     stringToVector(temp, circuitConfigs);
   }
 
-  if (ini.sections[SECTION_CODE_INIT].contains("Metrics")) {
-    throw std::invalid_argument("Configurator: legacy CodeInit key Metrics is no longer supported. Use LogicalMetric.");
-  }
-  if (ini.sections[SECTION_CODE_SIM].contains("MinChannelInfidelity")) {
-    throw std::invalid_argument(
-        "Configurator: legacy CodeSim key MinChannelInfidelity is no longer supported. Use MinPhysicalMetric.");
-  }
-  if (ini.sections[SECTION_CODE_SIM].contains("MaxChannelInfidelity")) {
-    throw std::invalid_argument(
-        "Configurator: legacy CodeSim key MaxChannelInfidelity is no longer supported. Use MaxPhysicalMetric.");
-  }
-
   if (!inipp::get_value(ini.sections[SECTION_CODE_INIT], "LogicalMetric", temp)) {
     throw std::invalid_argument("Configurator: CodeInit LogicalMetric is required.");
   }
@@ -375,10 +363,8 @@ Configurator::Configurator(int argc, char** argv) {
           "Configurator: CodeSim DecompositionApproximationTolerance must be a number in [0, 1].");
     }
   }
-  if (decompositionApproximationTolerance < 0.0 ||
-      decompositionApproximationTolerance > 1.0) {
-    throw std::invalid_argument(
-        "Configurator: CodeSim DecompositionApproximationTolerance must be in [0, 1].");
+  if (decompositionApproximationTolerance < 0.0 || decompositionApproximationTolerance > 1.0) {
+    throw std::invalid_argument("Configurator: CodeSim DecompositionApproximationTolerance must be in [0, 1].");
   }
 
   if (program.is_used("-cth")) {
@@ -602,13 +588,18 @@ Configurator::Configurator(int argc, char** argv) {
     parallel = stringToBool(temp);
   }
 
+  std::string maxWorkersText;
+  inipp::get_value(ini.sections[SECTION_GENERAL], "MaxWorkers", maxWorkersText);
+  maxWorkers =
+      ((RemoveWhitespace(maxWorkersText).empty() || RemoveWhitespace(maxWorkersText) == "0")
+           ? 0
+           : ParsePositiveSize(maxWorkersText, "Configurator General MaxWorkers"));
+
   if (program.is_used("--clear-cache")) {
     RESET_CACHE = program.get<bool>("--clear-cache");
   } else {
     temp = "false";
-    if (!inipp::get_value(ini.sections[SECTION_GENERAL], "ClearCache", temp)) {
-      inipp::get_value(ini.sections[SECTION_GENERAL], "ResetCache", temp);
-    }
+    inipp::get_value(ini.sections[SECTION_GENERAL], "ClearCache", temp);
     RESET_CACHE = stringToBool(temp);
   }
 
@@ -650,6 +641,7 @@ Configurator::Configurator(int argc, char** argv) {
               << "verbose: " << verbose << "\n"
               << "quickSimulation: " << quickSimulation << "\n"
               << "parallel: " << parallel << "\n"
+              << "maxWorkers: " << maxWorkers << "\n"
               << "clearCache: " << RESET_CACHE << "\n"
               << "clearDataTargets: ";
     for (const auto& clearDataTarget : CLEAR_DATA_TARGETS) {

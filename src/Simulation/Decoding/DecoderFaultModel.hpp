@@ -72,7 +72,7 @@ struct DecoderFaultCalibration {
 DecoderFaultModelMode ParseDecoderFaultModel(const std::string& identifier);
 
 ////////////////////////////////////////////////////////////
-/// @brief Returns the canonical mode name, retaining the historical Adaptive key.
+/// @brief Returns the canonical mode name; the adaptive mode is plain MWPM.
 ///
 /// @param mode Decoder policy.
 /// @return MWPM or its parameterized uniform identifier.

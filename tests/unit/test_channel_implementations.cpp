@@ -1546,8 +1546,8 @@ TEST_F(ChannelImplementationsStandaloneTest, TwoQubitBiasedDepolarizingUsesProdu
     Eigen::MatrixXd reconstructedPTM = Eigen::MatrixXd::Zero(16, 16);
     for (const auto& [label, pauliOperator] : pauliBasis) {
       ASSERT_TRUE(distribution.contains(label)) << label;
-      const char firstPauli = label == "I" ? 'I' : label.front();
-      const char secondPauli = label == "I" ? 'I' : label.back();
+      const char firstPauli = ((label == "I") ? 'I' : label.front());
+      const char secondPauli = ((label == "I") ? 'I' : label.back());
       const double expected = singleQubitProbabilities.at(firstPauli) * singleQubitProbabilities.at(secondPauli);
       EXPECT_NEAR(distribution.at(label), expected, 1e-12 * expected) << label;
       ASSERT_TRUE(samplingDistribution.contains(label)) << label;
@@ -4394,7 +4394,6 @@ TEST_F(ChannelImplementationsTest, BalancedDepolarizingRejectsUnreachableTargetI
 /// paths.
 ////////////////////////////////////////////////////////////
 TEST_F(ChannelImplementationsTest, ChannelConstructionValiditySingleQubitAllTypes) {
-  // Values chosen to reduce collisions with stale on-disk Kraus/PTM caches from older builds.
   const double infidelity = 0.047293847291;
   const std::size_t numQubits = 1;
 
@@ -4507,7 +4506,7 @@ TEST_F(ChannelImplementationsTest, TensorExtensionPtmVsKrausPtmDiagnosticTwoQubi
 ////////////////////////////////////////////////////////////
 /// @brief Checks that AVG calibration selects the inner channel before Pauli twirling.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, TwirledChannelPreservesRequestedAverageMetric) {
+TEST(ChannelConfiguration, TwirledChannelPreservesRequestedAverageMetric) {
   RESOURCES_PATH /= "TwirledChannelPreservesRequestedAverageMetric";
   for (const std::string identifier : {"AmplitudeDamping", "PauliTwirling(AmplitudeDamping)"}) {
     SCOPED_TRACE(identifier);
@@ -4530,7 +4529,7 @@ TEST(RevisedFixes, TwirledChannelPreservesRequestedAverageMetric) {
 ////////////////////////////////////////////////////////////
 /// @brief Checks round-trip damping-rate identifiers at small scientific-notation values.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, DampingScientificNotationPreservesValue) {
+TEST(ChannelConfiguration, DampingScientificNotationPreservesValue) {
   for (const std::string input : {"1.2e-10", "1.2e-20", "1.23456789"}) {
     const auto normalized = AmplitudeDamping::NormalizeArgumentFormat(input);
     std::cout << "damping input=" << input << " normalized=" << normalized << '\n';
@@ -4544,7 +4543,7 @@ TEST(RevisedFixes, DampingScientificNotationPreservesValue) {
 ////////////////////////////////////////////////////////////
 /// @brief Verifies that a small damping rate retains its physical transition probability.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, DampingScientificNotationChangesPhysicalMap) {
+TEST(ChannelConfiguration, DampingScientificNotationChangesPhysicalMap) {
   RESOURCES_PATH /= "DampingScientificNotationChangesPhysicalMap";
   Channel channel("AmplitudeDamping(1.2e-10)", {0.001, 0.1, 2});
   const auto kraus = channel().GenerateKrausOperators(0.1, 2);
@@ -4561,7 +4560,7 @@ TEST(RevisedFixes, DampingScientificNotationChangesPhysicalMap) {
 ////////////////////////////////////////////////////////////
 /// @brief Variant clears preserve shared seeds; explicit base clears remove sibling caches.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, RandomSeedClearingRespectsFamilyAndVariantScope) {
+TEST(ChannelConfiguration, RandomSeedClearingRespectsFamilyAndVariantScope) {
   for (const std::string family : {"Nonunitary", "NonunitaryWithFixedRatios"}) {
     RESOURCES_PATH /= family + "SeedClear";
     const std::tuple<double, double, std::size_t> range{0.001, 0.05, 3};

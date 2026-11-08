@@ -191,7 +191,7 @@ std::optional<std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>> Re
 /// renames a unique sibling staging directory. A valid same-identity entry wins;
 /// conflicting identities are never replaced. Unusable same-identity/incomplete
 /// entries are moved to unique preserved siblings before publication. Staging
-/// and displaced evidence are retained on failure; legacy files are untouched.
+/// and displaced evidence are retained on failure.
 ///
 /// @param directory Destination entry, on the same filesystem as its staging sibling.
 /// @param identity Full serialized request/source identity.
@@ -418,8 +418,8 @@ bool StratifiedResultsFileMatchesStatsValueCount(const std::filesystem::path& fi
 ////////////////////////////////////////////////////////////
 /// @brief Validates the current stats record width in a stratified result file.
 ///
-/// Files store ten double values per ExperimentStats record. Older derived files
-/// must be regenerated from trial records before use as current statistics.
+/// Files store ten double values per ExperimentStats record. Files with another record width
+/// must be regenerated from trial records.
 ///
 /// @param filename Stratified rejection result file to inspect.
 /// @return Current stats value count, `10`.

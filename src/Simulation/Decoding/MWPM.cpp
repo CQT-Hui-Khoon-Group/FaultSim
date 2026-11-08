@@ -117,7 +117,7 @@ MWPM::MWPM(
   const auto validationPath = cacheRoot / "Topology.validation";
   bool loadedTopology = false;
   bool validatedModel = false;
-  const auto loadSavedTopology = [&]() {
+  const auto LoadSavedTopology = [&]() {
     loadedTopology = false;
     validatedModel = false;
     if (!std::filesystem::exists(topologyPath)) {
@@ -125,8 +125,9 @@ MWPM::MWPM(
     }
     try {
       LoadTopology(topologyPath, topologyContextKey);
-      loadedTopology = (TopologyCoversLocalization(noise) &&
-                        (!correctionCode || TopologyCoversDetectors(correctionCode->GetRegisteredDetectors())));
+      loadedTopology =
+          (TopologyCoversLocalization(noise) &&
+           (!correctionCode || TopologyCoversDetectors(correctionCode->GetRegisteredDetectors())));
       if (loadedTopology && !modelIdentity.empty()) {
         std::ifstream validation(validationPath);
         if (validation) {
@@ -145,18 +146,18 @@ MWPM::MWPM(
     }
   };
 
-  loadSavedTopology();
+  LoadSavedTopology();
   std::unique_lock<std::mutex> buildLock;
   if (!loadedTopology || !validatedModel) {
     buildLock = std::unique_lock<std::mutex>(TopologyBuildMutex(cacheRoot));
-    loadSavedTopology();
+    LoadSavedTopology();
   }
 
   if (!loadedTopology || !validatedModel) {
     if (!Quiet()) {
       std::osyncstream(std::cout) << "MWPM: validating fault outcomes ("
-                                  << (loadedTopology ? "model not validated" : "topology missing or rejected")
-                                  << ") | " << cacheRoot.string() << std::endl;
+                                  << (loadedTopology ? "model not validated" : "topology missing or rejected") << ") | "
+                                  << cacheRoot.string() << std::endl;
     }
     const auto& literalEvents = encoding.GetFaultOutcomes(noise, circuitIdentifier, faultModelMode);
     const auto faultEvents =
@@ -261,7 +262,7 @@ QubitPauliCorrections MWPM::Decode(const std::vector<Detector>& defects) {
 }
 
 std::set<std::pair<std::size_t, std::size_t>> MWPM::SelectMatchingEdges(const std::vector<std::uint64_t>& rows) {
-  const auto collect = [](const std::vector<std::int64_t>& selected) {
+  const auto Collect = [](const std::vector<std::int64_t>& selected) {
     std::set<std::pair<std::size_t, std::size_t>> pairs;
     for (std::size_t i = 0; i < selected.size(); i += 2) {
       const auto first = static_cast<std::size_t>(selected[i]);
@@ -275,11 +276,11 @@ std::set<std::pair<std::size_t, std::size_t>> MWPM::SelectMatchingEdges(const st
     std::map<DetectorFamily, std::size_t> defects;
     bool withinLimit = true;
     for (const auto row : rows) {
-      withinLimit = withinLimit && (++defects[rowToDetector.at(row).family] <= 2 * correctableEdges);
+      withinLimit = (withinLimit && (++defects[rowToDetector.at(row).family] <= 2 * correctableEdges));
     }
     if (withinLimit) {
       pm::decode_detection_events_to_edges(edgeCountGraph->get_mwpm_with_search_graph(), rows, selected);
-      auto pairs = collect(selected);
+      auto pairs = Collect(selected);
       std::map<DetectorFamily, std::size_t> used;
       for (const auto& [first, second] : pairs) {
         const auto& node = edgeCountGraph->nodes.at(first);
@@ -287,7 +288,7 @@ std::set<std::pair<std::size_t, std::size_t>> MWPM::SelectMatchingEdges(const st
         if (weight == 0.0) {
           continue;
         }
-        withinLimit = withinLimit && (weight == 1.0) && (++used[rowToDetector.at(first).family] <= correctableEdges);
+        withinLimit = (withinLimit && (weight == 1.0) && (++used[rowToDetector.at(first).family] <= correctableEdges));
       }
       if (withinLimit) {
         return pairs;
@@ -296,7 +297,7 @@ std::set<std::pair<std::size_t, std::size_t>> MWPM::SelectMatchingEdges(const st
     }
   }
   pm::decode_detection_events_to_edges_with_edge_correlations(userGraph->get_mwpm_with_search_graph(), rows, selected);
-  return collect(selected);
+  return Collect(selected);
 }
 
 std::unique_ptr<DecoderBase> MWPM::Clone() const {
@@ -681,7 +682,7 @@ void MWPM::BuildEdgeCountGraph() {
   if (!singleFaultLifts.empty()) {
     return;
   }
-  const auto isReal = [&](const MWPMEdgeSpec& spec) {
+  const auto IsReal = [&](const MWPMEdgeSpec& spec) {
     return std::any_of(spec.columns.begin(), spec.columns.end(), [&](const auto column) {
       return !columnDescriptors[column].syntheticBoundary && effectiveColumnProbabilities[column] > 0;
     });
@@ -692,11 +693,11 @@ void MWPM::BuildEdgeCountGraph() {
     std::vector<std::vector<std::pair<std::size_t, bool>>> neighbors(boundary + 1);
     std::set<std::size_t> starts;
     for (const auto& spec : edgeSpecs) {
-      if (!isReal(spec)) {
+      if (!IsReal(spec)) {
         continue;
       }
       const std::size_t first = spec.firstDetectorNodeID;
-      const std::size_t second = (spec.secondDetectorNodeID == BOUNDARY_NODE) ? boundary : spec.secondDetectorNodeID;
+      const std::size_t second = ((spec.secondDetectorNodeID == BOUNDARY_NODE) ? boundary : spec.secondDetectorNodeID);
       const bool flips = spec.logicalRows.contains(logicalRow);
       neighbors[first].emplace_back(second, flips);
       neighbors[second].emplace_back(first, flips);
@@ -730,7 +731,7 @@ void MWPM::BuildEdgeCountGraph() {
   correctableEdges = (shortestLoop - 1) / 2;
   std::vector<double> weights(edgeSpecs.size(), static_cast<double>(2 * edgeSpecs.size()));
   for (std::size_t index = 0; index < edgeSpecs.size(); ++index) {
-    if (isReal(edgeSpecs[index])) {
+    if (IsReal(edgeSpecs[index])) {
       weights[index] = 1.0;
     }
   }

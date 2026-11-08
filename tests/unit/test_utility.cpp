@@ -1084,13 +1084,13 @@ TEST_F(UtilityTest, WriteAndReadExperimentStats) {
 ////////////////////////////////////////////////////////////
 /// @brief Statistics with a different record width require regeneration.
 ////////////////////////////////////////////////////////////
-TEST_F(UtilityTest, RejectsOutdatedExperimentStats) {
-  std::filesystem::path filename = testDir / "legacy_tuple_data.bin";
-  const std::array<double, 7> legacyValues = {1.1, 2.2, 3.3, 4.4, 5.5, 6.6, 7.7};
+TEST_F(UtilityTest, RejectsExperimentStatsWithOtherRecordWidth) {
+  std::filesystem::path filename = testDir / "short_record_stats.bin";
+  const std::array<double, 7> shortRecordValues = {1.1, 2.2, 3.3, 4.4, 5.5, 6.6, 7.7};
   {
     std::ofstream out(filename, std::ios::binary);
     ASSERT_TRUE(out.is_open());
-    for (const double value : legacyValues) {
+    for (const double value : shortRecordValues) {
       out.write(reinterpret_cast<const char*>(&value), sizeof(double));
     }
   }
@@ -1101,8 +1101,8 @@ TEST_F(UtilityTest, RejectsOutdatedExperimentStats) {
 ////////////////////////////////////////////////////////////
 /// @brief Imported statistics with a different record width require regeneration.
 ////////////////////////////////////////////////////////////
-TEST_F(UtilityTest, RejectsOutdatedStratifiedResults) {
-  const auto filename = testDir / "legacy_stratified_stats.bin";
+TEST_F(UtilityTest, RejectsStratifiedResultsWithOtherRecordWidth) {
+  const auto filename = testDir / "short_record_stratified_stats.bin";
   {
     std::ofstream out(filename, std::ios::binary);
     const std::size_t count = 1;
@@ -1402,7 +1402,7 @@ TEST(ParallelExecutionTest, StandardPoliciesUseSeveralThreads) {
   if (std::thread::hardware_concurrency() < 2) {
     GTEST_SKIP() << "Needs at least two hardware threads.";
   }
-  const auto countThreads = [](const auto& policy) {
+  const auto CountThreads = [](const auto& policy) {
     std::vector<std::size_t> indices(256);
     std::iota(indices.begin(), indices.end(), std::size_t{0});
     std::vector<std::thread::id> owners(indices.size());
@@ -1414,7 +1414,7 @@ TEST(ParallelExecutionTest, StandardPoliciesUseSeveralThreads) {
       if (!firstOwner.compare_exchange_strong(expected, owner, std::memory_order_relaxed) && expected != owner) {
         secondOwnerSeen.store(true, std::memory_order_relaxed);
       }
-      const auto wait = (index == 0) ? std::chrono::microseconds(5000000) : std::chrono::microseconds(50);
+      const auto wait = ((index == 0) ? std::chrono::microseconds(5000000) : std::chrono::microseconds(50));
       const auto until = std::chrono::steady_clock::now() + wait;
       while (std::chrono::steady_clock::now() < until &&
              !(index == 0 && secondOwnerSeen.load(std::memory_order_relaxed))) {
@@ -1423,6 +1423,6 @@ TEST(ParallelExecutionTest, StandardPoliciesUseSeveralThreads) {
     });
     return std::set<std::thread::id>(owners.begin(), owners.end()).size();
   };
-  EXPECT_GT(countThreads(std::execution::par), 1U);
-  EXPECT_GT(countThreads(std::execution::par_unseq), 1U);
+  EXPECT_GT(CountThreads(std::execution::par), 1U);
+  EXPECT_GT(CountThreads(std::execution::par_unseq), 1U);
 }

@@ -177,9 +177,9 @@ TEST_F(LocalizationSeedCacheTest, BaseClearRegeneratesOnlyDependentProbabilities
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Variant invalidation handles wrappers and legacy/file-backed caches without clearing siblings.
+/// @brief Variant invalidation handles wrappers and recorded file-backed dependencies without clearing siblings.
 ////////////////////////////////////////////////////////////
-TEST_F(LocalizationSeedCacheTest, VariantClearUsesExactDependenciesAndLegacyConfigurations) {
+TEST_F(LocalizationSeedCacheTest, VariantClearUsesExactDependencies) {
   for (const std::string family : {"Nonunitary", "NonunitaryWithFixedRatios"}) {
     const auto base = family + "(2|89102)";
     const auto variant = family + "(2|89102|2|1|4)";
@@ -194,20 +194,13 @@ TEST_F(LocalizationSeedCacheTest, VariantClearUsesExactDependenciesAndLegacyConf
     }
     std::filesystem::create_directories(wrapped);
     std::ofstream(wrapped / "keep") << variant;
-    WriteConfig(variant);
-    const LocalizationFile file("seed.json");
-    const auto legacy = GetLocalizationDir() / file.GetLocalizationIdentifier(true) /
-        FilesystemPathSanitizer("seed.json__" + file.GetConfigurationFingerprint());
-    std::filesystem::create_directories(legacy);
-    std::ofstream(legacy / "keep") << variant;
-    const auto historical = GetLocalizationDir() / "LocalizationFile_old_json_" / (family + "_old");
-    std::filesystem::create_directories(historical);
-    std::ofstream(historical / "ChannelDependencies.json") << nlohmann::json::array({variant});
+    const auto recorded = GetLocalizationDir() / "LocalizationFile_seed_json_" / (family + "_recorded");
+    std::filesystem::create_directories(recorded);
+    std::ofstream(recorded / "ChannelDependencies.json") << nlohmann::json::array({variant});
     ClearChannelDependentLocalizationCaches(variant);
     EXPECT_FALSE(std::filesystem::exists(root / FilesystemPathSanitizer(variant + "[CodeCapacity]")));
     EXPECT_FALSE(std::filesystem::exists(wrapped));
-    EXPECT_FALSE(std::filesystem::exists(legacy));
-    EXPECT_FALSE(std::filesystem::exists(historical));
+    EXPECT_FALSE(std::filesystem::exists(recorded));
     for (const auto& identifier : {base, sibling, other}) {
       EXPECT_TRUE(std::filesystem::exists(root / FilesystemPathSanitizer(identifier + "[CodeCapacity]") / "keep"));
     }
@@ -3191,7 +3184,7 @@ TEST_F(LocalizationTest, RandomUnitaryReferencePlanningCoversRequestedTargets) {
 
 /// @brief Checks event probabilities when a location always produces a nonidentity operation.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, DeterministicFaultHasZeroIdentityEventProbability) {
+TEST(FaultEventProbability, DeterministicFaultHasZeroIdentityEventProbability) {
   RESOURCES_PATH /= "DeterministicFaultHasZeroIdentityEventProbability";
   Encoding encoding("None");
   Noise noise("Depolarizing(X:1|Y:0|Z:0)[GateLevel]", {1.0, 1.0, 1});
@@ -3222,7 +3215,7 @@ TEST(RevisedFixes, DeterministicFaultHasZeroIdentityEventProbability) {
 ////////////////////////////////////////////////////////////
 /// @brief Checks normalized configuration probabilities with forced and stochastic faults.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, MixedDeterministicAndStochasticEventProbabilitiesNormalize) {
+TEST(FaultEventProbability, MixedDeterministicAndStochasticEventProbabilitiesNormalize) {
   RESOURCES_PATH /= "MixedDeterministicAndStochasticEventProbabilitiesNormalize";
   const auto filename = WriteTestNoiseConfigFile("deterministic_and_stochastic.json", R"json({
     "useTwoQubitChannels":false,"relativePhysicalMetricValues":true,

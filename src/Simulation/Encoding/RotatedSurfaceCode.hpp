@@ -386,7 +386,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// random parity outcomes and logical output axes require the same prepared
     /// register and readout boundary as normal execution.
     ///
-    /// @return True for a compiled Clifford body or noisy Y boundary; false for legacy idle memory.
+    /// @return True for a compiled Clifford body or noisy Y boundary; false for idle memory.
     ////////////////////////////////////////////////////////////
     bool UsesReadoutParityFaultModel() const override;
 
@@ -418,8 +418,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes rotated surface-code arguments to an odd distance.
     ///
-    /// Supports @c "3", empty/default, @c "distance=3", and legacy
-    /// @c "qubits=3,depth=..." forms.
+    /// Supports @c "3", empty/default, and @c "distance=3" forms.
     ///
     /// @param encodingArgs Raw argument string.
     /// @return Canonical distance string.
@@ -849,7 +848,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
 
   private:
     ////////////////////////////////////////////////////////////
-    /// @brief Finalized physical stages for a Clifford body or noisy Y boundary; empty for legacy idle memory.
+    /// @brief Finalized physical stages for a Clifford body or noisy Y boundary; empty for idle memory.
     ////////////////////////////////////////////////////////////
     std::vector<RotatedSurgeryStage> surgeryStages;
 
@@ -929,7 +928,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// Factors the endpoint Pauli relations once for all supplied queries,
     /// sharing the exact solver across logical observables or stage output checks.
     /// A query never changes the factorization used by subsequent queries. Reuse
-    /// is local to compilation; no persistent cache or runtime state is introduced.
+    /// is local to compilation and keeps no persistent cache or runtime state.
     /// The basis must include identity flows for any untouched input/output sites.
     ///
     /// @param basis Complete signed input/output relations for the physical schedule.
@@ -1078,7 +1077,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
         bool registerDetectors);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Builds a legacy idle-memory operation or its X/Z preparation/readout.
+    /// @brief Builds an idle-memory operation or its X/Z preparation/readout.
     ///
     /// Nontrivial Clifford bodies and noisy Y boundaries are handled by the
     /// surgery compiler before this path. Unsupported body operations throw;
@@ -1381,8 +1380,7 @@ std::string TrimRotatedArgument(const std::string& value);
 ////////////////////////////////////////////////////////////
 /// @brief Extracts the rotated-code distance from supported argument formats.
 ///
-/// Accepts empty/default, bare integers, @c distance=, @c qubits=, and legacy
-/// colon-delimited distance fields.
+/// Accepts empty/default, bare integers, and @c distance= followed by an integer.
 ///
 /// @param encodingArgs Raw argument string.
 /// @return Parsed distance value, before odd/minimum validation.

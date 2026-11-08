@@ -13,10 +13,13 @@
 #include <Simulation/Experiment/ExperimentHelpers.hpp>
 #include <Simulation/Numerics/FidelityFitting.hpp>
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <map>
 #include <nlohmann/json.hpp>
+#include <numeric>
 
 ////////////////////////////////////////////////////////////
 /// @brief Useful near-zero and near-one estimates override variance heuristics.
@@ -103,12 +106,12 @@ TEST(FidelityPredictorTest, ProtectedResidualsPreserveEstimatorObservations) {
   ProtectedFidelityFitContext context;
   context.meanFaultProbability = 0.1;
   context.logScaleCenter = 0.0;
-  context.observations = {{1, 1.01, 0.02, 1.0}, {1, 1001, 0.01, 0.1}};
+  context.observations = {{1, 1.01, 0.02}, {1, 1001, 0.01}};
   alglib::real_1d_array parameters = "[0,1.5]", residuals;
   residuals.setlength(4);
   ProtectedFidelityCallback(parameters, residuals, &context);
   EXPECT_NEAR(residuals[0] * residuals[0], 5 * std::log1p(0.25 / 4), 1e-12);
-  EXPECT_NEAR(residuals[1] * residuals[1], 0.5 * std::log1p(1e10 / 4), 1e-10);
+  EXPECT_NEAR(residuals[1] * residuals[1], 5 * std::log1p(1e10 / 4), 1e-9);
   EXPECT_EQ(std::get<1>(context.observations.front()), 1.01);
   EXPECT_DOUBLE_EQ(residuals[2], 0);
   EXPECT_DOUBLE_EQ(residuals[3], 0);
@@ -187,7 +190,7 @@ TEST(FidelityPredictorTest, ProtectedQuadratureRefinement) {
   context.logScaleCenter = std::log(4.0);
   const Eigen::Vector2d mode(std::log(4.0), 1.5);
   for (std::size_t k : {2, 3, 4, 8, 12}) {
-    context.observations.emplace_back(k, EvaluateProtectedFidelity(k, mode[0], mode[1], context), 0.02, 1.0);
+    context.observations.emplace_back(k, EvaluateProtectedFidelity(k, mode[0], mode[1], context), 0.02);
   }
   const auto coarse = GetProtectedFidelityParameterSamples(context, mode, 64);
   const auto fine = GetProtectedFidelityParameterSamples(context, mode, 128);
@@ -256,9 +259,11 @@ TEST(BoundedStretchedModelTest, ExactPrefixEnablesCoherentConstraints) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Unresolved strata keep the cap rate (kappa 6 for diagonal maps and 12 otherwise).
+/// @brief Unresolved strata keep the cap rate at m + 1 (kappa 6 for diagonal maps and 12 otherwise); above it the
+///        coherent hazard grows with the C(k, m + 1) ways to choose m + 1 of the k faults.
 ////////////////////////////////////////////////////////////
 TEST(BoundedStretchedModelTest, SlopeCapFollowsDiagonalFlag) {
+  std::map<bool, double> firstHazard;
   for (const bool diagonal : {true, false}) {
     SCOPED_TRACE(diagonal);
     auto request = CoherentRequest(512.0, diagonal);
@@ -267,14 +272,89 @@ TEST(BoundedStretchedModelTest, SlopeCapFollowsDiagonalFlag) {
     const auto predictor = GetBoundedStretchedFidelityPredictor(request);
     const double kappa = (diagonal ? 6.0 : 12.0);
     const double cap = 0.5 / (kappa * 3.0);
-    double steepest = 0.0;
-    for (std::size_t k = 3; k < 120; ++k) {
-      const double step = predictor.mean(k) - predictor.mean(k + 1);
-      EXPECT_LE(step, cap * (1.0 + 1e-9)) << "k=" << k;
-      steepest = std::max(steepest, step);
+    EXPECT_LE(predictor.mean(3) - predictor.mean(4), cap * (1.0 + 1e-9)) << "the first decay step respects the cap";
+    const auto Hazard = [&](std::size_t k) {
+      return -std::log((predictor.mean(k) - 0.5) / 0.5);
+    };
+    firstHazard[diagonal] = Hazard(4);
+    for (std::size_t k = 5; k <= 9; ++k) {
+      const double combinations = std::exp(std::lgamma(k + 1.0) - std::lgamma(5.0) - std::lgamma(k - 3.0));
+      EXPECT_NEAR(Hazard(k) / Hazard(4), combinations, 1e-6 * combinations) << "k=" << k;
     }
-    EXPECT_GT(steepest, 0.98 * cap) << "the peak slope equals the cap";
   }
+  EXPECT_GT(firstHazard.at(true), firstHazard.at(false)) << "the diagonal cap allows the faster rate";
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A coherent onset scale holds F0 through 2t + 1, sets 1 - F(2t + 2) from (kappa / N)^(t + 1) and spreads its
+///        draws over [kappa / s, kappa s].
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, CoherentOnsetScaleSetsTheOnset) {
+  auto request = CoherentRequest(512.0, false);
+  request.correctableFaultCount = 1;
+  request.faultCounts = {4, 6};
+  request.coherentOnsetScale = {{8.0, 1.5}};
+  const auto predictor = GetBoundedStretchedFidelityPredictor(request);
+  for (std::size_t k = 0; k <= 3; ++k) {
+    EXPECT_DOUBLE_EQ(predictor.mean(k), 1.0) << "k=" << k;
+  }
+  const auto Onset = [](double kappa) {
+    return -0.5 * std::expm1(-std::pow(kappa / 200.0, 2.0) / COHERENT_ONSET_SATURATION);
+  };
+  EXPECT_NEAR(1.0 - predictor.mean(4), Onset(8.0), 1e-12 * Onset(8.0));
+  EXPECT_TRUE(predictor.reportsDrawMedian);
+  ASSERT_EQ(predictor.sampleCount, request.bootstrapDraws);
+  double lowest = 1.0;
+  double highest = 0.0;
+  for (std::size_t draw = 0; draw < predictor.sampleCount; ++draw) {
+    lowest = std::min(lowest, 1.0 - predictor.sample(4, draw));
+    highest = std::max(highest, 1.0 - predictor.sample(4, draw));
+  }
+  EXPECT_GT(lowest, Onset(8.0 / 1.5));
+  EXPECT_LT(lowest, Onset(8.0));
+  EXPECT_GT(highest, Onset(8.0));
+  EXPECT_LT(highest, Onset(8.0 * 1.5));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Fits that are not coherent, and states exact through the endpoint, ignore the coherent onset scale.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, CoherentOnsetScaleSkipsOtherFits) {
+  auto stochastic = CoherentRequest(512.0, false);
+  stochastic.correctableFaultCount = 1;
+  stochastic.faultScalingExponent = 1.0;
+  auto exact = CoherentRequest(512.0, false);
+  exact.correctableFaultCount = 1;
+  exact.faultData = {{1, {1.0, 0.0}}, {2, {1.0, 0.0}}, {200, {1.0, 0.0}}};
+  for (const auto& request : {stochastic, exact}) {
+    auto withScale = request;
+    withScale.coherentOnsetScale = {{8.0, 1.5}};
+    const auto reference = GetBoundedStretchedFidelityPredictor(request);
+    const auto predictor = GetBoundedStretchedFidelityPredictor(withScale);
+    for (std::size_t k = 0; k <= 40; ++k) {
+      EXPECT_DOUBLE_EQ(predictor.mean(k), reference.mean(k)) << "k=" << k;
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Coherent onset constants exist for the repetition and rotated surface codes at gate levels 0 and 1 only.
+////////////////////////////////////////////////////////////
+TEST(FidelityPredictorTest, CoherentOnsetConstantsByEncodingAndGateLevel) {
+  const std::vector<std::tuple<std::string, std::string, double, double>> expected = {
+      {"RepetitionCode(Z|3)", "GateLevel(0)", 2.28, 1.23},
+      {"RepetitionCode(X|5)", "GateLevel(1)", 4.76, 1.54},
+      {"RotatedSurfaceCode(3)", "GateLevel(0)", 4.78, 1.25},
+      {"RotatedSurfaceCode(5)", "GateLevel(1)", 2.22, 1.30}};
+  for (const auto& [encoding, localization, lambda, spread] : expected) {
+    SCOPED_TRACE(encoding + " " + localization);
+    const auto constant = Encoding::GetCoherentOnsetConstant(encoding, localization);
+    ASSERT_TRUE(constant.has_value());
+    EXPECT_DOUBLE_EQ(constant->first, lambda);
+    EXPECT_DOUBLE_EQ(constant->second, spread);
+  }
+  EXPECT_FALSE(Encoding::GetCoherentOnsetConstant("SteaneCode(1|3)", "GateLevel(0)").has_value());
+  EXPECT_FALSE(Encoding::GetCoherentOnsetConstant("RotatedSurfaceCode(3)", "CircuitLevel").has_value());
 }
 
 ////////////////////////////////////////////////////////////
@@ -710,4 +790,96 @@ TEST(BoundedStretchedModelTest, CurveContradictionNeedsResolvedMass) {
       << "k = 200 misses but carries no mass";
   const auto off = [](std::size_t k) { return k == 2 ? 0.70 : k == 4 ? 0.598 : 0.5; };
   EXPECT_TRUE(IsBoundedCurveContradicted(request.faultData, off, 0, request, represented));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A guaranteed stratum fails only when it sits more than three standard errors below F0.
+////////////////////////////////////////////////////////////
+TEST(BoundedStretchedModelTest, GuaranteedStratumNeedsThreeStandardErrors) {
+  FidelityFitRequest request;
+  request.correctableFaultCount = 1;
+  request.strata[1] = {1e5, false};
+  request.faultData[1] = {1.0 - 2e-3, 1e-6};
+  EXPECT_FALSE(FindFailingGuaranteedStratum(request).has_value()) << "two standard errors below F0";
+  request.faultData[1] = {1.0 - 4e-3, 1e-6};
+  ASSERT_TRUE(FindFailingGuaranteedStratum(request).has_value()) << "four standard errors below F0";
+  EXPECT_EQ(*FindFailingGuaranteedStratum(request), 1U);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief The protected hazard rises as the number of fault pairs for beta = 2 and as k - m for beta = 1.
+////////////////////////////////////////////////////////////
+TEST(FidelityPredictorTest, ProtectedHazardRisesAsFaultPairs) {
+  ProtectedFidelityFitContext context;
+  context.meanFaultProbability = 0.3;
+  context.scalingExponent = 1.0;
+  const auto Hazard = [&](std::size_t k, double beta) {
+    return -std::log((EvaluateProtectedFidelity(k, 0.0, beta, context) - 0.5) / 0.5);
+  };
+  for (std::size_t k = 2; k <= 6; ++k) {
+    EXPECT_NEAR(Hazard(k, 2.0), 0.5 * k * (k - 1.0), 1e-9 * k * k) << "k=" << k;
+    EXPECT_NEAR(Hazard(k, 1.0), k - 1.0, 1e-9 * k) << "k=" << k;
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief The strength-dependent curve is F0 when no sampled fault is real and G(k) when every one is.
+////////////////////////////////////////////////////////////
+TEST(StrengthDependentModelTest, CurveLimits) {
+  const double scale = std::log(3.0);
+  const double shape = std::log(1.5);
+  const auto Response = [&](double real) { return 0.1 + 0.9 * std::exp(-std::pow(real / 3.0, 1.5)); };
+  EXPECT_DOUBLE_EQ(EvaluateStrengthDependentFidelity(5, 0.0, 1.0, 0.1, scale, shape), 1.0);
+  EXPECT_NEAR(EvaluateStrengthDependentFidelity(5, 1.0, 1.0, 0.1, scale, shape), Response(5.0), 1e-12);
+  EXPECT_NEAR(
+      EvaluateStrengthDependentFidelity(1, 0.2, 1.0, 0.1, scale, shape), 0.8 * 1.0 + 0.2 * Response(1.0), 1e-12);
+  EXPECT_NEAR(
+      EvaluateStrengthDependentFidelity(2, 0.2, 1.0, 0.1, scale, shape),
+      0.64 + 0.32 * Response(1.0) + 0.04 * Response(2.0),
+      1e-12);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Fitting synthetic strata recovers a weak-noise logical infidelity that grows as q^2, with reproducible,
+///        strength-ordered draws.
+////////////////////////////////////////////////////////////
+TEST(StrengthDependentModelTest, FitRecoversQuadraticWeakNoiseScaling) {
+  const std::size_t locations = 40;
+  const double logFactor = std::log(2.0);
+  const double scale = std::log(3.0);
+  const double shape = std::log(1.5);
+  std::vector<StrengthDependentStrata> strengths;
+  const std::vector<double> fractions = {0.002, 0.005, 0.01, 0.02, 0.05, 0.1};
+  for (const double q : fractions) {
+    StrengthDependentStrata strength;
+    for (std::size_t k = 0; k <= locations; ++k) {
+      const double logProbability = std::lgamma(locations + 1.0) - std::lgamma(k + 1.0) -
+          std::lgamma(locations - k + 1.0) + k * std::log(q) + (locations - k) * std::log1p(-q);
+      strength.distribution.emplace_back(k, std::exp(logProbability));
+    }
+    for (std::size_t k = 1; k <= 8; ++k) {
+      const double mean = EvaluateStrengthDependentFidelity(k, std::exp(logFactor) * q, 1.0, 0.0, scale, shape);
+      strength.faultData[k] = {mean, 1e-6};
+      strength.runs[k] = 1e6;
+    }
+    strengths.push_back(std::move(strength));
+  }
+  std::vector<std::size_t> faultCounts(locations + 1);
+  std::iota(faultCounts.begin(), faultCounts.end(), std::size_t{0});
+  const auto points = FitStrengthDependentModel(strengths, 1.0, 0.0, locations, 95.0, faultCounts);
+  ASSERT_EQ(points.size(), fractions.size());
+  for (std::size_t index = 0; index < points.size(); ++index) {
+    ASSERT_EQ(points[index].logicalDraws.size(), STRENGTH_DEPENDENT_DRAWS);
+    ASSERT_EQ(points[index].fitSeries.size(), 5U);
+    EXPECT_LE(points[index].logicalSummary[2], points[index].logicalSummary[0]);
+    EXPECT_GE(points[index].logicalSummary[3], points[index].logicalSummary[0]);
+    if (index > 0) {
+      EXPECT_LT(points[index].logicalSummary[0], points[index - 1].logicalSummary[0]);
+    }
+  }
+  const double slope = std::log((1.0 - points[1].logicalSummary[0]) / (1.0 - points[0].logicalSummary[0])) /
+      std::log(fractions[1] / fractions[0]);
+  EXPECT_NEAR(slope, 2.0, 0.05) << "a real error needs a sampled fault that is also real: q times d, d = c q";
+  const auto again = FitStrengthDependentModel(strengths, 1.0, 0.0, locations, 95.0, faultCounts);
+  EXPECT_EQ(again.front().logicalDraws, points.front().logicalDraws);
 }

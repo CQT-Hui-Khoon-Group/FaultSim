@@ -258,9 +258,8 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the configured physical noise-parameter range.
     ///
-    /// The method name is historical. The returned tuple contains the minimum,
-    /// maximum, and resolution for the configured physical metric used by
-    /// channel-strength solvers.
+    /// The returned tuple contains the minimum, maximum, and resolution for the configured physical metric used
+    /// by channel-strength solvers.
     ///
     /// @return Tuple `(min physical metric, max physical metric, resolution)`.
     ////////////////////////////////////////////////////////////
@@ -1221,8 +1220,7 @@ double ChannelBase::SolveMonotoneChannelMetric(
     if (!interpolationAccepted && std::abs(residualDifference) > std::numeric_limits<double>::epsilon()) {
       const double interpolatedStrength = upperStrength - upperResidual * bracketWidth / residualDifference;
       const double safeguard = 0.1 * bracketWidth;
-      if (interpolatedStrength > lowerStrength + safeguard &&
-          interpolatedStrength < upperStrength - safeguard) {
+      if (interpolatedStrength > lowerStrength + safeguard && interpolatedStrength < upperStrength - safeguard) {
         candidateStrength = interpolatedStrength;
       }
     }

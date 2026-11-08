@@ -350,7 +350,7 @@ TEST_F(StatisticsTest, NISMatchesRawResidualVarianceAndWeightScaling) {
 ////////////////////////////////////////////////////////////
 /// @brief Checks binomial point masses at probabilities zero and one.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, BinomialEndpointsRemainFinite) {
+TEST(BinomialEndpoint, BinomialEndpointsRemainFinite) {
   for (double p : {0.0, 0.25, 1.0}) {
     EXPECT_EQ(BinomialPMF(0, p), std::vector<double>{1.0});
   }
@@ -366,7 +366,7 @@ TEST(RevisedFixes, BinomialEndpointsRemainFinite) {
 ////////////////////////////////////////////////////////////
 /// @brief Checks normalization and finite probabilities near binomial endpoints.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, BinomialNearEndpointsNormalizes) {
+TEST(BinomialEndpoint, BinomialNearEndpointsNormalizes) {
   for (double p : {1e-12, 0.3, 1.0 - 1e-12}) {
     const auto pmf = BinomialPMF(30, p);
     EXPECT_NEAR(std::accumulate(pmf.begin(), pmf.end(), 0.0), 1.0, 1e-12);

@@ -258,8 +258,7 @@ class DensityMatrix : public SimulatorBase {
     /// reversed only at the QuEST channel boundary. Native gate control/target order is unchanged.
     ///
     /// @param noise Active noise model.
-    /// @param channelInfidelity Historical parameter name; value is the configured physical noise parameter before
-    ///        per-location weighting.
+    /// @param channelInfidelity Configured physical noise parameter before per-location weighting.
     /// @param localizedIndices Localization schedule indices to apply.
     ////////////////////////////////////////////////////////////
     void ApplyLocalizedChannels(

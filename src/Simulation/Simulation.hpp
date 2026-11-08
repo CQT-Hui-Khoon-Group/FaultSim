@@ -65,6 +65,7 @@
 /// @param noisePlacement Configured placement for noise around ordinary operations.
 /// @param decompositionApproximationTolerance Relative PTM allowance for
 ///        stabilizer-channel quasi-distribution approximation.
+/// @param maxWorkers Upper bound on parallel trial workers; 0 uses one fewer than the hardware threads.
 ////////////////////////////////////////////////////////////
 void FaultSimulation(
     const std::string& circuitName,
@@ -87,7 +88,8 @@ void FaultSimulation(
     const std::size_t minFaultCount,
     const std::size_t maxFaultCount,
     NoisePlacement noisePlacement = NoisePlacement::after,
-    double decompositionApproximationTolerance = 0.0);
+    double decompositionApproximationTolerance = 0.0,
+    std::size_t maxWorkers = 0);
 
 ////////////////////////////////////////////////////////////
 /// @brief Runs direct per-location channel simulation at each configured noise parameter.
@@ -114,6 +116,7 @@ void FaultSimulation(
 /// @param noisePlacement Configured placement for noise around ordinary operations.
 /// @param decompositionApproximationTolerance Relative PTM allowance for
 ///        stabilizer-channel quasi-distribution approximation.
+/// @param maxWorkers Upper bound on parallel trial workers; 0 uses one fewer than the hardware threads.
 ////////////////////////////////////////////////////////////
 void DirectSimulation(
     const std::string& circuitName,
@@ -129,6 +132,7 @@ void DirectSimulation(
     const std::vector<std::string>& estimators,
     const bool parallel,
     NoisePlacement noisePlacement = NoisePlacement::after,
-    double decompositionApproximationTolerance = 0.0);
+    double decompositionApproximationTolerance = 0.0,
+    std::size_t maxWorkers = 0);
 
 #endif  // SIMULATION_HPP

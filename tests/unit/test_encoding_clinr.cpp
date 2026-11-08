@@ -1267,22 +1267,22 @@ TEST(CliNRPropagatedCorrection, PropagatedCircuitMatchesUnsignedPauliActionOfThr
   }};
 
   for (const auto& [m0, m1] : measurementCases) {
-    StabilizerState legacyState = referenceState;
+    StabilizerState sandwichState = referenceState;
     const CircuitLayout bareCorrection = {{{"Z", {block2Qubit}}}};
     if (m0 == -1 && m1 == -1) {
-      legacyState.Evolve(inverseClifford);
+      sandwichState.Evolve(inverseClifford);
       const CircuitLayout bareYCorrection = {{{"Y", {block2Qubit}}}};
-      legacyState.Evolve(bareYCorrection);
-      legacyState.Evolve(cliffordBody);
+      sandwichState.Evolve(bareYCorrection);
+      sandwichState.Evolve(cliffordBody);
     } else if (m0 == -1) {
-      legacyState.Evolve(inverseClifford);
-      legacyState.Evolve(bareCorrection);
-      legacyState.Evolve(cliffordBody);
+      sandwichState.Evolve(inverseClifford);
+      sandwichState.Evolve(bareCorrection);
+      sandwichState.Evolve(cliffordBody);
     } else if (m1 == -1) {
-      legacyState.Evolve(inverseClifford);
+      sandwichState.Evolve(inverseClifford);
       const CircuitLayout bareXCorrection = {{{"X", {block2Qubit}}}};
-      legacyState.Evolve(bareXCorrection);
-      legacyState.Evolve(cliffordBody);
+      sandwichState.Evolve(bareXCorrection);
+      sandwichState.Evolve(cliffordBody);
     }
 
     StabilizerState propagatedState = referenceState;
@@ -1293,7 +1293,7 @@ TEST(CliNRPropagatedCorrection, PropagatedCircuitMatchesUnsignedPauliActionOfThr
     }
 
     EXPECT_EQ(
-        TestEncodingClinrStabilizerGeneratorsMultiset(legacyState),
+        TestEncodingClinrStabilizerGeneratorsMultiset(sandwichState),
         TestEncodingClinrStabilizerGeneratorsMultiset(propagatedState))
         << "m0=" << static_cast<int>(m0) << " m1=" << static_cast<int>(m1);
   }

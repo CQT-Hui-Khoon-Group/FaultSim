@@ -311,7 +311,7 @@ TEST(PauliFrame, Rghz3TwoGroups) {
 ////////////////////////////////////////////////////////////
 /// @brief Checks Pauli-Y frame multiplication for each existing local Pauli.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, ToggleYMultipliesEveryExistingPauli) {
+TEST(PauliFrameToggleY, ToggleYMultipliesEveryExistingPauli) {
   for (const char initial : {'I', 'X', 'Y', 'Z'}) {
     SCOPED_TRACE(initial);
     PauliFrame frame(1);
@@ -335,7 +335,7 @@ TEST(RevisedFixes, ToggleYMultipliesEveryExistingPauli) {
 ////////////////////////////////////////////////////////////
 /// @brief Checks Pauli-Y frame updates on both sides of a packed-word boundary.
 ////////////////////////////////////////////////////////////
-TEST(RevisedFixes, ToggleYCrossesPackedWordBoundary) {
+TEST(PauliFrameToggleY, ToggleYCrossesPackedWordBoundary) {
   PauliFrame frame(130);
   for (std::uint16_t q : {63, 64, 127, 128}) {
     frame.ToggleX({{q}});

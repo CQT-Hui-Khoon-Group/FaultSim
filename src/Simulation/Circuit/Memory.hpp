@@ -143,9 +143,11 @@ class Memory : public CircuitBase {
     ///   - "AVG": Uniformly averages across all components.
     ///
     /// Restricts the inputs to their exactly shared x-values before combining them.
-    /// Column 1 is logical infidelity. When every weighted component has draws at an x-value, the
-    /// aggregate's variance and interval come from combining those draws draw by draw with the same
-    /// weights (interval = draw quantiles, with the aggregate mean kept inside). Otherwise supplied joint
+    /// Column 1 is logical infidelity. When a weighted component has two or more draws at an x-value, the
+    /// aggregate's variance and interval come from combining the draws draw by draw with the same weights;
+    /// a component with no full set of draws enters every draw as its own value. AVG then reports the
+    /// median of the combined draws with their quantile interval; WRST keeps its value and widens the
+    /// quantile interval to contain it. Otherwise supplied joint
     /// covariance propagates through the fixed weights, and absent covariance uses a Cauchy-Schwarz
     /// variance bound; those intervals are symmetric normal intervals clipped to [0,1], and CI-only
     /// inputs use their half-width to infer variance. Uncertainty in selecting the worst-case state is

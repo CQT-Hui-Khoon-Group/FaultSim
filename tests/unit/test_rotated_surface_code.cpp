@@ -2661,7 +2661,6 @@ TEST_F(RotatedSurfaceCodeTest, ConstructsThroughFactoryAndNormalizesArguments) {
   EXPECT_NO_THROW({ Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState"); });
   EXPECT_EQ(Encoding::ConstructEncodingIdentifier("RotatedSurfaceCode"), "RotatedSurfaceCode(3)");
   EXPECT_EQ(Encoding::ConstructEncodingIdentifier("RotatedSurfaceCode(distance=5)"), "RotatedSurfaceCode(5)");
-  EXPECT_EQ(Encoding::ConstructEncodingIdentifier("RotatedSurfaceCode(qubits=7,depth=9)"), "RotatedSurfaceCode(7)");
   EXPECT_THROW({ Encoding encoding("RotatedSurfaceCode(2)", "StabilizerState"); }, std::invalid_argument);
   EXPECT_THROW({ Encoding encoding("RotatedSurfaceCode(1)", "StabilizerState"); }, std::invalid_argument);
 }
@@ -3676,8 +3675,9 @@ TEST_F(RotatedSurfaceCodeTest, TwoQubitGateChannelsCorrectEverySingleFaultAtDist
       const auto& physicalChannel = noise.GetChannel(channelIndex);
       const double metric = (noise.RelativePhysicalMetricValues() ? multipliers[site] * 1e-3 : multipliers[site]);
       const double infidelity = physicalChannel().ResolveChannelInfidelity(metric, arity, noise.GetPhysicalMetric());
-      for (const auto& [label, probability] :
-           physicalChannel().GetSamplingDistribution(infidelity, arity, noise.GetDecompositionApproximationTolerance())) {
+      const auto& distribution =
+          physicalChannel().GetSamplingDistribution(infidelity, arity, noise.GetDecompositionApproximationTolerance());
+      for (const auto& [label, probability] : distribution) {
         if (label != "I" && probability > 0.0) {
           activeLabels[RotatedLocationKey(location)].insert(label);
         }
@@ -3721,8 +3721,8 @@ TEST_F(RotatedSurfaceCodeTest, TwoQubitGateChannelsCorrectEverySingleFaultAtDist
           if (actual != prediction->second) {
             ++failures;
             if (firstFailure.empty()) {
-              firstFailure = event.faultOperationType + " at " + locationKey + " branch=" +
-                  std::to_string(outcome.branchId);
+              firstFailure =
+                  event.faultOperationType + " at " + locationKey + " branch=" + std::to_string(outcome.branchId);
             }
           }
         }

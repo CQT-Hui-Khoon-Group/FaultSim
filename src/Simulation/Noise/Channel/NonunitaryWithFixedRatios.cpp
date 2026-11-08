@@ -197,8 +197,7 @@ std::pair<double, double> NonunitaryWithFixedRatios::GetInfidelityPerStrength(st
   const double averageInfidelityPerStrength =
       CalculateAverageChannelInfidelity(referenceKrausOperators) / referenceStrength;
 
-  if (wrstInfidelityPerStrength <= 0.0 ||
-      averageInfidelityPerStrength <= 0.0) {
+  if (wrstInfidelityPerStrength <= 0.0 || averageInfidelityPerStrength <= 0.0) {
     throw std::runtime_error(
         "NonunitaryWithFixedRatios::GetInfidelityPerStrength: calibration produced an invalid infidelity slope for " +
         std::to_string(numQubits) + " qubits.");
