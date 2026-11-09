@@ -220,11 +220,7 @@ class StateVector : public SimulatorBase {
     ////////////////////////////////////////////////////////////
     double PeekPauliExpectation(const PauliOperator& pauli) const override;
 
-    ////////////////////////////////////////////////////////////
-    /// @brief Bring into scope the AddQubits method from the base class.
-    ///
-    /// @param qubits Logical coordinates that should be available in the backend.
-    ////////////////////////////////////////////////////////////
+    // Expose inherited overloads; their contracts are documented in SimulatorBase.
     using SimulatorBase::AddQubits;
 
     ////////////////////////////////////////////////////////////

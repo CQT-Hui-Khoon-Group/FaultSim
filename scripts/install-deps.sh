@@ -198,7 +198,7 @@ elif command -v apt-get >/dev/null 2>&1; then
     libpoppler-glib-dev libcairo2-dev libpango1.0-dev libpng-dev libboost-dev libgmp-dev libmpfr-dev
     texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-pictures ffmpeg gnuplot-nox)
   if [ "$docs" = 1 ]; then
-    packages+=(doxygen graphviz)
+    packages+=(doxygen graphviz ghostscript)
   fi
   as_root apt-get update
   as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
