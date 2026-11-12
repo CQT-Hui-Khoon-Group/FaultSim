@@ -21,18 +21,14 @@
 #include <Simulation/Utility/Pauli.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <limits>
-#include <map>
-#include <set>
 #include <stdexcept>
 #include <unordered_set>
 
-FourTwoTwoCode::FourTwoTwoCode(const std::string& encodingArgs, const std::string& simulatorIdentifier)
+FourTwoTwoCode::FourTwoTwoCode(const std::string& encodingArgs)
     : ErrorCorrectionCodeBase(
-          ConstructParameterizedIdentifier("FourTwoTwoCode", NormalizeArgumentFormat(encodingArgs)),
-          simulatorIdentifier),
+          ConstructParameterizedIdentifier("FourTwoTwoCode", NormalizeArgumentFormat(encodingArgs))),
       configuredSyndromeRounds(
           ParsePositiveSize(NormalizeArgumentFormat(encodingArgs), "FourTwoTwoCode::FourTwoTwoCode syndrome rounds")) {
   supportedDecoderIdentifiers = {NATIVE_DECODER_IDENTIFIER};
@@ -58,36 +54,7 @@ std::function<double(std::size_t)> FourTwoTwoCode::GetAcceptancePredictor(
     const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount) {
   NormalizeArgumentFormat(args);
   Circuit::GetLogicalQubitAndGateCount(circuitConfig);
-  std::map<std::size_t, double> successes;
-  for (const auto& [k, accepted] : successesByFaultCount) {
-    if (!std::isfinite(accepted) || accepted < 0.0 || !successes.emplace(k, accepted).second) {
-      throw std::invalid_argument("FourTwoTwo acceptance: invalid or duplicate accepted counts");
-    }
-  }
-  std::vector<std::array<double, 3>> rows;
-  std::set<std::size_t> seen;
-  double total = 0.0;
-  double accepted = 0.0;
-  for (const auto& [k, attempts] : trialsByFaultCount) {
-    if (!seen.insert(k).second || !successes.contains(k) || !std::isfinite(attempts) || attempts < successes.at(k)) {
-      throw std::invalid_argument("FourTwoTwo acceptance: inconsistent proposal counts");
-    }
-    if (k == 0 && successes.at(k) != attempts) {
-      throw std::invalid_argument("FourTwoTwo acceptance: zero-fault proposals must be accepted");
-    }
-    if (k > 0 && attempts > 0.0) {
-      rows.push_back({static_cast<double>(k), successes.at(k), attempts});
-      total += attempts;
-      accepted += successes.at(k);
-    }
-  }
-  if (seen.size() != successes.size() || rows.empty()) {
-    throw std::invalid_argument("FourTwoTwo acceptance: missing positive-fault observations");
-  }
-  if (accepted == total || accepted == 0.0) {
-    return [allAccepted = (accepted == total)](std::size_t k) { return ((k == 0 || allAccepted) ? 1.0 : 0.0); };
-  }
-  return FitStretchedAcceptance(rows);
+  return FitStretchedAcceptanceFromCounts(successesByFaultCount, trialsByFaultCount, "FourTwoTwo");
 }
 
 std::vector<QubitCoordinates> FourTwoTwoCode::GetDataQubits(const std::size_t logicalBlockId) const {
@@ -163,7 +130,7 @@ CircuitLayout FourTwoTwoCode::BuildDataStatePreparation(
   preparation.push_back({{"RZ", {ancilla}}});
   preparation.push_back({{"CNOT", {data[1], ancilla}}});
   preparation.push_back({{"CNOT", {data[3], ancilla}}});
-  AppendCheckMeasurement(preparation, logicalBlockId, ancilla, 'Z', "preparation", 0, registerDetectors);
+  AppendCheckMeasurement(preparation, ancilla, 'Z', registerDetectors);
   if (axis == 'X' || axis == 'Y') {
     preparation.push_back({{"H", data}});
   }
@@ -178,10 +145,7 @@ CircuitLayout FourTwoTwoCode::BuildDataStatePreparation(
   return preparation;
 }
 
-CircuitLayout FourTwoTwoCode::BuildSyndromeRound(
-    const std::size_t logicalBlockId,
-    const std::size_t roundIndex,
-    const bool registerDetectors) {
+CircuitLayout FourTwoTwoCode::BuildSyndromeRound(const std::size_t logicalBlockId, const bool registerDetectors) {
   const auto data = GetDataQubits(logicalBlockId);
   CircuitLayout syndrome;
   // The other check ancilla flags hooks while each weight-four check is measured.
@@ -198,33 +162,25 @@ CircuitLayout FourTwoTwoCode::BuildSyndromeRound(
       syndrome.push_back({{"CNOT", (axis == 'X') ? std::vector{ancilla, data[i]} : std::vector{data[i], ancilla}}});
     }
     syndrome.push_back({{"H", {(axis == 'X') ? ancilla : flag}}});
-    AppendCheckMeasurement(syndrome, logicalBlockId, ancilla, axis, "syndrome", roundIndex, registerDetectors);
-    AppendCheckMeasurement(syndrome, logicalBlockId, flag, axis, "flag", roundIndex, registerDetectors);
+    AppendCheckMeasurement(syndrome, ancilla, axis, registerDetectors);
+    AppendCheckMeasurement(syndrome, flag, axis, registerDetectors);
   }
   return syndrome;
 }
 
 void FourTwoTwoCode::AppendCheckMeasurement(
     CircuitLayout& circuit,
-    const std::size_t block,
     const QubitCoordinates& ancilla,
     const char axis,
-    const std::string& role,
-    const std::size_t round,
     const bool registerDetectors) {
   circuit.push_back({{"MZ", {ancilla}}});
   if (!registerDetectors) {
     return;
   }
   FourTwoTwoSyndromeMeasurementRecord record;
-  record.logicalBlockId = block;
-  record.roundIndex = round;
-  record.checkAxis = axis;
-  record.checkRole = role;
   record.ancilla = ancilla;
-  record.encodedMeasurementCycleIndex = circuit.size() - 1;
   record.measurementOrdinal = nextSyndromeMeasurementOrdinal++;
-  record.detectorIdentity.family = ((axis == 'X') ? DetectorFamily::XCheck : DetectorFamily::ZCheck);
+  record.detectorIdentity.family = ((axis == 'X') ? DetectorFamily::X_CHECK : DetectorFamily::Z_CHECK);
   record.detectorIdentity[ancilla] = {record.measurementOrdinal};
   syndromeMeasurementRecords.push_back(record);
   detectors.push_back(record.detectorIdentity);
@@ -291,8 +247,8 @@ CircuitLayout FourTwoTwoCode::BuildProtectedRotation(
     throw std::invalid_argument("FourTwoTwo protected rotation requires X or Z");
   }
   circuit.push_back({{"H", {a, b}}});
-  AppendCheckMeasurement(circuit, block, a, 'X', "gadget", 0, registerDetectors);
-  AppendCheckMeasurement(circuit, block, b, 'X', "gadget", 0, registerDetectors);
+  AppendCheckMeasurement(circuit, a, 'X', registerDetectors);
+  AppendCheckMeasurement(circuit, b, 'X', registerDetectors);
   return circuit;
 }
 
@@ -302,7 +258,7 @@ CircuitLayout FourTwoTwoCode::BuildAllBlockSyndromeRounds(const std::size_t roun
     std::vector<CircuitLayout> blockRounds;
     blockRounds.reserve(logicalQubitCount);
     for (std::size_t block = 0; block < logicalQubitCount; ++block) {
-      blockRounds.push_back(BuildSyndromeRound(block, round, registerDetectors));
+      blockRounds.push_back(BuildSyndromeRound(block, registerDetectors));
     }
     const CircuitLayout interleaved = ConstructInterleavedCircuit(blockRounds);
     allRounds.insert(allRounds.end(), interleaved.begin(), interleaved.end());
@@ -488,7 +444,7 @@ std::vector<CircuitLayout> FourTwoTwoCode::EncodeLogicalOperation(
       CircuitLayout operation = EncodeTwoQubitOperation(logicalOperation, {blocks[index], blocks[index + 1]}, true);
       for (std::size_t round = 0; round < noisyRoundCount; ++round) {
         const CircuitLayout checks = ConstructInterleavedCircuit(
-            {BuildSyndromeRound(blocks[index], round, true), BuildSyndromeRound(blocks[index + 1], round, true)});
+            {BuildSyndromeRound(blocks[index], true), BuildSyndromeRound(blocks[index + 1], true)});
         operation.insert(operation.end(), checks.begin(), checks.end());
       }
       encodedOperations.push_back(std::move(operation));
@@ -500,7 +456,7 @@ std::vector<CircuitLayout> FourTwoTwoCode::EncodeLogicalOperation(
     for (const std::size_t block : blocks) {
       CircuitLayout operation = EncodeSingleQubitOperation(logicalOperation, block, true);
       for (std::size_t round = 0; round < noisyRoundCount; ++round) {
-        const CircuitLayout checks = BuildSyndromeRound(block, round, true);
+        const CircuitLayout checks = BuildSyndromeRound(block, true);
         operation.insert(operation.end(), checks.begin(), checks.end());
       }
       encodedOperations.push_back(std::move(operation));
@@ -568,7 +524,6 @@ void FourTwoTwoCode::EncodeCircuit(Noise& noise) {
   destructiveReadoutBasisByBlock.clear();
   detectors.clear();
   encodedIdealObservableCircuits.clear();
-  syndromeCycleBindingComplete = false;
   nextSyndromeMeasurementOrdinal = 0;
 
   std::vector<std::vector<CircuitLayout>> encodedCircuitLocal;
@@ -644,9 +599,6 @@ Simulator FourTwoTwoCode::EncodeState(
 }
 
 void FourTwoTwoCode::EnsureSyndromeMeasurementCyclesBound(const Simulator& state) const {
-  if (syndromeCycleBindingComplete) {
-    return;
-  }
   FourTwoTwoCode* mutableThis = const_cast<FourTwoTwoCode*>(this);
   const auto& measurementRegister = state().GetMeasurementRegister();
   for (FourTwoTwoSyndromeMeasurementRecord& record : mutableThis->syndromeMeasurementRecords) {
@@ -676,7 +628,6 @@ void FourTwoTwoCode::EnsureSyndromeMeasurementCyclesBound(const Simulator& state
       throw std::runtime_error("FourTwoTwoCode::EnsureSyndromeMeasurementCyclesBound: missing syndrome measurement");
     }
   }
-  mutableThis->syndromeCycleBindingComplete = true;
 }
 
 std::int8_t FourTwoTwoCode::ReadSyndromeSign(const Simulator& state, const FourTwoTwoSyndromeMeasurementRecord& record)
@@ -819,8 +770,6 @@ PauliOperator FourTwoTwoCode::EncodeObservable(const PauliOperator& observable) 
 }
 
 std::vector<Detector> FourTwoTwoCode::ExtractDetectorFlips(const Simulator& state) const {
-  FourTwoTwoCode* mutableThis = const_cast<FourTwoTwoCode*>(this);
-  mutableThis->syndromeCycleBindingComplete = false;
   EnsureSyndromeMeasurementCyclesBound(state);
   std::vector<Detector> flips;
   for (const FourTwoTwoSyndromeMeasurementRecord& record : syndromeMeasurementRecords) {

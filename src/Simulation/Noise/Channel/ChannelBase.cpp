@@ -2,6 +2,9 @@
 /// @file ChannelBase.cpp
 /// @brief Implementation of the ChannelBase class for quantum noise channel implementations.
 ///
+/// WRST denotes the worst-case channel infidelity, PTM the Pauli transfer matrix, CPTP completely positive and
+/// trace-preserving, and QuEST the Quantum Exact Simulation Toolkit.
+///
 /// This file contains the implementation of the ChannelBase class, which serves as the
 /// foundational abstract base class for all quantum noise channel implementations used
 /// within FaultSim. ChannelBase manages caching,
@@ -19,50 +22,167 @@
 #include <cstring>
 #include <mutex>
 #include <numeric>
+#include <set>
+#include <syncstream>
 
 ////////////////////////////////////////////////////////////
 /// @brief Initial WRST infidelity used to propose a stable support.
 ////////////////////////////////////////////////////////////
-constexpr double STABLE_DISTRIBUTION_REFERENCE_INFIDELITY = 1e-3;
-
-////////////////////////////////////////////////////////////
-/// @brief Lower WRST infidelity bound for stable-region construction.
-////////////////////////////////////////////////////////////
-constexpr double MINIMUM_STABLE_DISTRIBUTION_INFIDELITY = 1e-9;
+static constexpr double STABLE_DISTRIBUTION_REFERENCE_INFIDELITY = 1e-3;
 
 ////////////////////////////////////////////////////////////
 /// @brief Number of initial logarithmic validation points.
 ////////////////////////////////////////////////////////////
-constexpr std::size_t STABLE_DISTRIBUTION_VALIDATION_RESOLUTION = 33;
+static constexpr std::size_t STABLE_DISTRIBUTION_VALIDATION_RESOLUTION = 33;
 
 ////////////////////////////////////////////////////////////
 /// @brief Relative normalized-weight cutoff when proposing reduced support.
 ////////////////////////////////////////////////////////////
-constexpr double STABLE_DISTRIBUTION_RELATIVE_CANDIDATE_THRESHOLD = 1e-3;
+static constexpr double STABLE_DISTRIBUTION_RELATIVE_CANDIDATE_THRESHOLD = 1e-3;
 
 ////////////////////////////////////////////////////////////
 /// @brief Minimum absolute nonidentity coefficient divided by 1-c_I at a reference.
 ////////////////////////////////////////////////////////////
-constexpr double STABLE_DISTRIBUTION_MINIMUM_NORMALIZED_MAGNITUDE = 1e-12;
+static constexpr double STABLE_DISTRIBUTION_MINIMUM_NORMALIZED_MAGNITUDE = 1e-12;
 
 ////////////////////////////////////////////////////////////
 /// @brief Allowed multiplicative increase over minimum conditional negativity.
 ////////////////////////////////////////////////////////////
-constexpr double STABLE_DISTRIBUTION_NEGATIVITY_FACTOR = 1.05;
+static constexpr double STABLE_DISTRIBUTION_NEGATIVITY_FACTOR = 1.05;
 
 ////////////////////////////////////////////////////////////
 /// @brief Log-ratio tolerance for refining stable-region boundaries.
 ////////////////////////////////////////////////////////////
-constexpr double STABLE_DISTRIBUTION_BOUNDARY_LOG_TOLERANCE = 1e-6;
+static constexpr double STABLE_DISTRIBUTION_BOUNDARY_LOG_TOLERANCE = 1e-6;
 
 ////////////////////////////////////////////////////////////
 /// @brief Maximum relative reconstruction error for the normalized nonidentity channel.
 ////////////////////////////////////////////////////////////
-constexpr double STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE = 1e-7;
+static constexpr double STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE = 1e-7;
 
-bool ChannelBaseIsFiniteChannelDouble(double value) {
-  constexpr std::uint64_t exponentMask = 0x7ff0000000000000ULL;
-  return (std::bit_cast<std::uint64_t>(value) & exponentMask) != exponentMask;
+////////////////////////////////////////////////////////////
+/// @brief Largest arity whose PTM cache byte count, 8 * 16^n, fits in a signed 64-bit stream size.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t CHANNEL_CACHE_MAXIMUM_QUBITS = 14;
+
+////////////////////////////////////////////////////////////
+/// @brief Channel cache index files in CacheIndex order, followed by the strength log.
+////////////////////////////////////////////////////////////
+static constexpr std::array<const char*, CHANNEL_CACHE_INDEX_FILE_COUNT> CHANNEL_CACHE_INDEX_FILES = {
+    "kraus_cache.bin",
+    "ptm_cache.bin",
+    "quasi_dist_cache.bin",
+    "sampling_dist_cache.bin",
+    "channel_strength_cache.bin"};
+
+////////////////////////////////////////////////////////////
+/// @brief Channel cache folders whose contents are derived from the channel definition.
+////////////////////////////////////////////////////////////
+static constexpr std::array<const char*, 8> CHANNEL_DERIVED_CACHE_FOLDERS = {
+    "Kraus",
+    "PTM",
+    "QuasiDistributions",
+    "ApproximateQuasiDistributions",
+    "SamplingDistributions",
+    "ApproximateSamplingDistributions",
+    "StableDistributionRegions",
+    "PhysicalMetrics"};
+
+////////////////////////////////////////////////////////////
+/// @brief Upper bound on adaptively inserted bridge regions, on adaptive interior splits, and on the region count a
+///        stable-region cache file may hold.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t STABLE_DISTRIBUTION_MAXIMUM_ADAPTIVE_COUNT = STABLE_DISTRIBUTION_VALIDATION_RESOLUTION * 4;
+
+////////////////////////////////////////////////////////////
+/// @brief Number of WRST infidelities checked before the lowest stable region is extended to a lower endpoint.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t STABLE_DISTRIBUTION_LOWER_EXTENSION_POINT_COUNT = 17;
+
+////////////////////////////////////////////////////////////
+/// @brief Number of logarithmically spaced interior probes added to each region's validation grid.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t STABLE_DISTRIBUTION_INTERIOR_PROBE_COUNT = 4;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute slack added to a conditional-negativity bound before a candidate distribution is compared with it.
+////////////////////////////////////////////////////////////
+static constexpr double STABLE_DISTRIBUTION_NEGATIVITY_SLACK = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Proxy negativity at or below which a cached unrestricted distribution counts as nonnegative.
+////////////////////////////////////////////////////////////
+static constexpr double STABLE_DISTRIBUTION_ZERO_NEGATIVITY_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Allowed deviation from one of a loaded region reference's coefficient sum.
+////////////////////////////////////////////////////////////
+static constexpr double STABLE_DISTRIBUTION_NORMALIZATION_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative precision with which a loaded exact region reference must reconstruct its channel's PTM.
+////////////////////////////////////////////////////////////
+static constexpr double STABLE_DISTRIBUTION_RECONSTRUCTION_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Rounding allowance below zero for sampling probabilities derived from a loaded region reference.
+////////////////////////////////////////////////////////////
+static constexpr double STABLE_DISTRIBUTION_SAMPLING_ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative distance from the identity PTM below which a weak channel residual is amplified before solving.
+////////////////////////////////////////////////////////////
+static constexpr double WEAK_RESIDUAL_RELATIVE_IDENTITY_DISTANCE = 1e-5;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative identity distance, and nominal infidelity passed to the solver, of an amplified weak residual.
+////////////////////////////////////////////////////////////
+static constexpr double WEAK_RESIDUAL_AMPLIFIED_SCALE = 1e-3;
+
+////////////////////////////////////////////////////////////
+/// @brief Multiple of machine epsilon, scaled by the PTM norm, subtracted from a normalized reconstruction error as
+///        rounding.
+////////////////////////////////////////////////////////////
+static constexpr double RECONSTRUCTION_ROUNDOFF_EPSILON_MULTIPLE = 8.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Singular-value threshold of the rank test that decides whether a label enlarges a support's PTM span.
+////////////////////////////////////////////////////////////
+static constexpr double SPAN_RANK_THRESHOLD = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Sampling envelope at or below which an exact region's reference basis is not enlarged.
+////////////////////////////////////////////////////////////
+static constexpr double STABLE_DISTRIBUTION_ENVELOPE_EXPANSION_THRESHOLD = 1.05;
+
+////////////////////////////////////////////////////////////
+/// @brief Amount by which an enlarged reference basis must lower the sampling envelope to replace the original.
+////////////////////////////////////////////////////////////
+static constexpr double STABLE_DISTRIBUTION_ENVELOPE_IMPROVEMENT_MARGIN = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest per-label and total deviation of a stored approximate sampling distribution from the one computed
+///        from the current quasi-distribution.
+////////////////////////////////////////////////////////////
+static constexpr double STORED_SAMPLING_DISTRIBUTION_MATCH_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Magnitude below which a negative resolved WRST infidelity is rounding and is set to zero.
+////////////////////////////////////////////////////////////
+static constexpr double NEGATIVE_INFIDELITY_ROUNDOFF = 1e-12;
+
+bool ChannelBaseHasOnlyFiniteDoubles(const std::string& bytes, std::size_t firstByte) {
+  if (firstByte > bytes.size() || (bytes.size() - firstByte) % sizeof(double) != 0) {
+    return false;
+  }
+  for (std::size_t offset = firstByte; offset < bytes.size(); offset += sizeof(double)) {
+    double value = 0.0;
+    std::memcpy(&value, bytes.data() + offset, sizeof(value));
+    if (!IsFiniteDistributionDouble(value)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 bool ChannelBaseHasStableReferenceCoefficientMagnitudes(const std::unordered_map<std::string, double>& distribution) {
@@ -71,12 +191,12 @@ bool ChannelBaseHasStableReferenceCoefficientMagnitudes(const std::unordered_map
     return false;
   }
   const double gamma = 1.0 - identityIt->second;
-  if (!(gamma > 0.0) || !ChannelBaseIsFiniteChannelDouble(gamma)) {
+  if (!(gamma > 0.0) || !IsFiniteDistributionDouble(gamma)) {
     return false;
   }
   for (const auto& [label, coefficient] : distribution) {
     if (label != "I" &&
-        (!ChannelBaseIsFiniteChannelDouble(coefficient) ||
+        (!IsFiniteDistributionDouble(coefficient) ||
          std::abs(coefficient / gamma) < STABLE_DISTRIBUTION_MINIMUM_NORMALIZED_MAGNITUDE)) {
       return false;
     }
@@ -85,13 +205,13 @@ bool ChannelBaseHasStableReferenceCoefficientMagnitudes(const std::unordered_map
 }
 
 std::unordered_map<std::string, double> ChannelBaseLoadDistributionMap(const std::filesystem::path& filePath) {
-  std::ifstream file(filePath, std::ios::binary);
-  if (!file) {
-    throw std::runtime_error("LoadDistributionMap: unable to open " + filePath.string() + ".");
-  }
+  const std::string bytes = ChannelBaseReadFileBytes(filePath);
+  std::istringstream file(bytes, std::ios::binary);
+  constexpr std::size_t minimumEntryBytes = sizeof(std::size_t) + sizeof(char) + sizeof(double);
 
   std::size_t mapSize = 0;
-  if (!file.read(reinterpret_cast<char*>(&mapSize), sizeof(std::size_t))) {
+  if (!file.read(reinterpret_cast<char*>(&mapSize), sizeof(std::size_t)) ||
+      mapSize > bytes.size() / minimumEntryBytes) {
     throw std::runtime_error("LoadDistributionMap: invalid entry count in " + filePath.string() + ".");
   }
 
@@ -99,7 +219,8 @@ std::unordered_map<std::string, double> ChannelBaseLoadDistributionMap(const std
   distribution.reserve(mapSize);
   for (std::size_t entryIndex = 0; entryIndex < mapSize; ++entryIndex) {
     std::size_t nameLength = 0;
-    if (!file.read(reinterpret_cast<char*>(&nameLength), sizeof(std::size_t)) || nameLength == 0) {
+    if (!file.read(reinterpret_cast<char*>(&nameLength), sizeof(std::size_t)) || nameLength == 0 ||
+        nameLength > bytes.size()) {
       throw std::runtime_error("LoadDistributionMap: invalid label length in " + filePath.string() + ".");
     }
 
@@ -109,7 +230,7 @@ std::unordered_map<std::string, double> ChannelBaseLoadDistributionMap(const std
     }
 
     double value = 0.0;
-    if (!file.read(reinterpret_cast<char*>(&value), sizeof(double)) || !ChannelBaseIsFiniteChannelDouble(value)) {
+    if (!file.read(reinterpret_cast<char*>(&value), sizeof(double)) || !IsFiniteDistributionDouble(value)) {
       throw std::runtime_error("LoadDistributionMap: invalid value in " + filePath.string() + ".");
     }
 
@@ -132,77 +253,106 @@ std::unordered_map<std::string, double> ChannelBaseLoadDistributionMap(const std
 void ChannelBaseSaveDistributionMap(
     const std::filesystem::path& filePath,
     const std::unordered_map<std::string, double>& distribution) {
-  std::filesystem::create_directories(filePath.parent_path());
-  const std::filesystem::path temporaryPath = filePath.string() + ".tmp";
-
-  {
-    std::ofstream file(temporaryPath, std::ios::binary | std::ios::trunc);
-    if (!file) {
-      throw std::runtime_error("SaveDistributionMap: unable to open " + temporaryPath.string() + ".");
+  std::ostringstream bytes(std::ios::binary);
+  const std::size_t mapSize = distribution.size();
+  bytes.write(reinterpret_cast<const char*>(&mapSize), sizeof(std::size_t));
+  for (const auto& [name, value] : distribution) {
+    if (name.empty() || !IsFiniteDistributionDouble(value)) {
+      throw std::runtime_error("SaveDistributionMap: invalid distribution entry.");
     }
 
-    const std::size_t mapSize = distribution.size();
-    file.write(reinterpret_cast<const char*>(&mapSize), sizeof(std::size_t));
-    for (const auto& [name, value] : distribution) {
-      if (name.empty() || !ChannelBaseIsFiniteChannelDouble(value)) {
-        throw std::runtime_error("SaveDistributionMap: invalid distribution entry.");
-      }
+    const std::size_t nameLength = name.size();
+    bytes.write(reinterpret_cast<const char*>(&nameLength), sizeof(std::size_t));
+    bytes.write(name.data(), CheckedIntegerCast<std::streamsize>(nameLength, "SaveDistributionMap label length"));
+    bytes.write(reinterpret_cast<const char*>(&value), sizeof(double));
+  }
+  WriteFileAtomically(filePath, [&](std::ostream& file) { file << bytes.str(); });
+}
 
-      const std::size_t nameLength = name.size();
-      file.write(reinterpret_cast<const char*>(&nameLength), sizeof(std::size_t));
-      file.write(name.data(), CheckedIntegerCast<std::streamsize>(nameLength, "SaveDistributionMap label length"));
-      file.write(reinterpret_cast<const char*>(&value), sizeof(double));
-    }
-    file.flush();
-    if (!file) {
-      throw std::runtime_error("SaveDistributionMap: failed to write " + temporaryPath.string() + ".");
-    }
+std::string ChannelBaseReadFileBytes(const std::filesystem::path& filePath) {
+  std::ifstream file(filePath, std::ios::binary);
+  if (!file) {
+    throw std::runtime_error("Unable to open channel file " + filePath.string() + ".");
+  }
+  file.seekg(0, std::ios::end);
+  const std::streamoff byteCount = file.tellg();
+  if (!file || byteCount < 0) {
+    throw std::runtime_error("Unable to measure channel file " + filePath.string() + ".");
+  }
+  std::string bytes(CheckedIntegerCast<std::size_t>(byteCount, "Channel file byte count"), '\0');
+  file.seekg(0, std::ios::beg);
+  if (!file.read(bytes.data(), CheckedIntegerCast<std::streamsize>(byteCount, "Channel file read size"))) {
+    throw std::runtime_error("Unable to read channel file " + filePath.string() + " completely.");
+  }
+  return bytes;
+}
+
+void ChannelBaseAppendCacheRecord(
+    const std::filesystem::path& path,
+    std::size_t numQubits,
+    std::initializer_list<double> values) {
+  const std::uint64_t cachedNumQubits = numQubits;
+  std::string record(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(cachedNumQubits));
+  for (const double value : values) {
+    record.append(reinterpret_cast<const char*>(&value), sizeof(value));
   }
 
-  std::error_code renameError;
-  std::filesystem::rename(temporaryPath, filePath, renameError);
-  if (renameError) {
-    std::error_code cleanupError;
-    std::filesystem::remove(temporaryPath, cleanupError);
-    throw std::runtime_error(
-        "SaveDistributionMap: failed to replace " + filePath.string() + ": " + renameError.message() + ".");
+  std::ofstream file(path, std::ios::binary | std::ios::app);
+  if (!file) {
+    throw std::runtime_error("Failed to open channel cache record file " + path.string() + ".");
+  }
+  // One write keeps the record contiguous when several processes append to the same file.
+  file.write(record.data(), CheckedIntegerCast<std::streamsize>(record.size(), "Channel cache record size"));
+  if (!file) {
+    throw std::runtime_error("Failed to append a record to channel cache file " + path.string() + ".");
+  }
+  file.close();
+  if (!file) {
+    throw std::runtime_error("Failed to append a record to channel cache file " + path.string() + ".");
   }
 }
 
-double ChannelBaseCalculateDistributionProxyL1(const std::unordered_map<std::string, double>& distribution) {
-  if (!distribution.contains("I")) {
-    throw std::runtime_error("CalculateDistributionProxyL1: identity is missing.");
+std::vector<double> ChannelBaseDrawSimplexWeights(std::size_t count, std::mt19937_64& engine) {
+  if (count == 0) {
+    throw std::invalid_argument("ChannelBaseDrawSimplexWeights: count must be positive.");
   }
-  const double gamma = 1.0 - distribution.at("I");
-  if (!(gamma > 0.0) || !ChannelBaseIsFiniteChannelDouble(gamma)) {
-    throw std::runtime_error("CalculateDistributionProxyL1: invalid nonidentity scale.");
-  }
-
-  double proxyL1 = 0.0;
-  for (const auto& [label, weight] : distribution) {
-    if (label != "I") {
-      proxyL1 += std::abs(weight) / gamma;
+  std::vector<double> weights(count, 1.0);
+  bool positive = (count == 1);
+  while (!positive) {
+    std::vector<double> cuts(count - 1);
+    for (double& cut : cuts) {
+      cut = DrawUnitInterval(engine);
     }
+    std::sort(cuts.begin(), cuts.end());
+    double previousCut = 0.0;
+    double assignedWeight = 0.0;
+    positive = true;
+    for (std::size_t weightIndex = 0; weightIndex + 1 < count; ++weightIndex) {
+      weights[weightIndex] = cuts[weightIndex] - previousCut;
+      previousCut = cuts[weightIndex];
+      assignedWeight += weights[weightIndex];
+      positive = (positive && weights[weightIndex] > 0.0);
+    }
+    weights.back() = 1.0 - assignedWeight;
+    positive = (positive && weights.back() > 0.0);
   }
-  return proxyL1;
+  return weights;
+}
+
+void ChannelBaseShuffleLabels(std::vector<std::string>& labels, std::mt19937_64& engine) {
+  for (std::size_t remaining = labels.size(); remaining > 1; --remaining) {
+    std::swap(labels[remaining - 1], labels[DrawIndex(engine, remaining)]);
+  }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Finds the upper usable strength by bisection when Kraus generation throws.
-///
-/// @tparam GenerateKrausOperators Callable accepting strength and returning Kraus operators.
-/// @param maximumStrength Candidate upper strength bound; zero must be valid.
-/// @param generateKrausOperators Generator whose exceptions mark unusable strengths.
-/// @return WRST infidelity of the last successfully generated channel.
-////////////////////////////////////////////////////////////
-
-////////////////////////////////////////////////////////////
-/// @brief Serializes Kraus, PTM, distribution-map, and resolved-strength cache writes within the process.
+/// @brief Serializes Kraus, Pauli-transfer-matrix (PTM), distribution-map, and resolved-strength cache writes
+///        within the process.
 ////////////////////////////////////////////////////////////
 static std::mutex channelCacheWriteMutex;
 
 std::shared_ptr<const ChannelBase::ChannelCacheIndexes> ChannelBase::ParseCacheIndexes(
-    std::array<std::string, 5> serializedFiles) {
+    std::array<std::string, CHANNEL_CACHE_INDEX_FILE_COUNT> serializedFiles) {
   auto indexes = std::make_shared<ChannelCacheIndexes>();
   indexes->serializedFiles = std::move(serializedFiles);
   constexpr std::size_t membershipRecordSize = sizeof(std::uint64_t) + sizeof(double);
@@ -219,10 +369,7 @@ std::shared_ptr<const ChannelBase::ChannelCacheIndexes> ChannelBase::ParseCacheI
   }
   constexpr std::size_t strengthRecordSize = membershipRecordSize + sizeof(double);
   const auto& bytes = indexes->serializedFiles.back();
-  if (bytes.size() % strengthRecordSize != 0) {
-    throw std::runtime_error("ChannelBase::ParseCacheIndexes: incomplete channel strength cache record.");
-  }
-  for (std::size_t offset = 0; offset < bytes.size(); offset += strengthRecordSize) {
+  for (std::size_t offset = 0; offset + strengthRecordSize <= bytes.size(); offset += strengthRecordSize) {
     std::uint64_t cachedNumQubits;
     double infidelity;
     double strength;
@@ -249,33 +396,29 @@ std::shared_ptr<const ChannelBase::ChannelCacheIndexes> ChannelBase::LoadCacheIn
   ////////////////////////////////////////////////////////////
   static std::shared_ptr<const ChannelCacheIndexes> cachedIndexes;
   const auto resolvedDirectory = std::filesystem::weakly_canonical(directory);
-  const std::array<const char*, 5> filenames = {
-      "kraus_cache.bin",
-      "ptm_cache.bin",
-      "quasi_dist_cache.bin",
-      "sampling_dist_cache.bin",
-      "channel_strength_cache.bin"};
-  std::array<std::string, 5> serializedFiles;
-  for (std::size_t index = 0; index < filenames.size(); ++index) {
-    const auto path = resolvedDirectory / filenames[index];
+  constexpr std::size_t membershipRecordSize = sizeof(std::uint64_t) + sizeof(double);
+  constexpr std::size_t strengthRecordSize = membershipRecordSize + sizeof(double);
+  std::array<std::string, CHANNEL_CACHE_INDEX_FILES.size()> serializedFiles;
+  for (std::size_t index = 0; index < CHANNEL_CACHE_INDEX_FILES.size(); ++index) {
+    const auto path = resolvedDirectory / CHANNEL_CACHE_INDEX_FILES[index];
     if (!std::filesystem::exists(path)) {
       continue;
     }
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-      throw std::runtime_error("Failed to open cache file for reading: " + path.string());
+    std::string bytes;
+    bool valid = true;
+    try {
+      bytes = ChannelBaseReadFileBytes(path);
+    } catch (const std::runtime_error&) {
+      valid = false;
     }
-    file.seekg(0, std::ios::end);
-    const std::streamoff byteCount = file.tellg();
-    if (byteCount < 0) {
-      throw std::runtime_error("Failed to measure cache file: " + path.string());
+    const std::size_t recordSize =
+        ((index + 1 == CHANNEL_CACHE_INDEX_FILES.size()) ? strengthRecordSize : membershipRecordSize);
+    // Arity words are small integers, whose bit patterns are finite doubles, so one scan covers every field.
+    if (!valid || bytes.size() % recordSize != 0 || !ChannelBaseHasOnlyFiniteDoubles(bytes, 0)) {
+      std::filesystem::remove(path);
+      continue;
     }
-    serializedFiles[index].resize(CheckedIntegerCast<std::size_t>(byteCount, "Channel cache byte count"));
-    file.seekg(0, std::ios::beg);
-    file.read(serializedFiles[index].data(), CheckedIntegerCast<std::streamsize>(byteCount, "Channel cache read size"));
-    if (!file) {
-      throw std::runtime_error("Failed to read cache file: " + path.string());
-    }
+    serializedFiles[index] = std::move(bytes);
   }
   if (cachedIndexes && cachedDirectory == resolvedDirectory && cachedIndexes->serializedFiles == serializedFiles) {
     return cachedIndexes;
@@ -317,8 +460,8 @@ void ChannelBase::ClearCacheIndexes() const {
   cachedChannelStrengths.clear();
 }
 
-void ChannelBase::ClearSeedFamilyCaches(const std::string& seedIdentifier) const {
-  const auto token = FilesystemPathSanitizer(seedIdentifier);
+std::vector<std::filesystem::path> ChannelBase::FindChannelFamilyPaths(const std::string& familyIdentifier) {
+  const auto token = SanitizeFilenameToken(familyIdentifier);
   std::vector<std::filesystem::path> paths;
   if (std::filesystem::exists(GetChannelDir())) {
     for (const auto& entry : std::filesystem::directory_iterator(GetChannelDir())) {
@@ -329,11 +472,51 @@ void ChannelBase::ClearSeedFamilyCaches(const std::string& seedIdentifier) const
       }
     }
   }
-  for (const auto& path : paths) {
+  return paths;
+}
+
+void ChannelBase::ClearChannelFamilyCaches(const std::string& familyIdentifier) const {
+  ////////////////////////////////////////////////////////////
+  /// @brief Serializes family clearing by concurrent channel constructors.
+  ////////////////////////////////////////////////////////////
+  static std::mutex clearedFamiliesMutex;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Channel directory and family identifier of every family already cleared in this process.
+  ////////////////////////////////////////////////////////////
+  static std::set<std::pair<std::string, std::string>> clearedFamilies;
+
+  const std::lock_guard lock(clearedFamiliesMutex);
+  const std::pair<std::string, std::string> familyKey = {
+      std::filesystem::absolute(GetChannelDir()).lexically_normal().string(), familyIdentifier};
+  if (clearedFamilies.contains(familyKey)) {
+    return;
+  }
+  for (const auto& path : FindChannelFamilyPaths(familyIdentifier)) {
     ClearCachePath(path);
   }
-  ClearChannelDependentLocalizationCaches(seedIdentifier);
+  ClearChannelDependentLocalizationCaches(familyIdentifier);
   ClearCacheIndexes();
+  clearedFamilies.insert(familyKey);
+}
+
+void ChannelBase::ClearRequestedFamilyCaches(const std::string& baseIdentifier) const {
+  if (ShouldInvalidateDataCache("Channel", baseIdentifier)) {
+    ClearChannelFamilyCaches(baseIdentifier);
+  } else if (ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false))) {
+    ClearChannelFamilyCaches(GetChannelIdentifier(false));
+  }
+}
+
+std::pair<std::vector<StableChannelDistributionRegion>, bool>
+ChannelBase::LoadOrConstructStableChannelDistributionRegions(std::size_t numQubits) const {
+  try {
+    return {LoadStableChannelDistributionRegionsFromFile(numQubits), false};
+  } catch (const std::exception&) {
+    // The file is left in place: it may hold the regions of a candidate accepted later, and the accepted
+    // candidate's regions replace it otherwise.
+  }
+  return {ConstructStableChannelDistributionRegions(numQubits), true};
 }
 
 ChannelBase::ChannelBase(
@@ -341,27 +524,17 @@ ChannelBase::ChannelBase(
     const std::tuple<double, double, std::size_t>& noiseRange)
     : channelIdentifier(channelIdentifier), channelInfidelityRange(noiseRange) {
   std::filesystem::path dir = GetChannelDir() / GetChannelIdentifier(true);
-  if (!std::filesystem::exists(dir)) {
-    std::filesystem::create_directories(dir);
-    return;
-  }
+  // Cleared even when the folder is absent, so the paths count as cleared and caches written later in this process
+  // survive the next construction.
   if (ShouldInvalidateCache() || ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false))) {
     RemoveCacheArtifacts(
         dir,
-        {"kraus_cache.bin",
-         "ptm_cache.bin",
-         "quasi_dist_cache.bin",
-         "sampling_dist_cache.bin",
-         "channel_strength_cache.bin"},
-        {"Kraus",
-         "PTM",
-         "QuasiDistributions",
-         "ApproximateQuasiDistributions",
-         "SamplingDistributions",
-         "ApproximateSamplingDistributions",
-         "StableDistributions",
-         "StableDistributionRegions",
-         "PhysicalMetrics"});
+        {CHANNEL_CACHE_INDEX_FILES.begin(), CHANNEL_CACHE_INDEX_FILES.end()},
+        {CHANNEL_DERIVED_CACHE_FOLDERS.begin(), CHANNEL_DERIVED_CACHE_FOLDERS.end()});
+  }
+  if (!std::filesystem::exists(dir)) {
+    std::filesystem::create_directories(dir);
+    return;
   }
 
   sharedCacheIndexes = LoadCacheIndexes(dir);
@@ -374,13 +547,13 @@ std::vector<Eigen::MatrixXcd> ChannelBase::GetKrausOperators(double channelInfid
     return cachedOperatorsForQubitCount.at(infidelityLane);
   }
 
-  if (HasCachedIndex(CacheIndex::Kraus, numQubits, infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::KRAUS, numQubits, infidelityLane)) {
     try {
       auto krausOps = LoadKrausFromFile(channelInfidelity, numQubits);
       cachedOperatorsForQubitCount[infidelityLane] = krausOps;
       return krausOps;
     } catch (const std::runtime_error&) {
-      SetCachedIndex(CacheIndex::Kraus, numQubits, infidelityLane, false);
+      SetCachedIndex(CacheIndex::KRAUS, numQubits, infidelityLane, false);
     }
   }
 
@@ -388,7 +561,7 @@ std::vector<Eigen::MatrixXcd> ChannelBase::GetKrausOperators(double channelInfid
   auto krausOps = GenerateKrausOperators(channelStrength, numQubits);
 
   SaveKrausToFile(channelInfidelity, numQubits, krausOps);
-  SetCachedIndex(CacheIndex::Kraus, numQubits, infidelityLane, true);
+  SetCachedIndex(CacheIndex::KRAUS, numQubits, infidelityLane, true);
   cachedOperatorsForQubitCount[infidelityLane] = krausOps;
 
   return krausOps;
@@ -537,7 +710,6 @@ Eigen::MatrixXd ChannelBase::GetPauliTransferMatrix(double channelInfidelity, st
     }
   }
 
-  // Retrieve the Kraus operators for the specified infidelity
   auto krausOperators = GetKrausOperators(channelInfidelity, numQubits);
   auto channelPTM = ComputePauliTransferMatrix(krausOperators);
 
@@ -551,12 +723,17 @@ std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
     double channelInfidelity,
     std::size_t numQubits,
     double approximationTolerance) const {
-  if (!ChannelBaseIsFiniteChannelDouble(approximationTolerance) || approximationTolerance < 0.0 ||
+  if (!IsFiniteDistributionDouble(approximationTolerance) || approximationTolerance < 0.0 ||
       approximationTolerance > 1.0) {
     throw std::invalid_argument(
         "ChannelBase::GetQuasiDistribution: approximation tolerance must be finite and in [0, 1].");
   }
   if (approximationTolerance > 0.0) {
+    if (numQubits > 2) {
+      throw std::invalid_argument(
+          "ChannelBase::GetQuasiDistribution: a positive approximation tolerance supports one- and two-qubit "
+          "channels only.");
+    }
     const std::int64_t toleranceLane = QuantizeDouble(approximationTolerance);
     const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
     auto& approximateCache = cachedApproximateQuasiDistributions[toleranceLane][numQubits];
@@ -586,11 +763,11 @@ std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
     }
 
     std::unordered_map<std::string, double> distribution;
-    if (numQubits <= 2 && infidelityLane > 0) {
+    if (infidelityLane > 0) {
       try {
         const auto& regions = GetStableChannelDistributionRegions(
             numQubits,
-            std::max(1e-1, channelInfidelity),
+            std::max(MINIMUM_STABLE_DISTRIBUTION_UPPER_INFIDELITY, channelInfidelity),
             approximationTolerance,
             std::min(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY, channelInfidelity));
         const auto region = std::find_if(regions.begin(), regions.end(), [infidelityLane](const auto& entry) {
@@ -638,26 +815,21 @@ std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
       }
     }
     try {
-      if (numQubits <= 2) {
-        const auto& allBasis = GetStabilizerChannelPTMs(numQubits);
-        std::unordered_map<std::string, Eigen::MatrixXd> basis;
-        for (const auto& [label, coefficient] : exactIncumbent) {
-          basis.emplace(label, allBasis.at(label));
-        }
-        distribution =
-            CalculateApproximateChannelDistribution(channelPTM, channelInfidelity, approximationTolerance, basis);
-      } else {
-        distribution =
-            CalculateSparseApproximateChannelDistribution(channelPTM, channelInfidelity, approximationTolerance);
+      const auto& allBasis = GetStabilizerChannelPTMs(numQubits);
+      std::unordered_map<std::string, Eigen::MatrixXd> basis;
+      for (const auto& [label, coefficient] : exactIncumbent) {
+        basis.emplace(label, allBasis.at(label));
       }
+      distribution =
+          CalculateApproximateChannelDistribution(channelPTM, channelInfidelity, approximationTolerance, basis);
     } catch (const std::exception&) {
       distribution = exactIncumbent;
     }
     try {
-      if (numQubits <= 2 && QuantizeDouble(channelInfidelity) > 0) {
+      if (QuantizeDouble(channelInfidelity) > 0) {
         const auto& regions = GetStableChannelDistributionRegions(
             numQubits,
-            std::max(1e-1, channelInfidelity),
+            std::max(MINIMUM_STABLE_DISTRIBUTION_UPPER_INFIDELITY, channelInfidelity),
             approximationTolerance,
             std::min(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY, channelInfidelity));
         const auto region = std::find_if(regions.begin(), regions.end(), [infidelityLane](const auto& entry) {
@@ -671,7 +843,8 @@ std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
             (void)coefficient;
             basis.emplace(label, stabilizerPTMs.at(label));
           }
-          const double bound = CalculateDistributionProxyNegativity(distribution) + 1e-10;
+          const double bound =
+              CalculateDistributionProxyNegativity(distribution) + STABLE_DISTRIBUTION_NEGATIVITY_SLACK;
           auto restricted = CalculateRestrictedApproximateChannelDistribution(
               channelPTM, channelInfidelity, approximationTolerance, distribution, bound, basis);
           if (CertifyApproximateDistribution(
@@ -705,14 +878,14 @@ std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
   if (numQubits <= 2 && infidelityLane > 0) {
     stableRegions = &GetStableChannelDistributionRegions(
         numQubits,
-        std::max(1e-1, channelInfidelity),
+        std::max(MINIMUM_STABLE_DISTRIBUTION_UPPER_INFIDELITY, channelInfidelity),
         0.0,
         std::min(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY, channelInfidelity));
   }
   const bool usesStableRegion =
       (stableRegions != nullptr && infidelityLane < stableRegions->back().maximumChannelInfidelityLaneExclusive);
 
-  if (HasCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::QUASI_DISTRIBUTION, numQubits, infidelityLane)) {
     try {
       auto cachedDistribution = LoadQuasiDistributionFromFile(channelInfidelity, numQubits);
       if (!usesStableRegion) {
@@ -739,9 +912,9 @@ std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
       if (supportMatches) {
         return cachedDistribution;
       }
-      SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, false);
+      SetCachedIndex(CacheIndex::QUASI_DISTRIBUTION, numQubits, infidelityLane, false);
     } catch (const std::runtime_error&) {
-      SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, false);
+      SetCachedIndex(CacheIndex::QUASI_DISTRIBUTION, numQubits, infidelityLane, false);
     }
   }
 
@@ -779,9 +952,27 @@ std::unordered_map<std::string, double> ChannelBase::GetQuasiDistribution(
     distribution = CalculateSparseChannelDistribution(channelPTM, channelInfidelity);
   }
   SaveQuasiDistributionToFile(channelInfidelity, numQubits, distribution);
-  SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, true);
+  SetCachedIndex(CacheIndex::QUASI_DISTRIBUTION, numQubits, infidelityLane, true);
 
   return distribution;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Returns the path of a channel's stable-region cache file.
+///
+/// @param channelDirectory Cache folder of the channel.
+/// @param numQubits Channel arity.
+/// @param approximationTolerance Relative transfer-matrix allowance; zero selects the exact-region file.
+/// @return `StableDistributionRegions/<n>q.bin` inside @p channelDirectory, with a `Tolerance_<lane>` folder before
+///         the file name when @p approximationTolerance is positive.
+////////////////////////////////////////////////////////////
+static std::filesystem::path ChannelBaseStableRegionFilePath(
+    const std::filesystem::path& channelDirectory,
+    std::size_t numQubits,
+    double approximationTolerance) {
+  return channelDirectory / "StableDistributionRegions" /
+      ((approximationTolerance > 0.0) ? "Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance)) : "") /
+      (std::to_string(numQubits) + "q.bin");
 }
 
 const std::vector<StableChannelDistributionRegion>& ChannelBase::GetStableChannelDistributionRegions(
@@ -794,18 +985,17 @@ const std::vector<StableChannelDistributionRegion>& ChannelBase::GetStableChanne
         "ChannelBase::GetStableChannelDistributionRegions: stable regions are supported only for one- and two-qubit "
         "channels.");
   }
-  if (!ChannelBaseIsFiniteChannelDouble(maximumChannelInfidelity) ||
-      !ChannelBaseIsFiniteChannelDouble(minimumChannelInfidelity) || QuantizeDouble(minimumChannelInfidelity) <= 0 ||
-      maximumChannelInfidelity < minimumChannelInfidelity) {
+  if (!IsFiniteDistributionDouble(maximumChannelInfidelity) || !IsFiniteDistributionDouble(minimumChannelInfidelity) ||
+      QuantizeDouble(minimumChannelInfidelity) <= 0 || maximumChannelInfidelity < minimumChannelInfidelity) {
     throw std::invalid_argument(
         "ChannelBase::GetStableChannelDistributionRegions: maximum channel infidelity must be finite and at least the "
         "stable-domain minimum.");
   }
-  maximumChannelInfidelity = std::max(maximumChannelInfidelity, 1e-1);
+  maximumChannelInfidelity = std::max(maximumChannelInfidelity, MINIMUM_STABLE_DISTRIBUTION_UPPER_INFIDELITY);
 
   const std::int64_t requiredMaximumLane = QuantizeDouble(maximumChannelInfidelity);
 
-  if (!ChannelBaseIsFiniteChannelDouble(approximationTolerance) || approximationTolerance < 0.0 ||
+  if (!IsFiniteDistributionDouble(approximationTolerance) || approximationTolerance < 0.0 ||
       approximationTolerance > 1.0) {
     throw std::invalid_argument("ChannelBase::GetStableChannelDistributionRegions: invalid approximation tolerance.");
   }
@@ -823,13 +1013,21 @@ const std::vector<StableChannelDistributionRegion>& ChannelBase::GetStableChanne
         ((cachedIt != cache.end()) ? cachedIt->second
                                    : LoadStableChannelDistributionRegionsFromFile(
                                          numQubits,
-                                         0.0,
                                          approximationTolerance,
                                          std::max(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY, minimumChannelInfidelity)));
-  } catch (const std::runtime_error&) {
+  } catch (const std::exception& error) {
+    // Any failure to read or validate the file, whatever its type, makes it unreadable; the rebuilt regions replace
+    // it. Only a file that was present is reported, because an absent file is the ordinary first use.
+    const std::filesystem::path filePath = ChannelBaseStableRegionFilePath(
+        GetChannelDir() / GetChannelIdentifier(true), numQubits, approximationTolerance);
+    std::error_code existsError;
+    const bool filePresent = std::filesystem::exists(filePath, existsError);
     regions = ConstructStableChannelDistributionRegions(
         numQubits, maximumChannelInfidelity, approximationTolerance, minimumChannelInfidelity);
     SaveStableChannelDistributionRegionsToFile(numQubits, regions, approximationTolerance);
+    if (Verbose() && filePresent) {
+      std::osyncstream(std::cerr) << "Note: rebuilt unreadable " << filePath.string() << ": " << error.what() << '\n';
+    }
   }
 
   if (regions.back().maximumChannelInfidelityLaneExclusive <= requiredMaximumLane) {
@@ -844,8 +1042,11 @@ const std::vector<StableChannelDistributionRegion>& ChannelBase::GetStableChanne
     const auto oldLowerLane = regions.front().minimumChannelInfidelityLane;
     const auto& reference = regions.front().referenceDistribution;
     bool extends = true;
-    for (const double infidelity :
-         GenerateRange(minimumChannelInfidelity, RepresentativeDouble(oldLowerLane), 17, true)) {
+    for (const double infidelity : GenerateRange(
+             minimumChannelInfidelity,
+             RepresentativeDouble(oldLowerLane),
+             STABLE_DISTRIBUTION_LOWER_EXTENSION_POINT_COUNT,
+             true)) {
       try {
         const auto ptm = GetPauliTransferMatrix(infidelity, numQubits);
         if (approximationTolerance == 0.0) {
@@ -863,7 +1064,7 @@ const std::vector<StableChannelDistributionRegion>& ChannelBase::GetStableChanne
           candidate["I"] = 1.0 - nonidentitySum;
           if (!CertifyApproximateDistribution(
                   candidate,
-                  CalculateDistributionProxyNegativity(reference) + 1e-10,
+                  CalculateDistributionProxyNegativity(reference) + STABLE_DISTRIBUTION_NEGATIVITY_SLACK,
                   GetStabilizerChannelPTMs(numQubits),
                   ptm,
                   infidelity,
@@ -893,21 +1094,16 @@ const std::vector<StableChannelDistributionRegion>& ChannelBase::GetStableChanne
 
 std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistributionRegionsFromFile(
     std::size_t numQubits,
-    double minimumMaximumChannelInfidelity,
     double approximationTolerance,
     double minimumChannelInfidelity) const {
-  const std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "StableDistributionRegions" /
-      ((approximationTolerance > 0.0) ? "Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance)) : "") /
-      (std::to_string(numQubits) + "q.bin");
-  std::ifstream file(filePath, std::ios::binary);
-  if (!file) {
-    throw std::runtime_error(
-        "ChannelBase::LoadStableChannelDistributionRegionsFromFile: unable to open " + filePath.string() + ".");
-  }
+  const std::filesystem::path filePath =
+      ChannelBaseStableRegionFilePath(GetChannelDir() / GetChannelIdentifier(true), numQubits, approximationTolerance);
+  const std::string bytes = ChannelBaseReadFileBytes(filePath);
+  std::istringstream file(bytes, std::ios::binary);
 
   std::uint64_t regionCount = 0;
   if (!file.read(reinterpret_cast<char*>(&regionCount), sizeof(regionCount)) || regionCount == 0 ||
-      regionCount > STABLE_DISTRIBUTION_VALIDATION_RESOLUTION * 4) {
+      regionCount > STABLE_DISTRIBUTION_MAXIMUM_ADAPTIVE_COUNT) {
     throw std::runtime_error("ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid region count.");
   }
 
@@ -925,7 +1121,8 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
         !file.read(
             reinterpret_cast<char*>(&region.referenceChannelInfidelityLane),
             sizeof(region.referenceChannelInfidelityLane)) ||
-        !file.read(reinterpret_cast<char*>(&entryCount), sizeof(entryCount)) || entryCount == 0) {
+        !file.read(reinterpret_cast<char*>(&entryCount), sizeof(entryCount)) || entryCount == 0 ||
+        entryCount > bytes.size()) {
       throw std::runtime_error("ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid region metadata.");
     }
 
@@ -933,7 +1130,8 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
         CheckedIntegerCast<std::size_t>(entryCount, "stable channel-distribution entry count"));
     for (std::uint64_t entryIndex = 0; entryIndex < entryCount; ++entryIndex) {
       std::uint64_t labelLength = 0;
-      if (!file.read(reinterpret_cast<char*>(&labelLength), sizeof(labelLength)) || labelLength == 0) {
+      if (!file.read(reinterpret_cast<char*>(&labelLength), sizeof(labelLength)) || labelLength == 0 ||
+          labelLength > bytes.size()) {
         throw std::runtime_error("ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid label length.");
       }
       std::string label(CheckedIntegerCast<std::size_t>(labelLength, "stable channel-distribution label length"), ' ');
@@ -942,7 +1140,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
               label.data(),
               CheckedIntegerCast<std::streamsize>(labelLength, "stable channel-distribution label bytes")) ||
           !file.read(reinterpret_cast<char*>(&coefficient), sizeof(coefficient)) ||
-          !ChannelBaseIsFiniteChannelDouble(coefficient) ||
+          !IsFiniteDistributionDouble(coefficient) ||
           !region.referenceDistribution.emplace(std::move(label), coefficient).second) {
         throw std::runtime_error(
             "ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid distribution entry.");
@@ -962,8 +1160,6 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
       [&](double channelStrength) { return GenerateKrausOperators(channelStrength, numQubits); });
   const std::int64_t physicalMaximumLaneExclusive = QuantizeDouble(maximumStableDistributionInfidelity) + 1;
   const std::int64_t minimumLane = QuantizeDouble(minimumChannelInfidelity);
-  const std::int64_t requiredMaximumLaneExclusive =
-      std::min(QuantizeDouble(minimumMaximumChannelInfidelity) + 1, physicalMaximumLaneExclusive);
   std::int64_t expectedMinimumLane = regions.front().minimumChannelInfidelityLane;
   if (expectedMinimumLane <= 0 || expectedMinimumLane > minimumLane) {
     throw std::runtime_error("ChannelBase::LoadStableChannelDistributionRegionsFromFile: incomplete lower domain.");
@@ -983,7 +1179,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
     const Eigen::Index dimension = stabilizerPTMs.begin()->second.rows();
     Eigen::MatrixXd reconstructedPTM = Eigen::MatrixXd::Zero(dimension, dimension);
     const double gamma = 1.0 - region.referenceDistribution.at("I");
-    if (!(gamma > 0.0) || !ChannelBaseIsFiniteChannelDouble(gamma)) {
+    if (!(gamma > 0.0) || !IsFiniteDistributionDouble(gamma)) {
       throw std::runtime_error("ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid nonidentity scale.");
     }
     if (!ChannelBaseHasStableReferenceCoefficientMagnitudes(region.referenceDistribution)) {
@@ -991,14 +1187,14 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
           "ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid stable-region coefficient.");
     }
     for (const auto& [label, coefficient] : region.referenceDistribution) {
-      if (!stabilizerPTMs.contains(label) || !ChannelBaseIsFiniteChannelDouble(coefficient)) {
+      if (!stabilizerPTMs.contains(label) || !IsFiniteDistributionDouble(coefficient)) {
         throw std::runtime_error(
             "ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid stable-region coefficient.");
       }
       coefficientSum += coefficient;
       reconstructedPTM += coefficient * stabilizerPTMs.at(label);
     }
-    if (std::abs(coefficientSum - 1.0) > 1e-8) {
+    if (std::abs(coefficientSum - 1.0) > STABLE_DISTRIBUTION_NORMALIZATION_TOLERANCE) {
       throw std::runtime_error(
           "ChannelBase::LoadStableChannelDistributionRegionsFromFile: reference distribution is not normalized.");
     }
@@ -1007,11 +1203,12 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
     const auto [krausOperators, channelStrength] = ComputeKrausOperators(referenceInfidelity, numQubits);
     (void)(channelStrength);
     const Eigen::MatrixXd referencePTM = ComputePauliTransferMatrix(krausOperators);
-    if ((approximationTolerance == 0.0 && !reconstructedPTM.isApprox(referencePTM, 1e-8)) ||
+    if ((approximationTolerance == 0.0 &&
+         !reconstructedPTM.isApprox(referencePTM, STABLE_DISTRIBUTION_RECONSTRUCTION_TOLERANCE)) ||
         (approximationTolerance > 0.0 &&
          !CertifyApproximateDistribution(
              region.referenceDistribution,
-             CalculateDistributionProxyNegativity(region.referenceDistribution) + 1e-10,
+             CalculateDistributionProxyNegativity(region.referenceDistribution) + STABLE_DISTRIBUTION_NEGATIVITY_SLACK,
              stabilizerPTMs,
              referencePTM,
              referenceInfidelity,
@@ -1023,14 +1220,14 @@ std::vector<StableChannelDistributionRegion> ChannelBase::LoadStableChannelDistr
     const auto samplingDistribution = CalculateSamplingDistribution(region.referenceDistribution);
     for (const auto& [label, probability] : samplingDistribution) {
       (void)(label);
-      if (!ChannelBaseIsFiniteChannelDouble(probability) || probability < -1e-12) {
+      if (!IsFiniteDistributionDouble(probability) || probability < -STABLE_DISTRIBUTION_SAMPLING_ROUNDING_TOLERANCE) {
         throw std::runtime_error(
             "ChannelBase::LoadStableChannelDistributionRegionsFromFile: invalid sampling distribution.");
       }
     }
     expectedMinimumLane = region.maximumChannelInfidelityLaneExclusive;
   }
-  if (expectedMinimumLane < requiredMaximumLaneExclusive || expectedMinimumLane > physicalMaximumLaneExclusive) {
+  if (expectedMinimumLane > physicalMaximumLaneExclusive) {
     throw std::runtime_error(
         "ChannelBase::LoadStableChannelDistributionRegionsFromFile: regions do not cover the validated domain.");
   }
@@ -1043,52 +1240,38 @@ void ChannelBase::SaveStableChannelDistributionRegionsToFile(
     const std::vector<StableChannelDistributionRegion>& regions,
     double approximationTolerance) const {
   std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
-  const std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "StableDistributionRegions" /
-      ((approximationTolerance > 0.0) ? "Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance)) : "") /
-      (std::to_string(numQubits) + "q.bin");
-  std::filesystem::create_directories(filePath.parent_path());
-  const std::filesystem::path temporaryPath = filePath.string() + ".tmp";
-  {
-    std::ofstream file(temporaryPath, std::ios::binary | std::ios::trunc);
-    if (!file) {
-      throw std::runtime_error(
-          "ChannelBase::SaveStableChannelDistributionRegionsToFile: unable to open " + temporaryPath.string() + ".");
-    }
-    const std::uint64_t regionCount =
-        CheckedIntegerCast<std::uint64_t>(regions.size(), "stable channel-distribution region count");
-    file.write(reinterpret_cast<const char*>(&regionCount), sizeof(regionCount));
-    for (const auto& region : regions) {
+  const std::filesystem::path filePath =
+      ChannelBaseStableRegionFilePath(GetChannelDir() / GetChannelIdentifier(true), numQubits, approximationTolerance);
+  std::ostringstream file(std::ios::binary);
+  const std::uint64_t regionCount =
+      CheckedIntegerCast<std::uint64_t>(regions.size(), "stable channel-distribution region count");
+  file.write(reinterpret_cast<const char*>(&regionCount), sizeof(regionCount));
+  for (const auto& region : regions) {
+    file.write(
+        reinterpret_cast<const char*>(&region.minimumChannelInfidelityLane),
+        sizeof(region.minimumChannelInfidelityLane));
+    file.write(
+        reinterpret_cast<const char*>(&region.maximumChannelInfidelityLaneExclusive),
+        sizeof(region.maximumChannelInfidelityLaneExclusive));
+    file.write(
+        reinterpret_cast<const char*>(&region.referenceChannelInfidelityLane),
+        sizeof(region.referenceChannelInfidelityLane));
+    std::vector<std::pair<std::string, double>> entries(
+        region.referenceDistribution.begin(), region.referenceDistribution.end());
+    std::sort(entries.begin(), entries.end(), [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
+    const std::uint64_t entryCount =
+        CheckedIntegerCast<std::uint64_t>(entries.size(), "stable channel-distribution entry count");
+    file.write(reinterpret_cast<const char*>(&entryCount), sizeof(entryCount));
+    for (const auto& [label, coefficient] : entries) {
+      const std::uint64_t labelLength =
+          CheckedIntegerCast<std::uint64_t>(label.size(), "stable channel-distribution label length");
+      file.write(reinterpret_cast<const char*>(&labelLength), sizeof(labelLength));
       file.write(
-          reinterpret_cast<const char*>(&region.minimumChannelInfidelityLane),
-          sizeof(region.minimumChannelInfidelityLane));
-      file.write(
-          reinterpret_cast<const char*>(&region.maximumChannelInfidelityLaneExclusive),
-          sizeof(region.maximumChannelInfidelityLaneExclusive));
-      file.write(
-          reinterpret_cast<const char*>(&region.referenceChannelInfidelityLane),
-          sizeof(region.referenceChannelInfidelityLane));
-      std::vector<std::pair<std::string, double>> entries(
-          region.referenceDistribution.begin(), region.referenceDistribution.end());
-      std::sort(entries.begin(), entries.end(), [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
-      const std::uint64_t entryCount =
-          CheckedIntegerCast<std::uint64_t>(entries.size(), "stable channel-distribution entry count");
-      file.write(reinterpret_cast<const char*>(&entryCount), sizeof(entryCount));
-      for (const auto& [label, coefficient] : entries) {
-        const std::uint64_t labelLength =
-            CheckedIntegerCast<std::uint64_t>(label.size(), "stable channel-distribution label length");
-        file.write(reinterpret_cast<const char*>(&labelLength), sizeof(labelLength));
-        file.write(
-            label.data(), CheckedIntegerCast<std::streamsize>(label.size(), "stable channel-distribution label bytes"));
-        file.write(reinterpret_cast<const char*>(&coefficient), sizeof(coefficient));
-      }
-    }
-    file.flush();
-    if (!file) {
-      throw std::runtime_error(
-          "ChannelBase::SaveStableChannelDistributionRegionsToFile: failed to write " + temporaryPath.string() + ".");
+          label.data(), CheckedIntegerCast<std::streamsize>(label.size(), "stable channel-distribution label bytes"));
+      file.write(reinterpret_cast<const char*>(&coefficient), sizeof(coefficient));
     }
   }
-  std::filesystem::rename(temporaryPath, filePath);
+  WriteFileAtomically(filePath, [&](std::ostream& output) { output << file.str(); });
 }
 
 std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannelDistributionRegions(
@@ -1131,7 +1314,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
     if (approximationTolerance > 0.0) {
       std::vector<std::int64_t> zeroNegativityLanes;
       for (const auto& [cachedLane, cachedDistribution] : unrestrictedDistributions) {
-        if (CalculateDistributionProxyNegativity(cachedDistribution) <= 1e-12) {
+        if (CalculateDistributionProxyNegativity(cachedDistribution) <= STABLE_DISTRIBUTION_ZERO_NEGATIVITY_TOLERANCE) {
           zeroNegativityLanes.push_back(cachedLane);
         }
       }
@@ -1210,8 +1393,9 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
     }
     const Eigen::MatrixXd& identityPTM = stabilizerPTMs.at("I");
     const double relativeIdentityDistance = (channelPTM - identityPTM).norm() / std::max(1.0, identityPTM.norm());
-    const bool amplifyWeakResidual = (relativeIdentityDistance > 0.0 && relativeIdentityDistance < 1e-5);
-    const double residualScale = (amplifyWeakResidual ? 1e-3 / relativeIdentityDistance : 1.0);
+    const bool amplifyWeakResidual =
+        (relativeIdentityDistance > 0.0 && relativeIdentityDistance < WEAK_RESIDUAL_RELATIVE_IDENTITY_DISTANCE);
+    const double residualScale = (amplifyWeakResidual ? WEAK_RESIDUAL_AMPLIFIED_SCALE / relativeIdentityDistance : 1.0);
     Eigen::MatrixXd solverPTM =
         (amplifyWeakResidual ? identityPTM + residualScale * (channelPTM - identityPTM) : channelPTM);
     if (amplifyWeakResidual) {
@@ -1222,8 +1406,10 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
     }
     auto distribution =
         ((numQubits == 1)
-             ? CalculateSparseChannelDistribution(solverPTM, amplifyWeakResidual ? 1e-3 : infidelity, stabilizerPTMs)
-             : CalculateChannelDistribution(solverPTM, amplifyWeakResidual ? 1e-3 : infidelity, stabilizerPTMs));
+             ? CalculateSparseChannelDistribution(
+                   solverPTM, amplifyWeakResidual ? WEAK_RESIDUAL_AMPLIFIED_SCALE : infidelity, stabilizerPTMs)
+             : CalculateChannelDistribution(
+                   solverPTM, amplifyWeakResidual ? WEAK_RESIDUAL_AMPLIFIED_SCALE : infidelity, stabilizerPTMs));
     distribution.try_emplace("I", 0.0);
     if (amplifyWeakResidual) {
       double nonidentityWeightSum = 0.0;
@@ -1247,14 +1433,9 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
     return basis;
   };
 
-  ////////////////////////////////////////////////////////////
-  /// @par Restricted decomposition
-  /// The local solver uses the target PTM, infidelity, and allowed basis including
-  /// identity. Weak identity residuals are amplified before solving; the TP row is
-  /// restored and coefficients are rescaled afterward. The result includes an
-  /// explicit identity entry. Numerical recovery and failures follow the shared
-  /// CalculateChannelDistribution() contract used by runtime continuation.
-  ////////////////////////////////////////////////////////////
+  // Residuals closer to identity than WEAK_RESIDUAL_RELATIVE_IDENTITY_DISTANCE are amplified to a
+  // WEAK_RESIDUAL_AMPLIFIED_SCALE solve, with the trace-preserving first PTM row reset, so the solver can resolve
+  // them; coefficients are scaled back afterward.
   const auto CalculateRestrictedMinimum = [&](const Eigen::MatrixXd& channelPTM,
                                               double infidelity,
                                               const std::unordered_map<std::string, Eigen::MatrixXd>& basis) {
@@ -1262,9 +1443,19 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       const auto& incumbent = GetUnrestrictedDistribution(infidelity);
       const double bound = CalculateDistributionProxyNegativity(incumbent);
       auto distribution = CalculateRestrictedApproximateChannelDistribution(
-          channelPTM, infidelity, approximationTolerance, incumbent, bound + 1e-10, basis);
+          channelPTM,
+          infidelity,
+          approximationTolerance,
+          incumbent,
+          bound + STABLE_DISTRIBUTION_NEGATIVITY_SLACK,
+          basis);
       if (!CertifyApproximateDistribution(
-              distribution, bound + 1e-10, stabilizerPTMs, channelPTM, infidelity, approximationTolerance)) {
+              distribution,
+              bound + STABLE_DISTRIBUTION_NEGATIVITY_SLACK,
+              stabilizerPTMs,
+              channelPTM,
+              infidelity,
+              approximationTolerance)) {
         throw std::runtime_error("Restricted approximation exceeds the unrestricted negativity allowance.");
       }
       for (const auto& [label, ptm] : basis) {
@@ -1274,7 +1465,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
     }
     const Eigen::MatrixXd& identityPTM = basis.at("I");
     const double relativeIdentityDistance = (channelPTM - identityPTM).norm() / std::max(1.0, identityPTM.norm());
-    if (!(relativeIdentityDistance > 0.0) || relativeIdentityDistance >= 1e-5) {
+    if (!(relativeIdentityDistance > 0.0) || relativeIdentityDistance >= WEAK_RESIDUAL_RELATIVE_IDENTITY_DISTANCE) {
       auto distribution = CalculateChannelDistribution(channelPTM, infidelity, basis);
       for (const auto& [label, ptm] : basis) {
         distribution.try_emplace(label, 0.0);
@@ -1282,13 +1473,13 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       return distribution;
     }
 
-    const double residualScale = 1e-3 / relativeIdentityDistance;
+    const double residualScale = WEAK_RESIDUAL_AMPLIFIED_SCALE / relativeIdentityDistance;
     Eigen::MatrixXd amplifiedPTM = identityPTM + residualScale * ProjectNumericalChannelResidual(channelPTM, basis);
     amplifiedPTM(0, 0) = 1.0;
     for (Eigen::Index columnIndex = 1; columnIndex < amplifiedPTM.cols(); ++columnIndex) {
       amplifiedPTM(0, columnIndex) = 0.0;
     }
-    auto distribution = CalculateChannelDistribution(amplifiedPTM, 1e-3, basis, true);
+    auto distribution = CalculateChannelDistribution(amplifiedPTM, WEAK_RESIDUAL_AMPLIFIED_SCALE, basis, true);
     distribution.try_emplace("I", 0.0);
     double nonidentityWeightSum = 0.0;
     for (auto& [label, coefficient] : distribution) {
@@ -1322,7 +1513,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
           STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE;
     }
     const double gamma = 1.0 - distribution.at("I");
-    if (!(gamma > 0.0) || !ChannelBaseIsFiniteChannelDouble(gamma)) {
+    if (!(gamma > 0.0) || !IsFiniteDistributionDouble(gamma)) {
       return std::numeric_limits<double>::infinity();
     }
     Eigen::MatrixXd reconstructedResidual = Eigen::MatrixXd::Zero(channelPTM.rows(), channelPTM.cols());
@@ -1332,7 +1523,8 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       }
     }
     const Eigen::MatrixXd targetResidual = (channelPTM - distribution.at("I") * stabilizerPTMs.at("I")) / gamma;
-    const double roundoff = 8.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, channelPTM.norm()) / gamma;
+    const double roundoff = RECONSTRUCTION_ROUNDOFF_EPSILON_MULTIPLE * std::numeric_limits<double>::epsilon() *
+        std::max(1.0, channelPTM.norm()) / gamma;
     return std::max(0.0, (reconstructedResidual - targetResidual).norm() - roundoff) /
         std::max(1.0, targetResidual.norm());
   };
@@ -1368,11 +1560,13 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
           if (NormalizedReconstructionError(reducedSupport, channelPTM) <=
                   STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE &&
               CalculateDistributionProxyNegativity(reducedSupport) <=
-                  STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10 &&
+                  STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity +
+                      STABLE_DISTRIBUTION_NEGATIVITY_SLACK &&
               (approximationTolerance == 0.0 ||
                CertifyApproximateDistribution(
                    reducedSupport,
-                   STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10,
+                   STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity +
+                       STABLE_DISTRIBUTION_NEGATIVITY_SLACK,
                    stabilizerPTMs,
                    channelPTM,
                    infidelity,
@@ -1390,7 +1584,8 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
             normalized["I"] = 1.0 - nonidentitySum;
             if (auto calibrated = CalibrateApproximateDistributionInfidelity(
                     normalized,
-                    STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10,
+                    STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity +
+                        STABLE_DISTRIBUTION_NEGATIVITY_SLACK,
                     stabilizerPTMs,
                     channelPTM,
                     infidelity,
@@ -1409,11 +1604,13 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
           const double reducedNegativity = CalculateDistributionProxyNegativity(reducedDistribution);
           if (NormalizedReconstructionError(reducedDistribution, channelPTM) <=
                   STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE &&
-              reducedNegativity <= STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10 &&
+              reducedNegativity <= STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity +
+                      STABLE_DISTRIBUTION_NEGATIVITY_SLACK &&
               (approximationTolerance == 0.0 ||
                CertifyApproximateDistribution(
                    reducedDistribution,
-                   STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10,
+                   STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity +
+                       STABLE_DISTRIBUTION_NEGATIVITY_SLACK,
                    stabilizerPTMs,
                    channelPTM,
                    infidelity,
@@ -1461,7 +1658,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       }
     }
     const double gamma = 1.0 - unrestricted.at("I");
-    if (!(gamma > 0.0) || !ChannelBaseIsFiniteChannelDouble(gamma)) {
+    if (!(gamma > 0.0) || !IsFiniteDistributionDouble(gamma)) {
       throw std::runtime_error(
           "ChannelBase::ConstructStableChannelDistributionRegions: invalid nonidentity scale at infidelity " +
           ToScientificString(infidelity) + ".");
@@ -1517,14 +1714,17 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
         const double candidateNegativity = CalculateDistributionProxyNegativity(solvedCandidate);
         const double normalizedReconstructionError = NormalizedReconstructionError(solvedCandidate, channelPTM);
         if (normalizedReconstructionError <= STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE &&
-            candidateNegativity <= STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10) {
+            candidateNegativity <=
+                STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + STABLE_DISTRIBUTION_NEGATIVITY_SLACK) {
           exactCandidate = std::move(solvedCandidate);
           break;
         }
-        lastFailure = "restricted candidate failed validation; normalized_reconstruction_error=" +
+        lastFailure =
+            "restricted candidate failed validation; normalized_reconstruction_error=" +
             ToScientificString(normalizedReconstructionError) +
             "; candidate_negativity=" + ToScientificString(candidateNegativity) + "; allowed_negativity=" +
-            ToScientificString(STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10);
+            ToScientificString(
+                STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + STABLE_DISTRIBUTION_NEGATIVITY_SLACK);
       } catch (const std::runtime_error& error) {
         lastFailure = error.what();
       }
@@ -1574,7 +1774,8 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
           const double reducedNegativity = CalculateDistributionProxyNegativity(reducedDistribution);
           if (NormalizedReconstructionError(reducedDistribution, channelPTM) <=
                   STABLE_DISTRIBUTION_NORMALIZED_RECONSTRUCTION_TOLERANCE &&
-              reducedNegativity <= STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity + 1e-10) {
+              reducedNegativity <= STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * unrestrictedNegativity +
+                      STABLE_DISTRIBUTION_NEGATIVITY_SLACK) {
             exactCandidate = reducedDistribution;
             removedLabel = true;
           }
@@ -1612,6 +1813,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
   }
 
   ////////////////////////////////////////////////////////////
+  /// @struct RegionDraft
   /// @brief Candidate contiguous validation region before final reference selection.
   ////////////////////////////////////////////////////////////
   struct RegionDraft {
@@ -1650,7 +1852,8 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
           const double bound =
               ((referenceNegativity == 0.0)
                    ? 0.0
-                   : CalculateDistributionProxyNegativity(GetUnrestrictedDistribution(infidelity)) + 1e-10);
+                   : CalculateDistributionProxyNegativity(GetUnrestrictedDistribution(infidelity)) +
+                       STABLE_DISTRIBUTION_NEGATIVITY_SLACK);
           if (CertifyApproximateDistribution(
                   candidate, bound, stabilizerPTMs, GetChannelPTM(infidelity), infidelity, approximationTolerance)) {
             return candidate;
@@ -1667,7 +1870,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
         const double bound = CalculateDistributionProxyNegativity(GetUnrestrictedDistribution(infidelity));
         if (CertifyApproximateDistribution(
                 continued,
-                bound + 1e-10,
+                bound + STABLE_DISTRIBUTION_NEGATIVITY_SLACK,
                 stabilizerPTMs,
                 GetChannelPTM(infidelity),
                 infidelity,
@@ -1705,7 +1908,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
     }
     const auto SpanRank = [](const Eigen::MatrixXd& spanColumns) {
       auto decomposition = spanColumns.completeOrthogonalDecomposition();
-      decomposition.setThreshold(1e-12);
+      decomposition.setThreshold(SPAN_RANK_THRESHOLD);
       return decomposition.rank();
     };
     const Eigen::Index supportRank = SpanRank(columns.leftCols(columnCount));
@@ -1891,6 +2094,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
   });
 
   ////////////////////////////////////////////////////////////
+  /// @struct ReferenceCandidate
   /// @brief Possible reference ranked by normalized support magnitude and negativity.
   ////////////////////////////////////////////////////////////
   struct ReferenceCandidate {
@@ -1957,7 +2161,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
         originalEnvelope =
             std::max(originalEnvelope, SamplingEnvelope(draft.referenceDistribution, originalTargets.back()));
       }
-      if (originalEnvelope <= 1.05) {
+      if (originalEnvelope <= STABLE_DISTRIBUTION_ENVELOPE_EXPANSION_THRESHOLD) {
         return;
       }
       auto expanded = draft.referenceDistribution;
@@ -1984,7 +2188,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
       auto minimum = CalculateRestrictedMinimum(referencePTM, referenceInfidelity, basis);
       const double bound = STABLE_DISTRIBUTION_NEGATIVITY_FACTOR *
               CalculateDistributionProxyNegativity(GetUnrestrictedDistribution(referenceInfidelity)) +
-          1e-10;
+          STABLE_DISTRIBUTION_NEGATIVITY_SLACK;
       if (CalculateDistributionProxyNegativity(minimum) > bound) {
         return;
       }
@@ -1994,7 +2198,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
         auto distribution = CalculateRestrictedMinimum(GetChannelPTM(infidelity), infidelity, basis);
         if (CalculateDistributionProxyNegativity(distribution) >
             STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * CalculateDistributionProxyNegativity(originalTargets[offset]) +
-                1e-10) {
+                STABLE_DISTRIBUTION_NEGATIVITY_SLACK) {
           return;
         }
         targets.push_back(std::move(distribution));
@@ -2014,12 +2218,12 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
         const auto target = SolveTarget(draft.validationIndices[offset], draft.referenceLane, reference);
         if (CalculateDistributionProxyNegativity(target) >
             STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * CalculateDistributionProxyNegativity(originalTargets[offset]) +
-                1e-10) {
+                STABLE_DISTRIBUTION_NEGATIVITY_SLACK) {
           return;
         }
         candidateEnvelope = std::max(candidateEnvelope, SamplingEnvelope(reference, target));
       }
-      if (candidateEnvelope + 1e-6 < originalEnvelope) {
+      if (candidateEnvelope + STABLE_DISTRIBUTION_ENVELOPE_IMPROVEMENT_MARGIN < originalEnvelope) {
         draft.referenceDistribution = std::move(reference);
       }
     } catch (const std::runtime_error&) {
@@ -2186,7 +2390,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
         }
       }
       if (!rightRegionCoversBoundary) {
-        if (++insertedBridgeCount > STABLE_DISTRIBUTION_VALIDATION_RESOLUTION * 4) {
+        if (++insertedBridgeCount > STABLE_DISTRIBUTION_MAXIMUM_ADAPTIVE_COUNT) {
           throw std::runtime_error(
               "ChannelBase::ConstructStableChannelDistributionRegions: adaptive bridge construction did not converge.");
         }
@@ -2269,8 +2473,9 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
           probes.push_back(validationInfidelity);
         }
       }
-      for (std::size_t probeIndex = 1; probeIndex <= 4; ++probeIndex) {
-        const double fraction = static_cast<double>(probeIndex) / 5.0;
+      for (std::size_t probeIndex = 1; probeIndex <= STABLE_DISTRIBUTION_INTERIOR_PROBE_COUNT; ++probeIndex) {
+        const double fraction =
+            static_cast<double>(probeIndex) / static_cast<double>(STABLE_DISTRIBUTION_INTERIOR_PROBE_COUNT + 1);
         probes.push_back(std::exp(std::log(lowerValue) + fraction * (std::log(upperValue) - std::log(lowerValue))));
       }
       for (double& probe : probes) {
@@ -2300,7 +2505,7 @@ std::vector<StableChannelDistributionRegion> ChannelBase::ConstructStableChannel
           continue;
         }
 
-        if (++adaptiveValidationSplitCount > STABLE_DISTRIBUTION_VALIDATION_RESOLUTION * 4) {
+        if (++adaptiveValidationSplitCount > STABLE_DISTRIBUTION_MAXIMUM_ADAPTIVE_COUNT) {
           throw std::runtime_error(
               "ChannelBase::ConstructStableChannelDistributionRegions: adaptive interior validation did not converge "
               "at " +
@@ -2359,7 +2564,7 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
     double channelInfidelity,
     std::size_t numQubits,
     double approximationTolerance) const {
-  if (!ChannelBaseIsFiniteChannelDouble(approximationTolerance) || approximationTolerance < 0.0 ||
+  if (!IsFiniteDistributionDouble(approximationTolerance) || approximationTolerance < 0.0 ||
       approximationTolerance > 1.0) {
     throw std::invalid_argument(
         "ChannelBase::GetSamplingDistribution: approximation tolerance must be finite and in [0, 1].");
@@ -2382,13 +2587,14 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
           double probabilitySum = 0.0;
           for (const auto& [label, probability] : candidate) {
             const auto expectedIt = expectedSamplingDistribution.find(label);
-            if (expectedIt == expectedSamplingDistribution.end() || !ChannelBaseIsFiniteChannelDouble(probability) ||
-                probability < 0.0 || std::abs(probability - expectedIt->second) > 1e-12) {
+            if (expectedIt == expectedSamplingDistribution.end() || !IsFiniteDistributionDouble(probability) ||
+                probability < 0.0 ||
+                std::abs(probability - expectedIt->second) > STORED_SAMPLING_DISTRIBUTION_MATCH_TOLERANCE) {
               return false;
             }
             probabilitySum += probability;
           }
-          return std::abs(probabilitySum - 1.0) <= 1e-12;
+          return std::abs(probabilitySum - 1.0) <= STORED_SAMPLING_DISTRIBUTION_MATCH_TOLERANCE;
         };
     try {
       auto storedDistribution =
@@ -2403,18 +2609,28 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
     return approximateCache.insert_or_assign(infidelityLane, expectedSamplingDistribution).first->second;
   }
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
+  const auto cachedQubitIt = cachedSamplingDistributions.find(numQubits);
+  if (cachedQubitIt != cachedSamplingDistributions.end()) {
+    const auto cachedDistributionIt = cachedQubitIt->second.find(infidelityLane);
+    if (cachedDistributionIt != cachedQubitIt->second.end()) {
+      return cachedDistributionIt->second;
+    }
+  }
+
+  const bool computesDirectly = ComputesQuasiDistributionDirectly(numQubits);
   const std::vector<StableChannelDistributionRegion>* stableRegions = nullptr;
-  if (numQubits <= 2 && infidelityLane > 0) {
+  if (numQubits <= 2 && infidelityLane > 0 && !computesDirectly) {
     stableRegions = &GetStableChannelDistributionRegions(
         numQubits,
-        std::max(1e-1, channelInfidelity),
+        std::max(MINIMUM_STABLE_DISTRIBUTION_UPPER_INFIDELITY, channelInfidelity),
         0.0,
         std::min(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY, channelInfidelity));
   }
-  const bool usesStableRegion =
-      (stableRegions != nullptr && infidelityLane < stableRegions->back().maximumChannelInfidelityLaneExclusive);
+  const bool checksQuasiSupport =
+      ((computesDirectly && numQubits <= 2 && infidelityLane > 0) ||
+       (stableRegions != nullptr && infidelityLane < stableRegions->back().maximumChannelInfidelityLaneExclusive));
   const auto SupportMatchesQuasi = [&](const std::unordered_map<std::string, double>& distribution) {
-    if (!usesStableRegion) {
+    if (!checksQuasiSupport) {
       return true;
     }
     const auto quasiDistribution = GetQuasiDistribution(channelInfidelity, numQubits, approximationTolerance);
@@ -2429,19 +2645,8 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
     }
     return true;
   };
-  const auto cachedQubitIt = cachedSamplingDistributions.find(numQubits);
-  if (cachedQubitIt != cachedSamplingDistributions.end()) {
-    const auto cachedDistributionIt = cachedQubitIt->second.find(infidelityLane);
-    if (cachedDistributionIt != cachedQubitIt->second.end()) {
-      if (SupportMatchesQuasi(cachedDistributionIt->second)) {
-        return cachedDistributionIt->second;
-      }
-      cachedQubitIt->second.erase(cachedDistributionIt);
-    }
-  }
-
   auto& cachedDistributionsForQubitCount = cachedSamplingDistributions[numQubits];
-  if (HasCachedIndex(CacheIndex::SamplingDistribution, numQubits, infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::SAMPLING_DISTRIBUTION, numQubits, infidelityLane)) {
     try {
       auto samplingDistribution = LoadSamplingDistributionFromFile(channelInfidelity, numQubits);
       if (SupportMatchesQuasi(samplingDistribution)) {
@@ -2449,9 +2654,9 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
             cachedDistributionsForQubitCount.insert_or_assign(infidelityLane, std::move(samplingDistribution)).first;
         return cachedIt->second;
       }
-      SetCachedIndex(CacheIndex::SamplingDistribution, numQubits, infidelityLane, false);
+      SetCachedIndex(CacheIndex::SAMPLING_DISTRIBUTION, numQubits, infidelityLane, false);
     } catch (const std::runtime_error&) {
-      SetCachedIndex(CacheIndex::SamplingDistribution, numQubits, infidelityLane, false);
+      SetCachedIndex(CacheIndex::SAMPLING_DISTRIBUTION, numQubits, infidelityLane, false);
     }
   }
 
@@ -2461,7 +2666,7 @@ const std::unordered_map<std::string, double>& ChannelBase::GetSamplingDistribut
   SaveSamplingDistributionToFile(channelInfidelity, numQubits, samplingDistribution);
   auto cachedIt =
       cachedDistributionsForQubitCount.insert_or_assign(infidelityLane, std::move(samplingDistribution)).first;
-  SetCachedIndex(CacheIndex::SamplingDistribution, numQubits, infidelityLane, true);
+  SetCachedIndex(CacheIndex::SAMPLING_DISTRIBUTION, numQubits, infidelityLane, true);
 
   return cachedIt->second;
 }
@@ -2474,7 +2679,7 @@ std::string ChannelBase::GetChannelIdentifier(bool filesystemSafe) const {
   if (!filesystemSafe) {
     return channelIdentifier;
   }
-  return FilesystemPathSanitizer(channelIdentifier);
+  return SanitizeFilenameToken(channelIdentifier);
 }
 
 std::tuple<std::vector<Eigen::MatrixXcd>, double> ChannelBase::ComputeKrausOperators(
@@ -2485,12 +2690,13 @@ std::tuple<std::vector<Eigen::MatrixXcd>, double> ChannelBase::ComputeKrausOpera
 }
 
 double ChannelBase::ComputeChannelStrengthAtTargetInfidelity(double targetInfidelity, std::size_t numQubits) const {
-  if (!ChannelBaseIsFiniteChannelDouble(targetInfidelity) || targetInfidelity < 0.0 || targetInfidelity > 1.0) {
+  if (!IsFiniteDistributionDouble(targetInfidelity) || targetInfidelity < 0.0 || targetInfidelity > 1.0) {
     throw std::invalid_argument(
         "ChannelBase::ComputeChannelStrengthAtTargetInfidelity: target infidelity must be in [0, 1].");
   }
 
-  const double allowedError = std::max(1e-10, targetInfidelity * 1e-3);
+  const double allowedError = std::max(
+      CHANNEL_STRENGTH_ABSOLUTE_METRIC_TOLERANCE, targetInfidelity * CHANNEL_STRENGTH_RELATIVE_METRIC_TOLERANCE);
   const std::string errorContext = "ChannelBase::ComputeChannelStrengthAtTargetInfidelity for " +
       GetChannelIdentifier() + " on " + std::to_string(numQubits) + " qubits using ChannelInfidelity(WRST)";
 
@@ -2513,12 +2719,13 @@ double ChannelBase::ComputeChannelStrengthAtTargetInfidelity(double targetInfide
 
 double ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits)
     const {
-  if (!ChannelBaseIsFiniteChannelDouble(targetInfidelity) || targetInfidelity < 0.0 || targetInfidelity > 1.0) {
+  if (!IsFiniteDistributionDouble(targetInfidelity) || targetInfidelity < 0.0 || targetInfidelity > 1.0) {
     throw std::invalid_argument(
         "ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity: target infidelity must be in [0, 1].");
   }
 
-  const double allowedError = std::max(1e-10, targetInfidelity * 1e-3);
+  const double allowedError = std::max(
+      CHANNEL_STRENGTH_ABSOLUTE_METRIC_TOLERANCE, targetInfidelity * CHANNEL_STRENGTH_RELATIVE_METRIC_TOLERANCE);
   const std::string errorContext = "ChannelBase::ComputeChannelStrengthAtTargetAverageInfidelity for " +
       GetChannelIdentifier() + " on " + std::to_string(numQubits) + " qubits using ChannelInfidelity(AVG)";
 
@@ -2563,15 +2770,7 @@ double ChannelBase::ResolveChannelInfidelity(
     }
   }
 
-  const std::filesystem::path cacheFilePath = GetChannelDir() / GetChannelIdentifier(true) / "PhysicalMetrics" /
-      FilesystemPathSanitizer(physicalMetric) / "resolved_worst_channel_infidelity.bin";
-
-  if (!cachedResolvedChannelInfidelities.contains(physicalMetric)) {
-    cachedResolvedChannelInfidelities[physicalMetric] = {};
-    if (std::filesystem::exists(cacheFilePath)) {
-      LoadResolvedChannelInfidelityCacheFromFile(cacheFilePath, physicalMetric);
-    }
-  }
+  const std::filesystem::path cacheFilePath = LoadResolvedChannelInfidelityCache(physicalMetric);
 
   auto& resolvedByQubit = cachedResolvedChannelInfidelities[physicalMetric][numQubits];
   if (resolvedByQubit.contains(noiseParameterLane)) {
@@ -2581,7 +2780,7 @@ double ChannelBase::ResolveChannelInfidelity(
   const double channelStrength = ComputeChannelStrengthAtTargetAverageInfidelity(noiseParameter, numQubits);
   const auto krausOperators = GenerateKrausOperators(channelStrength, numQubits);
   double resolvedWrstInfidelity = CalculateChannelInfidelity(krausOperators);
-  if (resolvedWrstInfidelity < 0.0 && std::abs(resolvedWrstInfidelity) < 1e-12) {
+  if (resolvedWrstInfidelity < 0.0 && std::abs(resolvedWrstInfidelity) < NEGATIVE_INFIDELITY_ROUNDOFF) {
     resolvedWrstInfidelity = 0.0;
   }
 
@@ -2613,48 +2812,47 @@ double ChannelBase::GetStrength(double infidelity, std::size_t numQubits) const 
 
   double channelStrength = ComputeChannelStrengthAtTargetInfidelity(infidelity, numQubits);
 
-  // Cache the result
   cachedChannelStrengths[numQubits][infidelityLane] = channelStrength;
 
-  // Append to the cache file
   std::filesystem::path cacheFilePath = GetChannelDir() / GetChannelIdentifier(true) / "channel_strength_cache.bin";
   std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
   std::filesystem::create_directories(cacheFilePath.parent_path());
-
-  std::ofstream cacheFile(cacheFilePath, std::ios::binary | std::ios::app);
-  if (!cacheFile) {
-    throw std::runtime_error("Failed to open channel strength cache file for writing: " + cacheFilePath.string());
-  }
-
-  const std::uint64_t cachedNumQubits = numQubits;
-  cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
-  cacheFile.write(reinterpret_cast<const char*>(&infidelity), sizeof(double));
-  cacheFile.write(reinterpret_cast<const char*>(&channelStrength), sizeof(double));
+  ChannelBaseAppendCacheRecord(cacheFilePath, numQubits, {infidelity, channelStrength});
 
   return channelStrength;
 }
 
 std::vector<Eigen::MatrixXcd> ChannelBase::LoadKrausFromFile(double channelInfidelity, std::size_t numQubits) const {
-  const std::filesystem::path krausDir = GetChannelDir() / GetChannelIdentifier(true) / "Kraus";
-  std::filesystem::path filePath =
-      krausDir / (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
-
-  std::vector<Eigen::MatrixXcd> krausOps;
-  std::ifstream file(filePath, std::ios::binary);
-  if (!file.is_open()) {
-    throw std::runtime_error("Unable to open Kraus operator file.");
+  const std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "Kraus" /
+      (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
+  if (numQubits == 0 || numQubits > CHANNEL_CACHE_MAXIMUM_QUBITS) {
+    throw std::runtime_error("ChannelBase::LoadKrausFromFile: unsupported arity for " + filePath.string() + ".");
+  }
+  const std::string bytes = ChannelBaseReadFileBytes(filePath);
+  const std::uint64_t expectedDimension = std::uint64_t{1} << numQubits;
+  const std::size_t matrixBytes = sizeof(std::complex<double>) * expectedDimension * expectedDimension;
+  std::uint64_t serializedDimension = 0;
+  if (bytes.size() >= sizeof(serializedDimension)) {
+    std::memcpy(&serializedDimension, bytes.data(), sizeof(serializedDimension));
+  }
+  const std::size_t payloadBytes = bytes.size() - std::min(bytes.size(), sizeof(serializedDimension));
+  if (serializedDimension != expectedDimension || payloadBytes == 0 || payloadBytes % matrixBytes != 0) {
+    throw std::runtime_error(
+        "ChannelBase::LoadKrausFromFile: " + filePath.string() + " has " + std::to_string(bytes.size()) +
+        " bytes and dimension " + std::to_string(serializedDimension) + "; expected dimension " +
+        std::to_string(expectedDimension) + " and one or more matrices of " + std::to_string(matrixBytes) + " bytes.");
+  }
+  if (!ChannelBaseHasOnlyFiniteDoubles(bytes, sizeof(serializedDimension))) {
+    throw std::runtime_error("ChannelBase::LoadKrausFromFile: nonfinite entry in " + filePath.string() + ".");
   }
 
-  std::uint64_t serializedDimension = 0;
-  file.read(reinterpret_cast<char*>(&serializedDimension), sizeof(std::uint64_t));
-  const Eigen::Index dimension =
-      CheckedIntegerCast<Eigen::Index>(serializedDimension, "ChannelBase::LoadKrausFromFile matrix dimension");
-
-  Eigen::MatrixXcd matrix(dimension, dimension);
-  while (file.read(
-      reinterpret_cast<char*>(matrix.data()),
-      sizeof(std::complex<double>) * serializedDimension * serializedDimension)) {
-    krausOps.push_back(matrix);
+  const auto dimension = CheckedIntegerCast<Eigen::Index>(expectedDimension, "Kraus cache matrix dimension");
+  std::vector<Eigen::MatrixXcd> krausOps;
+  krausOps.reserve(payloadBytes / matrixBytes);
+  for (std::size_t offset = sizeof(serializedDimension); offset < bytes.size(); offset += matrixBytes) {
+    Eigen::MatrixXcd matrix(dimension, dimension);
+    std::memcpy(matrix.data(), bytes.data() + offset, matrixBytes);
+    krausOps.push_back(std::move(matrix));
   }
   return krausOps;
 }
@@ -2664,73 +2862,77 @@ void ChannelBase::SaveKrausToFile(
     std::size_t numQubits,
     const std::vector<Eigen::MatrixXcd>& krausOps) const {
   std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
-  std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "Kraus" /
+  const std::filesystem::path channelDirectory = GetChannelDir() / GetChannelIdentifier(true);
+  const std::filesystem::path filePath = channelDirectory / "Kraus" /
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
-  std::filesystem::create_directories(filePath.parent_path());
+  if (krausOps.empty()) {
+    throw std::runtime_error("ChannelBase::SaveKrausToFile: no Kraus operators to save to " + filePath.string() + ".");
+  }
 
-  std::ofstream file(filePath, std::ios::binary);
-  if (!krausOps.empty()) {
-    const std::uint64_t dimension =
-        CheckedIntegerCast<std::uint64_t>(krausOps[0].rows(), "ChannelBase::SaveKrausToFile matrix dimension");
-    file.write(reinterpret_cast<const char*>(&dimension), sizeof(std::uint64_t));
-    for (const auto& matrix : krausOps) {
-      file.write(reinterpret_cast<const char*>(matrix.data()), sizeof(std::complex<double>) * dimension * dimension);
+  const Eigen::Index dimension = krausOps.front().rows();
+  const std::uint64_t serializedDimension =
+      CheckedIntegerCast<std::uint64_t>(dimension, "ChannelBase::SaveKrausToFile matrix dimension");
+  std::string bytes(reinterpret_cast<const char*>(&serializedDimension), sizeof(serializedDimension));
+  for (const auto& matrix : krausOps) {
+    if (matrix.rows() != dimension || matrix.cols() != dimension) {
+      throw std::runtime_error(
+          "ChannelBase::SaveKrausToFile: Kraus operators for " + filePath.string() + " are not equal square matrices.");
     }
+    bytes.append(
+        reinterpret_cast<const char*>(matrix.data()),
+        sizeof(std::complex<double>) * serializedDimension * serializedDimension);
   }
-
-  // Append numQubits and infidelity to the Kraus cache file
-  std::filesystem::path cacheFilePath = GetChannelDir() / GetChannelIdentifier(true) / "kraus_cache.bin";
-  std::ofstream cacheFile(cacheFilePath, std::ios::binary | std::ios::app);
-  if (!cacheFile) {
-    throw std::runtime_error("Failed to open Kraus cache file for writing: " + cacheFilePath.string());
-  }
-  const std::uint64_t cachedNumQubits = numQubits;
-  cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
-  cacheFile.write(reinterpret_cast<const char*>(&channelInfidelity), sizeof(double));
-  SetCachedIndex(CacheIndex::Kraus, numQubits, QuantizeDouble(channelInfidelity), true);
+  WriteFileAtomically(filePath, [&](std::ostream& file) { file << bytes; });
+  ChannelBaseAppendCacheRecord(channelDirectory / "kraus_cache.bin", numQubits, {channelInfidelity});
+  SetCachedIndex(CacheIndex::KRAUS, numQubits, QuantizeDouble(channelInfidelity), true);
 }
 
 Eigen::MatrixXd ChannelBase::LoadPTMFromFile(double channelInfidelity, std::size_t numQubits) const {
-  const std::filesystem::path ptmDir = GetChannelDir() / GetChannelIdentifier(true) / "PTM";
-  std::filesystem::path filePath =
-      ptmDir / (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
-
-  std::ifstream file(filePath, std::ios::binary);
-  if (!file.is_open()) {
-    throw std::runtime_error("Unable to open PTM file.");
+  const std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "PTM" /
+      (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
+  if (numQubits == 0 || numQubits > CHANNEL_CACHE_MAXIMUM_QUBITS) {
+    throw std::runtime_error("ChannelBase::LoadPTMFromFile: unsupported arity for " + filePath.string() + ".");
+  }
+  const std::string bytes = ChannelBaseReadFileBytes(filePath);
+  const std::uint64_t expectedDimension = std::uint64_t{1} << (2 * numQubits);
+  const std::size_t matrixBytes = sizeof(double) * expectedDimension * expectedDimension;
+  std::uint64_t serializedDimension = 0;
+  if (bytes.size() >= sizeof(serializedDimension)) {
+    std::memcpy(&serializedDimension, bytes.data(), sizeof(serializedDimension));
+  }
+  if (serializedDimension != expectedDimension || bytes.size() != sizeof(serializedDimension) + matrixBytes) {
+    throw std::runtime_error(
+        "ChannelBase::LoadPTMFromFile: " + filePath.string() + " has " + std::to_string(bytes.size()) +
+        " bytes and dimension " + std::to_string(serializedDimension) + "; expected dimension " +
+        std::to_string(expectedDimension) + " and " + std::to_string(sizeof(serializedDimension) + matrixBytes) +
+        " bytes.");
+  }
+  if (!ChannelBaseHasOnlyFiniteDoubles(bytes, sizeof(serializedDimension))) {
+    throw std::runtime_error("ChannelBase::LoadPTMFromFile: nonfinite entry in " + filePath.string() + ".");
   }
 
-  std::uint64_t serializedDimension = 0;
-  file.read(reinterpret_cast<char*>(&serializedDimension), sizeof(std::uint64_t));
-  const Eigen::Index dimension =
-      CheckedIntegerCast<Eigen::Index>(serializedDimension, "ChannelBase::LoadPTMFromFile matrix dimension");
-
+  const auto dimension = CheckedIntegerCast<Eigen::Index>(expectedDimension, "PTM cache matrix dimension");
   Eigen::MatrixXd channelPTM(dimension, dimension);
-  file.read(reinterpret_cast<char*>(channelPTM.data()), sizeof(double) * serializedDimension * serializedDimension);
+  std::memcpy(channelPTM.data(), bytes.data() + sizeof(serializedDimension), matrixBytes);
   return channelPTM;
 }
 
 void ChannelBase::SavePTMToFile(double channelInfidelity, std::size_t numQubits, const Eigen::MatrixXd& channelPTM)
     const {
   std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
-  std::filesystem::path filePath = GetChannelDir() / GetChannelIdentifier(true) / "PTM" /
+  const std::filesystem::path channelDirectory = GetChannelDir() / GetChannelIdentifier(true);
+  const std::filesystem::path filePath = channelDirectory / "PTM" /
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
-  std::filesystem::create_directories(filePath.parent_path());
+  if (channelPTM.rows() != channelPTM.cols()) {
+    throw std::runtime_error("ChannelBase::SavePTMToFile: PTM for " + filePath.string() + " is not square.");
+  }
 
-  std::ofstream file(filePath, std::ios::binary);
   const std::uint64_t dimension =
       CheckedIntegerCast<std::uint64_t>(channelPTM.rows(), "ChannelBase::SavePTMToFile matrix dimension");
-  file.write(reinterpret_cast<const char*>(&dimension), sizeof(std::uint64_t));
-  file.write(reinterpret_cast<const char*>(channelPTM.data()), sizeof(double) * dimension * dimension);
-
-  std::filesystem::path cacheFilePath = GetChannelDir() / GetChannelIdentifier(true) / "ptm_cache.bin";
-  std::ofstream cacheFile(cacheFilePath, std::ios::binary | std::ios::app);
-  if (!cacheFile) {
-    throw std::runtime_error("Failed to open PTM cache file for writing: " + cacheFilePath.string());
-  }
-  const std::uint64_t cachedNumQubits = numQubits;
-  cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
-  cacheFile.write(reinterpret_cast<const char*>(&channelInfidelity), sizeof(double));
+  std::string bytes(reinterpret_cast<const char*>(&dimension), sizeof(dimension));
+  bytes.append(reinterpret_cast<const char*>(channelPTM.data()), sizeof(double) * dimension * dimension);
+  WriteFileAtomically(filePath, [&](std::ostream& file) { file << bytes; });
+  ChannelBaseAppendCacheRecord(channelDirectory / "ptm_cache.bin", numQubits, {channelInfidelity});
   SetCachedIndex(CacheIndex::PTM, numQubits, QuantizeDouble(channelInfidelity), true);
 }
 
@@ -2752,15 +2954,9 @@ void ChannelBase::SaveQuasiDistributionToFile(
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   ChannelBaseSaveDistributionMap(filePath, distribution);
 
-  std::filesystem::path cacheFilePath = GetChannelDir() / GetChannelIdentifier(true) / "quasi_dist_cache.bin";
-  std::ofstream cacheFile(cacheFilePath, std::ios::binary | std::ios::app);
-  if (!cacheFile) {
-    throw std::runtime_error("Failed to open quasi-distribution cache file for writing: " + cacheFilePath.string());
-  }
-  const std::uint64_t cachedNumQubits = numQubits;
-  cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
-  cacheFile.write(reinterpret_cast<const char*>(&channelInfidelity), sizeof(double));
-  SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, QuantizeDouble(channelInfidelity), true);
+  ChannelBaseAppendCacheRecord(
+      GetChannelDir() / GetChannelIdentifier(true) / "quasi_dist_cache.bin", numQubits, {channelInfidelity});
+  SetCachedIndex(CacheIndex::QUASI_DISTRIBUTION, numQubits, QuantizeDouble(channelInfidelity), true);
 }
 
 std::unordered_map<std::string, double> ChannelBase::LoadApproximateQuasiDistributionFromFile(
@@ -2771,16 +2967,16 @@ std::unordered_map<std::string, double> ChannelBase::LoadApproximateQuasiDistrib
       "ApproximateQuasiDistributions" / ("Tolerance_" + std::to_string(QuantizeDouble(approximationTolerance))) /
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   const auto distribution = ChannelBaseLoadDistributionMap(filePath);
-  std::ifstream boundIn(filePath.string() + ".bound", std::ios::binary);
-  double negativityBound;
-  if (!boundIn.read(reinterpret_cast<char*>(&negativityBound), sizeof(negativityBound)) ||
-      !CertifyApproximateDistribution(
-          distribution,
-          negativityBound,
-          GetStabilizerChannelPTMs(numQubits),
-          GetPauliTransferMatrix(channelInfidelity, numQubits),
-          channelInfidelity,
-          approximationTolerance)) {
+  const std::string boundBytes = ChannelBaseReadFileBytes(filePath.string() + ".bound");
+  // Same tolerance as the negativity check in CertifyApproximateDistribution().
+  constexpr double negativityTolerance = 1e-12;
+  double negativityBound = 0.0;
+  if (boundBytes.size() == sizeof(negativityBound)) {
+    std::memcpy(&negativityBound, boundBytes.data(), sizeof(negativityBound));
+  }
+  if (boundBytes.size() != sizeof(negativityBound) || !IsFiniteDistributionDouble(negativityBound) ||
+      negativityBound < 0.0 ||
+      CalculateDistributionProxyNegativity(distribution) > negativityBound + negativityTolerance) {
     throw std::runtime_error("Invalid cached approximate negativity bound: " + filePath.string());
   }
   return distribution;
@@ -2797,14 +2993,9 @@ void ChannelBase::SaveApproximateQuasiDistributionToFile(
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   ChannelBaseSaveDistributionMap(filePath, distribution);
   const double negativityBound = CalculateDistributionProxyNegativity(distribution);
-  const auto temporaryBound = filePath.string() + ".bound.tmp";
-  std::ofstream boundOut(temporaryBound, std::ios::binary);
-  boundOut.write(reinterpret_cast<const char*>(&negativityBound), sizeof(negativityBound));
-  boundOut.close();
-  if (!boundOut) {
-    throw std::runtime_error("Failed to store approximate negativity bound.");
-  }
-  std::filesystem::rename(temporaryBound, filePath.string() + ".bound");
+  WriteFileAtomically(filePath.string() + ".bound", [&](std::ostream& file) {
+    file.write(reinterpret_cast<const char*>(&negativityBound), sizeof(negativityBound));
+  });
 }
 
 std::unordered_map<std::string, double> ChannelBase::LoadSamplingDistributionFromFile(
@@ -2825,15 +3016,9 @@ void ChannelBase::SaveSamplingDistributionToFile(
       (std::to_string(numQubits) + "q_" + std::to_string(QuantizeDouble(channelInfidelity)) + ".bin");
   ChannelBaseSaveDistributionMap(filePath, distribution);
 
-  std::filesystem::path cacheFilePath = GetChannelDir() / GetChannelIdentifier(true) / "sampling_dist_cache.bin";
-  std::ofstream cacheFile(cacheFilePath, std::ios::binary | std::ios::app);
-  if (!cacheFile) {
-    throw std::runtime_error("Failed to open sampling distribution cache file for writing: " + cacheFilePath.string());
-  }
-  const std::uint64_t cachedNumQubits = numQubits;
-  cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
-  cacheFile.write(reinterpret_cast<const char*>(&channelInfidelity), sizeof(double));
-  SetCachedIndex(CacheIndex::SamplingDistribution, numQubits, QuantizeDouble(channelInfidelity), true);
+  ChannelBaseAppendCacheRecord(
+      GetChannelDir() / GetChannelIdentifier(true) / "sampling_dist_cache.bin", numQubits, {channelInfidelity});
+  SetCachedIndex(CacheIndex::SAMPLING_DISTRIBUTION, numQubits, QuantizeDouble(channelInfidelity), true);
 }
 
 std::unordered_map<std::string, double> ChannelBase::LoadApproximateSamplingDistributionFromFile(
@@ -2858,26 +3043,59 @@ void ChannelBase::SaveApproximateSamplingDistributionToFile(
   ChannelBaseSaveDistributionMap(filePath, distribution);
 }
 
+std::filesystem::path ChannelBase::LoadResolvedChannelInfidelityCache(const std::string& physicalMetric) const {
+  const std::filesystem::path cacheFilePath = GetChannelDir() / GetChannelIdentifier(true) / "PhysicalMetrics" /
+      SanitizeFilenameToken(physicalMetric) / "resolved_worst_channel_infidelity.bin";
+  if (!cachedResolvedChannelInfidelities.contains(physicalMetric)) {
+    cachedResolvedChannelInfidelities[physicalMetric] = {};
+    if (std::filesystem::exists(cacheFilePath)) {
+      try {
+        LoadResolvedChannelInfidelityCacheFromFile(cacheFilePath, physicalMetric);
+      } catch (const std::runtime_error&) {
+        // Later appends would stay misaligned behind a partial record, so the whole log is rebuilt.
+        std::filesystem::remove(cacheFilePath);
+      }
+    }
+  }
+  return cacheFilePath;
+}
+
 void ChannelBase::LoadResolvedChannelInfidelityCacheFromFile(
     const std::filesystem::path& cacheFilePath,
     const std::string& physicalMetric) const {
-  std::ifstream cacheFile(cacheFilePath, std::ios::binary);
-  if (!cacheFile) {
+  const std::string bytes = ChannelBaseReadFileBytes(cacheFilePath);
+  constexpr std::size_t recordBytes = sizeof(std::uint64_t) + 2 * sizeof(double);
+  if (bytes.size() % recordBytes != 0) {
     throw std::runtime_error(
-        "Failed to open resolved channel infidelity cache file for reading: " + cacheFilePath.string());
+        "ChannelBase::LoadResolvedChannelInfidelityCacheFromFile: " + cacheFilePath.string() +
+        " ends in a partial record.");
   }
 
-  std::uint64_t cachedNumQubits = 0;
-  double cachedNoiseParameter;
-  double cachedResolvedWrstInfidelity;
-  while (cacheFile.read(reinterpret_cast<char*>(&cachedNumQubits), sizeof(std::uint64_t))) {
-    cacheFile.read(reinterpret_cast<char*>(&cachedNoiseParameter), sizeof(double));
-    cacheFile.read(reinterpret_cast<char*>(&cachedResolvedWrstInfidelity), sizeof(double));
-
+  std::unordered_map<std::size_t, std::unordered_map<std::int64_t, double>> loaded;
+  for (std::size_t offset = 0; offset < bytes.size(); offset += recordBytes) {
+    std::uint64_t cachedNumQubits = 0;
+    double cachedNoiseParameter = 0.0;
+    double cachedResolvedWrstInfidelity = 0.0;
+    std::memcpy(&cachedNumQubits, bytes.data() + offset, sizeof(cachedNumQubits));
+    std::memcpy(&cachedNoiseParameter, bytes.data() + offset + sizeof(cachedNumQubits), sizeof(double));
+    std::memcpy(
+        &cachedResolvedWrstInfidelity,
+        bytes.data() + offset + sizeof(cachedNumQubits) + sizeof(double),
+        sizeof(double));
+    if (!IsFiniteDistributionDouble(cachedNoiseParameter) ||
+        !IsFiniteDistributionDouble(cachedResolvedWrstInfidelity)) {
+      throw std::runtime_error(
+          "ChannelBase::LoadResolvedChannelInfidelityCacheFromFile: nonfinite value in " + cacheFilePath.string() +
+          ".");
+    }
     const std::size_t numQubits =
         CheckedIntegerCast<std::size_t>(cachedNumQubits, "Resolved channel infidelity cache qubit count");
-    cachedResolvedChannelInfidelities[physicalMetric][numQubits][QuantizeDouble(cachedNoiseParameter)] =
-        cachedResolvedWrstInfidelity;
+    loaded[numQubits][QuantizeDouble(cachedNoiseParameter)] = cachedResolvedWrstInfidelity;
+  }
+  for (const auto& [numQubits, entries] : loaded) {
+    for (const auto& [noiseParameterLane, resolvedWrstInfidelity] : entries) {
+      cachedResolvedChannelInfidelities[physicalMetric][numQubits][noiseParameterLane] = resolvedWrstInfidelity;
+    }
   }
 }
 
@@ -2888,17 +3106,7 @@ void ChannelBase::SaveResolvedChannelInfidelityCacheEntryToFile(
     double resolvedWrstInfidelity) const {
   std::scoped_lock cacheWriteLock(channelCacheWriteMutex);
   std::filesystem::create_directories(cacheFilePath.parent_path());
-
-  std::ofstream cacheFile(cacheFilePath, std::ios::binary | std::ios::app);
-  if (!cacheFile) {
-    throw std::runtime_error(
-        "Failed to open resolved channel infidelity cache file for writing: " + cacheFilePath.string());
-  }
-
-  const std::uint64_t cachedNumQubits = numQubits;
-  cacheFile.write(reinterpret_cast<const char*>(&cachedNumQubits), sizeof(std::uint64_t));
-  cacheFile.write(reinterpret_cast<const char*>(&noiseParameter), sizeof(double));
-  cacheFile.write(reinterpret_cast<const char*>(&resolvedWrstInfidelity), sizeof(double));
+  ChannelBaseAppendCacheRecord(cacheFilePath, numQubits, {noiseParameter, resolvedWrstInfidelity});
 }
 
 std::filesystem::path GetChannelDir() {

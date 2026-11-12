@@ -2,7 +2,7 @@
 /// @file test_circuit_pdf.cpp
 /// @brief Direct vector composition, symbol reuse, and conservative TikZ fallback tests.
 ///
-/// Checks native PDF composition against generated circuit drawing commands.
+/// Checks native Portable Document Format (PDF) composition against generated circuit drawing commands.
 /// Fixtures cover symbol atlases, repeated artwork, page geometry and fallback
 /// behavior when a drawing cannot use the direct vector path.
 ///
@@ -32,9 +32,8 @@
 static std::string TestCircuitPdfPage(
     const std::string& content,
     const std::string& wire = "\\draw[fsWire] (0,0) -- (2,0) ;\n") {
-  return "\\begin{tikzpicture}[x=1.1cm,y=-0.95cm,every "
-         "node/.style={font=\\scriptsize,text=fsForeground},draw=fsForeground]\n" +
-      content + "\\begin{pgfonlayer}{wires}\n" + wire + "\\end{pgfonlayer}\n\\end{tikzpicture}";
+  return CIRCUIT_PICTURE_START + "\n" + content + "\\begin{pgfonlayer}{wires}\n" + wire +
+      "\\end{pgfonlayer}\n\\end{tikzpicture}";
 }
 
 ////////////////////////////////////////////////////////////
@@ -96,12 +95,12 @@ TEST(CircuitPdfTest, SharesExactRecoveryFlowchartAcrossTranslations) {
       "\\node[dashed,draw=fsMuted] (r) at (12,0) {R(s)};\n"
       "\\draw[double=fsBackground,->] (m.east)--(s.west);\\draw[double=fsBackground,->] "
       "(s.east)--(d.west);\\draw[double=fsBackground,->] (d.east)--(r.west);\n\\end{scope}\n";
-  const auto page = [&](const std::string& y) {
+  const auto Page = [&](const std::string& y) {
     return TestCircuitPdfPage(
         "\\begin{scope}[shift={(0," + y + ")},every node/.style={draw,align=center,font=\\small,anchor=west}]\n" +
         body);
   };
-  const auto first = page("3.5"), second = page("12.5");
+  const auto first = Page("3.5"), second = Page("12.5");
   std::ostringstream out;
   EXPECT_EQ(WriteCircuitPdfBatch(out, "HEADER\n", {first, second}), 2U);
   EXPECT_NE(out.str().find("\\FSPlace{0}{0pt}"), std::string::npos);
@@ -128,9 +127,9 @@ TEST(CircuitPdfTest, SupportsVirtualConnectionsAndDisjointLiveWires) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks long path parsing and fallback for unsupported syntax.
+/// @brief A page with 3000 merged wire paths composes directly; unsupported path syntax falls back to TeX.
 ////////////////////////////////////////////////////////////
-TEST(CircuitPdfTest, LongMergedPathsUseLinearScanningAndRejectUnknownSyntax) {
+TEST(CircuitPdfTest, LongMergedPathsComposeAndUnknownSyntaxFallsBack) {
   std::string wires;
   for (int i = 0; i < 3000; ++i) {
     wires += "\\draw[fsWire] (0," + std::to_string(i) + ") -- (2," + std::to_string(i) + ");\n";
@@ -242,12 +241,12 @@ TEST(CircuitPdfTest, FaultOutlineMatchesPgfScaledPointGeometry) {
     const auto end = text.find("};\n", start);
     ASSERT_NE(end, std::string::npos);
     // Compare dimensions after the compositor's fixed-point normalization.
-    const auto scaled = [](const std::string& value, double basis) {
+    const auto Scaled = [](const std::string& value, double basis) {
       return static_cast<long long>(std::round(std::round(std::stod(value) * 65536) * basis / 65536));
     };
-    source << "\\begin{tikzpicture}[x=1.1cm,y=-0.95cm]\n"
+    source << CIRCUIT_PICTURE_START << '\n'
            << "\\draw[decorate,decoration={zigzag,segment length=3pt,amplitude=0.6pt}] (0pt,0pt) rectangle ("
-           << scaled(width, 2051159) << "sp," << scaled(height, -1771440) << "sp);\n"
+           << Scaled(width, 2051159) << "sp," << Scaled(height, -1771440) << "sp);\n"
            << text.substr(start, end - start)
            << "\\pgfgetpath\\outline\\immediate\\write\\candidate{\\meaning\\outline}};\n\\end{tikzpicture}\n";
   }
@@ -258,16 +257,18 @@ TEST(CircuitPdfTest, FaultOutlineMatchesPgfScaledPointGeometry) {
           "cd '" + scratch.directory.string() +
           "' && pdflatex -interaction=nonstopmode -halt-on-error outline.tex >outline.log 2>&1"),
       0);
-  const auto read = [](const auto& path) {
+  const auto ReadContents = [](const auto& path) {
     std::ifstream input(path);
     return std::string(std::istreambuf_iterator<char>(input), {});
   };
-  EXPECT_TRUE(read(scratch.directory / "reference.points") == read(scratch.directory / "candidate.points"))
+  EXPECT_TRUE(
+      ReadContents(scratch.directory / "reference.points") == ReadContents(scratch.directory / "candidate.points"))
       << "Precomputed enclosure path differs from the normalized PGF reference";
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks native assembly of mixed direct and fallback pages.
+/// @brief A batch of one direct and one fallback page assembles natively into a nonempty PDF with resolved metrics,
+///        leaves no atlas or partial files, and rejects an output that names a missing page.
 ////////////////////////////////////////////////////////////
 TEST(CircuitPdfTest, NativeBatchPreservesMixedPagesAndAssembles) {
   const auto root = std::filesystem::absolute(GetTestResultsPath() / "NativeCircuitPdfTemporaryAtlas");
@@ -286,11 +287,7 @@ TEST(CircuitPdfTest, NativeBatchPreservesMixedPagesAndAssembles) {
     std::ofstream out(directory / "pages.tex");
     EXPECT_EQ(WriteCircuitPdfBatch(out, header.str(), {numeric, complex}), 1U);
     out.close();
-    // Native libraries are optional at build time; the standalone TeX path is
-    // exercised separately by the circuit-rendering tests on every build.
-    if (!RenderNativeCircuitBatch(directory, {{directory / "assembled.pdf", {1, 0}}})) {
-      continue;
-    }
+    ASSERT_TRUE(RenderNativeCircuitBatch(directory, {{directory / "assembled.pdf", {1, 0}}}));
     EXPECT_FALSE(std::filesystem::exists(directory / "atlas.pdf"));
     EXPECT_FALSE(std::filesystem::exists(directory / "atlas.tex"));
     EXPECT_GT(std::filesystem::file_size(directory / "resolved.metrics"), 0U);
@@ -301,7 +298,8 @@ TEST(CircuitPdfTest, NativeBatchPreservesMixedPagesAndAssembles) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks concurrent symbol reuse with different page orderings.
+/// @brief Concurrent batches that request the same symbols in different orders share artwork: each theme's symbol
+///        widths agree across batches, and the short label is narrower than the long one.
 ////////////////////////////////////////////////////////////
 TEST(CircuitPdfTest, NativeSymbolsShareArtworkAcrossConcurrentReorderedBatches) {
   const auto root = std::filesystem::absolute(GetTestResultsPath() / "NativeSharedSymbolsMemory");
@@ -361,17 +359,23 @@ TEST(CircuitPdfTest, NativeSymbolsShareArtworkAcrossConcurrentReorderedBatches) 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Separates fallback cache entries by exact content and theme.
+/// @brief The fallback-page cache reuses a compiled page only for identical content and theme: a repeated request
+///        compiles nothing, while changed content or a changed theme compiles one page.
 ////////////////////////////////////////////////////////////
 TEST(CircuitPdfTest, NativeFallbackCacheReusesOnlyMatchingContentAndTheme) {
   const auto root = std::filesystem::absolute(GetTestResultsPath() / "NativeSharedFallback");
+  std::filesystem::remove_all(root);
+  // Compiled fallback pages are cached for the whole process and keyed by their source, so a run-specific comment in
+  // the preamble keeps earlier runs in this process from supplying the first compilation.
+  static std::size_t invocation = 0;
+  const std::string runComment = "% Fallback cache test " + std::to_string(++invocation) + "\n";
   for (std::size_t i = 0; i < 4; ++i) {
     const auto directory = root / std::to_string(i);
     std::filesystem::create_directories(directory);
     std::ostringstream header;
     header << "\\documentclass[multi=circuitpage,border=0pt]{standalone}\n\\usepackage{tikz}\n"
            << "\\pgfdeclarelayer{wires}\\pgfsetlayers{wires,main}\n\\newenvironment{circuitpage}{}{}\n"
-           << "% Fallback cache regression\n";
+           << runComment;
     WriteLatexTheme(header, i == 3);
     header << "\\begin{document}\n";
     const auto numeric = TestCircuitPdfPage("\\node[draw=fsForeground] at (1,0) {H};\n");
@@ -382,12 +386,10 @@ TEST(CircuitPdfTest, NativeFallbackCacheReusesOnlyMatchingContentAndTheme) {
     ASSERT_EQ(WriteCircuitPdfBatch(source, header.str(), {numeric, fallback, fallback}), 1U);
     // The second request has identical artwork. Content and theme changes must
     // instead compile a new page; duplicates within each request still share it.
-    const auto previous = LOGGING;
     LOGGING = Logging::INFO;
     testing::internal::CaptureStdout();
     EXPECT_NO_THROW(EXPECT_TRUE(RenderNativeCircuitBatch(directory, {}, source.str())));
     const auto log = testing::internal::GetCapturedStdout();
-    LOGGING = previous;
     EXPECT_NE(
         log.find("2 fallback pages (" + std::string((i == 1) ? "0" : "1") + " newly compiled)"), std::string::npos)
         << log;
@@ -399,7 +401,8 @@ TEST(CircuitPdfTest, NativeFallbackCacheReusesOnlyMatchingContentAndTheme) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks native geometry, styling, and theme against reference output.
+/// @brief A repeated page reproduces the first copy's PDF artwork streams in both themes; a page with other offsets
+///        and styles does not.
 ////////////////////////////////////////////////////////////
 TEST(CircuitPdfTest, NativeGeometryRetainsOffsetsStylesAndTheme) {
   const auto root = std::filesystem::absolute(GetTestResultsPath() / "NativeGeometryReuse");
@@ -423,14 +426,14 @@ TEST(CircuitPdfTest, NativeGeometryRetainsOffsetsStylesAndTheme) {
         directory,
         {{directory / "first.pdf", {0}}, {directory / "shifted.pdf", {1}}, {directory / "reused.pdf", {2}}},
         source.str()));
-    const auto read = [](const auto& path) {
+    const auto ReadContents = [](const auto& path) {
       std::ifstream file(path, std::ios::binary);
       return std::string(std::istreambuf_iterator<char>(file), {});
     };
     // Both copies share resolved geometry, but each page retains its own transform.
     // Compare artwork streams, excluding packed metadata and cross-reference
     // streams whose timestamps/offsets can differ across a second boundary.
-    const auto streams = [](const std::string& pdf) {
+    const auto Streams = [](const std::string& pdf) {
       std::vector<std::string> result;
       std::size_t pos = 0;
       while ((pos = pdf.find("stream\n", pos)) != std::string::npos) {
@@ -449,10 +452,10 @@ TEST(CircuitPdfTest, NativeGeometryRetainsOffsetsStylesAndTheme) {
       }
       return result;
     };
-    const auto first = streams(read(directory / "first.pdf"));
+    const auto first = Streams(ReadContents(directory / "first.pdf"));
     ASSERT_FALSE(first.empty());
-    EXPECT_EQ(first, streams(read(directory / "reused.pdf")));
-    EXPECT_NE(first, streams(read(directory / "shifted.pdf")));
+    EXPECT_EQ(first, Streams(ReadContents(directory / "reused.pdf")));
+    EXPECT_NE(first, Streams(ReadContents(directory / "shifted.pdf")));
   }
 }
 

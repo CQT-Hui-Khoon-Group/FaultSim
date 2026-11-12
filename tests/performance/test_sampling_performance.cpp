@@ -30,10 +30,9 @@
 #include <visualization_test_theme.hpp>
 
 ////////////////////////////////////////////////////////////
-/// @brief Record localization setup costs without machine-dependent failures.
+/// @brief Records localization setup costs without machine-dependent failures.
 ///
-/// Correctness remains covered by LocalizationTest. These measurements are
-/// diagnostics. End-to-end simulation speed requires separate measurement.
+/// Correctness is covered by LocalizationTest.
 ////////////////////////////////////////////////////////////
 TEST(LocalizationPerformance, ConstructionAndIdentifiers) {
   const auto start = std::chrono::steady_clock::now();
@@ -58,6 +57,7 @@ TEST(LocalizationPerformance, ConstructionAndIdentifiers) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @struct TestSamplingPerformanceSamplingMode
 /// @brief Describes one `Sample()` configuration for performance comparison plots.
 ///
 /// Combines sampling policy flags with gnuplot styling metadata (`colorHex`, `dashType`).
@@ -84,7 +84,7 @@ struct TestSamplingPerformanceSamplingMode {
     bool parallel = false;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Line color for gnuplot curves (hex RGB).
+    /// @brief Line color for gnuplot curves, as hexadecimal red-green-blue (RGB).
     ////////////////////////////////////////////////////////////
     std::string colorHex;
 
@@ -140,11 +140,9 @@ static double TestSamplingPerformanceBenchmarkOneMode(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Measure sampling runtime as the requested sample count grows.
+/// @brief Measures sampling runtime as the requested sample count grows.
 ////////////////////////////////////////////////////////////
 TEST(SamplingPerformance, BenchmarkSampleScaling) {
-  ApplyTestPathRedirects();
-
   const bool verbose =
       ((std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) || (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr));
 

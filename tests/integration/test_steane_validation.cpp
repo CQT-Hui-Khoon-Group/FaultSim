@@ -22,7 +22,6 @@
 #include <cmath>
 #include <gtest/gtest.h>
 #include <optional>
-#include <random>
 #include <string>
 #include <test_paths.hpp>
 #include <vector>
@@ -63,6 +62,7 @@ constexpr double SINGLE_FAULT_MEAN_TOLERANCE = 0.02;
 constexpr double FAULT_SWEEP_DROP_TOLERANCE = 0.05;
 
 ////////////////////////////////////////////////////////////
+/// @struct TestSteaneValidationSteaneTrialResult
 /// @brief Decoded expectation, measurement, and detector diagnostics for one Steane trial.
 ////////////////////////////////////////////////////////////
 struct TestSteaneValidationSteaneTrialResult {
@@ -92,25 +92,26 @@ struct TestSteaneValidationSteaneTrialResult {
     std::vector<Detector> detectorFlips;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Six latest body CSS syndrome parity signs for the first logical block.
+    /// @brief Six latest body Calderbank-Shor-Steane (CSS) syndrome parity signs for the first logical block.
     ////////////////////////////////////////////////////////////
     std::array<std::int8_t, 6> latestBodySyndromeSigns{};
 };
 
 ////////////////////////////////////////////////////////////
+/// @class TestSteaneValidationSteaneValidationAccessor
 /// @brief Probe exposing sampled/forced fault execution with Steane syndrome diagnostics.
 ////////////////////////////////////////////////////////////
 class TestSteaneValidationSteaneValidationAccessor : public SteaneCode {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Inherit Steane-code construction for sampled and conditioned fault validation.
+    /// @brief Inherits Steane-code construction for sampled and conditioned fault validation.
     ///
     /// @copydetails SteaneCode::SteaneCode
     ////////////////////////////////////////////////////////////
     using SteaneCode::SteaneCode;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Execute forced or sampled faults and record decoded expectations and syndrome diagnostics.
+    /// @brief Executes forced or sampled faults and records decoded expectations and syndrome diagnostics.
     ///
     /// @param noise Noise object used by the fixture.
     /// @param decoding Decoder collection used by the fixture.
@@ -118,7 +119,9 @@ class TestSteaneValidationSteaneValidationAccessor : public SteaneCode {
     /// @param observable Signed logical Pauli observable.
     /// @param forcedFaultConfiguration Explicit fault configuration, or nullopt to sample a new one.
     /// @param simulatorIdentifier Simulator backend identifier.
-    /// @return Diagnostics selected under the MWPM result key when present, otherwise the native key.
+    /// @return Diagnostics selected under the minimum-weight perfect matching (MWPM) result key when present,
+    ///         otherwise the native key.
+    /// @throws std::runtime_error If the encoding is not initialized.
     ////////////////////////////////////////////////////////////
     TestSteaneValidationSteaneTrialResult RunConfiguredTrial(
         Noise& noise,
@@ -197,7 +200,7 @@ class TestSteaneValidationSteaneValidationAccessor : public SteaneCode {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Build alternating register-wide H and staggered nearest-neighbor CNOT cycles.
+/// @brief Builds alternating register-wide H and staggered nearest-neighbor CNOT cycles.
 ///
 /// @param numQubits Number of qubits in the test register.
 /// @param depth Number of circuit cycles.
@@ -238,7 +241,7 @@ static CircuitLayout TestSteaneValidationBuildDeterministicBrickworkClifford(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build an identity cycle on logical qubit {0}.
+/// @brief Builds an identity cycle on logical qubit {0}.
 ///
 /// @return One-cycle memory body.
 ////////////////////////////////////////////////////////////
@@ -247,7 +250,7 @@ static CircuitLayout TestSteaneValidationBuildSingleQubitMemoryBody() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Use the empty initialization map for implicit all-zero preparation.
+/// @brief Uses the empty initialization map for implicit all-zero preparation.
 ///
 /// @return Empty PauliEigenstate map.
 ////////////////////////////////////////////////////////////
@@ -256,7 +259,7 @@ static PauliEigenstate TestSteaneValidationBuildPlusZLogicalInitialization() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build a positive Z observable on logical qubit {0}.
+/// @brief Builds a positive Z observable on logical qubit {0}.
 ///
 /// @return Signed Pauli operator with positive global sign.
 ////////////////////////////////////////////////////////////
@@ -267,11 +270,11 @@ static PauliOperator TestSteaneValidationBuildPlusZLogicalObservable() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Expose the six signed Pauli labels used by memory tests.
+/// @brief Exposes the six signed Pauli labels used by memory tests.
 ///
 /// @return Persistent list +X, -X, +Y, -Y, +Z, -Z.
 ////////////////////////////////////////////////////////////
-const std::vector<std::string>& SteaneMemoryPauliEigenstates() {
+static const std::vector<std::string>& SteaneMemoryPauliEigenstates() {
   ////////////////////////////////////////////////////////////
   /// @brief Six signed Pauli eigenstate labels covered by the validation fixture.
   ////////////////////////////////////////////////////////////
@@ -280,7 +283,7 @@ const std::vector<std::string>& SteaneMemoryPauliEigenstates() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Encode a signed Pauli preparation label, omitting the implicit +Z entry.
+/// @brief Encodes a signed Pauli preparation label, omitting the implicit +Z entry.
 ///
 /// @param eigenstate Signed Pauli eigenstate label.
 /// @return Preparation map for logical qubit {0}.
@@ -296,7 +299,7 @@ static PauliEigenstate TestSteaneValidationBuildLogicalMemoryInitialization(cons
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Convert a signed Pauli label to a logical observable.
+/// @brief Converts a signed Pauli label to a logical observable.
 ///
 /// @param eigenstate Signed Pauli eigenstate label.
 /// @return Observable with the label's axis and global sign.
@@ -308,7 +311,7 @@ static PauliOperator TestSteaneValidationBuildLogicalMemoryObservable(const std:
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Count stored pre- and post-operation fault locations.
+/// @brief Counts stored pre- and post-operation fault locations.
 ///
 /// @param faultConfiguration Sampled pre/post fault locations and operation-label indices.
 /// @return Total number of location indices, including any explicitly stored identity labels.
@@ -324,7 +327,8 @@ static std::size_t TestSteaneValidationCountSampledFaultLocations(const SampledF
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Initialize both encoding views with ideal SPAM and construct their localized noise map.
+/// @brief Initializes both encoding views with ideal state preparation and measurement (SPAM) and constructs their
+///        localized noise map.
 ///
 /// @param encoding Encoding wrapper used by the fixture.
 /// @param steaneAccessor Steane validation accessor initialized alongside the wrapper.
@@ -347,7 +351,7 @@ static void TestSteaneValidationInitializeSteaneExperiment(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Count nonidentity labels in the sampled pre/post fault records.
+/// @brief Counts nonidentity labels in the sampled pre/post fault records.
 ///
 /// @param faultConfiguration Sampled pre/post fault locations and operation-label indices.
 /// @return Number of stored fault labels other than I.
@@ -373,7 +377,7 @@ static std::size_t TestSteaneValidationCountInjectedFaultOperations(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Average the expectation returned by repeated trial calls.
+/// @brief Averages the expectation returned by repeated trial calls.
 ///
 /// @param trialSampler Callable returning one trial result.
 /// @param numShots Number of shots; must be positive for averaging.
@@ -390,7 +394,7 @@ static double TestSteaneValidationSampleMeanExpectation(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Construct a zero-strength code-capacity depolarizing fixture.
+/// @brief Constructs a zero-strength code-capacity depolarizing fixture.
 ///
 /// @return Noise object with physical parameter and sampled fault count set to zero.
 ////////////////////////////////////////////////////////////
@@ -402,7 +406,7 @@ static Noise TestSteaneValidationMakeCodeCapacityNoise() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Run the encoding and retrieve the native decoder's accepted trial.
+/// @brief Runs the encoding and retrieves the native decoder's accepted trial.
 ///
 /// @param encoding Encoding wrapper used by the fixture.
 /// @param noise Noise object used by the fixture.
@@ -421,40 +425,42 @@ static double TestSteaneValidationRunTrialExpectationViaEncoding(
 
 ////////////////////////////////////////////////////////////
 /// @class TestSteaneValidationScopedQuietLogging
-/// @brief RAII guard that sets `LOGGING` to `NONE` and restores the previous level on destruction.
+/// @brief Resource-acquisition-is-initialization (RAII) guard that sets `LOGGING` to `NONE` and restores the previous
+///        level on destruction.
 ///
 /// Suppresses `ProgressBar` output during Steane validation tests that enumerate fault outcomes.
 ////////////////////////////////////////////////////////////
 class TestSteaneValidationScopedQuietLogging {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Save and replace the logging level for this scope.
+    /// @brief Saves and replaces the logging level for this scope.
     ////////////////////////////////////////////////////////////
-    TestSteaneValidationScopedQuietLogging() : savedLogging_(LOGGING) {
+    TestSteaneValidationScopedQuietLogging() : savedLogging(LOGGING) {
       LOGGING = Logging::NONE;
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Restore the previous logging level.
+    /// @brief Restores the previous logging level.
     ////////////////////////////////////////////////////////////
     ~TestSteaneValidationScopedQuietLogging() {
-      LOGGING = savedLogging_;
+      LOGGING = savedLogging;
     }
 
   private:
     ////////////////////////////////////////////////////////////
     /// @brief Logging level saved for restoration.
     ////////////////////////////////////////////////////////////
-    Logging savedLogging_;
+    Logging savedLogging;
 };
 
 ////////////////////////////////////////////////////////////
+/// @class SteaneValidationTest
 /// @brief End-to-end Steane memory and fault-count validation fixture.
 ////////////////////////////////////////////////////////////
 class SteaneValidationTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Redirect shared test paths before this suite runs.
+    /// @brief Redirects shared test paths before this suite runs.
     ////////////////////////////////////////////////////////////
     static void SetUpTestSuite() {
       ApplyTestPathRedirects();
@@ -462,9 +468,9 @@ class SteaneValidationTest : public ::testing::Test {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify fault free single qubit memory ideal observable expectation unity.
+/// @brief Verifies fault free single qubit memory ideal observable expectation unity.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneValidationTest, FaultFreeSingleQubitMemory_IdealObservableExpectationUnity) {
+TEST_F(SteaneValidationTest, FaultFreeSingleQubitMemoryIdealObservableExpectationUnity) {
   const std::string circuitId = "Memory(+Z)";
   const PauliEigenstate initialization = TestSteaneValidationBuildPlusZLogicalInitialization();
   const PauliOperator observable = TestSteaneValidationBuildPlusZLogicalObservable();
@@ -473,8 +479,8 @@ TEST_F(SteaneValidationTest, FaultFreeSingleQubitMemory_IdealObservableExpectati
   const CircuitConfigurationMap initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
   Noise noise = TestSteaneValidationMakeCodeCapacityNoise();
-  Encoding encoding("SteaneCode(1|1)", "StabilizerState");
-  TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|1", "StabilizerState");
+  Encoding encoding("SteaneCode(1|1)");
+  TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|1");
   TestSteaneValidationInitializeSteaneExperiment(
       encoding, steaneAccessor, noise, circuitLayouts, initializationObservableConfigs, "StabilizerState");
 
@@ -490,9 +496,9 @@ TEST_F(SteaneValidationTest, FaultFreeSingleQubitMemory_IdealObservableExpectati
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify memory ideal spam sampled single faults corrected by native decoder.
+/// @brief Verifies memory ideal SPAM sampled single faults corrected by native decoder.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneValidationTest, MemoryIdealSpam_SampledSingleFaultsCorrectedByNativeDecoder) {
+TEST_F(SteaneValidationTest, MemoryIdealSpamSampledSingleFaultsCorrectedByNativeDecoder) {
   const TestSteaneValidationScopedQuietLogging quietLogging;
 
   constexpr std::size_t sampledSingleFaultShots = 120;
@@ -503,8 +509,8 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_SampledSingleFaultsCorrectedByNativ
       {circuitId, TestSteaneValidationBuildSingleQubitMemoryBody()}};
   const CircuitConfigurationMap initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
-  Encoding encoding("SteaneCode(1|1)", "StabilizerState");
-  TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|1", "StabilizerState");
+  Encoding encoding("SteaneCode(1|1)");
+  TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|1");
   std::tuple<double, double, std::size_t> noiseRange{
       PHENOMENOLOGICAL_NOISE_PARAMETER, PHENOMENOLOGICAL_NOISE_PARAMETER, 1};
   Noise noise("Depolarizing[Phenomenological]", noiseRange);
@@ -518,7 +524,7 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_SampledSingleFaultsCorrectedByNativ
   for (const FaultEvent& faultEvent : faultEvents) {
     for (const FaultOutcome& outcome : faultEvent.outcomes) {
       for (const Detector& detector : outcome.detectors) {
-        EXPECT_TRUE(detector.family == DetectorFamily::XCheck || detector.family == DetectorFamily::ZCheck);
+        EXPECT_TRUE(detector.family == DetectorFamily::X_CHECK || detector.family == DetectorFamily::Z_CHECK);
       }
     }
   }
@@ -553,9 +559,9 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_SampledSingleFaultsCorrectedByNativ
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify memory ideal spam fault count sweep corrects weight one then drops.
+/// @brief Verifies memory ideal SPAM fault count sweep corrects weight one then drops.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneValidationTest, MemoryIdealSpam_FaultCountSweep_CorrectsWeightOneThenDrops) {
+TEST_F(SteaneValidationTest, MemoryIdealSpamFaultCountSweepCorrectsWeightOneThenDrops) {
   const std::string circuitId = "Memory(+Z)";
   const PauliEigenstate initialization = TestSteaneValidationBuildPlusZLogicalInitialization();
   const PauliOperator observable = TestSteaneValidationBuildPlusZLogicalObservable();
@@ -563,8 +569,8 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_FaultCountSweep_CorrectsWeightOneTh
       {circuitId, TestSteaneValidationBuildSingleQubitMemoryBody()}};
   const CircuitConfigurationMap initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
-  Encoding encoding("SteaneCode(1|1)", "StabilizerState");
-  TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|1", "StabilizerState");
+  Encoding encoding("SteaneCode(1|1)");
+  TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|1");
   std::tuple<double, double, std::size_t> noiseRange{
       PHENOMENOLOGICAL_NOISE_PARAMETER, PHENOMENOLOGICAL_NOISE_PARAMETER, 1};
   Noise noise("Depolarizing[Phenomenological]", noiseRange);
@@ -642,7 +648,7 @@ TEST_F(SteaneValidationTest, MemoryIdealSpam_FaultCountSweep_CorrectsWeightOneTh
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify gate level memory Pauli components native fault counts correct one then drop at two.
+/// @brief Verifies gate level memory Pauli components native fault counts correct one then drop at two.
 ////////////////////////////////////////////////////////////
 TEST_F(SteaneValidationTest, GateLevelMemoryPauliComponentsNativeFaultCountsCorrectOneThenDropAtTwo) {
   const TestSteaneValidationScopedQuietLogging quietLogging;
@@ -661,8 +667,8 @@ TEST_F(SteaneValidationTest, GateLevelMemoryPauliComponentsNativeFaultCountsCorr
         {circuitId, TestSteaneValidationBuildSingleQubitMemoryBody()}};
     const CircuitConfigurationMap initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
-    Encoding encoding("SteaneCode(1|3)", "StabilizerState");
-    TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|3", "StabilizerState");
+    Encoding encoding("SteaneCode(1|3)");
+    TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|3");
     Noise noise("Depolarizing[GateLevel]", fixedNoiseRange);
     noise.localization().UpdateNoiseParameter(gateLevelNoiseParameter, 1);
     TestSteaneValidationInitializeSteaneExperiment(
@@ -736,9 +742,9 @@ TEST_F(SteaneValidationTest, GateLevelMemoryPauliComponentsNativeFaultCountsCorr
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify fault-free single-qubit brickwork has unit fidelity and no detector flips.
+/// @brief Verifies fault-free single-qubit brickwork has unit fidelity and no detector flips.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneValidationTest, ZZ_FaultFreeSingleQubitBrickwork_NoDetectorFlips) {
+TEST_F(SteaneValidationTest, FaultFreeSingleQubitBrickworkNoDetectorFlips) {
   const std::string circuitId = "BrickworkClifford_1x5";
   const PauliEigenstate initialization = PauliEigenstate{};
   const PauliOperator observable{false, {}};
@@ -747,8 +753,8 @@ TEST_F(SteaneValidationTest, ZZ_FaultFreeSingleQubitBrickwork_NoDetectorFlips) {
   const CircuitConfigurationMap initializationObservableConfigs = {{initialization, {{observable, circuitId}}}};
 
   Noise noise = TestSteaneValidationMakeCodeCapacityNoise();
-  Encoding encoding("SteaneCode(1|1)", "StabilizerState");
-  TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|1", "StabilizerState");
+  Encoding encoding("SteaneCode(1|1)");
+  TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|1");
   TestSteaneValidationInitializeSteaneExperiment(
       encoding, steaneAccessor, noise, circuitLayouts, initializationObservableConfigs, "StabilizerState");
 
@@ -765,9 +771,9 @@ TEST_F(SteaneValidationTest, ZZ_FaultFreeSingleQubitBrickwork_NoDetectorFlips) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify fault-free five-qubit brickwork has unit fidelity and no detector flips.
+/// @brief Verifies fault-free five-qubit brickwork has unit fidelity and no detector flips.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneValidationTest, ZZ_FaultFreeFiveQubitBrickworkClifford_NoDetectorFlips) {
+TEST_F(SteaneValidationTest, FaultFreeFiveQubitBrickworkCliffordNoDetectorFlips) {
   const std::string circuitId = "BrickworkClifford_5x5";
   const PauliEigenstate initialization = PauliEigenstate{};
   const PauliOperator registerFidelityObservable{false, {}};
@@ -776,8 +782,8 @@ TEST_F(SteaneValidationTest, ZZ_FaultFreeFiveQubitBrickworkClifford_NoDetectorFl
   const CircuitConfigurationMap initializationObservableConfigs = {
       {initialization, {{registerFidelityObservable, circuitId}}}};
 
-  Encoding encoding("SteaneCode(1|1)", "StabilizerState");
-  TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|1", "StabilizerState");
+  Encoding encoding("SteaneCode(1|1)");
+  TestSteaneValidationSteaneValidationAccessor steaneAccessor("1|1");
   Noise noise = TestSteaneValidationMakeCodeCapacityNoise();
 
   TestSteaneValidationInitializeSteaneExperiment(

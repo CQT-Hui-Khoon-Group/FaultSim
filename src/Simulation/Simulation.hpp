@@ -31,8 +31,8 @@
 /// seeds fault counts via @c Experiment::GetRelevantFaultCounts using a dense range,
 /// conditional nonideal probability mass, or interpolation endpoints. It then runs
 /// batched trials until @c Experiment::Converged reports success for each stratum.
-/// Every scheduled stratum receives at least one new batch, even when imported data
-/// already satisfies convergence. A zero convergence threshold commits one batch.
+/// Every scheduled stratum receives at least one new batch, even when stored cumulative statistics
+/// already satisfy convergence. A zero convergence threshold commits one batch.
 /// Additional fault counts requested by @c Experiment::AdaptiveSamples are processed
 /// until none remain; a dense explicit range disables these additions.
 ///
@@ -44,17 +44,18 @@
 /// @param decoderNames Decoder backends to run.
 /// @param simulatorIdentifier Backend id (must be @c StabilizerState for this entry point).
 /// @param batchSize Trials per batch in @c Experiment::Run.
-/// @param convergenceThreshold Relative CI threshold for @c Experiment::Converged.
+/// @param convergenceThreshold Relative confidence-interval (CI) threshold for @c Experiment::Converged.
 /// @param confidenceLevel Statistical confidence level for convergence, mass thresholds,
 ///        and @c ModelData Monte Carlo intervals (also stored on the experiment).
-/// @param estimators Enabled fault-count estimators (`IS`, `NIS`, `RIS`, or a combination).
-/// @param parallel If true, run trial batches in parallel.
-/// @param quickSimulation Enable encoding/decoding quick-simulation heuristics.
+/// @param estimators Enabled fault-count estimators: `IS` (importance sampling), `NIS` (normalized importance
+///        sampling), `RIS` (regression importance sampling), or a combination.
+/// @param parallel If true, trial batches run in parallel.
+/// @param quickSimulation Enables encoding and decoding quick-simulation heuristics.
 /// @param useRejectionSampling If true, sparse reference noise parameters and @c Import
-///        rejection; if false, simulate every grid point in @p noiseRange directly.
+///        rejection; if false, every grid point in @p noiseRange is simulated directly.
 /// @param minimumRejectionAcceptance Minimum acceptable rejection-sampling probability.
-/// @param interpolateFaultCounts If true, seed @c {kLow, kHigh} and adaptively search between them;
-///        otherwise use a dense explicit range or conditional nonideal @c P(k) mass coverage.
+/// @param interpolateFaultCounts If true, seeds @c {kLow, kHigh} and searches adaptively between them;
+///        otherwise uses a dense explicit range or conditional nonideal @c P(k) mass coverage.
 /// @param useFaultCountRange If true, fault counts are limited to
 ///        @c [minFaultCount, maxFaultCount]: dense grid when interpolate is false; clamped
 ///        endpoint search when interpolate is true.
@@ -63,9 +64,9 @@
 /// @param maxFaultCount Inclusive upper fault-count bound when @p useFaultCountRange is true
 ///        (clamped to the circuit fault-location count).
 /// @param noisePlacement Configured placement for noise around ordinary operations.
-/// @param decompositionApproximationTolerance Relative PTM allowance for
+/// @param decompositionApproximationTolerance Relative Pauli transfer matrix (PTM) allowance for
 ///        stabilizer-channel quasi-distribution approximation.
-/// @param maxWorkers Upper bound on parallel trial workers; 0 uses one fewer than the hardware threads.
+/// @param maxWorkers Upper bound on parallel trial workers; 0 uses one fewer than the cores this process may use.
 ////////////////////////////////////////////////////////////
 void FaultSimulation(
     const std::string& circuitName,
@@ -87,7 +88,7 @@ void FaultSimulation(
     const bool useFaultCountRange,
     const std::size_t minFaultCount,
     const std::size_t maxFaultCount,
-    NoisePlacement noisePlacement = NoisePlacement::after,
+    NoisePlacement noisePlacement = NoisePlacement::AFTER,
     double decompositionApproximationTolerance = 0.0,
     std::size_t maxWorkers = 0);
 
@@ -97,7 +98,7 @@ void FaultSimulation(
 /// Constructs an @c Experiment with rejection sampling and fault-count interpolation
 /// disabled, sweeps the full configured physical-metric grid returned by
 /// @c GetNoiseParameters, and runs batches at @c k = 0 until convergence at each
-/// noise parameter, with at least one new batch even when imported data already converges.
+/// noise parameter, with at least one new batch even when stored statistics already converge.
 /// Intended for @c StateVector, @c FrameFactoredStateVector, and @c DensityMatrix backends
 /// where fault-count stratification is not used.
 ///
@@ -112,11 +113,11 @@ void FaultSimulation(
 /// @param convergenceThreshold Relative CI threshold for @c Experiment::Converged.
 /// @param confidenceLevel Statistical confidence level for convergence and collation.
 /// @param estimators Enabled fault-count estimators (`IS`, `NIS`, `RIS`, or a combination).
-/// @param parallel If true, run trial batches in parallel.
+/// @param parallel If true, trial batches run in parallel.
 /// @param noisePlacement Configured placement for noise around ordinary operations.
 /// @param decompositionApproximationTolerance Relative PTM allowance for
 ///        stabilizer-channel quasi-distribution approximation.
-/// @param maxWorkers Upper bound on parallel trial workers; 0 uses one fewer than the hardware threads.
+/// @param maxWorkers Upper bound on parallel trial workers; 0 uses one fewer than the cores this process may use.
 ////////////////////////////////////////////////////////////
 void DirectSimulation(
     const std::string& circuitName,
@@ -131,7 +132,7 @@ void DirectSimulation(
     const double confidenceLevel,
     const std::vector<std::string>& estimators,
     const bool parallel,
-    NoisePlacement noisePlacement = NoisePlacement::after,
+    NoisePlacement noisePlacement = NoisePlacement::AFTER,
     double decompositionApproximationTolerance = 0.0,
     std::size_t maxWorkers = 0);
 

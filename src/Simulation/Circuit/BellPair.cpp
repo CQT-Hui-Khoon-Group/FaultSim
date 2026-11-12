@@ -1,6 +1,9 @@
 ////////////////////////////////////////////////////////////
 /// @file BellPair.cpp
-/// @brief Bell-state preparation using the existing encoding-owned readout paths.
+/// @brief Bell-state preparation; readout uses the encoding-owned paths.
+///
+/// Implements BellPair argument validation, the H/CNOT body with optional noisy preparation and analysis cycles, and
+/// the state preparation and measurement (SPAM) queries. Running the circuit stays with CircuitBase.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -43,7 +46,6 @@ BellPair::BellPair(
           physicalMetric,
           encodingScheme,
           decoderNames,
-          simulatorIdentifier,
           quickSimulation,
           noisePlacement,
           decompositionApproximationTolerance) {

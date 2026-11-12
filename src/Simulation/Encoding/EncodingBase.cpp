@@ -16,9 +16,13 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <nlohmann/json.hpp>
 #include <random>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 
 void EncodingBase::SetMaximumAttemptsPerTrial(std::size_t attempts) {
@@ -39,7 +43,7 @@ std::uint64_t EncodingBase::GenerateTrialSeed() {
   return generator();
 }
 
-void EncodingBase::SaveReplaySetup(const std::filesystem::path& directory) const {
+void EncodingBase::SaveReplaySetup(const std::filesystem::path& directory, const std::string& circuitIdentifier) const {
   const nlohmann::json setup = {
       {"circuit", logicalCircuit},
       {"configurations", circuitConfigurations},
@@ -49,24 +53,79 @@ void EncodingBase::SaveReplaySetup(const std::filesystem::path& directory) const
       {"encodedCircuit", encodedCircuit}};
   const auto file = directory / "setup.json";
   if (std::filesystem::exists(file)) {
-    std::ifstream input(file);
-    const auto saved = nlohmann::json::parse(input);
-    if (saved.at("circuit").get<CircuitLayout>() != logicalCircuit ||
-        saved.at("configurations").get<decltype(circuitConfigurations)>() != circuitConfigurations ||
-        saved.at("encodedCircuit").get<decltype(encodedCircuit)>() != encodedCircuit ||
-        saved.at("noisyInitialization") != noisyInitalization || saved.at("noisyObservables") != noisyObservables ||
-        saved.at("declaredWidth") != replayDeclaredWidth.value_or(0)) {
+    if (!ReplaySetupMatches(directory, circuitIdentifier)) {
       throw std::runtime_error("Cannot append trials with a different replay setup: " + file.string());
     }
     return;
   }
   std::filesystem::create_directories(directory);
   SaveReplayChecks(directory);
-  std::ofstream output(file);
-  output << setup.dump() << '\n';
-  if (!output) {
-    throw std::runtime_error("Cannot save replay setup: " + file.string());
+  WriteFileAtomically(file, [&](std::ostream& output) { output << setup.dump() << '\n'; });
+}
+
+bool EncodingBase::ReplaySetupMatches(const std::filesystem::path& directory, const std::string& circuitIdentifier)
+    const {
+  const auto file = directory / "setup.json";
+  if (!std::filesystem::exists(file)) {
+    return true;
   }
+  std::ifstream input(file);
+  const auto saved = nlohmann::json::parse(input, nullptr, false);
+  if (saved.is_discarded()) {
+    return false;
+  }
+  const auto ContextsOfCircuit = [&circuitIdentifier](const CircuitConfigurationMap& configurations) {
+    std::set<std::pair<PauliEigenstate, PauliOperator>> contexts;
+    for (const auto& [initialization, rows] : configurations) {
+      for (const auto& [observable, rowCircuitIdentifier] : rows) {
+        if (rowCircuitIdentifier == circuitIdentifier) {
+          contexts.emplace(initialization, observable);
+        }
+      }
+    }
+    return contexts;
+  };
+  try {
+    // Other circuits' contexts are not compared: a composite run saves its whole context list in each component's
+    // folder, which other composites and standalone runs share.
+    if (saved.at("circuit").get<CircuitLayout>() != logicalCircuit ||
+        saved.at("encodedCircuit").get<decltype(encodedCircuit)>() != encodedCircuit ||
+        saved.at("noisyInitialization") != noisyInitalization || saved.at("noisyObservables") != noisyObservables ||
+        saved.at("declaredWidth") != replayDeclaredWidth.value_or(0) ||
+        ContextsOfCircuit(saved.at("configurations").get<decltype(circuitConfigurations)>()) !=
+            ContextsOfCircuit(circuitConfigurations)) {
+      return false;
+    }
+  } catch (const std::exception&) {
+    // Missing fields or values that no longer convert mean the saved setup is damaged.
+    return false;
+  }
+  // Check serialization is deterministic, so equal checks give equal bytes.
+  std::random_device random;
+  std::ostringstream probeName;
+  probeName << ".checks-probe-" << std::hex << random() << random();
+  const auto probe = directory / probeName.str();
+  std::filesystem::create_directory(probe);
+  bool checksMatch = true;
+  try {
+    SaveReplayChecks(probe);
+    for (const auto& entry : std::filesystem::directory_iterator(probe)) {
+      std::ifstream current(entry.path(), std::ios::binary);
+      std::ifstream stored(directory / entry.path().filename(), std::ios::binary);
+      const std::string currentBytes{std::istreambuf_iterator<char>(current), std::istreambuf_iterator<char>()};
+      const std::string storedBytes{std::istreambuf_iterator<char>(stored), std::istreambuf_iterator<char>()};
+      if (!stored.is_open() || stored.bad() || storedBytes != currentBytes) {
+        checksMatch = false;
+        break;
+      }
+    }
+  } catch (...) {
+    std::error_code removalError;
+    std::filesystem::remove_all(probe, removalError);
+    throw;
+  }
+  std::filesystem::remove_all(probe);
+  return checksMatch;
 }
 
 void EncodingBase::LoadReplaySetup(
@@ -77,20 +136,33 @@ void EncodingBase::LoadReplaySetup(
   if (!input) {
     throw std::runtime_error("Missing saved replay setup: " + directory.string());
   }
-  const auto setup = nlohmann::json::parse(input);
-  const auto layout = setup.at("circuit").get<CircuitLayout>();
-  const auto contexts = setup.at("configurations").get<decltype(circuitConfigurations)>();
-  const auto width = setup.at("declaredWidth").get<std::uint64_t>();
+  const auto setup = nlohmann::json::parse(input, nullptr, false);
+  CircuitLayout layout;
+  decltype(circuitConfigurations) contexts;
+  decltype(encodedCircuit) savedEncodedCircuit;
+  std::uint64_t width = 0;
+  bool savedNoisyInitialization = false;
+  bool savedNoisyObservables = false;
+  try {
+    layout = setup.at("circuit").get<CircuitLayout>();
+    contexts = setup.at("configurations").get<decltype(circuitConfigurations)>();
+    savedEncodedCircuit = setup.at("encodedCircuit").get<decltype(encodedCircuit)>();
+    width = setup.at("declaredWidth").get<std::uint64_t>();
+    savedNoisyInitialization = setup.at("noisyInitialization").get<bool>();
+    savedNoisyObservables = setup.at("noisyObservables").get<bool>();
+  } catch (const nlohmann::json::exception& error) {
+    throw std::runtime_error("Damaged saved replay setup in " + directory.string() + ": " + error.what());
+  }
   LoadReplayChecks(directory);
   Initialize(
       {{"Replay", layout}},
       contexts,
       noise,
-      setup.at("noisyInitialization").get<bool>(),
-      setup.at("noisyObservables").get<bool>(),
+      savedNoisyInitialization,
+      savedNoisyObservables,
       simulatorIdentifier,
       width ? std::optional<std::uint64_t>(width) : std::nullopt);
-  if (setup.at("encodedCircuit").get<decltype(encodedCircuit)>() != encodedCircuit) {
+  if (savedEncodedCircuit != encodedCircuit) {
     throw std::runtime_error("Saved replay circuit does not match this implementation.");
   }
 }
@@ -235,9 +307,7 @@ CircuitDiagramDescription EncodingBase::DescribeCircuit(
   return description;
 }
 
-EncodingBase::EncodingBase(const std::string& encodingIdentifier, const std::string& simulatorIdentifier)
-    : encodingIdentifier(encodingIdentifier) {
-  (void)(simulatorIdentifier);
+EncodingBase::EncodingBase(const std::string& encodingIdentifier) : encodingIdentifier(encodingIdentifier) {
 }
 
 void EncodingBase::Initialize(
@@ -380,7 +450,7 @@ void EncodingBase::EncodeCircuits(Noise& noise, const std::string& simulatorIden
 
   if (!noisyInitalization) {
     // Preparation may populate shared detector metadata. Keep its final context
-    // independent of hash-table insertion order, including after JSON reload.
+    // independent of hash-table insertion order, including after JavaScript Object Notation (JSON) reload.
     std::vector<PauliEigenstate> initializations;
     for (const auto& [initState, obsConfigs] : circuitConfigurations) {
       (void)(obsConfigs);
@@ -488,7 +558,7 @@ std::string EncodingBase::GetEncodingIdentifier(bool filesystemSafe) const {
   if (!filesystemSafe) {
     return encodingIdentifier;
   }
-  return FilesystemPathSanitizer(encodingIdentifier);
+  return SanitizeFilenameToken(encodingIdentifier);
 }
 
 bool EncodingBase::HasNoisyInitalization() const {

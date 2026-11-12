@@ -1,15 +1,11 @@
 docs/*
 .DS_Store
-src/docs/
-src/FaultSim
 /FaultSim
 build/*
 /deps/
-build-cmake-test/
-vcpkg_installed/
-Data/*
-Results/*
-Logs/
+/Data
+/Results
+/Logs
 profiles/
 Resources/*
 Configs/*
@@ -20,6 +16,3 @@ Run.sh
 .ai/
 .vscode/
 Testing/
-/tmp/
-# Fresh native-only verification build (no Python-linked objects).
-/build-native/

@@ -4,8 +4,9 @@
 ///
 /// This file defines statistical functions for quantum error correction analysis,
 /// including weighted means, probability distributions, confidence intervals, importance-sampling
-/// estimators, and sampling with or without replacement. Selected operations use STL parallel policies.
-/// Interval-conditioned normal draws support bounded fit-parameter uncertainty without clipping.
+/// estimators, and sampling with or without replacement. Selected operations use standard-library parallel
+/// execution policies.
+/// SampleTruncatedNormal draws interval-conditioned normal values without clipping.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -41,6 +42,7 @@
 inline constexpr double CONVERGENCE_RELATIVE_FLOOR = 1e-12;
 
 ////////////////////////////////////////////////////////////
+/// @struct EstimatorStats
 /// @brief Mean, variance, and potentially asymmetric confidence bounds for an estimator.
 ////////////////////////////////////////////////////////////
 struct EstimatorStats {
@@ -66,25 +68,34 @@ struct EstimatorStats {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Number of fitted-curve and acceptance-bootstrap samples used for uncertainty propagation.
+/// @brief Number of parameter draws taken from the protected-fidelity quadrature for uncertainty propagation.
 ////////////////////////////////////////////////////////////
 inline constexpr std::size_t ESTIMATOR_UNCERTAINTY_SAMPLE_COUNT = 2000;
 
 ////////////////////////////////////////////////////////////
+/// @brief Fraction of the population above which Sample() without replacement ranks or shuffles every element
+///        instead of drawing and rejecting repeats.
+////////////////////////////////////////////////////////////
+inline constexpr double SAMPLE_SELECTION_SORT_FRACTION = 0.2;
+
+////////////////////////////////////////////////////////////
 /// @brief Draws a normal variate conditioned on an interval without clipping.
 ///
-/// Uses tail-adapted exponential rejection or a narrow-interval uniform envelope
-/// to avoid subtracting nearly equal normal CDF values.
+/// Uses tail-adapted exponential rejection or a narrow-interval uniform envelope to avoid subtracting nearly equal
+/// normal cumulative distribution function (CDF) values. Draws come from DrawUnitInterval() and
+/// DrawStandardNormal(), logarithms from PortableLog(), and the remaining arithmetic is correctly rounded, so a seed
+/// gives the same values on every platform.
 ///
 /// @param mean Unrestricted normal mean.
 /// @param deviation Strictly positive finite standard deviation.
 /// @param lower Lower interval endpoint, possibly negative infinity.
 /// @param upper Upper interval endpoint, possibly positive infinity.
-/// @param rng Caller-owned random stream.
+/// @param rng Caller-owned engine; advanced by every attempt's draws.
 /// @return One finite draw inside the specified interval.
-/// @throws std::runtime_error For invalid inputs, collapsed intervals, or numerical exhaustion.
+/// @throws std::runtime_error If @p mean or @p deviation is nonfinite, @p deviation is not positive, @p lower is not
+///         below @p upper, or no draw is accepted within the attempt limit.
 ////////////////////////////////////////////////////////////
-double SampleTruncatedNormal(double mean, double deviation, double lower, double upper, std::mt19937& rng);
+double SampleTruncatedNormal(double mean, double deviation, double lower, double upper, std::mt19937_64& rng);
 
 ////////////////////////////////////////////////////////////
 /// @brief Computes the arithmetic mean (expected value) of a dataset.
@@ -164,14 +175,36 @@ std::function<double(std::size_t)> FitBinomialIsotonic(
 /// @brief Fits P(A|k) = a + (1 - a) exp(-(k/scale)^shape) with P(A|0) = 1.
 ///
 /// Maximizes the binomial likelihood of the counts. The floor a is fitted on a log scale in [1e-12, 1] and the shape
-/// in [0.1, 5]. Starting floors span the smallest observed rate up to half the pooled rate, because acceptance can
-/// fall by orders of magnitude within a few faults and a floor started above the tail traps the fit.
+/// in [0.1, 5]. Starting floors are 1e-12, one tenth and one half of the smallest positive observed rate, and half
+/// the pooled rate, because acceptance can fall by orders of magnitude within a few faults and a floor started
+/// above the tail traps the fit.
 ///
 /// @param observations Rows {k, accepted, attempts} with k >= 1 and 0 <= accepted <= attempts.
 /// @return Callable mapping fault count k to fitted P(A|k).
 /// @throws std::invalid_argument If @p observations is empty or invalid, or every attempt was accepted or rejected.
 ////////////////////////////////////////////////////////////
 std::function<double(std::size_t)> FitStretchedAcceptance(const std::vector<std::array<double, 3>>& observations);
+
+////////////////////////////////////////////////////////////
+/// @brief Builds an acceptance predictor P(A|k) from accepted and attempted proposal counts per fault count.
+///
+/// Every accepted count must be finite, nonnegative and listed once; every attempt count must be finite, at least
+/// its accepted count, and listed once for exactly the fault counts of @p successesByFaultCount. All zero-fault
+/// proposals must be accepted. Fault counts above zero with positive attempts are the observations. When every
+/// observed proposal was accepted the predictor returns one; when none was, it returns zero for k > 0. Otherwise
+/// the observations are fitted with FitStretchedAcceptance(). The predictor returns one at k = 0 in every case.
+///
+/// @param successesByFaultCount Pairs (k, accepted proposal count).
+/// @param trialsByFaultCount Pairs (k, attempted proposal count, including rejections).
+/// @param encodingName Encoding name that starts every error message, such as CliNR or FourTwoTwo.
+/// @return Callable mapping fault count k to P(A|k) in [0, 1].
+/// @throws std::invalid_argument If counts are nonfinite, negative, duplicated, inconsistent, reject a zero-fault
+///         proposal, or contain no positive-fault observation with positive attempts.
+////////////////////////////////////////////////////////////
+std::function<double(std::size_t)> FitStretchedAcceptanceFromCounts(
+    const std::vector<std::pair<std::size_t, double>>& successesByFaultCount,
+    const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount,
+    const std::string& encodingName);
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds P(k|A) from P(k) and a fitted per-stratum acceptance predictor.
@@ -188,16 +221,11 @@ std::vector<std::pair<std::size_t, double>> BuildConditionalFaultDistribution(
 ////////////////////////////////////////////////////////////
 /// @brief Computes the Binomial Probability Mass Function (PMF).
 ///
-/// This function evaluates the PMF of a Binomial distribution B(N, p),
-/// where each of the N independent Bernoulli trials succeeds with probability p.
-/// The result is a vector of probabilities where index k corresponds to P(X = k).
-///
-/// This implementation uses log-factorial computations via the lgamma function
-/// for numerical stability even for large N.
+/// Uses log-factorials (lgamma) for numerical stability at large N.
 ///
 /// @param numTrials The number of Bernoulli trials (N).
-/// @param successProbability Success probability strictly between zero and one. The log formula
-///        does not special-case endpoints or validate the probability range.
+/// @param successProbability Success probability in [0, 1]; 0 and 1 return point masses at k = 0 and k = N.
+///        The range is not validated.
 /// @return A vector containing binomial PMF values from k = 0 to N.
 ////////////////////////////////////////////////////////////
 std::vector<double> BinomialPMF(std::size_t numTrials, double successProbability);
@@ -205,7 +233,7 @@ std::vector<double> BinomialPMF(std::size_t numTrials, double successProbability
 ////////////////////////////////////////////////////////////
 /// @brief Computes the Poisson-Binomial Probability Mass Function (PMF) for a set of independent probabilities.
 ///
-/// This optimized version reduces space complexity from O(N^2) to O(N) using a 1D DP array.
+/// Uses an O(N) dynamic-programming array.
 ///
 /// @param probabilities A vector of doubles representing the individual success probabilities.
 ///        Entries must lie in [0,1]; this condition is not checked.
@@ -224,7 +252,7 @@ std::vector<double> PoissonBinomialPMF(const std::vector<double>& probabilities)
 /// - totalSqrWeightSum: \f$\sum_i w_i^2\f$
 ///
 /// Returns a plug-in variance of the ratio estimate and a symmetric normal interval using
-/// the absolute value of that variance. Neither the returned variance nor CI is clamped.
+/// the absolute value of that variance. Neither the returned variance nor the confidence interval (CI) is clamped.
 ///
 /// @param totalWeightSum Sum of weights, \f$\sum_i w_i\f$.
 /// @param totalWeightExpectSum Sum of weighted expectations, \f$\sum_i w_i f_i\f$.
@@ -233,6 +261,7 @@ std::vector<double> PoissonBinomialPMF(const std::vector<double>& probabilities)
 /// @param totalSqrWeightSum Sum \f$\sum_i w_i^2\f$.
 /// @param confidenceLevel Confidence level used for lower/upper confidence bounds.
 /// @return A tuple: {mean_NIS, variance_NIS, lowerCI, upperCI}
+/// @throws std::runtime_error If totalWeightSum is zero.
 ////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeNISEstimators(
     double totalWeightSum,
@@ -260,6 +289,7 @@ std::tuple<double, double, double, double> ComputeNISEstimators(
 /// @param totalNumTrials Number of samples N.
 /// @param confidenceLevel Confidence level used for lower/upper confidence bounds.
 /// @return A tuple: {mean_IS, variance_IS, lowerCI, upperCI}
+/// @throws std::runtime_error If totalNumTrials is not positive.
 ////////////////////////////////////////////////////////////
 std::tuple<double, double, double, double> ComputeISEstimators(
     double weightMagnitude,
@@ -328,7 +358,7 @@ std::tuple<double, double, double, double> ComputeMinimumVarianceISEstimators(
 /// @brief Computes a same-sample regression importance-sampling fidelity estimator.
 ///
 /// Uses the known identity @f$E[W]=1@f$ as a control variate and estimates the regression
-/// coefficient from the same samples. The returned variance is the existing IS plug-in variance
+/// coefficient from the same samples. The returned variance is the IS plug-in variance of ComputeISEstimators()
 /// applied to the adjusted observations. When the coefficient cannot be estimated reliably, the
 /// function falls back to ComputeMinimumVarianceISEstimators().
 /// Same-sample coefficient estimation can introduce finite-sample bias. Fewer than two samples,
@@ -366,7 +396,11 @@ std::tuple<double, double, double, double> ComputeRegressionISEstimators(
 /// @param meanMagnitudeFloor Minimum denominator magnitude.
 /// @return Relative CI width used for convergence checks.
 ////////////////////////////////////////////////////////////
-double RelativeConfidenceIntervalWidth(double mean, double lowerCI, double upperCI, double meanMagnitudeFloor = 1e-12);
+double RelativeConfidenceIntervalWidth(
+    double mean,
+    double lowerCI,
+    double upperCI,
+    double meanMagnitudeFloor = CONVERGENCE_RELATIVE_FLOOR);
 
 ////////////////////////////////////////////////////////////
 /// @brief Samples from the input data with or without replacement.
@@ -383,6 +417,8 @@ double RelativeConfidenceIntervalWidth(double mean, double lowerCI, double upper
 ///        Callers must satisfy these weight-value conditions; this function leaves them unchecked.
 /// @param parallel An indicator of whether to run the function in parallel, if supported.
 /// @return Tuple of sampled values and their original input weights (ones for unweighted sampling).
+/// @throws std::invalid_argument If @p data is empty, @p numSamples exceeds its size without replacement, or nonempty
+///         @p weights differ in size from @p data.
 ////////////////////////////////////////////////////////////
 template <typename T>
 std::tuple<std::vector<T>, std::vector<double>> Sample(
@@ -391,6 +427,8 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
     bool withReplacement = true,
     const std::vector<double>& weights = {},
     bool parallel = true) {
+  // Loops drawing from this generator use std::execution::par, not par_unseq: unsequenced invocations on one thread
+  // could interleave on its state, and constructing std::random_device on first use may lock or throw.
   auto MakeThreadLocalRng = []() -> std::mt19937& {
     ////////////////////////////////////////////////////////////
     /// @brief Per-thread random stream reused by sampling calls for this element type.
@@ -423,7 +461,7 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
     if (withReplacement) {
       std::discrete_distribution<std::size_t> dist(weights.begin(), weights.end());
       if (parallel) {
-        std::for_each(std::execution::par_unseq, sampledIndices.begin(), sampledIndices.end(), [&](std::size_t& index) {
+        std::for_each(std::execution::par, sampledIndices.begin(), sampledIndices.end(), [&](std::size_t& index) {
           std::mt19937& gen = MakeThreadLocalRng();
           index = dist(gen);
         });
@@ -436,7 +474,7 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
     } else {
       // Algorithm branch (not parallel policy): large sample counts relative to the population use a
       // sort-based partial selection path; smaller counts use rejection sampling below.
-      if (numSamples > 0.2 * data.size()) {
+      if (numSamples > SAMPLE_SELECTION_SORT_FRACTION * data.size()) {
         // Positive weights are ranked by random keys; non-positive weights follow them in index order.
         std::vector<double> modifiedWeights(weights.size(), 0.0);
         std::vector<std::size_t> indices;
@@ -451,7 +489,7 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
         }
 
         if (parallel) {
-          std::for_each(std::execution::par_unseq, indices.begin(), indices.end(), [&](std::size_t index) {
+          std::for_each(std::execution::par, indices.begin(), indices.end(), [&](std::size_t index) {
             std::mt19937& gen = MakeThreadLocalRng();
             std::uniform_real_distribution<double> dist(0.0, 1.0);
             double u = std::max(dist(gen), std::numeric_limits<double>::min());
@@ -475,7 +513,6 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
 
         sampledIndices = std::vector<std::size_t>(indices.begin(), indices.begin() + numSamples);
       } else {
-        // Rejection sampling
         std::mt19937& gen = MakeThreadLocalRng();
         std::discrete_distribution<std::size_t> dist(weights.begin(), weights.end());
         std::vector<char> selected(data.size(), 0);
@@ -496,7 +533,7 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
       const std::size_t dataSize = data.size();
       std::uniform_int_distribution<std::size_t> dist(0, dataSize - 1);
       if (parallel) {
-        std::for_each(std::execution::par_unseq, sampledIndices.begin(), sampledIndices.end(), [&](std::size_t& index) {
+        std::for_each(std::execution::par, sampledIndices.begin(), sampledIndices.end(), [&](std::size_t& index) {
           std::mt19937& gen = MakeThreadLocalRng();
           index = dist(gen);
         });
@@ -509,7 +546,7 @@ std::tuple<std::vector<T>, std::vector<double>> Sample(
     } else {
       std::mt19937& gen = MakeThreadLocalRng();
       // Uniform without weights: same threshold chooses shuffle-and-prefix vs rejection loop.
-      if (numSamples > 0.2 * data.size()) {
+      if (numSamples > SAMPLE_SELECTION_SORT_FRACTION * data.size()) {
         std::vector<std::size_t> indices(data.size());
         std::iota(indices.begin(), indices.end(), std::size_t{0});
         std::shuffle(indices.begin(), indices.end(), gen);

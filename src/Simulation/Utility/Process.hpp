@@ -14,6 +14,7 @@
 #define PROCESS_HPP
 
 #include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <string>
 
@@ -38,17 +39,30 @@ int RunShellCommand(const std::string& command);
 ///
 /// @param command Shell command; use exec when the command starts one renderer.
 /// @param produce Calls the supplied writer with consecutive chunks; chunks are not retained.
-/// @throws std::system_error On launch, input or wait errors, including a closed child input.
 /// @return Raw waitpid status, as for the non-streaming overload; zero indicates success.
+/// @throws std::system_error If launching the shell, writing its input or waiting for it fails, including when the
+///         child closes its input.
 ////////////////////////////////////////////////////////////
 int RunShellCommand(
     const std::string& command,
     const std::function<void(const std::function<void(const std::string&)>&)>& produce);
 
 ////////////////////////////////////////////////////////////
-/// @brief Returns the shell-quoted private GNUplot executable.
+/// @brief Quotes one path for a /bin/sh command, including embedded single quotes.
 ///
-/// The private build changes lossless PNG encoding while preserving Cairo rasterization.
+/// Wraps the path in single quotes and writes each embedded single quote as `'\''`, so the shell reads the path as
+/// one argument with no expansion.
+///
+/// @param path Path, or any other text, to quote as one shell argument.
+/// @return Shell-quoted argument.
+////////////////////////////////////////////////////////////
+std::string ShellPath(const std::filesystem::path& path);
+
+////////////////////////////////////////////////////////////
+/// @brief Returns the shell-quoted private build of the GNUplot plotting program.
+///
+/// The build renders through the Cairo 2D graphics library and writes Portable Network Graphics (PNG) files with the
+/// project's lossless PNG writer.
 ///
 /// @return Shell-quoted path of the configured GNUplot executable.
 ////////////////////////////////////////////////////////////
@@ -57,9 +71,8 @@ std::string GnuplotCommand();
 ////////////////////////////////////////////////////////////
 /// @brief Counts the cores this process may run on.
 ///
-/// Follows the core set and CPU-time quota that a job scheduler or taskset gives the process, as the
-/// parallel algorithms do through TBB, so worker pools match the cores a job was given rather than
-/// every core on the machine.
+/// Returns the default concurrency of oneAPI Threading Building Blocks (TBB), which follows the core set and
+/// central processing unit (CPU) time quota that a job scheduler or taskset gives the process.
 ///
 /// @return Number of usable cores, at least one.
 ////////////////////////////////////////////////////////////

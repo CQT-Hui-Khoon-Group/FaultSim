@@ -1,10 +1,10 @@
 ////////////////////////////////////////////////////////////
 /// @file CliffordUnitaryCircuitGeneration.cpp
-/// @brief Native Clifford sampling, H/S/CX construction, optimization, and scheduling.
+/// @brief Clifford sampling, H/S/CX construction, optimization, and scheduling.
 ///
-/// Builds random Clifford transformations using binary symplectic data, decomposes
-/// them into H/S/CX operations, and removes redundant gates before scheduling
-/// disjoint operations into circuit cycles.
+/// Samples Bravyi-Maslov canonical layers, expands them directly into H/S/CX
+/// operations, and removes redundant gates before scheduling disjoint operations
+/// into circuit cycles.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -23,7 +23,12 @@
 ////////////////////////////////////////////////////////////
 /// @brief Sentinel for a wire with no surviving predecessor in the cancellation pass.
 ////////////////////////////////////////////////////////////
-constexpr std::size_t NO_OPERATION = std::numeric_limits<std::size_t>::max();
+static constexpr std::size_t NO_OPERATION = std::numeric_limits<std::size_t>::max();
+
+////////////////////////////////////////////////////////////
+/// @brief Operations reserved per qubit, beyond the quadratic Borel-block term, before expanding the layers.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t CLIFFORD_RESERVED_OPERATIONS_PER_QUBIT = 10;
 
 std::size_t CliffordUnitaryCircuitGenerationValidateWidth(std::uint64_t numQubits) {
   if (numQubits == 0 || numQubits > std::numeric_limits<std::uint32_t>::max() ||
@@ -75,7 +80,7 @@ void CliffordUnitaryCircuitGenerationSetMatrixBit(
 
 ////////////////////////////////////////////////////////////
 /// @class CliffordUnitaryCircuitGenerationRandomBits
-/// @brief Supplies a deterministic bit stream from a native 64-bit seed.
+/// @brief Supplies a deterministic bit stream from a 64-bit seed.
 ///
 /// Consumes each mt19937_64 output least-significant-bit first, avoiding
 /// implementation-dependent uniform or Bernoulli distribution adapters.
@@ -122,13 +127,6 @@ class CliffordUnitaryCircuitGenerationRandomBits {
     ////////////////////////////////////////////////////////////
     unsigned int remaining = 0;
 };
-
-std::uint64_t CliffordUnitaryCircuitGenerationRandomSeed() {
-  std::random_device source;
-  const auto high = static_cast<std::uint64_t>(source()) & 0xFFFFFFFFULL;
-  const auto low = static_cast<std::uint64_t>(source()) & 0xFFFFFFFFULL;
-  return (high << 32) | low;
-}
 
 bool CliffordUnitaryCircuitGenerationAllowsGamma1(const BravyiMaslovLayers& layers, std::size_t i, std::size_t j) {
   const bool hi = CliffordUnitaryCircuitGenerationBit(layers.hadamards, i);
@@ -245,7 +243,6 @@ void CliffordUnitaryCircuitGenerationAppendBorel(
     const std::vector<std::uint64_t>& gamma,
     const std::vector<std::uint64_t>& delta) {
   const auto stride = CliffordUnitaryCircuitGenerationWordsPerRow(n);
-  // Retain increasing-control CNOT order, followed by CZs and then S gates.
   for (std::uint32_t i = 0; i < n; ++i) {
     for (std::uint32_t j = i + 1; j < n; ++j) {
       if (CliffordUnitaryCircuitGenerationMatrixBit(delta, stride, j, i)) {
@@ -269,11 +266,11 @@ void CliffordUnitaryCircuitGenerationAppendBorel(
   }
 }
 
-BravyiMaslovLayers SampleBravyiMaslovLayers(std::uint64_t numQubits, std::optional<std::uint64_t> seed) {
+BravyiMaslovLayers SampleBravyiMaslovLayers(std::uint64_t numQubits, std::uint64_t seed) {
   const auto n = CliffordUnitaryCircuitGenerationValidateWidth(numQubits);
   const auto stride = CliffordUnitaryCircuitGenerationWordsPerRow(n);
   const auto matrixWords = CliffordUnitaryCircuitGenerationMatrixWords(n, stride);
-  CliffordUnitaryCircuitGenerationRandomBits random(seed ? *seed : CliffordUnitaryCircuitGenerationRandomSeed());
+  CliffordUnitaryCircuitGenerationRandomBits random(seed);
   BravyiMaslovLayers layers;
   layers.numQubits = numQubits;
   layers.hadamards.resize(stride);
@@ -345,8 +342,9 @@ std::vector<QuantumOperation> ConstructCliffordCircuit(const BravyiMaslovLayers&
   const auto n = static_cast<std::size_t>(layers.numQubits);
   std::vector<QuantumOperation> operations;
   // Two Borel blocks cost at most 4*n*(n-1) gates, plus O(n) local/permutation gates.
-  if (n <= (std::numeric_limits<std::size_t>::max() - 10) / 4 && n <= operations.max_size() / (4 * n + 10)) {
-    operations.reserve(2 * n * n + 10 * n);
+  if (n <= (std::numeric_limits<std::size_t>::max() - CLIFFORD_RESERVED_OPERATIONS_PER_QUBIT) / 4 &&
+      n <= operations.max_size() / (4 * n + CLIFFORD_RESERVED_OPERATIONS_PER_QUBIT)) {
+    operations.reserve(2 * n * n + CLIFFORD_RESERVED_OPERATIONS_PER_QUBIT * n);
   }
   CliffordUnitaryCircuitGenerationAppendBorel(operations, n, layers.gamma2, layers.delta2);
   for (std::uint32_t q = 0; q < n; ++q) {
@@ -479,7 +477,7 @@ CircuitLayout AssignExecutionCycles(std::uint64_t numQubits, const std::vector<Q
 CircuitLayout GenerateCliffordUnitaryCircuit(
     std::uint64_t numQubits,
     unsigned int optimizationLevel,
-    std::optional<std::uint64_t> seed) {
+    std::uint64_t seed) {
   (void)CliffordUnitaryCircuitGenerationValidateWidth(numQubits);
   if (optimizationLevel > 1) {
     throw std::invalid_argument("Only optimization levels 0 and 1 are supported");

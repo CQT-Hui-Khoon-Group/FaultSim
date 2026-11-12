@@ -6,12 +6,8 @@
 /// - CircuitLocation data structure for tracking quantum operations
 /// - TrialData structure for fault injection and analysis
 /// - Parameter parsing and validation utilities
-/// - File I/O and configuration utilities
+/// - File input/output (I/O) and configuration utilities
 /// - Mathematical and statistical utility functions
-///
-/// The tests are designed to check utility functions that support
-/// the main simulation infrastructure, covering both data structure
-/// correctness and utility function reliability.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -19,25 +15,33 @@
 
 #include <Simulation/Experiment/ExperimentHelpers.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
+#include <Simulation/Utility/Process.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <execution>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <limits>
 #include <numeric>
+#include <random>
 #include <set>
 #include <sstream>
+#include <test_paths.hpp>
 #include <thread>
+#include <utility>
 #include <vector>
 
 ////////////////////////////////////////////////////////////
+/// @class UtilityTest
 /// @brief Test fixture for utility function and data structure tests
 ///
 /// Creates a temporary directory for file fixtures and removes it after each test.
@@ -46,15 +50,15 @@
 class UtilityTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Initialize the per-test fixtures and test environment.
+    /// @brief Initializes the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      testDir = std::filesystem::temp_directory_path() / "FaultSimTest";
+      testDir = GetTestScratchPath() / "FaultSimTest";
       std::filesystem::create_directories(testDir);
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Remove the temporary fixture directory and its contents.
+    /// @brief Removes the temporary fixture directory and its contents.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
       std::filesystem::remove_all(testDir);
@@ -67,7 +71,7 @@ class UtilityTest : public ::testing::Test {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify aggregate initialization preserves cycle, operation label, and qubit coordinates.
+/// @brief Aggregate initialization keeps the cycle, operation label and qubit coordinates of a circuit location.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, CircuitLocationConstruction) {
   CircuitLocation loc1{0, "CNOT", {{0, 1}, {2, 3}}};
@@ -86,7 +90,7 @@ TEST_F(UtilityTest, CircuitLocationConstruction) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify identical locations compare equal and changes to cycle or operation compare unequal.
+/// @brief Identical circuit locations compare equal, and a changed cycle or operation compares unequal.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, CircuitLocationEquality) {
   CircuitLocation loc1{0, "CNOT", {{0, 1}, {2, 3}}};
@@ -100,7 +104,7 @@ TEST_F(UtilityTest, CircuitLocationEquality) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify less-than and greater-than comparisons order three locations by cycle index.
+/// @brief Less-than and greater-than order three circuit locations by cycle index.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, CircuitLocationComparison) {
   CircuitLocation loc1{0, "CNOT", {{0, 1}}};
@@ -114,7 +118,7 @@ TEST_F(UtilityTest, CircuitLocationComparison) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify equal locations hash equally and the selected unequal example has a different hash.
+/// @brief Equal circuit locations hash equally, and the unequal example hashes differently.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, CircuitLocationHash) {
   CircuitLocation loc1{0, "CNOT", {{0, 1}, {2, 3}}};
@@ -127,7 +131,7 @@ TEST_F(UtilityTest, CircuitLocationHash) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify assigned trial statistics and a stored fault configuration can be retrieved.
+/// @brief A trial keeps its assigned statistics and stored fault configuration and counts one configuration.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, TrialDataConstruction) {
   TrialData data;
@@ -148,7 +152,7 @@ TEST_F(UtilityTest, TrialDataConstruction) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify configuration counting returns one for an empty trial and otherwise the stored count.
+/// @brief Configuration counting returns one for an empty trial and the stored count otherwise.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, TrialDataGetNumConfigs) {
   TrialData data;
@@ -203,21 +207,20 @@ TEST_F(UtilityTest, TrialDataSerialization) {
 /// @brief Cache invalidation follows RESET_CACHE flag.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ShouldInvalidateCacheFollowsResetFlag) {
-  const bool priorResetCache = RESET_CACHE;
   RESET_CACHE = false;
   EXPECT_FALSE(ShouldInvalidateCache());
 
   RESET_CACHE = true;
   EXPECT_TRUE(ShouldInvalidateCache());
-
-  RESET_CACHE = priorResetCache;
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Cache path clearing only removes a path once per process.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ClearCachePathDoesNotRemoveRegeneratedPathAgain) {
-  const std::filesystem::path cacheDir = testDir / "clear_cache_path";
+  // ClearCachePath remembers cleared paths for the whole process, so a repeated run needs its own folder.
+  static std::size_t invocation = 0;
+  const std::filesystem::path cacheDir = testDir / ("clear_cache_path_" + std::to_string(++invocation));
   std::filesystem::create_directories(cacheDir);
   const std::filesystem::path firstMarker = cacheDir / "first_marker.txt";
   {
@@ -242,6 +245,41 @@ TEST_F(UtilityTest, ClearCachePathDoesNotRemoveRegeneratedPathAgain) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief WriteFileAtomically creates the missing folder and writes the complete contents; a writer that throws
+///        propagates its exception, keeps the previous file unchanged and leaves no temporary file in the folder.
+////////////////////////////////////////////////////////////
+TEST_F(UtilityTest, WriteFileAtomicallyKeepsPreviousFileWhenWriterThrows) {
+  const std::filesystem::path folder = testDir / "atomic_write" / "nested";
+  const std::filesystem::path file = folder / "contents.bin";
+  const auto ReadContents = [&file] {
+    std::ifstream input(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+  };
+  const auto FolderEntries = [&folder] {
+    return std::distance(std::filesystem::directory_iterator(folder), std::filesystem::directory_iterator());
+  };
+
+  WriteFileAtomically(file, [](std::ostream& output) { output << "first"; });
+  EXPECT_EQ(ReadContents(), "first");
+  EXPECT_EQ(FolderEntries(), 1);
+
+  EXPECT_THROW(
+      WriteFileAtomically(
+          file,
+          [](std::ostream& output) {
+            output << "partial";
+            throw std::logic_error("writer failed");
+          }),
+      std::logic_error);
+  EXPECT_EQ(ReadContents(), "first");
+  EXPECT_EQ(FolderEntries(), 1);
+
+  WriteFileAtomically(file, [](std::ostream& output) { output << "second"; });
+  EXPECT_EQ(ReadContents(), "second");
+  EXPECT_EQ(FolderEntries(), 1);
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Clear-data target construction canonicalizes modules, submodules, and identifiers.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ConstructDataCacheClearTargetIdentifierCanonicalizesTargets) {
@@ -262,8 +300,6 @@ TEST_F(UtilityTest, ConstructDataCacheClearTargetIdentifierCanonicalizesTargets)
 /// @brief Clear-data matching handles broad modules, submodules, exact identifiers, and nested identifiers.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ShouldInvalidateDataCacheMatchesTargetForms) {
-  const auto priorTargets = CLEAR_DATA_TARGETS;
-
   CLEAR_DATA_TARGETS.clear();
   CLEAR_DATA_TARGETS.insert("Channel");
   EXPECT_TRUE(ShouldInvalidateDataCache("Channel", "Unitary(Z)"));
@@ -300,12 +336,10 @@ TEST_F(UtilityTest, ShouldInvalidateDataCacheMatchesTargetForms) {
   CLEAR_DATA_TARGETS.insert("Data");
   EXPECT_TRUE(ShouldInvalidateDataCache("Data", ""));
   EXPECT_FALSE(ShouldInvalidateDataCache("Channel", ""));
-
-  CLEAR_DATA_TARGETS = priorTargets;
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify aggregate initialization preserves the supplied fault-event fields.
+/// @brief Aggregate initialization keeps the supplied fault-event fields.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FaultEntryConstruction) {
   FaultEntry fault{0, "CNOT", {{0, 1}, {2, 3}}, {"bit_flip", "phase_flip"}, 0.1};
@@ -318,7 +352,7 @@ TEST_F(UtilityTest, FaultEntryConstruction) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify two fault entries can be stored together in an edge record.
+/// @brief An edge record holds two fault entries.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FaultEdgeDataConstruction) {
   FaultEntry fault1{0, "CNOT", {{0, 1}}, {"bit_flip"}, 0.1};
@@ -331,7 +365,7 @@ TEST_F(UtilityTest, FaultEdgeDataConstruction) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify a nonzero-probability edge converts to a positive weight below the penalty scale.
+/// @brief A nonzero-probability edge converts to a positive weight below the penalty scale.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FaultEdgeDataConversion) {
   FaultEntry fault{0, "CNOT", {{0, 1}}, {"bit_flip"}, 0.1};
@@ -344,7 +378,7 @@ TEST_F(UtilityTest, FaultEdgeDataConversion) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify the lower-probability fault produces the higher negative-log edge weight.
+/// @brief The lower-probability fault gives the higher negative-log edge weight.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FaultEdgeDataComparison) {
   FaultEntry fault1{0, "CNOT", {{0, 1}}, {"bit_flip"}, 0.1};
@@ -364,7 +398,7 @@ TEST_F(UtilityTest, FaultEdgeDataComparison) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify identifier parsing separates a component name from its argument text.
+/// @brief Identifier parsing separates a component name from its argument text.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierBasic) {
   auto result = ParseParameterizedIdentifier("Memory(+X)");
@@ -373,7 +407,7 @@ TEST_F(UtilityTest, ParseParameterizedIdentifierBasic) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify an unparameterized identifier returns an empty argument string.
+/// @brief An identifier without arguments parses to an empty argument string.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierNoArgs) {
   auto result = ParseParameterizedIdentifier("Memory");
@@ -382,7 +416,8 @@ TEST_F(UtilityTest, ParseParameterizedIdentifierNoArgs) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify physical metric display label.
+/// @brief Physical-metric labels name the worst-case channel infidelity for the bare and WRST forms and the average
+///        channel infidelity for AVG, and reject other forms.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, PhysicalMetricDisplayLabel) {
   EXPECT_EQ(PhysicalMetricDisplayLabel("ChannelInfidelity"), "Worst-Case Channel Infidelity");
@@ -395,7 +430,7 @@ TEST_F(UtilityTest, PhysicalMetricDisplayLabel) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify numeric string helpers classify whole tokens.
+/// @brief The integer and floating-point classifiers accept only whole finite tokens of their kind.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, NumericStringHelpersClassifyWholeTokens) {
   EXPECT_TRUE(IsInteger("50"));
@@ -417,7 +452,7 @@ TEST_F(UtilityTest, NumericStringHelpersClassifyWholeTokens) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify parse floating point rejects malformed or non finite tokens.
+/// @brief Floating-point parsing reads finite tokens and rejects malformed, empty and non-finite ones.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParseFloatingPointRejectsMalformedOrNonFiniteTokens) {
   EXPECT_DOUBLE_EQ(ParseFloatingPoint("1e-4", "test"), 1e-4);
@@ -430,7 +465,7 @@ TEST_F(UtilityTest, ParseFloatingPointRejectsMalformedOrNonFiniteTokens) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify parse size accepts only whole non negative tokens.
+/// @brief Size parsing accepts only whole nonnegative tokens without surrounding spaces and rejects overflow.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParseSizeAcceptsOnlyWholeNonNegativeTokens) {
   EXPECT_EQ(ParseSize("0", "test"), std::size_t{0});
@@ -449,7 +484,251 @@ TEST_F(UtilityTest, ParseSizeAcceptsOnlyWholeNonNegativeTokens) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify parse positive size rejects zero and malformed tokens.
+/// @brief Derived seeds are the 64-bit FNV-1a (Fowler-Noll-Vo) hash of the identity text, matching the published test
+///        vectors, and different identity texts give different seeds.
+////////////////////////////////////////////////////////////
+TEST_F(UtilityTest, DeriveSeedHashesTheIdentityText) {
+  EXPECT_EQ(DeriveSeed(""), FNV1A_64_OFFSET_BASIS);
+  EXPECT_EQ(DeriveSeed("a"), 0xaf63dc4c8601ec8cULL);
+  EXPECT_EQ(DeriveSeed("Random(Uniform|5|32|1|17)"), HashFnv1a64("Random(Uniform|5|32|1|17)"));
+  EXPECT_NE(DeriveSeed("Random(Uniform|5|32|1|17)"), DeriveSeed("Random(Uniform|5|32|1|18)"));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Each unit-interval draw is the top 53 bits of exactly one engine output scaled by 2^-53, so it lies in
+///        [0, 1) and repeats for the same seed.
+////////////////////////////////////////////////////////////
+TEST_F(UtilityTest, DrawUnitIntervalUsesTopBitsOfOneOutput) {
+  constexpr int mantissaBits = std::numeric_limits<double>::digits;
+  constexpr int discardedBits = std::numeric_limits<std::uint64_t>::digits - mantissaBits;
+  std::mt19937_64 engine(DeriveSeed("unit interval"));
+  std::mt19937_64 reference(DeriveSeed("unit interval"));
+  for (int draw = 0; draw < 1000; ++draw) {
+    const double value = DrawUnitInterval(engine);
+    EXPECT_EQ(value, std::ldexp(static_cast<double>(reference() >> discardedBits), -mantissaBits));
+    EXPECT_GE(value, 0.0);
+    EXPECT_LT(value, 1.0);
+  }
+  EXPECT_EQ(engine, reference);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Standard normal draws repeat for the same seed and have sample mean near zero and sample variance near one.
+////////////////////////////////////////////////////////////
+TEST_F(UtilityTest, DrawStandardNormalIsReproducibleAndStandard) {
+  constexpr std::size_t drawCount = 20000;
+  // At least five standard errors of the sample mean (0.007) and of the sample variance (0.01) for drawCount draws.
+  constexpr double sampleMomentTolerance = 0.05;
+  std::mt19937_64 engine(DeriveSeed("standard normal"));
+  std::mt19937_64 repeat(DeriveSeed("standard normal"));
+  double sum = 0.0;
+  double squareSum = 0.0;
+  for (std::size_t draw = 0; draw < drawCount; ++draw) {
+    const double value = DrawStandardNormal(engine);
+    EXPECT_EQ(value, DrawStandardNormal(repeat));
+    EXPECT_TRUE(std::isfinite(value));
+    sum += value;
+    squareSum += value * value;
+  }
+  // Each polar-method attempt takes two engine outputs and every draw makes at least one attempt. An attempt is
+  // accepted with probability pi/4, so draws take about 2.5 outputs on average; the search stops at eight per draw.
+  std::mt19937_64 advanced(DeriveSeed("standard normal"));
+  std::size_t consumedOutputs = 0;
+  while (advanced != engine && consumedOutputs < 4 * 2 * drawCount) {
+    advanced.discard(1);
+    ++consumedOutputs;
+  }
+  EXPECT_EQ(advanced, engine);
+  EXPECT_EQ(consumedOutputs % 2, 0U);
+  EXPECT_GE(consumedOutputs, 2 * drawCount);
+  const double mean = sum / drawCount;
+  EXPECT_NEAR(mean, 0.0, sampleMomentTolerance);
+  EXPECT_NEAR(squareSum / drawCount - mean * mean, 1.0, sampleMomentTolerance);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Counts the representable doubles between two finite values of any sign.
+///
+/// @param first First value.
+/// @param second Second value.
+/// @return Distance in units in the last place.
+////////////////////////////////////////////////////////////
+static std::uint64_t TestUtilityUlpDistance(double first, double second) {
+  const auto Ordered = [](double value) {
+    const auto bits = std::bit_cast<std::int64_t>(value);
+    return (bits < 0) ? std::numeric_limits<std::int64_t>::min() - bits : bits;
+  };
+  const std::int64_t firstOrdered = Ordered(first);
+  const std::int64_t secondOrdered = Ordered(second);
+  return (firstOrdered > secondOrdered) ? static_cast<std::uint64_t>(firstOrdered) - secondOrdered
+                                        : static_cast<std::uint64_t>(secondOrdered) - firstOrdered;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief The portable helpers reproduce, bit for bit, the values of the Python reference port of mt19937_64,
+///        DeriveSeed, DrawUnitInterval, DrawIndex, PortableLog and DrawStandardNormal, and the default
+///        std::mt19937_64 gives the value the C++ standard specifies for its 10000th output.
+////////////////////////////////////////////////////////////
+TEST_F(UtilityTest, PortableDrawsMatchTheReferenceExactly) {
+  std::mt19937_64 standardEngine;
+  standardEngine.discard(9999);
+  EXPECT_EQ(standardEngine(), 9981545732273789042ULL);
+
+  EXPECT_EQ(DeriveSeed("Random(Uniform|5|32|1|17)"), 8582984287495364262ULL);
+  EXPECT_EQ(DeriveSeed("Nonunitary(2|0)"), 7829120622119341705ULL);
+
+  ////////////////////////////////////////////////////////////
+  /// @struct ReferenceDraws
+  /// @brief Reference draws for one identity text.
+  ////////////////////////////////////////////////////////////
+  struct ReferenceDraws {
+      ////////////////////////////////////////////////////////////
+      /// @brief Identity text whose DeriveSeed() seeds each engine.
+      ////////////////////////////////////////////////////////////
+      std::string identity;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief First DrawUnitInterval() values.
+      ////////////////////////////////////////////////////////////
+      std::array<double, 4> unitInterval;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief First DrawIndex() values for a count of 24.
+      ////////////////////////////////////////////////////////////
+      std::array<std::size_t, 6> smallIndex;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief First DrawIndex() values for a count of 2^63 + 1, which rejects about half of all outputs.
+      ////////////////////////////////////////////////////////////
+      std::array<std::size_t, 4> largeIndex;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief First DrawStandardNormal() values.
+      ////////////////////////////////////////////////////////////
+      std::array<double, 4> standardNormal;
+  };
+  const std::array<ReferenceDraws, 2> references = {
+      ReferenceDraws{
+          "Random(Uniform|5|32|1|17)",
+          {0x1.9d1bedcc4e7e6p-1, 0x1.13cbe51931e28p-2, 0x1.5a2643699ea5cp-3, 0x1.f29ca9aec8efap-2},
+          {5, 19, 11, 2, 19, 17},
+          {4968307419269081035ULL, 3117837213393795443ULL, 8982194623853882474ULL, 975853199481983993ULL},
+          {0x1.a4c77c2fdb570p-1, -0x1.4849fbf528c44p+0, 0x1.595abf4ee62e0p-1, -0x1.252666e15ec52p-1}},
+      ReferenceDraws{
+          "Nonunitary(2|0)",
+          {0x1.2e09e68a31bbep-2, 0x1.93f5d95181786p-2, 0x1.a406171c59689p-1, 0x1.a5d0aa413d046p-1},
+          {10, 0, 0, 13, 6, 17},
+          {5441045038864727026ULL, 7277102677666701168ULL, 3021518447980940046ULL, 4296678370201595465ULL},
+          {-0x1.9083e9399f306p+0, 0x1.b788d2361e242p-2, -0x1.38e295ae0a328p-1, -0x1.0f4f54b032c90p-1}}};
+  const std::size_t largeCount = (std::size_t{1} << 63) + 1;
+  for (const auto& reference : references) {
+    std::mt19937_64 unitEngine(DeriveSeed(reference.identity));
+    for (const double expected : reference.unitInterval) {
+      EXPECT_EQ(DrawUnitInterval(unitEngine), expected) << reference.identity;
+    }
+    std::mt19937_64 smallEngine(DeriveSeed(reference.identity));
+    for (const std::size_t expected : reference.smallIndex) {
+      EXPECT_EQ(DrawIndex(smallEngine, 24), expected) << reference.identity;
+    }
+    std::mt19937_64 largeEngine(DeriveSeed(reference.identity));
+    for (const std::size_t expected : reference.largeIndex) {
+      EXPECT_EQ(DrawIndex(largeEngine, largeCount), expected) << reference.identity;
+    }
+    std::mt19937_64 normalEngine(DeriveSeed(reference.identity));
+    for (const double expected : reference.standardNormal) {
+      EXPECT_EQ(DrawStandardNormal(normalEngine), expected) << reference.identity;
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief PortableLog reproduces the Python reference bit for bit, stays within two units in the last place of
+///        std::log across normal and subnormal arguments, and rejects nonpositive or nonfinite arguments.
+////////////////////////////////////////////////////////////
+TEST_F(UtilityTest, PortableLogMatchesTheReferenceAndTheMathLibrary) {
+  const std::array<std::pair<double, double>, 11> references = {{
+      {1.0, 0.0},
+      {2.0, 0x1.62e42fefa39efp-1},
+      {0.5, -0x1.62e42fefa39efp-1},
+      {1.5, 0x1.9f323ecbf984cp-2},
+      {10.0, 0x1.26bb1bbb55516p+1},
+      {1.28, 0x1.f991c6cb3b37ap-3},
+      {1e-300, -0x1.5963447f87fb5p+9},
+      {std::numeric_limits<double>::denorm_min(), -0x1.74385446d71c3p+9},
+      {std::numeric_limits<double>::max(), 0x1.62e42fefa39efp+9},
+      {0.999999, -0x1.0c6f82d74d230p-20},
+      {1.000001, 0x1.0c6f713f33a1dp-20},
+  }};
+  for (const auto& [argument, expected] : references) {
+    EXPECT_EQ(PortableLog(argument), expected) << argument;
+  }
+
+  constexpr int stepsPerBinade = 37;
+  constexpr int exponentStride = 7;
+  std::uint64_t worstDistance = 0;
+  for (int exponent = std::numeric_limits<double>::min_exponent - std::numeric_limits<double>::digits;
+       exponent < std::numeric_limits<double>::max_exponent;
+       exponent += exponentStride) {
+    for (int step = 0; step < stepsPerBinade; ++step) {
+      const double argument = std::ldexp(1.0 + static_cast<double>(step) / stepsPerBinade, exponent);
+      if (argument > 0.0 && std::isfinite(argument)) {
+        worstDistance = std::max(worstDistance, TestUtilityUlpDistance(PortableLog(argument), std::log(argument)));
+      }
+    }
+  }
+  constexpr int nearOneSteps = 20000;
+  for (int step = -nearOneSteps; step <= nearOneSteps; ++step) {
+    const double argument = 1.0 + 1e-5 * step;
+    worstDistance = std::max(worstDistance, TestUtilityUlpDistance(PortableLog(argument), std::log(argument)));
+  }
+  EXPECT_LE(worstDistance, 2U);
+
+  for (const double invalid :
+       {0.0, -1.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+    EXPECT_THROW(PortableLog(invalid), std::invalid_argument) << invalid;
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Index draws reject a zero count, stay in range for small and very large counts, use one output when the
+///        count divides 2^64, repeat for the same seed, and fill every index of a small range about equally.
+////////////////////////////////////////////////////////////
+TEST_F(UtilityTest, DrawIndexIsUniformInRangeAndRejectsZero) {
+  std::mt19937_64 engine(DeriveSeed("index"));
+  EXPECT_THROW(DrawIndex(engine, 0), std::invalid_argument);
+
+  std::mt19937_64 single(DeriveSeed("index"));
+  std::mt19937_64 singleReference(DeriveSeed("index"));
+  for (int draw = 0; draw < 100; ++draw) {
+    EXPECT_EQ(DrawIndex(single, 1), 0U);
+    EXPECT_LT(DrawIndex(single, 8), 8U);
+  }
+  singleReference.discard(200);
+  EXPECT_EQ(single, singleReference);
+
+  const std::size_t largeCount = (std::size_t{1} << 63) + 1;
+  std::mt19937_64 repeat(DeriveSeed("index"));
+  for (int draw = 0; draw < 100; ++draw) {
+    const std::size_t index = DrawIndex(engine, largeCount);
+    EXPECT_LT(index, largeCount);
+    EXPECT_EQ(index, DrawIndex(repeat, largeCount));
+  }
+
+  constexpr std::size_t bucketCount = 3;
+  constexpr int drawsPerBucket = 10000;
+  // About 3.7 binomial standard deviations (82 draws) of one bucket's count.
+  constexpr double bucketCountRelativeTolerance = 0.03;
+  std::array<int, bucketCount> counts{};
+  for (std::size_t draw = 0; draw < bucketCount * drawsPerBucket; ++draw) {
+    ++counts.at(DrawIndex(engine, bucketCount));
+  }
+  for (const int count : counts) {
+    EXPECT_NEAR(count, drawsPerBucket, bucketCountRelativeTolerance * drawsPerBucket);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Positive-size parsing rejects zero, negative, malformed and overflowing tokens.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParsePositiveSizeRejectsZeroAndMalformedTokens) {
   EXPECT_EQ(ParsePositiveSize("1", "test"), std::size_t{1});
@@ -464,7 +743,8 @@ TEST_F(UtilityTest, ParsePositiveSizeRejectsZeroAndMalformedTokens) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify parse u int64 accepts only whole non negative tokens.
+/// @brief Unsigned 64-bit parsing accepts whole nonnegative tokens up to the maximum and rejects overflow, negative
+///        and malformed tokens.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParseUInt64AcceptsOnlyWholeNonNegativeTokens) {
   EXPECT_EQ(ParseUInt64("0", "test"), std::uint64_t{0});
@@ -479,7 +759,8 @@ TEST_F(UtilityTest, ParseUInt64AcceptsOnlyWholeNonNegativeTokens) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify parse positive u int64 rejects zero and overflow.
+/// @brief Positive unsigned 64-bit parsing accepts 1 to the maximum and rejects zero, overflow, negative and malformed
+///        tokens.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParsePositiveUInt64RejectsZeroAndOverflow) {
   EXPECT_EQ(ParsePositiveUInt64("1", "test"), std::uint64_t{1});
@@ -495,7 +776,8 @@ TEST_F(UtilityTest, ParsePositiveUInt64RejectsZeroAndOverflow) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify positive and non negative floating parsers enforce domains.
+/// @brief The positive floating-point parser rejects zero and below, the nonnegative one rejects values below zero,
+///        and both reject non-finite and malformed tokens.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, PositiveAndNonNegativeFloatingParsersEnforceDomains) {
   EXPECT_DOUBLE_EQ(ParsePositiveFloatingPoint("1e-4", "test"), 1e-4);
@@ -516,7 +798,7 @@ TEST_F(UtilityTest, PositiveAndNonNegativeFloatingParsersEnforceDomains) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify checked integer cast checks integral bounds.
+/// @brief Checked integer casts keep values inside the target range and throw std::overflow_error outside it.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, CheckedIntegerCastChecksIntegralBounds) {
   EXPECT_EQ(CheckedIntegerCast<std::uint8_t>(std::uint16_t{255}, "test"), std::uint8_t{255});
@@ -533,7 +815,7 @@ TEST_F(UtilityTest, CheckedIntegerCastChecksIntegralBounds) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify format log grouped point columns groups decades.
+/// @brief Log-grouped point columns put each decade in its own column.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FormatLogGroupedPointColumnsGroupsDecades) {
   const std::vector<double> points = {1e-5, 2e-5, 1e-4, 2e-4, 1e-3};
@@ -545,7 +827,7 @@ TEST_F(UtilityTest, FormatLogGroupedPointColumnsGroupsDecades) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify format log grouped point columns handles uneven columns.
+/// @brief Log-grouped point columns of different lengths stay aligned, with blank cells below the shorter ones.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FormatLogGroupedPointColumnsHandlesUnevenColumns) {
   const std::vector<double> points = {1e-5, 1e-4, 2e-4, 3e-4, 1e-3, 2e-3};
@@ -558,7 +840,7 @@ TEST_F(UtilityTest, FormatLogGroupedPointColumnsHandlesUnevenColumns) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify format log grouped point columns keeps exact powers in natural decade.
+/// @brief An exact power of ten starts its own decade column instead of joining the decade below.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FormatLogGroupedPointColumnsKeepsExactPowersInNaturalDecade) {
   const std::vector<double> points = {9e-5, 1e-4, 2e-4};
@@ -569,7 +851,7 @@ TEST_F(UtilityTest, FormatLogGroupedPointColumnsKeepsExactPowersInNaturalDecade)
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify format log grouped point columns uses requested precision.
+/// @brief Log-grouped point columns use the requested number of digits.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FormatLogGroupedPointColumnsUsesRequestedPrecision) {
   const std::vector<double> points = {1e-5, 1e-4};
@@ -578,7 +860,7 @@ TEST_F(UtilityTest, FormatLogGroupedPointColumnsUsesRequestedPrecision) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify format log grouped point columns handles single point and empty input.
+/// @brief One point formats as one cell, and no points format as an empty string.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FormatLogGroupedPointColumnsHandlesSinglePointAndEmptyInput) {
   EXPECT_EQ(FormatLogGroupedPointColumns({1e-5}), "  1.000e-05");
@@ -586,7 +868,7 @@ TEST_F(UtilityTest, FormatLogGroupedPointColumnsHandlesSinglePointAndEmptyInput)
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify format log grouped point columns keeps non positive values in leading column.
+/// @brief Zero and negative values share the leading column of log-grouped point columns.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, FormatLogGroupedPointColumnsKeepsNonPositiveValuesInLeadingColumn) {
   const std::vector<double> points = {-1.0, 0.0, 1e-5, 2e-5};
@@ -598,7 +880,8 @@ TEST_F(UtilityTest, FormatLogGroupedPointColumnsKeepsNonPositiveValuesInLeadingC
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify argument text is preserved with whitespace removed; no key-value interpretation is performed.
+/// @brief Identifier parsing keeps the argument text with all whitespace removed and does not interpret key-value
+///        pairs.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierComplexArgs) {
   auto result = ParseParameterizedIdentifier("Circuit(qubits=5, depth=10)");
@@ -608,7 +891,7 @@ TEST_F(UtilityTest, ParseParameterizedIdentifierComplexArgs) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Parse Parameterized Identifier Custom Brackets
+/// @brief ParseParameterizedIdentifier splits a name from arguments in custom square brackets.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierCustomBrackets) {
   auto result = ParseParameterizedIdentifier("Array[0,1,2]", "[]");
@@ -617,7 +900,7 @@ TEST_F(UtilityTest, ParseParameterizedIdentifierCustomBrackets) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Parse Parameterized Identifier Whitespace
+/// @brief ParseParameterizedIdentifier trims whitespace around the argument text.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierWhitespace) {
   auto result = ParseParameterizedIdentifier("Memory( +X )");
@@ -626,7 +909,20 @@ TEST_F(UtilityTest, ParseParameterizedIdentifierWhitespace) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Reject one-character bracket specifications.
+/// @brief Nested parentheses stay in the argument text, and empty parentheses give an empty argument.
+////////////////////////////////////////////////////////////
+TEST_F(UtilityTest, ParseParameterizedIdentifierEdgeCases) {
+  const auto nested = ParseParameterizedIdentifier("Memory((+X))");
+  EXPECT_EQ(nested.first, "Memory");
+  EXPECT_EQ(nested.second, "(+X)");
+
+  const auto empty = ParseParameterizedIdentifier("Memory()");
+  EXPECT_EQ(empty.first, "Memory");
+  EXPECT_TRUE(empty.second.empty());
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Rejects one-character bracket specifications.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ParseParameterizedIdentifierRejectsSingleCharacterBracketSpecifications) {
   EXPECT_THROW(ParseParameterizedIdentifier("Memory(+X", "("), std::invalid_argument);
@@ -634,7 +930,7 @@ TEST_F(UtilityTest, ParseParameterizedIdentifierRejectsSingleCharacterBracketSpe
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify comma splitting returns each of four fields in order.
+/// @brief Comma splitting returns each of four fields in order.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringEveryDelimiterBasic) {
   std::string input = "a,b,c,d";
@@ -648,7 +944,7 @@ TEST_F(UtilityTest, SplitStringEveryDelimiterBasic) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Split String Every Delimiter With Whitespace
+/// @brief SplitStringEveryDelimiter trims whitespace around every field.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringEveryDelimiterWithWhitespace) {
   std::string input = " a , b , c ";
@@ -661,7 +957,7 @@ TEST_F(UtilityTest, SplitStringEveryDelimiterWithWhitespace) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Split String Every Delimiter Empty
+/// @brief SplitStringEveryDelimiter returns one empty field for empty input.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringEveryDelimiterEmpty) {
   std::string input = "";
@@ -672,7 +968,7 @@ TEST_F(UtilityTest, SplitStringEveryDelimiterEmpty) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Split String Every Delimiter No Delimiter
+/// @brief SplitStringEveryDelimiter returns the whole input when it has no delimiter.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringEveryDelimiterNoDelimiter) {
   std::string input = "hello world";
@@ -683,7 +979,7 @@ TEST_F(UtilityTest, SplitStringEveryDelimiterNoDelimiter) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify splitting at an equals sign returns the key and value strings.
+/// @brief Splitting at an equals sign returns the key and value strings.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringFirstDelimiterBasic) {
   std::string input = "key=value";
@@ -694,7 +990,7 @@ TEST_F(UtilityTest, SplitStringFirstDelimiterBasic) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Split String First Delimiter With Whitespace
+/// @brief SplitStringFirstDelimiter trims whitespace around the key and the value.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringFirstDelimiterWithWhitespace) {
   std::string input = " key = value ";
@@ -705,7 +1001,7 @@ TEST_F(UtilityTest, SplitStringFirstDelimiterWithWhitespace) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Split String First Delimiter No Delimiter
+/// @brief SplitStringFirstDelimiter returns the whole input and an empty value when it has no delimiter.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringFirstDelimiterNoDelimiter) {
   std::string input = "hello world";
@@ -716,7 +1012,7 @@ TEST_F(UtilityTest, SplitStringFirstDelimiterNoDelimiter) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Split String First Delimiter Multiple Delimiters
+/// @brief SplitStringFirstDelimiter splits only at the first of several delimiters.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, SplitStringFirstDelimiterMultipleDelimiters) {
   std::string input = "a=b=c";
@@ -727,7 +1023,7 @@ TEST_F(UtilityTest, SplitStringFirstDelimiterMultipleDelimiters) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify equal pairs hash equally and the selected unequal pair hashes differently.
+/// @brief Equal pairs hash equally, and the unequal example pair hashes differently.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, PairHash) {
   std::pair<int, std::string> p1{1, "test"};
@@ -740,7 +1036,7 @@ TEST_F(UtilityTest, PairHash) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify equal vectors hash equally and the selected unequal vector hashes differently.
+/// @brief Equal vectors hash equally, and the unequal example vector hashes differently.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, VectorHash) {
   std::vector<std::uint16_t> v1{1, 2, 3};
@@ -753,7 +1049,7 @@ TEST_F(UtilityTest, VectorHash) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify equal nested tuples hash equally and a changed first element changes this example hash.
+/// @brief Equal nested tuples hash equally, and changing the first element changes the example's hash.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, TupleHash) {
   auto t1 = std::make_tuple(1, "test", std::vector<std::uint16_t>{1, 2}, std::vector<std::uint16_t>{3, 4});
@@ -766,7 +1062,7 @@ TEST_F(UtilityTest, TupleHash) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify two identical stabilizer records produce equal hashes.
+/// @brief Two identical stabilizer records hash equally.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, StabilizerHash) {
   std::vector<QubitCoordinates> ancillary{{0, 1}};
@@ -782,7 +1078,7 @@ TEST_F(UtilityTest, StabilizerHash) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify strict lexicographic ordering for equal, differing, and prefix vectors.
+/// @brief Vectors order strictly and lexicographically when equal, differing or one a prefix of the other.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, VectorComparison) {
   std::vector<int> v1{1, 2, 3};
@@ -799,7 +1095,7 @@ TEST_F(UtilityTest, VectorComparison) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify scientific formatting rounds the example to three digits after the decimal point.
+/// @brief Scientific formatting rounds the example to three digits after the decimal point.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ToScientificString) {
   double value = 1.23456e-5;
@@ -809,7 +1105,7 @@ TEST_F(UtilityTest, ToScientificString) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief To Scientific String Precision
+/// @brief ToScientificString output depends on the requested precision.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ToScientificStringPrecision) {
   double value = 1.23456e-5;
@@ -820,7 +1116,7 @@ TEST_F(UtilityTest, ToScientificStringPrecision) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify to scientific string near unity preserves visible deviation.
+/// @brief Scientific formatting of a value just below one keeps enough digits to show its deviation from one.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ToScientificStringNearUnityPreservesVisibleDeviation) {
   const std::string result = ToScientificString(0.9999985);
@@ -829,7 +1125,7 @@ TEST_F(UtilityTest, ToScientificStringNearUnityPreservesVisibleDeviation) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify to scientific string near unity adapts to deviation scale.
+/// @brief Scientific formatting near one uses more digits the smaller the deviation from one.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ToScientificStringNearUnityAdaptsToDeviationScale) {
   const std::string result1 = ToScientificString(0.99998);
@@ -840,7 +1136,7 @@ TEST_F(UtilityTest, ToScientificStringNearUnityAdaptsToDeviationScale) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify to scientific string unity and tolerance remain compact.
+/// @brief Scientific formatting of one, and of a value within rounding of one, uses the default three digits.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ToScientificStringUnityAndToleranceRemainCompact) {
   const std::string exactUnity = ToScientificString(1.0);
@@ -851,7 +1147,7 @@ TEST_F(UtilityTest, ToScientificStringUnityAndToleranceRemainCompact) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify to scientific string non near unity below one remains compact.
+/// @brief Scientific formatting of a value below one but not near it uses the default three digits.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ToScientificStringNonNearUnityBelowOneRemainsCompact) {
   const std::string result = ToScientificString(0.95);
@@ -860,7 +1156,7 @@ TEST_F(UtilityTest, ToScientificStringNonNearUnityBelowOneRemainsCompact) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify numeric text I/O preserves column dimensions and selected cells of a three-column fixture.
+/// @brief Numeric text input/output (I/O) keeps the column dimensions and selected cells of a three-column fixture.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, WriteDataAndReadData) {
   std::vector<std::vector<double>> columns = {{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}, {7.0, 8.0, 9.0}};
@@ -897,7 +1193,7 @@ TEST_F(UtilityTest, WriteDataPreservesAdjacentLargeFaultCounts) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Write Data Empty Columns
+/// @brief WriteData writes no file for empty columns.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, WriteDataEmptyColumns) {
   std::vector<std::vector<double>> empty;
@@ -909,7 +1205,7 @@ TEST_F(UtilityTest, WriteDataEmptyColumns) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Write Data Mismatched Columns
+/// @brief WriteData rejects columns of different lengths.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, WriteDataMismatchedColumns) {
   std::vector<std::vector<double>> mismatched = {
@@ -921,7 +1217,7 @@ TEST_F(UtilityTest, WriteDataMismatchedColumns) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Read Data Nonexistent File
+/// @brief ReadData rejects a missing file.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ReadDataNonexistentFile) {
   std::filesystem::path filename = testDir / "nonexistent.txt";
@@ -929,7 +1225,8 @@ TEST_F(UtilityTest, ReadDataNonexistentFile) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify exact lookup and midpoint interpolation of mean, variance, and confidence bounds.
+/// @brief Statistics lookup returns stored values exactly and interpolates mean, variance and confidence bounds at a
+///        midpoint.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, InterpolateFromFile) {
   std::filesystem::path filename = testDir / "interpolation_data.txt";
@@ -953,7 +1250,7 @@ TEST_F(UtilityTest, InterpolateFromFile) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Interpolate From File Out Of Range
+/// @brief InterpolateFromFile rejects coordinates outside the stored range.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, InterpolateFromFileOutOfRange) {
   std::filesystem::path filename = testDir / "interpolation_data.txt";
@@ -997,41 +1294,7 @@ TEST_F(UtilityTest, InterpolateFromFileRoundedEndpoints) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify a saved modification timestamp matches initially and differs after a delayed file append.
-////////////////////////////////////////////////////////////
-TEST_F(UtilityTest, FileTimestampFunctions) {
-  std::filesystem::path refFile = testDir / "reference.txt";
-  std::filesystem::path timestampFile = testDir / "timestamp.bin";
-
-  std::ofstream(refFile) << "test content";
-
-  EXPECT_NO_THROW(WriteFileTimestamp(refFile, timestampFile));
-  EXPECT_TRUE(std::filesystem::exists(timestampFile));
-
-  EXPECT_TRUE(FileTimestampMatches(refFile, timestampFile));
-
-  // Modify reference file
-  // std::time_t has 1-second resolution, so we need to wait at least 1 second
-  std::this_thread::sleep_for(std::chrono::seconds(1));
-  std::ofstream(refFile, std::ios::app) << "more content";
-
-  // Timestamp should no longer match after waiting for file system to update
-  EXPECT_FALSE(FileTimestampMatches(refFile, timestampFile));
-}
-
-////////////////////////////////////////////////////////////
-/// @brief File Timestamp Nonexistent Files
-////////////////////////////////////////////////////////////
-TEST_F(UtilityTest, FileTimestampNonexistentFiles) {
-  std::filesystem::path refFile = testDir / "nonexistent.txt";
-  std::filesystem::path timestampFile = testDir / "timestamp.bin";
-
-  EXPECT_FALSE(FileTimestampMatches(refFile, timestampFile));
-  EXPECT_THROW(WriteFileTimestamp(refFile, timestampFile), std::runtime_error);
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Verify stratified-statistics I/O preserves nested key counts and selected statistics fields.
+/// @brief Stratified-statistics I/O keeps nested key counts and selected statistics fields.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, WriteAndReadStratifiedRejectionResults) {
   std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> results;
@@ -1059,7 +1322,7 @@ TEST_F(UtilityTest, WriteAndReadStratifiedRejectionResults) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify ExperimentStats binary I/O preserves every named statistics field.
+/// @brief ExperimentStats binary I/O keeps every named statistics field.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, WriteAndReadExperimentStats) {
   ExperimentStats data{1.1, 2.2, 3.3, 4.4, 5.5, 6.6, 7.7, 8.8, 0.2, 0.9};
@@ -1121,7 +1384,7 @@ TEST_F(UtilityTest, RejectsStratifiedResultsWithOtherRecordWidth) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify SumExperimentStats adds all eight named statistics fields across three records.
+/// @brief SumExperimentStats adds all eight named statistics fields across three records.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, SumExperimentStatsAddsEveryField) {
   std::vector<ExperimentStats> tuples = {
@@ -1141,22 +1404,9 @@ TEST_F(UtilityTest, SumExperimentStatsAddsEveryField) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify representative operation labels belong to their expected operation sets.
+/// @brief Representative operation labels belong to their expected operation sets.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ConstantSets) {
-  EXPECT_TRUE(
-      SQ_NI_STABILIZER_OPERATIONS.end() !=
-      std::find(SQ_NI_STABILIZER_OPERATIONS.begin(), SQ_NI_STABILIZER_OPERATIONS.end(), "X"));
-  EXPECT_TRUE(
-      SQ_NI_STABILIZER_OPERATIONS.end() !=
-      std::find(SQ_NI_STABILIZER_OPERATIONS.begin(), SQ_NI_STABILIZER_OPERATIONS.end(), "Y"));
-  EXPECT_TRUE(
-      SQ_NI_STABILIZER_OPERATIONS.end() !=
-      std::find(SQ_NI_STABILIZER_OPERATIONS.begin(), SQ_NI_STABILIZER_OPERATIONS.end(), "Z"));
-  EXPECT_TRUE(
-      SQ_NI_STABILIZER_OPERATIONS.end() ==
-      std::find(SQ_NI_STABILIZER_OPERATIONS.begin(), SQ_NI_STABILIZER_OPERATIONS.end(), "I"));
-
   EXPECT_TRUE(SQ_CLIFFORD_OPERATIONS.find("H") != SQ_CLIFFORD_OPERATIONS.end());
   EXPECT_TRUE(SQ_CLIFFORD_OPERATIONS.find("V") != SQ_CLIFFORD_OPERATIONS.end());
 
@@ -1328,7 +1578,7 @@ TEST_F(UtilityTest, TwoQubitCliffordPrimitiveExpansionMatchesStabilizerConjugati
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify coordinate, instruction-cycle, and circuit-layout aliases store their expected elements.
+/// @brief Coordinate, instruction-cycle and circuit-layout aliases store their expected elements.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, TypeAliases) {
   QubitCoordinates coords{0, 1, 2};
@@ -1350,7 +1600,8 @@ TEST_F(UtilityTest, TypeAliases) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify construct parameterized identifier filesystem safe flag sanitizes parameters.
+/// @brief The file-system-safe form of a parameterized identifier replaces path separators and punctuation, matching
+///        SanitizeFilenameToken of the plain form.
 ////////////////////////////////////////////////////////////
 TEST_F(UtilityTest, ConstructParameterizedIdentifierFilesystemSafeFlagSanitizesParameters) {
   const std::string raw = ConstructParameterizedIdentifier("CircuitFile", "/tmp/a/bell_pair.stim");
@@ -1358,20 +1609,20 @@ TEST_F(UtilityTest, ConstructParameterizedIdentifierFilesystemSafeFlagSanitizesP
 
   EXPECT_EQ(raw, "CircuitFile(/tmp/a/bell_pair.stim)");
   EXPECT_EQ(safe, "CircuitFile__tmp_a_bell_pair_stim_");
-  EXPECT_EQ(FilesystemPathSanitizer(raw), safe);
+  EXPECT_EQ(SanitizeFilenameToken(raw), safe);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief PickRandomStabilizers samples without replacement.
 ////////////////////////////////////////////////////////////
-TEST_F(UtilityTest, PickRandomStabilizers_UniqueWithoutReplacement) {
+TEST_F(UtilityTest, PickRandomStabilizersUniqueWithoutReplacement) {
   const PauliOperator a{false, {{{0}, 'X'}}};
   const PauliOperator b{false, {{{1}, 'Z'}}};
   const PauliOperator c{false, {{{0}, 'Y'}, {{1}, 'Y'}}};
   const std::vector<PauliOperator> pool = {a, b, c};
 
-  std::mt19937 rng(7);
-  const auto picked = PickRandomStabilizers(pool, 2, rng);
+  std::mt19937_64 engine(7);
+  const auto picked = PickRandomStabilizers(pool, 2, engine);
   ASSERT_EQ(picked.size(), 2u);
   EXPECT_NE(picked[0].second, picked[1].second);
   for (const auto& pauli : picked) {
@@ -1380,27 +1631,61 @@ TEST_F(UtilityTest, PickRandomStabilizers_UniqueWithoutReplacement) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief PickRandomStabilizers takes the first steps of a forward Fisher-Yates shuffle drawn with DrawIndex(), so
+///        the picks and the engine state after them match a step-by-step reference, and every ordered pair of
+///        distinct pool entries is reached by some seed.
+////////////////////////////////////////////////////////////
+TEST_F(UtilityTest, PickRandomStabilizersFollowsPortableFisherYatesDraws) {
+  const PauliOperator a{false, {{{0}, 'X'}}};
+  const PauliOperator b{false, {{{1}, 'Z'}}};
+  const PauliOperator c{false, {{{0}, 'Y'}, {{1}, 'Y'}}};
+  const std::vector<PauliOperator> pool = {a, b, c};
+  constexpr std::size_t pickCount = 2;
+  constexpr std::size_t seedCount = 64;
+  constexpr std::size_t orderedPairCount = 6;
+
+  std::set<std::pair<std::size_t, std::size_t>> orderedPairs;
+  for (std::size_t seed = 0; seed < seedCount; ++seed) {
+    SCOPED_TRACE(seed);
+    std::mt19937_64 engine(DeriveSeed("PickRandomStabilizers(" + std::to_string(seed) + ")"));
+    std::mt19937_64 reference = engine;
+    const auto picked = PickRandomStabilizers(pool, pickCount, engine);
+
+    std::vector<std::size_t> order = {0, 1, 2};
+    std::vector<PauliOperator> expected;
+    for (std::size_t step = 0; step < pickCount; ++step) {
+      std::swap(order[step], order[step + DrawIndex(reference, order.size() - step)]);
+      expected.push_back(pool[order[step]]);
+    }
+    EXPECT_EQ(picked, expected);
+    EXPECT_TRUE(engine == reference);
+    orderedPairs.emplace(order[0], order[1]);
+  }
+  EXPECT_EQ(orderedPairs.size(), orderedPairCount);
+}
+
+////////////////////////////////////////////////////////////
 /// @brief PickRandomStabilizers throws when count exceeds pool size.
 ////////////////////////////////////////////////////////////
-TEST_F(UtilityTest, PickRandomStabilizers_ThrowsWhenCountExceedsPool) {
+TEST_F(UtilityTest, PickRandomStabilizersThrowsWhenCountExceedsPool) {
   const PauliOperator a{false, {{{0}, 'X'}}};
-  std::mt19937 rng(1);
-  EXPECT_THROW(PickRandomStabilizers({a}, 2, rng), std::invalid_argument);
+  std::mt19937_64 engine(1);
+  EXPECT_THROW(PickRandomStabilizers({a}, 2, engine), std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Standard parallel algorithms run a 256-element loop on several threads.
 ///
 /// Trials, collation and rendering rely on `std::execution::par` and `par_unseq` over loops of a few
-/// hundred elements. A standard library that runs such loops on one thread (libstdc++ without TBB,
-/// or libc++, which splits loops into 256-element chunks) must fail here. The thread that runs element 0
-/// waits up to 5 seconds until a second thread has run an element, so worker threads that start or are
-/// scheduled late (under emulation or on a loaded machine) still take part. A library that runs the loop
+/// hundred elements. A standard library that runs such loops on one thread (libstdc++ without oneAPI Threading
+/// Building Blocks (TBB), or libc++, which splits loops into 256-element chunks) must fail here. The thread that
+/// runs element 0 waits up to 5 seconds until a second thread has run an element, so worker threads that start or
+/// are scheduled late (under emulation or on a loaded machine) still take part. A library that runs the loop
 /// on one thread waits the full 5 seconds and fails.
 ////////////////////////////////////////////////////////////
 TEST(ParallelExecutionTest, StandardPoliciesUseSeveralThreads) {
-  if (std::thread::hardware_concurrency() < 2) {
-    GTEST_SKIP() << "Needs at least two hardware threads.";
+  if (UsableCoreCount() < 2) {
+    GTEST_SKIP() << "Needs at least two usable cores.";
   }
   const auto CountThreads = [](const auto& policy) {
     std::vector<std::size_t> indices(256);

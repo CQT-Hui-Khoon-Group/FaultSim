@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file test_clifford_unitary_circuit_generation.cpp
-/// @brief Native Clifford construction, uniformity, unitary, and integration regressions.
+/// @brief Native Clifford construction, uniformity, unitary, and integration tests.
 ///
 /// Validates the generated symplectic transformations and their H/S/CX circuits.
 /// Tests cover sampling, unitary equivalence, simplification and integration with
@@ -22,7 +22,6 @@
 #include <bit>
 #include <cstdint>
 #include <gtest/gtest.h>
-#include <iostream>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -35,7 +34,12 @@
 #include <unordered_set>
 
 ////////////////////////////////////////////////////////////
-/// @brief Report a nonfatal GoogleTest failure when a condition is false.
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Reports a nonfatal GoogleTest failure when a condition is false.
 ///
 /// @param condition Condition required to hold.
 /// @param message Failure diagnostic text.
@@ -45,12 +49,13 @@ static void TestCliffordUnitaryCircuitGenerationCheck(bool condition, const char
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Require a callable to throw std::invalid_argument.
+/// @brief Requires a callable to throw std::invalid_argument.
 ///
+/// @tparam Function Callable type taking no arguments.
 /// @param function Callable expected to reject its input.
 ////////////////////////////////////////////////////////////
 template <typename Function>
-void Rejects(Function function) {
+static void Rejects(Function function) {
   EXPECT_THROW(function(), std::invalid_argument);
 }
 
@@ -63,7 +68,7 @@ void Rejects(Function function) {
 using TestCliffordUnitaryCircuitGenerationPauliImage = std::array<std::uint64_t, 3>;
 
 ////////////////////////////////////////////////////////////
-/// @brief Propagate all X/Z generators through an H/S/CX operation list.
+/// @brief Propagates all X/Z generators through an H/S/CX operation list.
 ///
 /// @param n Number of qubits, at most 64 for this packed test helper.
 /// @param operations Valid ordered H/S/CX operations on the register.
@@ -103,7 +108,7 @@ static std::vector<TestCliffordUnitaryCircuitGenerationPauliImage> TestCliffordU
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Construct packed Bravyi–Maslov layers representing the identity.
+/// @brief Constructs packed Bravyi–Maslov layers representing the identity.
 ///
 /// @param n Number of qubits.
 /// @return Identity permutation and delta matrices with all other fields zero.
@@ -130,7 +135,7 @@ static BravyiMaslovLayers TestCliffordUnitaryCircuitGenerationIdentityLayers(std
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check identity layers, permutation orientation, and Pauli sign expansion.
+/// @brief Checks identity layers, permutation orientation, and Pauli sign expansion.
 ////////////////////////////////////////////////////////////
 TEST(CliffordUnitaryCircuitGeneration, Construction) {
   auto layers = TestCliffordUnitaryCircuitGenerationIdentityLayers(3);
@@ -175,7 +180,7 @@ TEST(CliffordUnitaryCircuitGeneration, Construction) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check cancellation examples, dependency blocking, and execution-cycle assignment.
+/// @brief Checks cancellation examples, dependency blocking, and execution-cycle assignment.
 ////////////////////////////////////////////////////////////
 TEST(CliffordUnitaryCircuitGeneration, OptimizerAndSchedule) {
   std::vector<QuantumOperation> operations = {{OPERATION_H, {0}}, {OPERATION_S, {1}}, {OPERATION_H, {0}}};
@@ -217,12 +222,12 @@ TEST(CliffordUnitaryCircuitGeneration, OptimizerAndSchedule) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Reject malformed operations and packed layers without partially modifying the input.
+/// @brief Rejects malformed operations and packed layers without partially modifying the input.
 ////////////////////////////////////////////////////////////
 TEST(CliffordUnitaryCircuitGeneration, Validation) {
-  Rejects([] { SampleBravyiMaslovLayers(0); });
-  Rejects([] { SampleBravyiMaslovLayers(std::uint64_t{1} << 32); });
-  Rejects([] { GenerateCliffordUnitaryCircuit(2, 2); });
+  Rejects([] { SampleBravyiMaslovLayers(0, 0); });
+  Rejects([] { SampleBravyiMaslovLayers(std::uint64_t{1} << 32, 0); });
+  Rejects([] { GenerateCliffordUnitaryCircuit(2, 2, 0); });
   for (const auto& operation : std::vector<QuantumOperation>{
            {99, {0}},
            {OPERATION_H, {}},
@@ -257,7 +262,7 @@ TEST(CliffordUnitaryCircuitGeneration, Validation) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check seeded generation, optimizer idempotence, and signed-generator preservation.
+/// @brief Checks seeded generation, optimizer idempotence, and signed-generator preservation.
 ////////////////////////////////////////////////////////////
 TEST(CliffordUnitaryCircuitGeneration, RandomProperties) {
   for (const auto n : {1U, 2U, 3U, 5U, 10U, 20U}) {
@@ -297,7 +302,7 @@ TEST(CliffordUnitaryCircuitGeneration, RandomProperties) {
     TestCliffordUnitaryCircuitGenerationCheck(
         before == TestCliffordUnitaryCircuitGenerationSignedImages(5, operations), "Random-word signed equivalence");
   }
-  // Fixed-seed distribution regression: n=1 has 24 equally likely Cliffords.
+  // Fixed-seed distribution check: n=1 has 24 equally likely Cliffords.
   // The loose 8-standard-deviation threshold can detect gross bias but cannot establish uniformity.
   std::map<std::vector<TestCliffordUnitaryCircuitGenerationPauliImage>, unsigned int> frequencies;
   unsigned int hadamards = 0;
@@ -310,11 +315,12 @@ TEST(CliffordUnitaryCircuitGeneration, RandomProperties) {
   TestCliffordUnitaryCircuitGenerationCheck(frequencies.size() == 24, "Single-qubit sampler must cover all Cliffords");
   for (const auto& [image, count] : frequencies) {
     (void)image;
-    TestCliffordUnitaryCircuitGenerationCheck(count > 750 && count < 1250, "Single-qubit distribution regression");
+    TestCliffordUnitaryCircuitGenerationCheck(count > 750 && count < 1250, "Single-qubit distribution bias");
   }
   TestCliffordUnitaryCircuitGenerationCheck(hadamards > 15000 && hadamards < 17000, "Quantum-Mallows n=1 has P(H)=2/3");
-  // At the first n=2 draw the corrected ascending-rank Mallows weights are 1:2:4:8.
-  // This checks the actual RNG-to-rank mapping; exact group enumeration is below.
+  // At the first n=2 draw the ascending-rank Mallows weights are 1:2:4:8.
+  // This checks the actual mapping from random number generator (RNG) draws to ranks; exact group enumeration is
+  // below.
   std::array<unsigned int, 4> mallowsCounts{};
   for (unsigned int seed = 0; seed < 60000; ++seed) {
     const auto layers = SampleBravyiMaslovLayers(2, seed);
@@ -327,23 +333,19 @@ TEST(CliffordUnitaryCircuitGeneration, RandomProperties) {
     const auto expected = 4000U << exponent;
     TestCliffordUnitaryCircuitGenerationCheck(
         mallowsCounts[exponent] > expected - 1200 && mallowsCounts[exponent] < expected + 1200,
-        "Corrected two-qubit Mallows weights");
+        "Two-qubit Mallows weights");
   }
   for (const auto n : {63U, 64U, 65U, 127U, 128U, 1024U}) {
     const auto layers = SampleBravyiMaslovLayers(n, 73);
     TestCliffordUnitaryCircuitGenerationCheck(layers.hadamards.size() == (n + 63U) / 64U, "Packed-bit vector width");
     TestCliffordUnitaryCircuitGenerationCheck(layers.gamma1.size() == n * ((n + 63U) / 64U), "Packed matrix stride");
   }
-  // Execute the omitted-seed overloads. Identity and repeated samples are legal,
-  // so neither non-emptiness nor inequality is a valid random-seed assertion.
-  (void)GenerateCliffordUnitaryCircuit(5);
-  (void)GenerateCliffordUnitaryCircuit(5, 0);
 }
 
 static_assert(std::is_same_v<QuantumOperation, std::pair<std::uint32_t, std::vector<std::uint32_t>>>);
 
 ////////////////////////////////////////////////////////////
-/// @brief Read one bit from a packed 64-bit word vector.
+/// @brief Reads one bit from a packed 64-bit word vector.
 ///
 /// @param bits Packed bit-vector words.
 /// @param index Zero-based bit index.
@@ -354,7 +356,7 @@ static bool TestCliffordUnitaryCircuitGenerationPackedBit(const std::vector<std:
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Read a matrix bit using the padded row stride.
+/// @brief Reads a matrix bit using the padded row stride.
 ///
 /// @param matrix Packed binary matrix.
 /// @param n Number of qubits.
@@ -371,7 +373,7 @@ static bool TestCliffordUnitaryCircuitGenerationLayerBit(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build positive single-qubit X generators followed by Z generators.
+/// @brief Builds positive single-qubit X generators followed by Z generators.
 ///
 /// @param n Number of qubits.
 /// @return The 2n generators in X-then-Z order.
@@ -387,7 +389,7 @@ static std::vector<PauliOperator> TestCliffordUnitaryCircuitGenerationPauliGener
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Append a reference CX/CZ/S realization of one Borel layer.
+/// @brief Appends a reference CX/CZ/S realization of one Borel layer.
 ///
 /// @param layout Instruction layout to inspect or construct.
 /// @param n Number of qubits.
@@ -419,7 +421,7 @@ static void TestCliffordUnitaryCircuitGenerationAppendReferenceBorel(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Compute reference generator images independently of the native gate emitter.
+/// @brief Computes reference generator images independently of the native gate emitter.
 ///
 /// @param layers Canonical Bravyi–Maslov layer data.
 /// @return Signed generator images under the supplied canonical layers.
@@ -463,6 +465,7 @@ static std::vector<PauliOperator> TestCliffordUnitaryCircuitGenerationIntendedSi
 // Exhaustively enumerate the canonical free bits for small n.
 
 ////////////////////////////////////////////////////////////
+/// @struct TestCliffordUnitaryCircuitGenerationFreeLayerBit
 /// @brief One independent packed-matrix bit in a Clifford parameterization.
 ////////////////////////////////////////////////////////////
 struct TestCliffordUnitaryCircuitGenerationFreeLayerBit {
@@ -488,7 +491,7 @@ struct TestCliffordUnitaryCircuitGenerationFreeLayerBit {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Enumerate matrix bits allowed by the Hadamard/permutation constraints.
+/// @brief Enumerates matrix bits allowed by the Hadamard/permutation constraints.
 ///
 /// @param layers Canonical Bravyi–Maslov layer data.
 /// @return Free bit descriptors, including whether a symmetric partner must be toggled.
@@ -520,7 +523,7 @@ static std::vector<TestCliffordUnitaryCircuitGenerationFreeLayerBit> TestCliffor
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Evaluate the exponent of the sampled Hadamard/permutation weight.
+/// @brief Evaluates the exponent of the sampled Hadamard/permutation weight.
 ///
 /// @param layers Canonical Bravyi–Maslov layer data.
 /// @return Integer exponent used in the exact parameterization-weight check.
@@ -539,7 +542,7 @@ static unsigned int TestCliffordUnitaryCircuitGenerationMallowsExponent(const Br
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Pack small-register generator images into a comparison key.
+/// @brief Packs small-register generator images into a comparison key.
 ///
 /// @param n Number of qubits.
 /// @param images X/Z generator images.
@@ -561,7 +564,7 @@ static std::uint64_t TestCliffordUnitaryCircuitGenerationImageKey(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Enumerate small Clifford parameterizations and verify group size and equal weights.
+/// @brief Enumerates small Clifford parameterizations and verifies group size and equal weights.
 ///
 /// @param n Number of qubits.
 /// @param includePaulis Whether to enumerate Pauli sign degrees of freedom.
@@ -615,7 +618,7 @@ static void TestCliffordUnitaryCircuitGenerationCheckExhaustiveGroup(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify intended unitary across registers and levels.
+/// @brief Verifies intended unitary across registers and levels.
 ////////////////////////////////////////////////////////////
 TEST(CliffordUnitaryCircuitGeneration, IntendedUnitaryAcrossRegistersAndLevels) {
   for (auto n : {1U, 2U, 3U, 5U, 10U, 20U, 35U, 63U, 64U, 65U, 85U, 127U, 128U}) {
@@ -649,7 +652,7 @@ TEST(CliffordUnitaryCircuitGeneration, IntendedUnitaryAcrossRegistersAndLevels) 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify exhaustive uniform signed one and two qubit groups.
+/// @brief Verifies exhaustive uniform signed one and two qubit groups.
 ////////////////////////////////////////////////////////////
 TEST(CliffordUnitaryCircuitGeneration, ExhaustiveUniformSignedOneAndTwoQubitGroups) {
   TestCliffordUnitaryCircuitGenerationCheckExhaustiveGroup(1, true, 24);
@@ -657,7 +660,7 @@ TEST(CliffordUnitaryCircuitGeneration, ExhaustiveUniformSignedOneAndTwoQubitGrou
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify exhaustive three qubit symplectic group.
+/// @brief Verifies exhaustive three qubit symplectic group.
 ////////////////////////////////////////////////////////////
 TEST(CliffordUnitaryCircuitGeneration, ExhaustiveThreeQubitSymplecticGroup) {
   // Pauli choices independently supply all 2^(2n) sign patterns.
@@ -665,7 +668,7 @@ TEST(CliffordUnitaryCircuitGeneration, ExhaustiveThreeQubitSymplecticGroup) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify exact mallows weight identity through six qubits.
+/// @brief Verifies exact mallows weight identity through six qubits.
 ////////////////////////////////////////////////////////////
 TEST(CliffordUnitaryCircuitGeneration, ExactMallowsWeightIdentityThroughSixQubits) {
   for (std::size_t n = 1; n <= 6; ++n) {
@@ -682,19 +685,20 @@ TEST(CliffordUnitaryCircuitGeneration, ExactMallowsWeightIdentityThroughSixQubit
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify seed zero max and default overloads.
+/// @brief Seeds zero and the largest value reproduce their circuits, both optimization levels are accepted through
+///        Random, and an unsupported level is rejected.
 ////////////////////////////////////////////////////////////
-TEST(CliffordUnitaryCircuitGeneration, SeedZeroMaxAndDefaultOverloads) {
+TEST(CliffordUnitaryCircuitGeneration, SeedZeroMaxAndOptimizationLevels) {
   for (auto seed : {0ULL, std::numeric_limits<unsigned long long>::max()}) {
     EXPECT_EQ(GenerateCliffordUnitaryCircuit(65, 1, seed), GenerateCliffordUnitaryCircuit(65, 1, seed));
   }
-  EXPECT_NO_THROW(Random::GenerateRandomCliffordUnitaryCircuit(1));
-  EXPECT_NO_THROW(Random::GenerateRandomCliffordUnitaryCircuit(1, 0));
-  EXPECT_THROW(Random::GenerateRandomCliffordUnitaryCircuit(2, 3), std::invalid_argument);
+  EXPECT_NO_THROW(Random::GenerateRandomCliffordUnitaryCircuit(1, 1, 0));
+  EXPECT_NO_THROW(Random::GenerateRandomCliffordUnitaryCircuit(1, 0, 0));
+  EXPECT_THROW(Random::GenerateRandomCliffordUnitaryCircuit(2, 3, 0), std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify declared width survives empty and untouched bodies.
+/// @brief Verifies declared width survives empty and untouched bodies.
 ////////////////////////////////////////////////////////////
 TEST(CliffordUnitaryCircuitGeneration, DeclaredWidthSurvivesEmptyAndUntouchedBodies) {
   const std::string circuitId = "NativeWidthFixture";
@@ -734,7 +738,7 @@ TEST(CliffordUnitaryCircuitGeneration, DeclaredWidthSurvivesEmptyAndUntouchedBod
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify cached register width and unitary id ranges.
+/// @brief Verifies cached register width and unitary identifier (ID) ranges.
 ////////////////////////////////////////////////////////////
 TEST(CliffordUnitaryCircuitGeneration, CachedRegisterWidthAndUnitaryIdRanges) {
   // The global test environment redirects Resources and Results into Testing/.
@@ -770,11 +774,11 @@ TEST(CliffordUnitaryCircuitGeneration, CachedRegisterWidthAndUnitaryIdRanges) {
       EXPECT_EQ(circuit.encoding().GetLogicalQubitCount(), 3u);
       EXPECT_EQ(circuit.encoding().GetLogicalCircuit(), body);
       for (const auto& [identifier, expectation] : circuit.GetIdealCircuitObservableExpectation()) {
-        EXPECT_NEAR(expectation, 1.0, 1e-12) << identifier;
+        EXPECT_NEAR(expectation, 1.0, ROUNDING_TOLERANCE) << identifier;
       }
     }
     EXPECT_EQ(LoadCircuitLayout(file), body);
-    // Explicit logical SPAM initializes and reads out every wire, even when
+    // Explicit logical state preparation and measurement (SPAM) initializes and reads out every wire, even when
     // the cached unitary body is completely empty. Built-in GateLevel and
     // CircuitLevel deliberately keep logical boundary SPAM ideal.
     for (const std::string scheme : {"None", "CliNR(1|960114)"}) {

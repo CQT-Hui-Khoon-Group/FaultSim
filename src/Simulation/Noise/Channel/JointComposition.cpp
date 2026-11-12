@@ -2,6 +2,8 @@
 /// @file JointComposition.cpp
 /// @brief Implements joint calibration of ordered quantum channels.
 ///
+/// WRST denotes the worst-case channel infidelity and PTM the Pauli transfer matrix.
+///
 /// This file implements recursive identifier parsing, relative-WRST child
 /// calibration, ordered channel construction, and direct final-metric solving
 /// for @c JointComposition.
@@ -20,6 +22,26 @@
 #include <ranges>
 
 #include "ChannelCalculations.hpp"
+
+////////////////////////////////////////////////////////////
+/// @brief Distance from an integer, relative to the ratio, within which a normalized ratio is snapped to it.
+////////////////////////////////////////////////////////////
+static constexpr double RATIO_INTEGER_SNAP_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Character capacity of the buffer that holds a formatted ratio.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t RATIO_FORMAT_BUFFER_SIZE = 128;
+
+////////////////////////////////////////////////////////////
+/// @brief Multiple of machine epsilon, scaled by the largest latent strength, accepted above that strength.
+////////////////////////////////////////////////////////////
+static constexpr double LATENT_STRENGTH_ROUNDOFF_EPSILON_MULTIPLE = 64.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative precision with which child and completed Kraus sets must satisfy completeness or unitarity.
+////////////////////////////////////////////////////////////
+static constexpr double KRAUS_COMPLETENESS_TOLERANCE = 1e-10;
 
 JointComposition::JointComposition(
     const std::string& channelArgs,
@@ -71,7 +93,7 @@ std::string JointComposition::NormalizeArgumentFormat(const std::string& channel
     }
 
     const double nearestInteger = std::round(normalizedRatio);
-    const double snapTolerance = 1e-12 * std::max(1.0, std::abs(normalizedRatio));
+    const double snapTolerance = RATIO_INTEGER_SNAP_TOLERANCE * std::max(1.0, std::abs(normalizedRatio));
     if (std::abs(normalizedRatio - nearestInteger) <= snapTolerance) {
       normalizedRatio = nearestInteger;
     }
@@ -103,7 +125,8 @@ double JointComposition::ComputeChannelStrengthAtTargetInfidelity(double targetI
         "JointComposition::ComputeChannelStrengthAtTargetInfidelity: target infidelity must be in [0, 1].");
   }
 
-  const double allowedError = std::max(1e-10, targetInfidelity * 1e-3);
+  const double allowedError = std::max(
+      CHANNEL_STRENGTH_ABSOLUTE_METRIC_TOLERANCE, targetInfidelity * CHANNEL_STRENGTH_RELATIVE_METRIC_TOLERANCE);
   return SolveMonotoneChannelMetric(
       targetInfidelity,
       GetMaximumLatentStrength(),
@@ -126,7 +149,8 @@ double JointComposition::ComputeChannelStrengthAtTargetAverageInfidelity(double 
         "JointComposition::ComputeChannelStrengthAtTargetAverageInfidelity: target infidelity must be in [0, 1].");
   }
 
-  const double allowedError = std::max(1e-10, targetInfidelity * 1e-3);
+  const double allowedError = std::max(
+      CHANNEL_STRENGTH_ABSOLUTE_METRIC_TOLERANCE, targetInfidelity * CHANNEL_STRENGTH_RELATIVE_METRIC_TOLERANCE);
   return SolveMonotoneChannelMetric(
       targetInfidelity,
       GetMaximumLatentStrength(),
@@ -181,7 +205,7 @@ std::vector<std::string> JointComposition::SplitTopLevelTerms(const std::string&
 }
 
 std::string JointComposition::FormatRatio(double value) {
-  char buffer[128];
+  char buffer[RATIO_FORMAT_BUFFER_SIZE];
   const auto result = std::to_chars(std::begin(buffer), std::end(buffer), value, std::chars_format::general);
   if (result.ec != std::errc{}) {
     throw std::runtime_error("JointComposition::FormatRatio: failed to format ratio.");
@@ -219,7 +243,8 @@ double JointComposition::GetMaximumLatentStrength() const {
 std::vector<Eigen::MatrixXcd> JointComposition::GenerateKrausOperators(double channelStrength, std::size_t numQubits)
     const {
   const double maximumLatentStrength = GetMaximumLatentStrength();
-  const double strengthTolerance = 64.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, maximumLatentStrength);
+  const double strengthTolerance = LATENT_STRENGTH_ROUNDOFF_EPSILON_MULTIPLE * std::numeric_limits<double>::epsilon() *
+      std::max(1.0, maximumLatentStrength);
   if (channelStrength < 0.0 || channelStrength > maximumLatentStrength + strengthTolerance) {
     throw std::invalid_argument(
         "JointComposition::GenerateKrausOperators: latent strength is outside the ratio-constrained interval.");
@@ -246,7 +271,8 @@ std::vector<Eigen::MatrixXcd> JointComposition::GenerateKrausOperators(double ch
     }
 
     const double achievedChildInfidelity = CalculateChannelInfidelity(childKraus);
-    const double childMetricTolerance = std::max(1e-10, childTarget * 1e-3);
+    const double childMetricTolerance =
+        std::max(CHANNEL_STRENGTH_ABSOLUTE_METRIC_TOLERANCE, childTarget * CHANNEL_STRENGTH_RELATIVE_METRIC_TOLERANCE);
     if (std::abs(achievedChildInfidelity - childTarget) > childMetricTolerance) {
       throw std::runtime_error(
           "JointComposition::GenerateKrausOperators: a child channel did not achieve its requested WRST-infidelity "
@@ -263,7 +289,8 @@ std::vector<Eigen::MatrixXcd> JointComposition::GenerateKrausOperators(double ch
       }
       childCompleteness += krausOperator.adjoint() * krausOperator;
     }
-    if (!childCompleteness.isApprox(Eigen::MatrixXcd::Identity(operatorDimension, operatorDimension), 1e-10)) {
+    if (!childCompleteness.isApprox(
+            Eigen::MatrixXcd::Identity(operatorDimension, operatorDimension), KRAUS_COMPLETENESS_TOLERANCE)) {
       throw std::runtime_error(
           "JointComposition::GenerateKrausOperators: a child Kraus representation is not trace preserving.");
     }
@@ -281,7 +308,8 @@ std::vector<Eigen::MatrixXcd> JointComposition::GenerateKrausOperators(double ch
       composedUnitary *= childKraus.front();
     }
     const Eigen::MatrixXcd unitaryCompleteness = composedUnitary.adjoint() * composedUnitary;
-    if (!unitaryCompleteness.isApprox(Eigen::MatrixXcd::Identity(operatorDimension, operatorDimension), 1e-10)) {
+    if (!unitaryCompleteness.isApprox(
+            Eigen::MatrixXcd::Identity(operatorDimension, operatorDimension), KRAUS_COMPLETENESS_TOLERANCE)) {
       throw std::runtime_error("JointComposition::GenerateKrausOperators: completed unitary product is not unitary.");
     }
     composedKrausOperators.push_back(std::move(composedUnitary));
@@ -305,7 +333,8 @@ std::vector<Eigen::MatrixXcd> JointComposition::GenerateKrausOperators(double ch
     }
     completeness += krausOperator.adjoint() * krausOperator;
   }
-  if (!completeness.isApprox(Eigen::MatrixXcd::Identity(operatorDimension, operatorDimension), 1e-10)) {
+  if (!completeness.isApprox(
+          Eigen::MatrixXcd::Identity(operatorDimension, operatorDimension), KRAUS_COMPLETENESS_TOLERANCE)) {
     throw std::runtime_error(
         "JointComposition::GenerateKrausOperators: completed Kraus representation is not trace preserving.");
   }

@@ -1,11 +1,14 @@
 ////////////////////////////////////////////////////////////
 /// @file NonunitaryWithUnitaryKraus.hpp
-/// @brief Defines a random-unitary CPTP channel with configurable branch probabilities.
+/// @brief Defines a random-unitary completely positive and trace-preserving (CPTP) channel with configurable
+///        branch probabilities.
+///
+/// WRST and AVG denote worst-case and average channel infidelity.
 ///
 /// The accepted forms are `NonunitaryWithUnitaryKraus(n|index)` for uniform
 /// weights and `NonunitaryWithUnitaryKraus(n|index|q)` for first-branch weight
-/// @f$q@f$. The indexed random-axis ensemble is persisted independently of
-/// @f$q@f$ so probability sweeps reuse the same unitaries.
+/// @f$q@f$. The count and index determine the random-axis ensemble independently of
+/// @f$q@f$, so probability sweeps reuse the same unitaries.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -30,7 +33,7 @@
 /// @f$U_i=\exp[-i\theta(\mathbf{n}_i\cdot\vec{\sigma})/2]@f$;
 /// two-qubit branches replace the generator by
 /// @f$(\mathbf{n}_i\cdot\vec{\sigma})\otimes
-/// (\mathbf{n}_i\cdot\vec{\sigma})@f$. A persisted random-axis ensemble
+/// (\mathbf{n}_i\cdot\vec{\sigma})@f$. A generated random-axis ensemble
 /// is shared by every probability variant with the same component count and
 /// index. The raw channel strength is the common angle @f$\theta\in[0,1]@f$;
 /// WRST and AVG mappings are resolved by @c ChannelBase from the generated Kraus
@@ -68,6 +71,11 @@ class NonunitaryWithUnitaryKraus : public ChannelBase {
 
   private:
     ////////////////////////////////////////////////////////////
+    /// @brief Norm at or below which a drawn axis is redrawn instead of normalized.
+    ////////////////////////////////////////////////////////////
+    static constexpr double MINIMUM_AXIS_NORM = 1e-12;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Parses canonical arguments and constructs branch probabilities.
     ///
     /// @param channelArgs Canonical argument text.
@@ -75,45 +83,27 @@ class NonunitaryWithUnitaryKraus : public ChannelBase {
     void ParseArgs(const std::string& channelArgs);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Loads the shared random axes or creates and persists a new ensemble.
+    /// @brief Returns the base identifier `NonunitaryWithUnitaryKraus(count|index)` that every variant shares.
+    ///
+    /// @return Canonical base identifier.
     ////////////////////////////////////////////////////////////
-    void SetRandomAxes();
+    std::string GetBaseIdentifier() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Generates independent uniformly distributed Bloch-sphere axes.
+    /// @brief Generates independent normalized Bloch axes from the base identifier.
+    ///
+    /// Draws each axis as three DrawStandardNormal() values in x, y, z order from a std::mt19937_64 engine seeded
+    /// with DeriveSeed() of GetBaseIdentifier(), redraws an axis whose norm is at most MINIMUM_AXIS_NORM, and
+    /// normalizes the rest. Normal components give axes uniformly distributed on the Bloch sphere.
     ////////////////////////////////////////////////////////////
     void GenerateRandomAxes();
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Saves the axis ensemble to a binary cache file.
-    ///
-    /// Stores a native uint64 count followed by three native doubles (x, y,
-    /// z) per axis. Opening and writing failures throw.
-    ///
-    /// @param filePath Destination file.
-    ////////////////////////////////////////////////////////////
-    void SaveRandomAxesToFile(const std::filesystem::path& filePath) const;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Loads and validates an axis ensemble from a binary cache file.
-    ///
-    /// Requires the configured count, finite unit vectors within tolerance,
-    /// and no trailing bytes in the saved native format.
-    ///
-    /// @param filePath Source file.
-    ////////////////////////////////////////////////////////////
-    void LoadRandomAxesFromFile(const std::filesystem::path& filePath);
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Attempts to clear channel-directory entries matching the ensemble's cache-name prefix.
-    ////////////////////////////////////////////////////////////
-    void InvalidateEnsembleCaches() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Formats a finite probability with a shortest round-trip representation.
     ///
     /// @param value Probability to format.
     /// @return Canonical floating-point token.
+    /// @throws std::runtime_error If @p value cannot be formatted.
     ////////////////////////////////////////////////////////////
     static std::string FormatProbability(double value);
 
@@ -124,7 +114,7 @@ class NonunitaryWithUnitaryKraus : public ChannelBase {
     /// @param numQubits Channel arity; only one and two are supported.
     /// @return Kraus operators @f$\sqrt{p_i}U_i@f$ for positive branch weights.
     /// @throws std::invalid_argument If the angle or arity is unsupported.
-    /// @throws std::runtime_error If the persisted ensemble is unavailable or
+    /// @throws std::runtime_error If the axis ensemble does not have the configured count or
     ///         every branch has zero probability.
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double channelStrength, std::size_t numQubits) const override;
@@ -135,7 +125,7 @@ class NonunitaryWithUnitaryKraus : public ChannelBase {
     std::size_t numKrausOperators = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Persisted random-axis ensemble identifier.
+    /// @brief Index that, with the component count, determines the random axes.
     ////////////////////////////////////////////////////////////
     std::size_t identifier = 0;
 
@@ -150,7 +140,7 @@ class NonunitaryWithUnitaryKraus : public ChannelBase {
     std::vector<double> probabilities;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Persisted unit Bloch vectors defining component rotation axes.
+    /// @brief Generated unit Bloch vectors defining component rotation axes.
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::Vector3d> randomAxes;
 };

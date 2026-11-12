@@ -48,7 +48,7 @@ void WriteBinaryPod(std::ostream& out, const T& value) {
 /// @tparam T Trivially copyable field type.
 /// @param in Input stream.
 /// @param path File path used in corruption/truncation diagnostics.
-/// @return Read value.
+/// @return Value read from @p in.
 /// @throws std::runtime_error If the requested bytes cannot be read; field values are not validated.
 ////////////////////////////////////////////////////////////
 template <typename T>
@@ -77,7 +77,7 @@ void WriteVarUint(std::ostream& out, std::uint64_t value);
 ///
 /// @param in Input stream.
 /// @param value Output value.
-/// @return True for a representable terminated value; false with failbit on EOF,
+/// @return True for a representable terminated value; false with failbit at the end of the stream,
 ///         excessive continuation or overflow. The output may be partial on failure.
 ///         Nonminimal but representable encodings are accepted.
 ////////////////////////////////////////////////////////////

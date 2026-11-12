@@ -2,6 +2,9 @@
 /// @file NonunitaryWithDilutedUnitaryKraus.hpp
 /// @brief Defines an identity-diluted random-unitary noise channel.
 ///
+/// WRST and AVG denote worst-case and average channel infidelity; CPTP means completely positive and
+/// trace-preserving.
+///
 /// The accepted forms are `NonunitaryWithDilutedUnitaryKraus(n|index)` and
 /// `NonunitaryWithDilutedUnitaryKraus(n|index|theta)`. The optional fixed angle
 /// defaults to @f$\pi/2@f$, while the runtime channel strength is the dilution
@@ -22,7 +25,7 @@
 ///        channel diluted by an identity Kraus branch.
 ///
 /// For internal strength @f$\gamma@f$, the channel uses @f$n@f$
-/// independently persisted random axes and Kraus operators
+/// independent random axes, determined by the count and index, and Kraus operators
 /// @f$K_i=\sqrt{\gamma/n}U_i(\theta)@f$ together with
 /// @f$K_0=\sqrt{1-\gamma}I@f$. One-qubit branches use
 /// @f$U_i=\exp[-i\theta(\mathbf{n}_i\cdot\vec{\sigma})/2]@f$ and
@@ -69,7 +72,7 @@ class NonunitaryWithDilutedUnitaryKraus : public ChannelBase {
     /// @param numQubits Channel arity; only one and two are supported.
     /// @return Finite CPTP Kraus representation.
     /// @throws std::invalid_argument If the dilution probability or arity is unsupported.
-    /// @throws std::runtime_error If the persisted axis ensemble is unavailable.
+    /// @throws std::runtime_error If the axis ensemble does not have the configured count.
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double channelStrength, std::size_t numQubits) const override;
 
@@ -82,6 +85,11 @@ class NonunitaryWithDilutedUnitaryKraus : public ChannelBase {
 
   private:
     ////////////////////////////////////////////////////////////
+    /// @brief Norm at or below which a drawn axis is redrawn instead of normalized.
+    ////////////////////////////////////////////////////////////
+    static constexpr double MINIMUM_AXIS_NORM = 1e-12;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Parses an already normalized argument string.
     ///
     /// @param channelArgs Canonical argument string.
@@ -93,6 +101,9 @@ class NonunitaryWithDilutedUnitaryKraus : public ChannelBase {
     ///
     /// @param token Angle token.
     /// @return Fixed angle in radians.
+    /// @throws std::invalid_argument If @p token is empty or not a number, holds more than one PI token, has a PI
+    ///         suffix other than `/denominator` or a denominator that is not positive, or gives an angle outside
+    ///         @f$(0,\pi]@f$.
     ////////////////////////////////////////////////////////////
     static double ParseAngle(const std::string& token);
 
@@ -101,44 +112,25 @@ class NonunitaryWithDilutedUnitaryKraus : public ChannelBase {
     ///
     /// @param angle Angle in radians.
     /// @return Canonical decimal representation.
+    /// @throws std::runtime_error If @p angle cannot be formatted.
     ////////////////////////////////////////////////////////////
     static std::string FormatAngle(double angle);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Loads or creates the indexed random-axis ensemble.
+    /// @brief Returns the base identifier `NonunitaryWithDilutedUnitaryKraus(count|index)` that every variant shares.
+    ///
+    /// @return Canonical base identifier.
     ////////////////////////////////////////////////////////////
-    void SetRandomAxes();
+    std::string GetBaseIdentifier() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Generates independent normalized Bloch axes.
+    /// @brief Generates independent normalized Bloch axes from the base identifier.
+    ///
+    /// Draws each axis as three DrawStandardNormal() values in x, y, z order from a std::mt19937_64 engine seeded
+    /// with DeriveSeed() of GetBaseIdentifier(), redraws an axis whose norm is at most MINIMUM_AXIS_NORM, and
+    /// normalizes the rest. Normal components give axes uniformly distributed on the Bloch sphere.
     ////////////////////////////////////////////////////////////
     void GenerateRandomAxes();
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Writes the indexed axis ensemble to disk.
-    ///
-    /// Stores a native uint64 count followed by three native doubles (x, y,
-    /// z) per axis. Opening and writing failures throw.
-    ///
-    /// @param filePath Destination binary file.
-    ////////////////////////////////////////////////////////////
-    void SaveRandomAxesToFile(const std::filesystem::path& filePath) const;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Loads and validates the indexed axis ensemble.
-    ///
-    /// Requires the configured count, finite unit vectors within tolerance,
-    /// and no trailing bytes in the saved native format.
-    ///
-    /// @param filePath Source binary file.
-    ////////////////////////////////////////////////////////////
-    void LoadRandomAxesFromFile(const std::filesystem::path& filePath);
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Attempts to clear channel-directory entries matching this class's
-    ///        current `(count|index)` cache-name prefix.
-    ////////////////////////////////////////////////////////////
-    void InvalidateEnsembleCaches() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Number of uniformly weighted unitary error branches.
@@ -146,7 +138,7 @@ class NonunitaryWithDilutedUnitaryKraus : public ChannelBase {
     std::size_t numUnitaryBranches = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Persisted random-axis ensemble index.
+    /// @brief Index that, with the branch count, determines the random axes.
     ////////////////////////////////////////////////////////////
     std::size_t identifier = 0;
 
@@ -156,7 +148,7 @@ class NonunitaryWithDilutedUnitaryKraus : public ChannelBase {
     double fixedAngle = M_PI / 2.0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Independently normalized persisted Bloch axes.
+    /// @brief Independently normalized generated Bloch axes.
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::Vector3d> randomAxes;
 };

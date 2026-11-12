@@ -57,26 +57,8 @@ bool SteanePauliString::MatchesSteaneZCheck(const std::size_t checkIndex) const 
   return x == SteaneZCheck(checkIndex).x && z == SteaneZCheck(checkIndex).z;
 }
 
-void SteanePauliString::ConjugateCNOT(const int control, const int target) {
-  const std::uint8_t xOnControl = static_cast<std::uint8_t>((x >> control) & 1U);
-  const std::uint8_t zOnTarget = static_cast<std::uint8_t>((z >> target) & 1U);
-
-  if (xOnControl != 0U && zOnTarget != 0U) {
-    sign = static_cast<std::int8_t>(-sign);
-  }
-
-  if (xOnControl != 0U) {
-    x = static_cast<std::uint8_t>(x ^ (1U << target));
-  }
-  if (zOnTarget != 0U) {
-    z = static_cast<std::uint8_t>(z ^ (1U << control));
-  }
-}
-
-SteaneCode::SteaneCode(const std::string& encodingArgs, const std::string& simulatorIdentifier)
-    : ErrorCorrectionCodeBase(
-          ConstructParameterizedIdentifier("SteaneCode", NormalizeArgumentFormat(encodingArgs)),
-          simulatorIdentifier) {
+SteaneCode::SteaneCode(const std::string& encodingArgs)
+    : ErrorCorrectionCodeBase(ConstructParameterizedIdentifier("SteaneCode", NormalizeArgumentFormat(encodingArgs))) {
   supportedDecoderIdentifiers = {NATIVE_DECODER_IDENTIFIER, "MWPM"};
   distancePreservingDecoderIdentifiers = {NATIVE_DECODER_IDENTIFIER, "MWPM"};
   const std::string normalizedArgs = NormalizeArgumentFormat(encodingArgs);
@@ -443,14 +425,12 @@ CircuitLayout SteaneCode::ConstructSingleSyndromeExtractionCircuit(
     const std::string& syndromeType,
     const std::vector<QubitCoordinates>& dataQubits,
     const std::vector<QubitCoordinates>& ancillaryQubits,
-    const Noise& noise,
     std::size_t logicalBlockId,
     std::size_t checkIndex,
     int roundIndex,
     const bool registerDetector) {
   CircuitLayout syndromeExtractionRoundCircuit;
 
-  (void)(noise);
   // Keep RGHZ4 atomic so gate-level localization counts only visible syndrome-extraction locations.
   CircuitLayout ancillaPreparation(1);
   ancillaPreparation[0]["RGHZ4"] = ancillaryQubits;
@@ -490,7 +470,7 @@ CircuitLayout SteaneCode::ConstructSingleSyndromeExtractionCircuit(
   record.roundIndex = roundIndex;
   record.measurementCycleIndex = encodedLayoutStepCounter + syndromeExtractionRoundCircuit.size() - 2;
   record.ancillaryQubits = ancillaryQubits;
-  record.detectorIdentity.family = ((record.syndromeType == 'X') ? DetectorFamily::XCheck : DetectorFamily::ZCheck);
+  record.detectorIdentity.family = ((record.syndromeType == 'X') ? DetectorFamily::X_CHECK : DetectorFamily::Z_CHECK);
   for (const QubitCoordinates& ancillaryQubit : ancillaryQubits) {
     record.detectorIdentity[ancillaryQubit] = {record.measurementCycleIndex};
   }
@@ -504,7 +484,6 @@ CircuitLayout SteaneCode::ConstructSingleSyndromeExtractionCircuit(
 
 CircuitLayout SteaneCode::ConstructStabilizerTypeSyndromeCircuit(
     std::size_t logicalQubitID,
-    const Noise& noise,
     const char syndromeType,
     const int roundIndex,
     const bool registerDetectors) {
@@ -524,7 +503,6 @@ CircuitLayout SteaneCode::ConstructStabilizerTypeSyndromeCircuit(
         checkSyndromeType,
         checkDataQubitSet,
         ancillaryQubits,
-        noise,
         logicalQubitID,
         checkIndex,
         roundIndex,
@@ -552,7 +530,7 @@ CircuitLayout SteaneCode::ConstructSyndromeExtractionCircuit(std::size_t logical
       std::size_t checkIndex = 0;
       for (const std::vector<QubitCoordinates>& checkDataQubitSet : checkDataQubitSets) {
         const CircuitLayout checkCircuit = ConstructSingleSyndromeExtractionCircuit(
-            checkType, checkDataQubitSet, ancillaryQubits, noise, logicalQubitID, checkIndex, static_cast<int>(round));
+            checkType, checkDataQubitSet, ancillaryQubits, logicalQubitID, checkIndex, static_cast<int>(round));
         syndromeExtractionCircuit.insert(syndromeExtractionCircuit.end(), checkCircuit.begin(), checkCircuit.end());
         ++checkIndex;
       }
@@ -602,11 +580,7 @@ CircuitLayout SteaneCode::EncodeTwoQubitOperation(
   return twoQubitOperationCircuit;
 }
 
-CircuitLayout SteaneCode::EncodeMeasurement(
-    const std::string& measurementOperation,
-    std::size_t logicalQubitID,
-    const std::size_t logicalCycleIndex) {
-  (void)(logicalCycleIndex);
+CircuitLayout SteaneCode::EncodeMeasurement(const std::string& measurementOperation, std::size_t logicalQubitID) {
   const auto basisIt = SINGLE_QUBIT_MEASUREMENT_PRIMITIVE_TO_BASIS.find(measurementOperation);
   if (basisIt != SINGLE_QUBIT_MEASUREMENT_PRIMITIVE_TO_BASIS.end()) {
     destructiveReadoutBasisByBlock[logicalQubitID] = basisIt->second;
@@ -951,12 +925,7 @@ void SteaneCode::AssignSimulatorMeasurementCycles() {
   }
 }
 
-CircuitLayout SteaneCode::EncodeReset(
-    const std::string& resetOperation,
-    std::size_t logicalQubitID,
-    const std::size_t logicalCycleIndex,
-    const Noise& noise) {
-  (void)(logicalCycleIndex);
+CircuitLayout SteaneCode::EncodeReset(const std::string& resetOperation, std::size_t logicalQubitID) {
   const auto eigenstateIt = SINGLE_QUBIT_RESET_PRIMITIVE_TO_PAULI_EIGENSTATE.find(resetOperation);
   if (eigenstateIt == SINGLE_QUBIT_RESET_PRIMITIVE_TO_PAULI_EIGENSTATE.end()) {
     throw std::invalid_argument("SteaneCode::EncodeReset: unsupported reset operation: " + resetOperation);
@@ -980,10 +949,10 @@ CircuitLayout SteaneCode::EncodeReset(
     const CircuitLayout productPrepCircuit = BuildTransversalDataOperationCircuit(logicalQubitID, xProductPrep);
     initializationCircuit.insert(initializationCircuit.end(), productPrepCircuit.begin(), productPrepCircuit.end());
     const CircuitLayout zSyndromeCircuit = ConstructStabilizerTypeSyndromeCircuit(
-        logicalQubitID, noise, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX, registerInitDetectors);
+        logicalQubitID, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX, registerInitDetectors);
     initializationCircuit.insert(initializationCircuit.end(), zSyndromeCircuit.begin(), zSyndromeCircuit.end());
     const CircuitLayout xSyndromeCircuit = ConstructStabilizerTypeSyndromeCircuit(
-        logicalQubitID, noise, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX, registerInitDetectors);
+        logicalQubitID, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX, registerInitDetectors);
     initializationCircuit.insert(initializationCircuit.end(), xSyndromeCircuit.begin(), xSyndromeCircuit.end());
     const CircuitLayout stGateCircuit = BuildTransversalDataOperationCircuit(logicalQubitID, "St");
     initializationCircuit.insert(initializationCircuit.end(), stGateCircuit.begin(), stGateCircuit.end());
@@ -995,10 +964,10 @@ CircuitLayout SteaneCode::EncodeReset(
     const CircuitLayout productPrepCircuit = BuildTransversalDataOperationCircuit(logicalQubitID, productPrep);
     initializationCircuit.insert(initializationCircuit.end(), productPrepCircuit.begin(), productPrepCircuit.end());
     const CircuitLayout xSyndromeCircuit = ConstructStabilizerTypeSyndromeCircuit(
-        logicalQubitID, noise, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX, registerInitDetectors);
+        logicalQubitID, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX, registerInitDetectors);
     initializationCircuit.insert(initializationCircuit.end(), xSyndromeCircuit.begin(), xSyndromeCircuit.end());
     const CircuitLayout zSyndromeCircuit = ConstructStabilizerTypeSyndromeCircuit(
-        logicalQubitID, noise, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX, registerInitDetectors);
+        logicalQubitID, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX, registerInitDetectors);
     initializationCircuit.insert(initializationCircuit.end(), zSyndromeCircuit.begin(), zSyndromeCircuit.end());
     return initializationCircuit;
   }
@@ -1008,10 +977,10 @@ CircuitLayout SteaneCode::EncodeReset(
     const CircuitLayout productPrepCircuit = BuildTransversalDataOperationCircuit(logicalQubitID, productPrep);
     initializationCircuit.insert(initializationCircuit.end(), productPrepCircuit.begin(), productPrepCircuit.end());
     const CircuitLayout zSyndromeCircuit = ConstructStabilizerTypeSyndromeCircuit(
-        logicalQubitID, noise, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX, registerInitDetectors);
+        logicalQubitID, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX, registerInitDetectors);
     initializationCircuit.insert(initializationCircuit.end(), zSyndromeCircuit.begin(), zSyndromeCircuit.end());
     const CircuitLayout xSyndromeCircuit = ConstructStabilizerTypeSyndromeCircuit(
-        logicalQubitID, noise, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX, registerInitDetectors);
+        logicalQubitID, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX, registerInitDetectors);
     initializationCircuit.insert(initializationCircuit.end(), xSyndromeCircuit.begin(), xSyndromeCircuit.end());
     return initializationCircuit;
   }
@@ -1040,13 +1009,13 @@ std::vector<CircuitLayout> SteaneCode::EncodeLogicalOperation(
 
   if (logicalOperation[0] == 'M') {
     for (const std::size_t blockId : logicalQubitIDs) {
-      encodedOperationCircuits.push_back(EncodeMeasurement(logicalOperation, blockId, logicalCycleIndex));
+      encodedOperationCircuits.push_back(EncodeMeasurement(logicalOperation, blockId));
     }
     return encodedOperationCircuits;
   }
   if (logicalOperation[0] == 'R') {
     for (const std::size_t blockId : logicalQubitIDs) {
-      encodedOperationCircuits.push_back(EncodeReset(logicalOperation, blockId, logicalCycleIndex, noise));
+      encodedOperationCircuits.push_back(EncodeReset(logicalOperation, blockId));
     }
     return encodedOperationCircuits;
   }
@@ -1097,7 +1066,6 @@ void SteaneCode::Setup(Noise& noise) {
 
 void SteaneCode::EncodeCircuit(Noise& noise) {
   phenomenologicalAbsoluteSyndromeDetectors = noise.localization().RequiresFaultTolerance();
-  useRoundToRoundSyndromeDetectors = (!phenomenologicalAbsoluteSyndromeDetectors);
   skipTerminalDetectorComparison = (phenomenologicalAbsoluteSyndromeDetectors || !noisyObservables);
   bodySyndromeCycleBindingComplete = false;
   std::vector<SteaneSyndromeMeasurementRecord> preservedInitRoundRecords;
@@ -1122,6 +1090,7 @@ void SteaneCode::EncodeCircuit(Noise& noise) {
   logicalBlockReadoutFrameZ.clear();
   cachedReadoutObservables.clear();
   recoveredPauliExpansionCache.clear();
+  encodedIdealInverseBody.clear();
   encodedLayoutStepCounter = 0;
   nextBodySyndromeMeasurementOrdinal = 0;
   const CircuitLayout& logicalCircuitRef = logicalCircuit;
@@ -1164,6 +1133,16 @@ void SteaneCode::EncodeCircuit(Noise& noise) {
     CircuitLayout bodyLogical = logicalCircuitRef;
     if (noisyInitalization && !bodyLogical.empty()) {
       bodyLogical.erase(bodyLogical.begin());
+    }
+    const bool hasFidelityReadout =
+        std::any_of(circuitConfigurations.begin(), circuitConfigurations.end(), [](const auto& configuration) {
+          return std::any_of(
+              configuration.second.begin(), configuration.second.end(), [](const auto& observableConfiguration) {
+                return observableConfiguration.first.second.empty();
+              });
+        });
+    if (hasFidelityReadout) {
+      encodedIdealInverseBody = EncodeIdealLogicalCircuit(ConstructInverseCircuit(bodyLogical));
     }
 
     for (const auto& [initState, observableConfigs] : circuitConfigurations) {
@@ -1375,6 +1354,7 @@ Simulator SteaneCode::EncodeState(
     const PauliEigenstate& initializationState,
     Noise& noise,
     const std::string& simulatorIdentifier) {
+  (void)(noise);
   ClearInitializationSyndromeRecords();
 
   const std::uint64_t numEncodedQubits =
@@ -1403,12 +1383,10 @@ Simulator SteaneCode::EncodeState(
     if (axis == 'Y') {
       const std::string xProductPrep = (plusEigen ? "RX" : "R_X");
       encodedState().Evolve(BuildTransversalDataOperationCircuit(blockId, xProductPrep));
-      encodedState().Evolve(
-          ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX));
+      encodedState().Evolve(ConstructStabilizerTypeSyndromeCircuit(blockId, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX));
       AssignInitializationSyndromeSimulatorCycles(encodedState, blockId, 'Z');
       ApplyInitProjectionSyndromeCorrection(encodedState, blockId, 'Z');
-      encodedState().Evolve(
-          ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX));
+      encodedState().Evolve(ConstructStabilizerTypeSyndromeCircuit(blockId, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX));
       AssignInitializationSyndromeSimulatorCycles(encodedState, blockId, 'X');
       ApplyInitProjectionSyndromeCorrection(encodedState, blockId, 'X');
       encodedState().Evolve(BuildTransversalDataOperationCircuit(blockId, "St"));
@@ -1419,22 +1397,18 @@ Simulator SteaneCode::EncodeState(
     if (axis == 'Z') {
       const std::string productPrep = (plusEigen ? "RZ" : "R_Z");
       encodedState().Evolve(BuildTransversalDataOperationCircuit(blockId, productPrep));
-      encodedState().Evolve(
-          ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX));
+      encodedState().Evolve(ConstructStabilizerTypeSyndromeCircuit(blockId, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX));
       AssignInitializationSyndromeSimulatorCycles(encodedState, blockId, 'X');
       ApplyInitProjectionSyndromeCorrection(encodedState, blockId, 'X');
-      encodedState().Evolve(
-          ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX));
+      encodedState().Evolve(ConstructStabilizerTypeSyndromeCircuit(blockId, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX));
       AssignInitializationSyndromeSimulatorCycles(encodedState, blockId, 'Z');
     } else if (axis == 'X') {
       const std::string productPrep = (plusEigen ? "RX" : "R_X");
       encodedState().Evolve(BuildTransversalDataOperationCircuit(blockId, productPrep));
-      encodedState().Evolve(
-          ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX));
+      encodedState().Evolve(ConstructStabilizerTypeSyndromeCircuit(blockId, 'Z', STEANE_INIT_SYNDROME_ROUND_INDEX));
       AssignInitializationSyndromeSimulatorCycles(encodedState, blockId, 'Z');
       ApplyInitProjectionSyndromeCorrection(encodedState, blockId, 'Z');
-      encodedState().Evolve(
-          ConstructStabilizerTypeSyndromeCircuit(blockId, noise, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX));
+      encodedState().Evolve(ConstructStabilizerTypeSyndromeCircuit(blockId, 'X', STEANE_INIT_SYNDROME_ROUND_INDEX));
       AssignInitializationSyndromeSimulatorCycles(encodedState, blockId, 'X');
     } else {
       throw std::invalid_argument("SteaneCode::EncodeState: unsupported Pauli axis");
@@ -1460,7 +1434,7 @@ std::vector<Detector> SteaneCode::ExtractDetectorFlips(const Simulator& state) c
     bool detectorFired = false;
     if (phenomenologicalAbsoluteSyndromeDetectors) {
       detectorFired = (measuredSign != predictedSign);
-    } else if (useRoundToRoundSyndromeDetectors && previousRecord != nullptr) {
+    } else if (previousRecord != nullptr) {
       const std::int8_t previousMeasuredSign =
           ((previousRecord->roundIndex == STEANE_INIT_SYNDROME_ROUND_INDEX)
                ? previousRecord->predictedSign
@@ -1483,7 +1457,7 @@ std::vector<Detector> SteaneCode::ExtractDetectorFlips(const Simulator& state) c
 
   for (const auto& [logicalBlockId, measurementAxis] : destructiveReadoutBasisByBlock) {
     const std::array<int, 7> dataMeasurementBits = ReadDataMeasurementBits(state, logicalBlockId);
-    const std::array<int, 3> terminalSyndrome = SteaneParitySyndromeFromDataBits(dataMeasurementBits);
+    const std::array<int, 3> terminalSyndrome = SteaneParitySyndromeFromBits(dataMeasurementBits);
 
     const std::array<uint8_t, 7> zeroFrame{};
     const auto frameXIt = logicalBlockReadoutFrameX.find(logicalBlockId);
@@ -1762,8 +1736,7 @@ std::vector<std::pair<double, PauliOperator>> SteaneCode::BuildRecoveredPauliExp
 }
 
 double SteaneCode::PeekSignedPauliExpectation(const Simulator& state, const PauliOperator& pauli) const {
-  const PauliOperator unsignedPauli{false, pauli.second};
-  const double expectation = state().PeekPauliExpectation(unsignedPauli);
+  const double expectation = state().PeekPauliExpectation(pauli);
   return pauli.first ? -expectation : expectation;
 }
 
@@ -1936,7 +1909,7 @@ QubitPauliCorrections SteaneCode::ExtractObservableFlips(
     const std::int8_t expectedSign = (plusEigen ? static_cast<std::int8_t>(1) : static_cast<std::int8_t>(-1));
     const std::size_t blockId = logicalQubitID.at(logicalQubit);
     std::int8_t measuredSign = 0;
-    // Ideal Pauli calibration has already applied full CSS recovery and resolved
+    // Ideal Pauli calibration has already applied full Calderbank-Shor-Steane (CSS) recovery and resolved
     // the logical measurement. Do not reinterpret its parity measurements as a
     // destructive seven-data-qubit readout (or apply Hamming recovery twice).
     const bool resolvedIdealPauli =
@@ -1952,10 +1925,9 @@ QubitPauliCorrections SteaneCode::ExtractObservableFlips(
     if (measuredSign == 0) {
       const double measuredExpectation =
           PeekSignedPauliExpectation(state, BuildReadoutLogicalPauli(logicalQubit, axis));
-      constexpr double deterministicTolerance = 1e-6;
-      if (measuredExpectation >= 1.0 - deterministicTolerance) {
+      if (measuredExpectation >= 1.0 - DETERMINISTIC_EXPECTATION_TOLERANCE) {
         measuredSign = 1;
-      } else if (measuredExpectation <= -1.0 + deterministicTolerance) {
+      } else if (measuredExpectation <= -1.0 + DETERMINISTIC_EXPECTATION_TOLERANCE) {
         measuredSign = -1;
       } else {
         throw std::runtime_error("SteaneCode::ExtractObservableFlips: unresolved logical measurement branch");
@@ -2047,7 +2019,7 @@ QubitPauliCorrections SteaneCode::DecodeSyndromeDefects(const std::vector<Detect
     std::int8_t defectSign = static_cast<std::int8_t>(measuredSign * predictedSign);
     const SteaneSyndromeMeasurementRecord* previousRecord =
         FindPreviousSteaneSyndromeRecord(syndromeMeasurementRecords, record);
-    if (!phenomenologicalAbsoluteSyndromeDetectors && useRoundToRoundSyndromeDetectors && previousRecord != nullptr) {
+    if (!phenomenologicalAbsoluteSyndromeDetectors && previousRecord != nullptr) {
       const std::int8_t previousMeasuredSign =
           ((previousRecord->roundIndex == STEANE_INIT_SYNDROME_ROUND_INDEX)
                ? previousRecord->predictedSign
@@ -2177,21 +2149,6 @@ std::array<std::int8_t, 6> SteaneCode::ReadLatestBodySyndromeParitySigns(
   return syndromeParitySigns;
 }
 
-std::array<std::int8_t, 6> SteaneCode::ReadInitializationSyndromeParitySigns(
-    const Simulator& state,
-    const std::size_t logicalBlockId) const {
-  std::array<std::int8_t, 6> syndromeParitySigns{};
-  for (const SteaneSyndromeMeasurementRecord& record : syndromeMeasurementRecords) {
-    if (record.logicalBlockId != logicalBlockId || record.roundIndex >= 0) {
-      continue;
-    }
-    const std::int8_t measuredSign = MeasureSyndromeParitySign(state, record);
-    const std::size_t signIndex = ((record.syndromeType == 'Z') ? record.checkIndex : (3 + record.checkIndex));
-    syndromeParitySigns[signIndex] = measuredSign;
-  }
-  return syndromeParitySigns;
-}
-
 std::array<std::int8_t, 6> SteaneCode::ReadIdealInitializationSyndromeParitySigns(
     const PauliEigenstate& initializationState) const {
   const auto idealStateIt = encodedIdealInitalizationStates.find(initializationState);
@@ -2223,19 +2180,13 @@ std::unordered_map<std::string, QubitOutcomes> SteaneCode::DecodeLogicalRegister
   decoding.RecordNativeDiagnostic(defects, nativeCorrections);
 
   if (observable.second.empty() && !noisyObservables && !nativeCorrections.empty()) {
-    CircuitLayout body = logicalCircuit;
-    if (noisyInitalization && !body.empty()) {
-      body.erase(body.begin());
-    }
     PauliOperator correction{false, {}};
     for (const auto& [qubit, letters] : nativeCorrections) {
       for (const char letter : letters) {
         correction = MultiplyPauliOperators(correction, PauliOperator{false, {{qubit, letter}}});
       }
     }
-    const auto transported =
-        StabilizerState::ConjugatePauliOperators({correction}, EncodeIdealLogicalCircuit(ConstructInverseCircuit(body)))
-            .front();
+    const auto transported = StabilizerState::ConjugatePauliOperators({correction}, encodedIdealInverseBody).front();
     nativeCorrections.clear();
     for (const auto& [qubit, letter] : transported.second) {
       if (letter == 'X' || letter == 'Y') {
@@ -2368,7 +2319,7 @@ void SteaneCode::ResolveFaultOutcomeLogicalMeasurements(Simulator& state, const 
               xCheck ? SteanePauliString::SteaneXCheck(check) : SteanePauliString::SteaneZCheck(check), block);
           ResolveFaultOutcomePauliMeasurement(state, pauli);
           const double expectation = PeekSignedPauliExpectation(state, pauli);
-          if (std::abs(std::abs(expectation) - 1.0) > 1e-6) {
+          if (!(std::abs(std::abs(expectation) - 1.0) <= DETERMINISTIC_EXPECTATION_TOLERANCE)) {
             throw std::runtime_error("Steane terminal calibration syndrome was not resolved");
           }
           (xCheck ? xSigns : zSigns)[check] = ((expectation < 0.0) ? -1 : 1);
@@ -2393,7 +2344,7 @@ void SteaneCode::RecordTerminalRecoveryDiagnostic(
   }
   decoding.RecordNativeDiagnostic(ExtractDetectorFlips(bodyState), {});
   for (std::size_t block = 0; block < logicalQubits.size(); ++block) {
-    for (const auto family : {DetectorFamily::XCheck, DetectorFamily::ZCheck}) {
+    for (const auto family : {DetectorFamily::X_CHECK, DetectorFamily::Z_CHECK}) {
       std::array<double, 8> moments{};
       for (unsigned subset = 0; subset < 8; ++subset) {
         PauliOperator product{false, {}};
@@ -2404,8 +2355,8 @@ void SteaneCode::RecordTerminalRecoveryDiagnostic(
           product = MultiplyPauliOperators(
               product,
               PauliOperatorFromSteanePauliString(
-                  (family == DetectorFamily::XCheck) ? SteanePauliString::SteaneXCheck(check)
-                                                     : SteanePauliString::SteaneZCheck(check),
+                  (family == DetectorFamily::X_CHECK) ? SteanePauliString::SteaneXCheck(check)
+                                                      : SteanePauliString::SteaneZCheck(check),
                   block));
         }
         moments[subset] = PeekSignedPauliExpectation(readoutState, product);
@@ -2431,8 +2382,8 @@ void SteaneCode::RecordTerminalRecoveryDiagnostic(
              probability,
              BuildTerminalRecoveryCorrectionPauli(
                  block,
-                 (family == DetectorFamily::XCheck) ? signs : positive,
-                 (family == DetectorFamily::ZCheck) ? signs : positive)});
+                 (family == DetectorFamily::X_CHECK) ? signs : positive,
+                 (family == DetectorFamily::Z_CHECK) ? signs : positive)});
       }
     }
   }
@@ -2505,10 +2456,6 @@ Detector FindLastSteaneSyndromeDetector(
   return matchedRecord->detectorIdentity;
 }
 
-std::array<int, 3> SteaneParitySyndromeFromDataBits(const std::array<int, 7>& measurementBits) {
-  return SteaneParitySyndromeFromBits(measurementBits);
-}
-
 std::array<int, 3> SteaneParitySyndromeFromBits(const std::array<int, 7>& bits) {
   std::array<int, 3> syndromeBits{};
   for (std::size_t checkIndex = 0; checkIndex < STEANE_CHECK_DATA_INDICES.size(); ++checkIndex) {
@@ -2553,7 +2500,7 @@ std::pair<bool, std::size_t> FindSteaneDataIndexForSyndromeBits(const std::array
 }
 
 std::array<int, 7> HammingCorrectSteaneDataMeasurementBits(std::array<int, 7> measurementBits) {
-  const std::array<int, 3> syndrome = SteaneParitySyndromeFromDataBits(measurementBits);
+  const std::array<int, 3> syndrome = SteaneParitySyndromeFromBits(measurementBits);
   const auto [hasError, errorIndex] = FindSteaneDataIndexForSyndromeBits(syndrome);
   if (hasError) {
     measurementBits[errorIndex] ^= 1;

@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file test_acceptance_predictor.cpp
-/// @brief Encoding-owned acceptance fitting and saved probability-plot regression tests.
+/// @brief Encoding-owned acceptance fitting and saved probability-plot tests.
 ///
 /// Covers common single-/multi-stage curves, steep decays, sparse and boundary observations,
 /// conditioning, diagnostic serialization, and plotting without a second fit.
@@ -20,20 +20,46 @@
 #include <test_paths.hpp>
 
 ////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative tolerance of the stretched acceptance fit against its generating curve, also past the sampled
+///        counts.
+////////////////////////////////////////////////////////////
+constexpr double STRETCHED_FIT_RELATIVE_TOLERANCE = 0.03;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for the fitted acceptance at a count whose observed fraction the fit reproduces.
+////////////////////////////////////////////////////////////
+constexpr double OBSERVED_FRACTION_TOLERANCE = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest absolute log ratio between the fitted acceptance and a measured rate of a steep decay.
+////////////////////////////////////////////////////////////
+constexpr double STEEP_DECAY_LOG_TOLERANCE = 0.2;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance of the fitted acceptance against an exponential or curved generating transition.
+////////////////////////////////////////////////////////////
+constexpr double SHAPE_RECOVERY_TOLERANCE = 2e-4;
+
+////////////////////////////////////////////////////////////
 /// @brief FourTwoTwo fits the stretched acceptance model, including multi-decade decays past the last count.
 ////////////////////////////////////////////////////////////
 TEST(AcceptancePredictorTest, FourTwoTwoFitsStretchedAcceptance) {
-  const auto expected = [](double k) { return 2e-5 + (1 - 2e-5) * std::exp(-std::pow(k / 0.37, 0.7)); };
+  const auto Expected = [](double k) { return 2e-5 + (1 - 2e-5) * std::exp(-std::pow(k / 0.37, 0.7)); };
   std::vector<std::pair<std::size_t, double>> accepted;
   std::vector<std::pair<std::size_t, double>> attempts;
   for (std::size_t k : {1, 2, 3, 4, 6, 8, 12}) {
     attempts.emplace_back(k, 1e8);
-    accepted.emplace_back(k, std::round(1e8 * expected(k)));
+    accepted.emplace_back(k, std::round(1e8 * Expected(k)));
   }
   const auto predictor = Encoding::GetAcceptancePredictor("FourTwoTwoCode", "Memory(+Z)", accepted, attempts);
   EXPECT_DOUBLE_EQ(predictor(0), 1.0);
   for (std::size_t k = 1; k <= 40; ++k) {
-    EXPECT_NEAR(predictor(k) / expected(k), 1.0, 0.03) << "k=" << k;
+    EXPECT_NEAR(predictor(k) / Expected(k), 1.0, STRETCHED_FIT_RELATIVE_TOLERANCE) << "k=" << k;
     EXPECT_LE(predictor(k), predictor(k - 1));
   }
   EXPECT_LT(predictor(20), predictor(12)) << "the fit continues past the last sampled count";
@@ -47,7 +73,7 @@ TEST(AcceptancePredictorTest, FourTwoTwoSparseAndBoundaryCounts) {
     const auto predictor = Encoding::GetAcceptancePredictor(
         "FourTwoTwoCode", "Memory(+X)", {{0, 5}, {2, 0}, {4, 100 * fraction}}, {{0, 5}, {2, 0}, {4, 100}});
     EXPECT_DOUBLE_EQ(predictor(0), 1.0);
-    EXPECT_NEAR(predictor(4), fraction, 1e-6);
+    EXPECT_NEAR(predictor(4), fraction, OBSERVED_FRACTION_TOLERANCE);
     if (fraction == 0.0 || fraction == 1.0) {
       EXPECT_DOUBLE_EQ(predictor(2), fraction);
       EXPECT_DOUBLE_EQ(predictor(100), fraction);
@@ -56,9 +82,10 @@ TEST(AcceptancePredictorTest, FourTwoTwoSparseAndBoundaryCounts) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Invalid FourTwoTwo accounting fails acceptance-rate validation.
+/// @brief Invalid accounting, including not-a-number (NaN) and infinite counts, fails acceptance-rate validation for
+///        both FourTwoTwo and Clifford Noise Reduction (CliNR).
 ////////////////////////////////////////////////////////////
-TEST(AcceptancePredictorTest, FourTwoTwoRejectsInvalidObservations) {
+TEST(AcceptancePredictorTest, RejectsInvalidObservations) {
   using Counts = std::vector<std::pair<std::size_t, double>>;
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double infinity = std::numeric_limits<double>::infinity();
@@ -79,6 +106,9 @@ TEST(AcceptancePredictorTest, FourTwoTwoRejectsInvalidObservations) {
            {{{1, 1}}, {{1, infinity}}}}) {
     EXPECT_THROW(
         Encoding::GetAcceptancePredictor("FourTwoTwoCode", "Memory(+Z)", accepted, attempted), std::invalid_argument);
+    EXPECT_THROW(
+        Encoding::GetAcceptancePredictor("CliNR(2|1)", "Random(Unitary|10|1)", accepted, attempted),
+        std::invalid_argument);
   }
 }
 
@@ -98,7 +128,7 @@ TEST(AcceptancePredictorTest, SteepDecayIsNotTrappedByTheFloor) {
   for (const auto& encoding : {"CliNR(2|1)", "FourTwoTwoCode"}) {
     const auto predictor = Encoding::GetAcceptancePredictor(encoding, "Random(Unitary|1|1)", accepted, attempts);
     for (std::size_t k = 1; k <= rates.size(); ++k) {
-      EXPECT_NEAR(std::log(predictor(k) / rates[k - 1]), 0.0, 0.2) << encoding << " k=" << k;
+      EXPECT_NEAR(std::log(predictor(k) / rates[k - 1]), 0.0, STEEP_DECAY_LOG_TOLERANCE) << encoding << " k=" << k;
     }
   }
 }
@@ -111,15 +141,15 @@ TEST(AcceptancePredictorTest, RecoversSingleAndMultiStageShapes) {
     for (double shape : {0.7, 1.0, 1.8}) {
       std::vector<std::pair<std::size_t, double>> accepted;
       std::vector<std::pair<std::size_t, double>> attempts;
-      const auto expected = [shape](double k) { return .035 + .965 * std::exp(-std::pow(k / 4.0, shape)); };
+      const auto Expected = [shape](double k) { return .035 + .965 * std::exp(-std::pow(k / 4.0, shape)); };
       for (std::size_t k : {1, 2, 4, 8, 12, 20, 40}) {
         attempts.emplace_back(k, 1000000);
-        accepted.emplace_back(k, std::round(1000000 * expected(k)));
+        accepted.emplace_back(k, std::round(1000000 * Expected(k)));
       }
       const auto predictor = Encoding::GetAcceptancePredictor(encoding, "Random(Unitary|10|1)", accepted, attempts);
       EXPECT_DOUBLE_EQ(predictor(0), 1);
       for (std::size_t k = 1; k < 80; ++k) {
-        EXPECT_NEAR(predictor(k), expected(k), 2e-4) << encoding << " k=" << k;
+        EXPECT_NEAR(predictor(k), Expected(k), SHAPE_RECOVERY_TOLERANCE) << encoding << " k=" << k;
         EXPECT_LE(predictor(k), predictor(k - 1));
       }
     }
@@ -188,10 +218,10 @@ TEST(AcceptancePredictorTest, ConditionalDistributionMatchesBayesRule) {
   ASSERT_EQ(conditioned.size(), prior.size());
   for (std::size_t i = 0; i < prior.size(); ++i) {
     EXPECT_EQ(conditioned[i].first, prior[i].first);
-    EXPECT_NEAR(conditioned[i].second, prior[i].second * predictor(prior[i].first) / normalizer, 1e-12);
+    EXPECT_NEAR(conditioned[i].second, prior[i].second * predictor(prior[i].first) / normalizer, ROUNDING_TOLERANCE);
     sum += conditioned[i].second;
   }
-  EXPECT_NEAR(sum, 1, 1e-12);
+  EXPECT_NEAR(sum, 1, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -213,10 +243,10 @@ TEST(AcceptanceProductsTest, RoundTripAndAggregation) {
   EXPECT_TRUE(loaded.fit.empty());
   const auto average = AverageAcceptanceDiagnostics({data.acceptance, {{0, 1}, {.5, .5}, {1, .2}}});
   EXPECT_EQ(average[0], (std::vector<double>{0, 1, 2}));
-  EXPECT_NEAR(average[1][0], .35, 1e-12);
-  EXPECT_NEAR(average[1][2], .15, 1e-12);
-  EXPECT_NEAR(average[2][1], .4, 1e-12);
-  EXPECT_NEAR(average[2][2], .3, 1e-12);
+  EXPECT_NEAR(average[1][0], .35, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(average[1][2], .15, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(average[2][1], .4, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(average[2][2], .3, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////

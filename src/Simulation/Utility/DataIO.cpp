@@ -1,8 +1,8 @@
 ////////////////////////////////////////////////////////////
 /// @file DataIO.cpp
-/// @brief Circuit-layout persistence, tabular I/O, interpolation, and aggregation helpers.
+/// @brief Atomic file replacement, circuit-layout persistence, tabular I/O, interpolation, and aggregation helpers.
 ///
-/// Provides binary circuit-layout storage and column-oriented numeric text I/O.
+/// Provides atomic replacement of written files, binary circuit-layout storage and column-oriented numeric text I/O.
 /// Interpolation and aggregation helpers operate on the persisted result tables
 /// used by experiment collation and plotting.
 ///
@@ -10,8 +10,9 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
+#include "DataIO.hpp"
+
 #include <Simulation/Numerics/Statistics.hpp>
-#include <Simulation/Utility/DataIO.hpp>
 #include <Simulation/Utility/Numeric.hpp>
 #include <Simulation/Utility/Serialization.hpp>
 
@@ -25,78 +26,114 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <random>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <system_error>
+
+////////////////////////////////////////////////////////////
+/// @brief Bytes of formatted text WriteData() collects before writing them to the file.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t WRITE_DATA_BUFFER_BYTES = 65536;
+
+////////////////////////////////////////////////////////////
+/// @brief Size of the character buffer one formatted value is written into.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t NUMBER_TEXT_BUFFER_BYTES = 128;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance on a point's normalized mantissa when deciding whether it lies on a decade boundary.
+////////////////////////////////////////////////////////////
+static constexpr double DECADE_BOUNDARY_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Spaces between adjacent decade columns in FormatLogGroupedPointColumns().
+////////////////////////////////////////////////////////////
+static constexpr std::size_t POINT_COLUMN_GAP = 4;
+
+std::filesystem::path UniqueSiblingPath(const std::filesystem::path& filePath) {
+  std::random_device randomDevice;
+  std::ostringstream name;
+  name << '.' << filePath.filename().string() << ".tmp-" << std::hex << randomDevice() << randomDevice()
+       << randomDevice();
+  return filePath.parent_path() / name.str();
+}
+
+void WriteFileAtomically(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write) {
+  if (!path.parent_path().empty()) {
+    std::filesystem::create_directories(path.parent_path());
+  }
+  const std::filesystem::path temporaryPath = UniqueSiblingPath(path);
+  try {
+    std::ofstream file(temporaryPath, std::ios::binary | std::ios::trunc);
+    if (!file.is_open()) {
+      throw std::runtime_error("Cannot create a temporary file for " + path.string() + ".");
+    }
+    write(file);
+    file.flush();
+    if (!file) {
+      throw std::runtime_error("Cannot write " + path.string() + ".");
+    }
+    file.close();
+    if (!file) {
+      throw std::runtime_error("Cannot close the temporary file for " + path.string() + ".");
+    }
+    std::filesystem::rename(temporaryPath, path);
+  } catch (...) {
+    std::error_code removalError;
+    std::filesystem::remove(temporaryPath, removalError);
+    throw;
+  }
+}
 
 void SaveCircuitLayout(const CircuitLayout& circuitLayout, const std::filesystem::path& filePath) {
-  std::filesystem::create_directories(filePath.parent_path());
-  std::ofstream file(filePath, std::ios::binary);
-  if (!file.is_open()) {
-    throw std::runtime_error("SaveCircuitLayout : Failed to open circuit file for writing.");
-  }
-
-  std::size_t circuitDepth = circuitLayout.size();
-  file.write(reinterpret_cast<const char*>(&circuitDepth), sizeof(std::size_t));
-
-  for (const auto& instructionCycle : circuitLayout) {
-    std::size_t numOperationTypes = instructionCycle.size();
-    file.write(reinterpret_cast<const char*>(&numOperationTypes), sizeof(std::size_t));
-
-    for (const auto& [operationType, qubits] : instructionCycle) {
-      std::size_t operationTypeLength = operationType.size();
-      file.write(reinterpret_cast<const char*>(&operationTypeLength), sizeof(std::size_t));
-      file.write(operationType.data(), operationTypeLength);
-
-      std::size_t numQubits = qubits.size();
-      file.write(reinterpret_cast<const char*>(&numQubits), sizeof(std::size_t));
-
-      for (const auto& qubit : qubits) {
-        std::size_t qubitDimension = qubit.size();
-        file.write(reinterpret_cast<const char*>(&qubitDimension), sizeof(std::size_t));
-        for (std::uint16_t cord : qubit) {
-          file.write(reinterpret_cast<const char*>(&cord), sizeof(std::uint16_t));
+  WriteFileAtomically(filePath, [&](std::ostream& file) {
+    WriteBinaryPod(file, static_cast<std::uint64_t>(circuitLayout.size()));
+    for (const auto& instructionCycle : circuitLayout) {
+      WriteBinaryPod(file, static_cast<std::uint64_t>(instructionCycle.size()));
+      for (const auto& [operationType, qubits] : instructionCycle) {
+        WriteBinaryString(file, operationType);
+        WriteBinaryPod(file, static_cast<std::uint64_t>(qubits.size()));
+        for (const auto& qubit : qubits) {
+          WriteBinaryQubitCoordinates(file, qubit);
         }
       }
     }
-  }
+  });
 }
 
 CircuitLayout LoadCircuitLayout(const std::filesystem::path& filePath) {
   std::ifstream file(filePath, std::ios::binary);
   if (!file.is_open()) {
-    throw std::runtime_error("LoadCircuitLayout : Failed to open circuit file for reading.");
+    throw std::runtime_error("LoadCircuitLayout: failed to open " + filePath.string());
   }
 
-  const auto circuitDepth = ReadBinaryPod<std::size_t>(file, filePath);
-  ValidateBinaryPayloadSize(file, circuitDepth, sizeof(std::size_t), filePath);
-  CircuitLayout circuitLayout(circuitDepth);
+  const auto circuitDepth = ReadBinaryPod<std::uint64_t>(file, filePath);
+  ValidateBinaryPayloadSize(file, circuitDepth, sizeof(std::uint64_t), filePath);
+  CircuitLayout circuitLayout(CheckedIntegerCast<std::size_t>(circuitDepth, "LoadCircuitLayout circuit depth"));
 
-  for (std::size_t cycle = 0; cycle < circuitDepth; cycle++) {
-    const auto numOperationTypes = ReadBinaryPod<std::size_t>(file, filePath);
-    ValidateBinaryPayloadSize(file, numOperationTypes, 2 * sizeof(std::size_t), filePath);
+  for (auto& instructionCycle : circuitLayout) {
+    const auto numOperationTypes = ReadBinaryPod<std::uint64_t>(file, filePath);
+    ValidateBinaryPayloadSize(file, numOperationTypes, 2 * sizeof(std::uint64_t), filePath);
 
-    for (std::size_t operationIndex = 0; operationIndex < numOperationTypes; operationIndex++) {
-      const auto operationTypeLength = ReadBinaryPod<std::size_t>(file, filePath);
-      ValidateBinaryPayloadSize(file, operationTypeLength, 1, filePath);
+    for (std::uint64_t operationIndex = 0; operationIndex < numOperationTypes; ++operationIndex) {
+      const std::string operationType = ReadBinaryString(file, filePath);
+      const auto numQubits = ReadBinaryPod<std::uint64_t>(file, filePath);
+      ValidateBinaryPayloadSize(file, numQubits, sizeof(std::uint64_t), filePath);
 
-      std::string operationType(operationTypeLength, ' ');
-      file.read(operationType.data(), static_cast<std::streamsize>(operationTypeLength));
-
-      const auto numQubits = ReadBinaryPod<std::size_t>(file, filePath);
-      ValidateBinaryPayloadSize(file, numQubits, sizeof(std::size_t), filePath);
-
-      circuitLayout[cycle][operationType].resize(numQubits);
-      for (std::size_t qubitIndex = 0; qubitIndex < numQubits; qubitIndex++) {
-        const auto qubitDimension = ReadBinaryPod<std::size_t>(file, filePath);
-        ValidateBinaryPayloadSize(file, qubitDimension, sizeof(std::uint16_t), filePath);
-        QubitCoordinates qubit(qubitDimension);
-        for (std::size_t cord = 0; cord < qubitDimension; cord++) {
-          qubit[cord] = ReadBinaryPod<std::uint16_t>(file, filePath);
-        }
-        circuitLayout[cycle][operationType][qubitIndex] = qubit;
+      auto [entry, inserted] = instructionCycle.try_emplace(operationType);
+      if (!inserted) {
+        throw std::runtime_error("LoadCircuitLayout: duplicate operation in one cycle of " + filePath.string());
+      }
+      entry->second.reserve(CheckedIntegerCast<std::size_t>(numQubits, "LoadCircuitLayout qubit count"));
+      for (std::uint64_t qubitIndex = 0; qubitIndex < numQubits; ++qubitIndex) {
+        entry->second.push_back(ReadBinaryQubitCoordinates(file, filePath));
       }
     }
+  }
+  if (file.peek() != std::ifstream::traits_type::eof()) {
+    throw std::runtime_error("LoadCircuitLayout: unexpected trailing data in " + filePath.string());
   }
   return circuitLayout;
 }
@@ -113,46 +150,39 @@ void WriteData(const std::filesystem::path& filename, const std::vector<std::vec
     }
   }
 
-  std::filesystem::create_directories(filename.parent_path());
-  std::ofstream out(filename);
-  if (!out.is_open()) {
-    throw std::runtime_error("WriteData: Failed to open file for writing: " + filename.string());
-  }
-
-  // Preserve the table's scientific precision without constructing a locale-aware
-  // stream for every value. Filenames and identifier formatting are unchanged.
-  std::string buffer;
-  buffer.reserve(65536);
-  for (std::size_t row = 0; row < rowCount; row++) {
-    for (std::size_t col = 0; col < columns.size(); col++) {
-      const double value = columns[col][row];
-      int precision = std::numeric_limits<double>::max_digits10;
-      const double delta = 1.0 - value;
-      if (value > 0.0 && value < 1.0 && delta > 1e-12 && delta < 1e-3) {
-        precision = std::max(precision, static_cast<int>(std::ceil(-std::log10(delta))) + precision - 3);
+  WriteFileAtomically(filename, [&](std::ostream& out) {
+    // to_chars keeps round-trip scientific precision without a locale-aware stream per value.
+    std::string buffer;
+    buffer.reserve(WRITE_DATA_BUFFER_BYTES);
+    for (std::size_t row = 0; row < rowCount; row++) {
+      for (std::size_t col = 0; col < columns.size(); col++) {
+        const double value = columns[col][row];
+        int precision = std::numeric_limits<double>::max_digits10;
+        const double delta = 1.0 - value;
+        if (value > 0.0 && value < 1.0 && delta > NEAR_UNITY_FORMAT_TOLERANCE && delta < NEAR_UNITY_FORMAT_THRESHOLD) {
+          precision = std::max(
+              precision,
+              static_cast<int>(std::ceil(-std::log10(delta))) + precision - NEAR_UNITY_FORMAT_THRESHOLD_DIGITS);
+        }
+        char number[NUMBER_TEXT_BUFFER_BYTES];
+        const auto result =
+            std::to_chars(number, number + sizeof(number), value, std::chars_format::scientific, precision);
+        if (result.ec != std::errc{}) {
+          throw std::runtime_error("WriteData: Cannot format numeric value.");
+        }
+        buffer.append(number, result.ptr);
+        if (col + 1 < columns.size()) {
+          buffer += '\t';
+        }
       }
-      char number[128];
-      const auto result =
-          std::to_chars(number, number + sizeof(number), value, std::chars_format::scientific, precision);
-      if (result.ec != std::errc{}) {
-        throw std::runtime_error("WriteData: Cannot format numeric value.");
-      }
-      buffer.append(number, result.ptr);
-      if (col + 1 < columns.size()) {
-        buffer += '\t';
+      buffer += '\n';
+      if (buffer.size() >= WRITE_DATA_BUFFER_BYTES) {
+        out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        buffer.clear();
       }
     }
-    buffer += '\n';
-    if (buffer.size() >= 65536) {
-      out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-      buffer.clear();
-    }
-  }
-  out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-  out.close();
-  if (!out) {
-    throw std::runtime_error("WriteData: Failed writing file: " + filename.string());
-  }
+    out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+  });
 }
 
 std::string FormatLogGroupedPointColumns(const std::vector<double>& points, int precision) {
@@ -171,9 +201,9 @@ std::string FormatLogGroupedPointColumns(const std::vector<double>& points, int 
     if (point > 0.0) {
       decade = std::floor(std::log10(point));
       const double normalized = point / std::pow(10.0, decade);
-      if (std::abs(normalized - 10.0) <= 1e-12) {
+      if (std::abs(normalized - 10.0) <= DECADE_BOUNDARY_TOLERANCE) {
         ++decade;
-      } else if (std::abs(normalized - 1.0) <= 1e-12) {
+      } else if (std::abs(normalized - 1.0) <= DECADE_BOUNDARY_TOLERANCE) {
         // Keep exact powers of ten in their natural decade.
       } else if (normalized < 1.0) {
         --decade;
@@ -194,7 +224,7 @@ std::string FormatLogGroupedPointColumns(const std::vector<double>& points, int 
     columns.push_back(std::move(column));
   }
 
-  const std::size_t cellWidth = longestCell + 4;
+  const std::size_t cellWidth = longestCell + POINT_COLUMN_GAP;
   std::ostringstream out;
   for (std::size_t row = 0; row < rowCount; ++row) {
     std::size_t lastNonEmptyColumn = 0;

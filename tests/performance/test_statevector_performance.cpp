@@ -3,8 +3,7 @@
 /// @brief Dense-statevector scaling and frame-factored kernel/resource benchmarks.
 ///
 /// Writes `Runtime_Data.txt` and `Plot_Data.txt` under
-/// `RESULTS_PATH/CollatedData/Performance/StateVector/`. Does not write under
-/// `Visualizations/Performance/StateVector/`.
+/// `RESULTS_PATH/CollatedData/Performance/StateVector/` and renders no plot.
 /// Frame-factored cases print separate kernel timings without hardware-dependent speed assertions.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -20,7 +19,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <execution>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -28,6 +26,11 @@
 #include <numeric>
 #include <test_paths.hpp>
 #include <vector>
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for the state norm after repeated channel applications.
+////////////////////////////////////////////////////////////
+constexpr double NORMALIZATION_TOLERANCE = 2e-13;
 
 ////////////////////////////////////////////////////////////
 /// @class TestFactoredPerformanceProbe
@@ -46,10 +49,10 @@ class TestFactoredPerformanceProbe : public FrameFactoredStateVector {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Profiles cached coherent/no-jump channels and contraction at fixed physical widths.
+/// @brief Profiles cached unitary and amplitude-damping channels and contraction at fixed physical widths.
 ///
 /// Reports wall times without hardware-dependent speed assertions. The channel payloads
-/// are prepared once; amplitudes must remain small across repeated reset cycles.
+/// are prepared once; the amplitude vector must contract to zero active qubits after every reset cycle.
 ////////////////////////////////////////////////////////////
 TEST(FrameFactoredPerformance, CachedChannelsAndContraction) {
   const Eigen::MatrixXcd rotation = std::cos(0.19) * I + std::complex<double>(0, -std::sin(0.19)) * Y;
@@ -131,7 +134,7 @@ TEST(FrameFactoredPerformance, GeneralTwoQubitChannelPlans) {
     }
     const auto end = std::chrono::steady_clock::now();
     EXPECT_EQ(simulator.GetNumQubits(), width);
-    EXPECT_NEAR(simulator.PeekPauliExpectation({false, {}}), 1.0, 2e-13);
+    EXPECT_NEAR(simulator.PeekPauliExpectation({false, {}}), 1.0, NORMALIZATION_TOLERANCE);
     std::cout << "FrameFactored general width=" << width
               << " cold_seconds=" << std::chrono::duration<double>(warm - start).count()
               << " warm_64_seconds=" << std::chrono::duration<double>(end - warm).count() << '\n';
@@ -139,6 +142,7 @@ TEST(FrameFactoredPerformance, GeneralTwoQubitChannelPlans) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @struct TestStatevectorPerformanceMeanAndCI
 /// @brief Runtime sample mean, sample variance, and a normal confidence interval for the mean.
 ////////////////////////////////////////////////////////////
 struct TestStatevectorPerformanceMeanAndCI {
@@ -164,7 +168,7 @@ struct TestStatevectorPerformanceMeanAndCI {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Compute a sample mean, unbiased sample variance, and normal interval for the mean.
+/// @brief Computes a sample mean, unbiased sample variance, and normal interval for the mean.
 ///
 /// @param samples Timing or scalar observations.
 /// @param zScore Normal quantile used to form the mean's interval.
@@ -191,11 +195,9 @@ static TestStatevectorPerformanceMeanAndCI TestStatevectorPerformanceComputeMean
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Measure random Clifford circuit execution time across qubit counts.
+/// @brief Measures random Clifford circuit execution time across qubit counts.
 ////////////////////////////////////////////////////////////
 TEST(StateVectorPerformance, BenchmarkRandomCliffordCircuits) {
-  ApplyTestPathRedirects();
-
   // Stop at the qubit limit or once the mean runtime reaches 0.01 s.
   constexpr double targetRuntimeLowSeconds = 0.01;
   constexpr std::size_t maxQubitCount = 24;
@@ -204,8 +206,7 @@ TEST(StateVectorPerformance, BenchmarkRandomCliffordCircuits) {
   const double confidenceLevel = 99.0;
   const double zScore = NormalDistributionQuantile(confidenceLevel);
 
-  // Collated data only; overlay plots are produced by `SimulatorPerformanceCombinedPlot`
-  // from `CollatedData/Performance/*/Plot_Data.txt` under `Visualizations/Performance/Combined/`.
+  // Collated data only; this benchmark renders no plot.
   const std::filesystem::path dataDir = RESULTS_PATH / "CollatedData" / "Performance" / "StateVector";
   std::filesystem::create_directories(dataDir);
 
@@ -242,9 +243,6 @@ TEST(StateVectorPerformance, BenchmarkRandomCliffordCircuits) {
       allRuntimes.insert(allRuntimes.end(), runsForCircuit.begin(), runsForCircuit.end());
     }
 
-    if (allRuntimes.empty()) {
-      continue;
-    }
     wroteAnyData = true;
     const TestStatevectorPerformanceMeanAndCI aggregate =
         TestStatevectorPerformanceComputeMeanAndCI(allRuntimes, zScore);
@@ -256,5 +254,5 @@ TEST(StateVectorPerformance, BenchmarkRandomCliffordCircuits) {
       break;
     }
   }
-  EXPECT_TRUE(wroteAnyData) << "Native generation benchmark must produce data.";
+  EXPECT_TRUE(wroteAnyData) << "State-vector benchmark must produce data.";
 }

@@ -2,6 +2,10 @@
 /// @file RepetitionCode.cpp
 /// @brief Implementation of the axis-specific quantum repetition code.
 ///
+/// Implements argument normalization, encoded gates, resets and measurements, adjacent-check syndrome rounds,
+/// destructive readout, the native minimum-weight correction and the terminal recovery used by fault-outcome
+/// calibration. Matching decoders stay in Decoding.
+///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
@@ -20,13 +24,13 @@
 #include <cctype>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <unordered_set>
 
-RepetitionCode::RepetitionCode(const std::string& encodingArgs, const std::string& simulatorIdentifier)
+RepetitionCode::RepetitionCode(const std::string& encodingArgs)
     : ErrorCorrectionCodeBase(
-          ConstructParameterizedIdentifier("RepetitionCode", NormalizeArgumentFormat(encodingArgs)),
-          simulatorIdentifier) {
+          ConstructParameterizedIdentifier("RepetitionCode", NormalizeArgumentFormat(encodingArgs))) {
   const std::vector<std::string> fields = SplitStringEveryDelimiter(NormalizeArgumentFormat(encodingArgs), '|');
   stabilizerCheckType = fields[0].front();
   distance = ParsePositiveSize(fields[1], "RepetitionCode::RepetitionCode distance");
@@ -182,10 +186,7 @@ CircuitLayout RepetitionCode::BuildLogicalStatePreparation(
   return preparation;
 }
 
-CircuitLayout RepetitionCode::BuildSyndromeRound(
-    const std::size_t logicalBlockId,
-    const std::size_t roundIndex,
-    const bool registerDetectors) {
+CircuitLayout RepetitionCode::BuildSyndromeRound(const std::size_t logicalBlockId, const bool registerDetectors) {
   const auto data = GetDataQubits(logicalBlockId);
   const auto ancillas = GetAncillaryQubits(logicalBlockId);
   const bool xChecks = (stabilizerCheckType == 'X');
@@ -204,22 +205,27 @@ CircuitLayout RepetitionCode::BuildSyndromeRound(
   syndrome.push_back(std::move(leftInteractions));
   syndrome.push_back(std::move(rightInteractions));
   syndrome.push_back({{xChecks ? "MX" : "MZ", ancillas}});
-  const std::size_t measurementCycle = syndrome.size() - 1;
 
   if (registerDetectors) {
     for (std::size_t check = 0; check < ancillas.size(); ++check) {
       RepetitionSyndromeMeasurementRecord record;
       record.logicalBlockId = logicalBlockId;
-      record.roundIndex = roundIndex;
       record.checkIndex = check;
-      record.leftDataQubit = data[check];
-      record.rightDataQubit = data[check + 1];
       record.ancilla = ancillas[check];
-      record.encodedMeasurementCycleIndex = measurementCycle;
       record.measurementOrdinal = nextSyndromeMeasurementOrdinal++;
       record.predictedSign = 1;
-      record.detectorIdentity.family = ((stabilizerCheckType == 'X') ? DetectorFamily::XCheck : DetectorFamily::ZCheck);
+      record.detectorIdentity.family =
+          ((stabilizerCheckType == 'X') ? DetectorFamily::X_CHECK : DetectorFamily::Z_CHECK);
       record.detectorIdentity[record.ancilla] = {record.measurementOrdinal};
+      for (std::size_t index = syndromeMeasurementRecords.size(); index > 0; --index) {
+        const RepetitionSyndromeMeasurementRecord& earlier = syndromeMeasurementRecords[index - 1];
+        if (earlier.ancilla == record.ancilla) {
+          ++record.ancillaOccurrence;
+        }
+        if (!record.previousRecordIndex && earlier.logicalBlockId == logicalBlockId && earlier.checkIndex == check) {
+          record.previousRecordIndex = index - 1;
+        }
+      }
       syndromeMeasurementRecords.push_back(record);
       detectors.push_back(record.detectorIdentity);
     }
@@ -233,7 +239,7 @@ CircuitLayout RepetitionCode::BuildAllBlockSyndromeRounds(const std::size_t roun
     std::vector<CircuitLayout> blockCircuits;
     blockCircuits.reserve(logicalQubitCount);
     for (std::size_t block = 0; block < logicalQubitCount; ++block) {
-      blockCircuits.push_back(BuildSyndromeRound(block, round, registerDetectors));
+      blockCircuits.push_back(BuildSyndromeRound(block, registerDetectors));
     }
     const CircuitLayout interleaved = ConstructInterleavedCircuit(blockCircuits);
     result.insert(result.end(), interleaved.begin(), interleaved.end());
@@ -368,7 +374,7 @@ std::vector<CircuitLayout> RepetitionCode::EncodeLogicalOperation(
       CircuitLayout encoded = EncodeTwoQubitOperation(logicalOperation, {blocks[index], blocks[index + 1]});
       for (std::size_t round = 0; round < roundCount; ++round) {
         const CircuitLayout checks = ConstructInterleavedCircuit(
-            {BuildSyndromeRound(blocks[index], round, true), BuildSyndromeRound(blocks[index + 1], round, true)});
+            {BuildSyndromeRound(blocks[index], true), BuildSyndromeRound(blocks[index + 1], true)});
         encoded.insert(encoded.end(), checks.begin(), checks.end());
       }
       operations.push_back(std::move(encoded));
@@ -379,7 +385,7 @@ std::vector<CircuitLayout> RepetitionCode::EncodeLogicalOperation(
     for (const std::size_t block : blocks) {
       CircuitLayout encoded = EncodeSingleQubitOperation(logicalOperation, block);
       for (std::size_t round = 0; round < roundCount; ++round) {
-        const CircuitLayout checks = BuildSyndromeRound(block, round, true);
+        const CircuitLayout checks = BuildSyndromeRound(block, true);
         encoded.insert(encoded.end(), checks.begin(), checks.end());
       }
       operations.push_back(std::move(encoded));
@@ -459,7 +465,6 @@ void RepetitionCode::EncodeCircuit(Noise& noise) {
   detectors.clear();
   encodedIdealObservableCircuits.clear();
   recoveredObservableTerms.clear();
-  syndromeCycleBindingComplete = false;
   nextSyndromeMeasurementOrdinal = 0;
 
   std::vector<std::vector<CircuitLayout>> encodedCircuitLocal;
@@ -532,36 +537,20 @@ Simulator RepetitionCode::EncodeState(
 }
 
 void RepetitionCode::EnsureSyndromeMeasurementCyclesBound(const Simulator& state) const {
-  if (syndromeCycleBindingComplete) {
-    return;
+  std::map<QubitCoordinates, std::vector<std::uint64_t>> cyclesByQubit;
+  for (const auto& [cycle, measurements] : state().GetMeasurementRegister()) {
+    for (const auto& [qubit, outcome] : measurements) {
+      (void)(outcome);
+      cyclesByQubit[qubit].push_back(cycle);
+    }
   }
-  RepetitionCode* mutableThis = const_cast<RepetitionCode*>(this);
-  const auto& measurementRegister = state().GetMeasurementRegister();
-  for (RepetitionSyndromeMeasurementRecord& record : mutableThis->syndromeMeasurementRecords) {
-    std::size_t occurrence = 0;
-    for (const RepetitionSyndromeMeasurementRecord& previous : syndromeMeasurementRecords) {
-      if (previous.measurementOrdinal < record.measurementOrdinal && previous.ancilla == record.ancilla) {
-        ++occurrence;
-      }
-    }
-    std::size_t seen = 0;
-    bool found = false;
-    for (const auto& [cycle, measurements] : measurementRegister) {
-      if (!measurements.contains(record.ancilla)) {
-        continue;
-      }
-      if (seen == occurrence) {
-        record.simulatorMeasurementCycle = cycle;
-        found = true;
-        break;
-      }
-      ++seen;
-    }
-    if (!found) {
+  for (RepetitionSyndromeMeasurementRecord& record : syndromeMeasurementRecords) {
+    const auto cycles = cyclesByQubit.find(record.ancilla);
+    if (cycles == cyclesByQubit.end() || record.ancillaOccurrence >= cycles->second.size()) {
       throw std::runtime_error("RepetitionCode::EnsureSyndromeMeasurementCyclesBound: missing syndrome measurement");
     }
+    record.simulatorMeasurementCycle = cycles->second[record.ancillaOccurrence];
   }
-  mutableThis->syndromeCycleBindingComplete = true;
 }
 
 std::int8_t RepetitionCode::ReadSyndromeSign(const Simulator& state, const RepetitionSyndromeMeasurementRecord& record)
@@ -575,23 +564,12 @@ std::int8_t RepetitionCode::ReadSyndromeSign(const Simulator& state, const Repet
 }
 
 std::vector<Detector> RepetitionCode::ExtractDetectorFlips(const Simulator& state) const {
-  RepetitionCode* mutableThis = const_cast<RepetitionCode*>(this);
-  mutableThis->syndromeCycleBindingComplete = false;
   EnsureSyndromeMeasurementCyclesBound(state);
   std::vector<Detector> defects;
   for (const RepetitionSyndromeMeasurementRecord& record : syndromeMeasurementRecords) {
-    std::int8_t reference = record.predictedSign;
-    const RepetitionSyndromeMeasurementRecord* previous = nullptr;
-    for (const RepetitionSyndromeMeasurementRecord& candidate : syndromeMeasurementRecords) {
-      if (candidate.logicalBlockId == record.logicalBlockId && candidate.checkIndex == record.checkIndex &&
-          candidate.measurementOrdinal < record.measurementOrdinal &&
-          (previous == nullptr || candidate.measurementOrdinal > previous->measurementOrdinal)) {
-        previous = &candidate;
-      }
-    }
-    if (previous != nullptr) {
-      reference = ReadSyndromeSign(state, *previous);
-    }
+    const std::int8_t reference =
+        (record.previousRecordIndex ? ReadSyndromeSign(state, syndromeMeasurementRecords[*record.previousRecordIndex])
+                                    : record.predictedSign);
     if (ReadSyndromeSign(state, record) != reference) {
       defects.push_back(record.detectorIdentity);
     }
@@ -635,10 +613,7 @@ std::vector<std::size_t> RepetitionCode::FindMinimumWeightBitCorrection(
       : secondCandidate;
 }
 
-QubitPauliCorrections RepetitionCode::Decode(const std::vector<Detector>& defects, const Simulator& state) const {
-  (void)(defects);
-  RepetitionCode* mutableThis = const_cast<RepetitionCode*>(this);
-  mutableThis->syndromeCycleBindingComplete = false;
+QubitPauliCorrections RepetitionCode::Decode(const Simulator& state) const {
   EnsureSyndromeMeasurementCyclesBound(state);
   QubitPauliCorrections corrections;
   for (std::size_t block = 0; block < logicalQubitCount; ++block) {
@@ -741,12 +716,15 @@ std::unordered_map<std::string, QubitOutcomes> RepetitionCode::DecodeLogicalRegi
     const PauliEigenstate& initialization) {
   const std::vector<Detector> defects = ExtractDetectorFlips(state);
   auto correctionsByDecoder = DecodeReadoutContext(decoding, defects, initialization, observable);
-  if (!noisyObservables && observable.second.empty()) {
-    for (const auto& [qubit, letter] : BuildReadoutCorrection(state).second) {
+  const bool idealFidelityReadout = (!noisyObservables && observable.second.empty());
+  const PauliOperator readoutCorrection =
+      (idealFidelityReadout ? BuildReadoutCorrection(state) : PauliOperator{false, {}});
+  if (idealFidelityReadout) {
+    for (const auto& [qubit, letter] : readoutCorrection.second) {
       correctionsByDecoder[NATIVE_DECODER_IDENTIFIER][qubit].push_back(letter);
     }
   } else {
-    correctionsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(defects, state);
+    correctionsByDecoder[NATIVE_DECODER_IDENTIFIER] = Decode(state);
   }
   correctionsByDecoder.try_emplace(NATIVE_DECODER_IDENTIFIER);
 
@@ -757,8 +735,8 @@ std::unordered_map<std::string, QubitOutcomes> RepetitionCode::DecodeLogicalRegi
       const std::size_t block = logicalQubitID.at(logicalQubit);
       const char axis = ResolveReadoutAxis(logicalQubit, observable, initialization);
       registers[decoderIdentifier][logicalQubit] = ReadLogicalSign(state, block, axis);
-      if (decoderIdentifier != NATIVE_DECODER_IDENTIFIER && !noisyObservables && observable.second.empty() &&
-          PauliOperatorsAnticommute(BuildReadoutCorrection(state), BuildLogicalPauliOperator(block, axis))) {
+      if (decoderIdentifier != NATIVE_DECODER_IDENTIFIER && idealFidelityReadout &&
+          PauliOperatorsAnticommute(readoutCorrection, BuildLogicalPauliOperator(block, axis))) {
         registers[decoderIdentifier][logicalQubit] =
             static_cast<std::int8_t>(-registers[decoderIdentifier][logicalQubit]);
       }
@@ -777,11 +755,13 @@ std::unordered_map<std::string, double> RepetitionCode::DecodeObservableExpectat
   auto correctionsByDecoder = DecodeReadoutContext(decoding, defects, initialization, observable);
   correctionsByDecoder[NATIVE_DECODER_IDENTIFIER] = {};
   const auto cached = recoveredObservableTerms.find(observable);
-  const auto terms =
-      ((cached == recoveredObservableTerms.end()) ? BuildRecoveredObservable(observable) : cached->second);
+  const bool hasCachedTerms = (cached != recoveredObservableTerms.end());
+  const std::vector<std::pair<double, PauliOperator>> builtTerms =
+      (hasCachedTerms ? std::vector<std::pair<double, PauliOperator>>{} : BuildRecoveredObservable(observable));
+  const auto& terms = (hasCachedTerms ? cached->second : builtTerms);
   double expectation = 0.0;
   for (const auto& [coefficient, pauli] : terms) {
-    expectation += coefficient * (pauli.first ? -1.0 : 1.0) * state().PeekPauliExpectation({false, pauli.second});
+    expectation += coefficient * (pauli.first ? -1.0 : 1.0) * state().PeekPauliExpectation(pauli);
   }
   std::unordered_map<std::string, double> expectations;
   for (const auto& [decoderIdentifier, corrections] : correctionsByDecoder) {
@@ -815,6 +795,7 @@ QubitPauliCorrections RepetitionCode::ExtractObservableFlips(
     const Simulator& state,
     const PauliEigenstate& referenceInitialization) const {
   QubitPauliCorrections flips;
+  std::optional<PauliOperator> readoutCorrection;
   for (const QubitCoordinates& logicalQubit : logicalQubits) {
     if (activeFaultOutcomeReadout != nullptr && !activeFaultOutcomeReadout->second.second.empty() &&
         !activeFaultOutcomeReadout->second.second.contains(logicalQubit)) {
@@ -849,12 +830,17 @@ QubitPauliCorrections RepetitionCode::ExtractObservableFlips(
     std::int8_t measured = 0;
     if (hasDestructiveReadout) {
       measured = ReadLogicalSign(state, block, axis);
-      if (!noisyObservables && PauliOperatorsAnticommute(BuildReadoutCorrection(state), logical)) {
-        measured = static_cast<std::int8_t>(-measured);
+      if (!noisyObservables) {
+        if (!readoutCorrection) {
+          readoutCorrection = BuildReadoutCorrection(state);
+        }
+        if (PauliOperatorsAnticommute(*readoutCorrection, logical)) {
+          measured = static_cast<std::int8_t>(-measured);
+        }
       }
     } else {
       const double expectation = (logical.first ? -1.0 : 1.0) * state().PeekPauliExpectation(logical);
-      if (std::abs(std::abs(expectation) - 1.0) > 1e-6) {
+      if (std::abs(std::abs(expectation) - 1.0) > DETERMINISTIC_EXPECTATION_TOLERANCE) {
         throw std::runtime_error("RepetitionCode::ExtractObservableFlips: unresolved logical measurement branch");
       }
       measured = ((expectation < 0.0) ? -1 : 1);
@@ -973,7 +959,7 @@ void RepetitionCode::ResolveFaultOutcomeLogicalMeasurements(Simulator& state, co
         const PauliOperator pauli{false, {{data[check], stabilizerCheckType}, {data[check + 1], stabilizerCheckType}}};
         ResolveFaultOutcomePauliMeasurement(state, pauli);
         const double expectation = state().PeekPauliExpectation(pauli);
-        if (std::abs(std::abs(expectation) - 1.0) > 1e-6) {
+        if (std::abs(std::abs(expectation) - 1.0) > DETERMINISTIC_EXPECTATION_TOLERANCE) {
           throw std::runtime_error("RepetitionCode: unresolved terminal calibration syndrome");
         }
         syndrome.push_back((expectation < 0.0) ? -1 : 1);

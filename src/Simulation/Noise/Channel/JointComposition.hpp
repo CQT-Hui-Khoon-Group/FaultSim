@@ -2,6 +2,8 @@
 /// @file JointComposition.hpp
 /// @brief Defines ordered composition of registered quantum channels.
 ///
+/// WRST and AVG denote worst-case and average channel infidelity.
+///
 /// A composition identifier contains alternating positive relative WRST
 /// infidelities and recursively parsed child identifiers, for example
 /// `JointComposition(2|AmplitudeDamping|1|Unitary(Z))`.
@@ -25,7 +27,9 @@
 ///   \mathcal{E}_{1,a_1s}\circ\mathcal{E}_{2,a_2s}\circ\cdots
 ///   \circ\mathcal{E}_{m,a_ms}.
 /// @f]
-/// The rightmost child acts first. Ratios select child WRST infidelities and
+/// The rightmost child acts first, the opposite of ScaledComposition; the two orders are deliberate. For example,
+/// `JointComposition(2|AmplitudeDamping|1|Unitary(Z))` applies `Unitary(Z)` and then `AmplitudeDamping`, with child
+/// WRST infidelities in a fixed 2:1 ratio. Ratios select child WRST infidelities and
 /// never scale a child channel's Kraus operators or transfer matrix. The
 /// completed channel is calibrated directly to the requested outer metric.
 ////////////////////////////////////////////////////////////
@@ -74,6 +78,8 @@ class JointComposition : public ChannelBase {
     /// @param targetInfidelity Requested final WRST channel infidelity.
     /// @param numQubits Channel arity.
     /// @return Latent strength on the first increasing metric branch.
+    /// @throws std::invalid_argument If @p targetInfidelity is outside `[0, 1]`.
+    /// @throws std::runtime_error If the target is unreachable or the bracketed solve fails.
     ////////////////////////////////////////////////////////////
     double ComputeChannelStrengthAtTargetInfidelity(double targetInfidelity, std::size_t numQubits) const override;
 
@@ -86,6 +92,8 @@ class JointComposition : public ChannelBase {
     /// @param targetInfidelity Requested final average channel infidelity.
     /// @param numQubits Channel arity.
     /// @return Latent strength on the first increasing metric branch.
+    /// @throws std::invalid_argument If @p targetInfidelity is outside `[0, 1]`.
+    /// @throws std::runtime_error If the target is unreachable or the bracketed solve fails.
     ////////////////////////////////////////////////////////////
     double ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits)
         const override;
@@ -96,6 +104,8 @@ class JointComposition : public ChannelBase {
     ///
     /// @param channelArgs Argument text to split.
     /// @return Top-level tokens in their original order.
+    /// @throws std::invalid_argument If a closing parenthesis or bracket is unmatched or a nested delimiter is left
+    ///         open.
     ////////////////////////////////////////////////////////////
     static std::vector<std::string> SplitTopLevelTerms(const std::string& channelArgs);
 
@@ -104,6 +114,7 @@ class JointComposition : public ChannelBase {
     ///
     /// @param value Ratio to format.
     /// @return Shortest round-trip decimal representation.
+    /// @throws std::runtime_error If @p value cannot be formatted.
     ////////////////////////////////////////////////////////////
     static std::string FormatRatio(double value);
 
@@ -119,6 +130,7 @@ class JointComposition : public ChannelBase {
     /// @brief Returns the largest latent strength allowed by the ratios.
     ///
     /// @return @f$1/\max_i a_i@f$.
+    /// @throws std::runtime_error If fewer than two components are parsed or the largest ratio is not positive.
     ////////////////////////////////////////////////////////////
     double GetMaximumLatentStrength() const;
 
@@ -126,7 +138,7 @@ class JointComposition : public ChannelBase {
     /// @brief Generates the ordered composition at one latent strength.
     ///
     /// Each child is independently resolved to @f$a_i s@f$ WRST infidelity.
-    /// General maps are composed as PTMs and converted through a validated
+    /// General maps are composed as Pauli transfer matrices (PTMs) and converted through a validated
     /// Choi representation. All-unitary maps are multiplied directly.
     ///
     /// @param channelStrength Latent relative-infidelity scale @f$s@f$.

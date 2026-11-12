@@ -47,23 +47,26 @@ class CircuitLevel : public LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Initializes the CircuitLevel localization strategy.
     ///
-    /// Sets up the noise map based on the provided encoding and channel,
-    /// creating distributions for each operation in the circuit.
+    /// Builds the localized schedule from every active operation site and every idle encoded qubit in each
+    /// cycle, keeping sites with a positive physical-metric multiplier, then the pre/post placement map.
+    /// Requires exactly one configured channel.
     ///
     /// @param encoding The Encoding object representing the circuit layout.
     /// @param noise The noise configuration and channel registry used within the localization.
+    /// @throws std::invalid_argument If @p noise does not hold exactly one channel.
+    /// @throws std::runtime_error If the encoded circuit is empty.
     ////////////////////////////////////////////////////////////
     void Initialize(const Encoding& encoding, const Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Determines if an operation is noisy based on the localization scheme.
+    /// @brief Reports whether an operation receives noise under circuit-level localization.
     ///
-    /// This function checks if a given operation is considered noisy
-    /// according to the specific localization scheme.
+    /// Every encoded operation is noisy. A logical operation is noisy unless it is a measurement or a reset
+    /// (operation type starting with @c M or @c R).
     ///
     /// @param circuitLocation The circuit location of the operation.
     /// @param operationLevel The level of the operation (Logical or Encoded).
-    /// @return True if the circuit-level localization marks the operation noisy.
+    /// @return False only for a logical measurement or reset; true otherwise.
     ////////////////////////////////////////////////////////////
     bool IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel = "Encoded")
         const override;

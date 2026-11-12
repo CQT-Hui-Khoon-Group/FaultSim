@@ -4,19 +4,18 @@
 ///
 /// This test file checks the None encoding integration and behavior through the
 /// public interfaces, including:
-/// - Construction via the public Encoding API
-/// - Initialization with logical circuit layouts and init/observable configurations
+/// - Construction via the public Encoding application programming interface (API)
+/// - Initialization with logical circuit layouts and initialization/observable configurations
 /// - Encoding via EncodeCircuits and running via Run under simple noise models
 /// - Helper utilities: Clone and NormalizeArgumentFormat (argument validation)
 ///
 /// The tests check the pass-through None encoding against raw logical-circuit expectations,
-/// including localization policies that influence noisy init/obs handling.
+/// including localization policies that influence noisy preparation and readout handling.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Circuit/Random.hpp>
 #include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
@@ -28,7 +27,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <iomanip>
@@ -37,9 +35,16 @@
 #include <visualization_test_theme.hpp>
 
 ////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @struct FaultSweepPoint
 /// @brief One point on a fault-count versus expectation sweep for None-encoding plots.
 ///
-/// Same layout as CliNR sweep helpers: stores aggregate statistics over trials at one fault count.
+/// Same layout as Clifford Noise Reduction (CliNR) sweep helpers: stores aggregate statistics over trials at one
+/// fault count.
 ////////////////////////////////////////////////////////////
 struct FaultSweepPoint {
     ////////////////////////////////////////////////////////////
@@ -86,8 +91,7 @@ static CircuitLayout TestEncodingNoneBuildTrivialMemoryPlusX() {
 ////////////////////////////////////////////////////////////
 /// @brief Multi-cycle register-wide identity body for deterministic +Z readout tests.
 ///
-/// Random Clifford bodies are not fixed points of Z measurement from |0...0⟩; identity
-/// layers keep the encoded ideal +Z state aligned with the native observable check.
+/// Identity layers leave |0...0⟩ unchanged, so the ideal Z readout is deterministic.
 ///
 /// @param numQubits Number of logical qubit coordinates placed in each identity layer.
 /// @param depth Number of identity cycles to emit.
@@ -108,44 +112,30 @@ static CircuitLayout TestEncodingNoneBuildRegisterWideIdentityBody(std::size_t n
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Helper: Build inputs for `EncodingBase::Initialize`
+/// @brief Helper: Build the Memory(+X) inputs for `EncodingBase::Initialize`.
 ///
-/// Populates:
-/// - circuitLayouts: maps component identifier to logical circuit layout
-/// - initObs: maps `PauliEigenstate` to `(PauliOperator observable, component id)` rows
-/// - logicalQubits: maps component identifier to logical qubit coordinates
-/// - circuitInfo: maps component identifier to the logical qubit count
-///
-/// @param circuitLayouts Output map receiving the logical circuit body.
-/// @param initObs Output map receiving initialization/observable rows.
-/// @param logicalQubits Output map receiving logical qubit coordinates.
-/// @param circuitInfo Output map receiving logical qubit counts.
+/// @param circuitLayouts Output map receiving the logical circuit body keyed by component identifier.
+/// @param initObs Output map receiving the `PauliEigenstate` to `(PauliOperator observable, component id)` rows.
 ////////////////////////////////////////////////////////////
 static void TestEncodingNoneBuildInitializeInputs(
     std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
-    CircuitConfigurationMap& initObs,
-    std::unordered_map<std::string, std::vector<QubitCoordinates>>& logicalQubits,
-    std::unordered_map<std::string, int>& circuitInfo) {
+    CircuitConfigurationMap& initObs) {
   circuitLayouts.clear();
   initObs.clear();
-  logicalQubits.clear();
-  circuitInfo.clear();
 
   circuitLayouts["Memory(+X)"] = TestEncodingNoneBuildTrivialMemoryPlusX();
-  const std::vector<QubitCoordinates> logicalRegister = {{0}};
   initObs[PauliEigenstate{{{0}, {'X', true}}}] = {{PauliOperator{false, {{{0}, 'X'}}}, "Memory(+X)"}};
-  logicalQubits["Memory(+X)"] = logicalRegister;
-  circuitInfo["Memory(+X)"] = 1;
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Run one None-encoding shot and return expectation for one circuit.
+/// @brief Runs one None-encoding shot and returns expectation for one circuit.
 ///
 /// @param enc Initialized encoding wrapper.
 /// @param noise Initialized noise model/localization state.
 /// @param circuitConfig Circuit configuration key expected in native results.
 /// @param simulatorIdentifier Simulator backend used for the shot.
 /// @return Trial expectation value for @p circuitConfig.
+/// @throws std::runtime_error If the run has no native-decoder result or no result for @p circuitConfig.
 ////////////////////////////////////////////////////////////
 static double TestEncodingNoneRunSingleNoneShot(
     Encoding& enc,
@@ -162,15 +152,6 @@ static double TestEncodingNoneRunSingleNoneShot(
     throw std::runtime_error("RunSingleNoneShot: missing circuit result for config: " + circuitConfig);
   }
   return byCircuit.at(circuitConfig).at(0).trialExpectation;
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Returns whether `gnuplot` appears on `PATH` for optional visualization tests.
-///
-/// @return True if `command -v gnuplot` succeeds.
-////////////////////////////////////////////////////////////
-static bool TestEncodingNoneGnuplotAvailableForTests() {
-  return std::system("command -v gnuplot >/dev/null 2>&1") == 0;
 }
 
 ////////////////////////////////////////////////////////////
@@ -206,13 +187,14 @@ static FaultSweepPoint TestEncodingNoneComputeFaultSweepPoint(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Writes fault-sweep data and, when gnuplot is available, renders a PNG under `RESULTS_PATH`.
+/// @brief Writes fault-sweep data and renders it with gnuplot to a Portable Network Graphics (PNG) image under
+///        `RESULTS_PATH`.
 ///
 /// Output lives under `Visualizations/TestSweeps/<testName>/` (no per-encoding subfolder for None).
 ///
 /// @param testName Subdirectory name grouping related sweep plots.
 /// @param points Ordered sweep coordinates with statistics per fault count.
-/// @throws std::runtime_error If the data file cannot be opened for write.
+/// @throws std::runtime_error If the data file cannot be opened for write or gnuplot fails.
 ////////////////////////////////////////////////////////////
 static void TestEncodingNoneExportFaultSweepArtifacts(
     const std::string& testName,
@@ -234,7 +216,7 @@ static void TestEncodingNoneExportFaultSweepArtifacts(
   }
   stream.close();
 
-  if (!TestEncodingNoneGnuplotAvailableForTests() || points.empty()) {
+  if (points.empty()) {
     return;
   }
 
@@ -377,28 +359,22 @@ TEST(NoneEncoding, MaterializedIdlesUseSingleQubitNoiseStrength) {
     if (location.operationType == "I") {
       ++identityCount;
       EXPECT_EQ(location.qubits.size(), 1U);
-      EXPECT_NEAR(multipliers[index], 0.1, 1e-12);
+      EXPECT_NEAR(multipliers[index], 0.1, ROUNDING_TOLERANCE);
     } else if (location.operationType == "H") {
-      EXPECT_NEAR(multipliers[index], 0.1, 1e-12);
+      EXPECT_NEAR(multipliers[index], 0.1, ROUNDING_TOLERANCE);
     } else {
       EXPECT_EQ(location.operationType, "CNOT");
       EXPECT_EQ(location.qubits.size(), 2U);
-      EXPECT_NEAR(multipliers[index], 1.0, 1e-12);
+      EXPECT_NEAR(multipliers[index], 1.0, ROUNDING_TOLERANCE);
     }
   }
   EXPECT_EQ(identityCount, 3U);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief None: initialize/encode/run with non-noisy init/obs
-///
-/// Checks end-to-end flow with explicitly ideal initialization and observable flags.
-/// Checks:
-/// - Initialize succeeds and sets flags to non-noisy
-/// - EncodeCircuits runs without error
-/// - Run returns a result for the configured circuit with fidelity = 1.0 under zero noise
+/// @brief None: initializes, encodes and runs with ideal preparation and readout; zero noise gives expectation 1.
 ////////////////////////////////////////////////////////////
-TEST(NoneEncoding, InitializeEncodeRun_NoNoiseOnInitOrObs) {
+TEST(NoneEncoding, InitializeEncodeRunNoNoiseOnInitializationOrObservable) {
   std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   Noise noise("Depolarizing", noiseRange);
 
@@ -406,9 +382,7 @@ TEST(NoneEncoding, InitializeEncodeRun_NoNoiseOnInitOrObs) {
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   CircuitConfigurationMap initObs;
-  std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
-  std::unordered_map<std::string, int> circuitInfo;
-  TestEncodingNoneBuildInitializeInputs(circuitLayouts, initObs, logicalQubits, circuitInfo);
+  TestEncodingNoneBuildInitializeInputs(circuitLayouts, initObs);
 
   EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObs, noise, false, false); });
 
@@ -432,7 +406,8 @@ TEST(NoneEncoding, InitializeEncodeRun_NoNoiseOnInitOrObs) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Initialize, encode, and run with a zero-strength amplitude-damping model and ideal SPAM.
+/// @brief Initializes, encodes, and runs with a zero-strength amplitude-damping model and ideal state preparation and
+///        measurement (SPAM).
 ////////////////////////////////////////////////////////////
 TEST(NoneEncoding, ZeroAmplitudeDampingWithIdealSpamRuns) {
   std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
@@ -442,9 +417,7 @@ TEST(NoneEncoding, ZeroAmplitudeDampingWithIdealSpamRuns) {
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   CircuitConfigurationMap initObs;
-  std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
-  std::unordered_map<std::string, int> circuitInfo;
-  TestEncodingNoneBuildInitializeInputs(circuitLayouts, initObs, logicalQubits, circuitInfo);
+  TestEncodingNoneBuildInitializeInputs(circuitLayouts, initObs);
 
   enc().Initialize(circuitLayouts, initObs, noise, false, false);
 
@@ -456,7 +429,7 @@ TEST(NoneEncoding, ZeroAmplitudeDampingWithIdealSpamRuns) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify unit fidelity for a noiseless register-wide identity body.
+/// @brief A noiseless register-wide identity body has unit fidelity on every shot.
 ////////////////////////////////////////////////////////////
 TEST(NoneEncoding, NoiselessIdentityBodyHasUnitFidelity) {
   std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
@@ -464,7 +437,7 @@ TEST(NoneEncoding, NoiselessIdentityBodyHasUnitFidelity) {
   noise.localization().UpdateNoiseParameter(0.0, 0);
 
   Encoding enc("None");
-  const std::string circuitConfig = "RandomUniformClifford";
+  const std::string circuitConfig = "RegisterWideIdentity";
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {std::string(circuitConfig), TestEncodingNoneBuildRegisterWideIdentityBody(5, 12)}};
   const CircuitConfigurationMap initObs = {{PauliEigenstate{}, {{PauliOperator{}, std::string(circuitConfig)}}}};
@@ -489,7 +462,7 @@ TEST(NoneEncoding, NoFaultCountCaseStaysIdeal) {
   noise.localization().UpdateNoiseParameter(1e-2, 0);
 
   Encoding enc("None");
-  const std::string circuitConfig = "RandomUniformClifford";
+  const std::string circuitConfig = "RegisterWideIdentity";
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
       {std::string(circuitConfig), TestEncodingNoneBuildRegisterWideIdentityBody(5, 12)}};
   const CircuitConfigurationMap initObs = {{PauliEigenstate{}, {{PauliOperator{}, std::string(circuitConfig)}}}};
@@ -504,7 +477,7 @@ TEST(NoneEncoding, NoFaultCountCaseStaysIdeal) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Sweep fault count and ensure runs do not throw across the range.
+/// @brief Sweeps fault count and ensures runs do not throw across the range.
 ////////////////////////////////////////////////////////////
 TEST(NoneEncoding, FaultCountSweepNoBreaks) {
   std::tuple<double, double, std::size_t> noiseRange{1e-3, 1e-3, 1};
@@ -513,7 +486,8 @@ TEST(NoneEncoding, FaultCountSweepNoBreaks) {
 
   const std::string circuitConfig = "RandomUniformClifford";
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-      {std::string(circuitConfig), Random::GenerateRandomUniformCliffordCircuit(5, 12, true)}};
+      {std::string(circuitConfig),
+       Random::GenerateRandomUniformCliffordCircuit(5, 12, true, DeriveSeed(circuitConfig))}};
   const CircuitConfigurationMap initObs = {{PauliEigenstate{}, {{PauliOperator{}, std::string(circuitConfig)}}}};
 
   EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObs, noise, false, false); });
@@ -535,7 +509,7 @@ TEST(NoneEncoding, FaultCountSweepNoBreaks) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Bound sampled means to [0, 1] and allow at most a small endpoint increase.
+/// @brief Bounds sampled means to [0, 1] and allows at most a small endpoint increase.
 ////////////////////////////////////////////////////////////
 TEST(NoneEncoding, FaultCountSweepBoundsMeansAndFinalIncrease) {
   std::tuple<double, double, std::size_t> noiseRange{1e-3, 1e-3, 1};
@@ -544,7 +518,8 @@ TEST(NoneEncoding, FaultCountSweepBoundsMeansAndFinalIncrease) {
 
   const std::string circuitConfig = "RandomUniformClifford";
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-      {std::string(circuitConfig), Random::GenerateRandomUniformCliffordCircuit(5, 12, true)}};
+      {std::string(circuitConfig),
+       Random::GenerateRandomUniformCliffordCircuit(5, 12, true, DeriveSeed(circuitConfig))}};
   const CircuitConfigurationMap initObs = {{PauliEigenstate{}, {{PauliOperator{}, std::string(circuitConfig)}}}};
 
   EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObs, noise, false, false); });
@@ -596,8 +571,7 @@ TEST(NoneEncoding, FaultCountSweepBoundsMeansAndFinalIncrease) {
 
   ASSERT_FALSE(sweepPoints.empty());
   EXPECT_NO_THROW({
-    TestEncodingNoneExportFaultSweepArtifacts(
-        "NoneEncoding_FaultCountSweepTracksExpectationWithIncreasingFaults", sweepPoints);
+    TestEncodingNoneExportFaultSweepArtifacts("NoneEncoding_FaultCountSweepBoundsMeansAndFinalIncrease", sweepPoints);
   });
 
   std::vector<double> averageExpectations;
@@ -643,7 +617,7 @@ TEST(NoneEncoding, CloneAndArgNormalization) {
 class NoneSimulatorBackendTest : public ::testing::TestWithParam<std::string> {};
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify small register z readout all backends.
+/// @brief With no faults, a three-qubit +Z register read out in Z has unit fidelity on every backend.
 ////////////////////////////////////////////////////////////
 TEST_P(NoneSimulatorBackendTest, SmallRegisterZReadoutAllBackends) {
   const std::string& simulatorIdentifier = GetParam();
@@ -653,8 +627,6 @@ TEST_P(NoneSimulatorBackendTest, SmallRegisterZReadoutAllBackends) {
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   CircuitConfigurationMap initObs;
-  std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
-  std::unordered_map<std::string, int> circuitInfo;
 
   circuitLayouts[circuitId] = TestEncodingNoneBuildRegisterWideIdentityBody(numQubits, 2);
   PauliEigenstate init;
@@ -662,21 +634,15 @@ TEST_P(NoneSimulatorBackendTest, SmallRegisterZReadoutAllBackends) {
     init[{static_cast<std::uint16_t>(q)}] = {'Z', true};
   }
   initObs[init] = {{PauliOperator{false, {}}, circuitId}};
-  logicalQubits[circuitId] = {};
-  for (std::size_t q = 0; q < numQubits; ++q) {
-    logicalQubits[circuitId].push_back({{static_cast<std::uint16_t>(q)}});
-  }
-  circuitInfo[circuitId] = numQubits;
 
-  Encoding encoding("None", simulatorIdentifier);
+  Encoding encoding("None");
   Noise noise(noiseScheme, {1e-3, 1e-3, 1});
   encoding().Initialize(circuitLayouts, initObs, noise, false, false, simulatorIdentifier);
   noise.localization().Initialize(encoding, noise);
   noise.localization().UpdateNoiseParameter(1e-3, 0);
 
-  const double expectation = TestEncodingNoneRunSingleNoneShot(encoding, noise, circuitId, simulatorIdentifier);
-  EXPECT_GE(expectation, 0.0);
-  EXPECT_LE(expectation, 1.0);
+  EXPECT_NEAR(
+      TestEncodingNoneRunSingleNoneShot(encoding, noise, circuitId, simulatorIdentifier), 1.0, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -688,21 +654,24 @@ TEST_P(NoneSimulatorBackendTest, PaddedBodyPreservesNoiselessFidelity) {
   const CircuitLayout body = {{{"H", {{0}}}}, {{"S", {{1}}}}, {{"CNOT", {{0}, {1}}}}, {{"H", {{2}}}}};
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitConfig, body}};
   const CircuitConfigurationMap initObs = {{PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
-  Encoding encoding("None", simulatorIdentifier);
+  Encoding encoding("None");
   Noise noise("Unitary(Z)[GateLevel]", {0.0, 0.0, 1});
   encoding().Initialize(circuitLayouts, initObs, noise, false, false, simulatorIdentifier);
   noise.localization().Initialize(encoding, noise);
   noise.localization().UpdateNoiseParameter(0.0, 0);
 
   for (std::size_t shot = 0; shot < 3; ++shot) {
-    EXPECT_NEAR(TestEncodingNoneRunSingleNoneShot(encoding, noise, circuitConfig, simulatorIdentifier), 1.0, 1e-12);
+    EXPECT_NEAR(
+        TestEncodingNoneRunSingleNoneShot(encoding, noise, circuitConfig, simulatorIdentifier),
+        1.0,
+        ROUNDING_TOLERANCE);
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Register StabilizerState, StateVector, and DensityMatrix backend cases.
+/// @brief Registers StabilizerState, StateVector, DensityMatrix, and FrameFactoredStateVector backend cases.
 ////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(
     AllSimulatorBackends,
     NoneSimulatorBackendTest,
-    ::testing::Values("StabilizerState", "StateVector", "DensityMatrix"));
+    ::testing::Values("StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"));

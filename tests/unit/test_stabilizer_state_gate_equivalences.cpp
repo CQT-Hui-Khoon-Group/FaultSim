@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file test_stabilizer_state_gate_equivalences.cpp
-/// @brief Test suite for StabilizerState gate equivalences
+/// @brief Checks StabilizerState gate identities, state preparations and basis-change measurements.
 ///
 /// Compares gate combinations with single gates on the selected input states,
 /// using FaultSim's Clifford conventions. Also checks prepared Pauli eigenstates
@@ -14,25 +14,23 @@
 #include <Simulation/Simulator/StabilizerState.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
-#include <cmath>
-#include <complex>
+#include <algorithm>
 #include <gtest/gtest.h>
-#include <map>
 #include <random>
-#include <set>
-#include <sstream>
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// @brief Test fixture for gate equivalence tests
+/// @class StabilizerStateGateEquivalenceTest
+/// @brief Fixture with a seeded random engine and helpers that prepare registered states and compare all Pauli
+///        expectations.
 ///
-/// Seeds the construction RNG and supplies local state-preparation and comparison
+/// Seeds the construction random number generator (RNG) and supplies local state-preparation and comparison
 /// helpers. States are owned by individual tests; teardown performs no cleanup.
 ////////////////////////////////////////////////////////////
 class StabilizerStateGateEquivalenceTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Initialize the per-test fixtures and test environment.
+    /// @brief Initializes the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
       rng.seed(42);
@@ -45,7 +43,7 @@ class StabilizerStateGateEquivalenceTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Construct an all-zero register with coordinates matching backend indices.
+    /// @brief Constructs an all-zero register with coordinates matching backend indices.
     ///
     /// @param numQubits Number of qubits in the test register.
     /// @return New all-zero state.
@@ -59,7 +57,7 @@ class StabilizerStateGateEquivalenceTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Compare all Pauli expectations of the one- and two-qubit fixtures.
+    /// @brief Compares all Pauli expectations of the one- and two-qubit fixtures.
     ///
     /// @param state1 First simulator state.
     /// @param state2 Second simulator state.
@@ -91,7 +89,7 @@ class StabilizerStateGateEquivalenceTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Prepare the +Z eigenstate on one qubit.
+    /// @brief Prepares the +Z eigenstate on one qubit.
     ///
     /// @return One-qubit |0> state.
     ////////////////////////////////////////////////////////////
@@ -102,7 +100,7 @@ class StabilizerStateGateEquivalenceTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Prepare the -Z eigenstate on one qubit.
+    /// @brief Prepares the -Z eigenstate on one qubit.
     ///
     /// @return One-qubit |1> state.
     ////////////////////////////////////////////////////////////
@@ -113,7 +111,7 @@ class StabilizerStateGateEquivalenceTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Prepare the +X eigenstate on one qubit.
+    /// @brief Prepares the +X eigenstate on one qubit.
     ///
     /// @return One-qubit |+> state.
     ////////////////////////////////////////////////////////////
@@ -124,7 +122,7 @@ class StabilizerStateGateEquivalenceTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Prepare the -X eigenstate on one qubit.
+    /// @brief Prepares the -X eigenstate on one qubit.
     ///
     /// @return One-qubit |-> state.
     ////////////////////////////////////////////////////////////
@@ -136,7 +134,7 @@ class StabilizerStateGateEquivalenceTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Prepare the +Y eigenstate on one qubit.
+    /// @brief Prepares the +Y eigenstate on one qubit.
     ///
     /// @return One-qubit |+i> state.
     ////////////////////////////////////////////////////////////
@@ -148,7 +146,7 @@ class StabilizerStateGateEquivalenceTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Prepare the -Y eigenstate on one qubit.
+    /// @brief Prepares the -Y eigenstate on one qubit.
     ///
     /// @return One-qubit |-i> state.
     ////////////////////////////////////////////////////////////
@@ -161,7 +159,7 @@ class StabilizerStateGateEquivalenceTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Prepare a positive Bell pair with H followed by CNOT.
+    /// @brief Prepares a positive Bell pair with H followed by CNOT.
     ///
     /// @return Two-qubit (|00> + |11>) / sqrt(2) state.
     ////////////////////////////////////////////////////////////
@@ -179,10 +177,7 @@ class StabilizerStateGateEquivalenceTest : public ::testing::Test {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Test basic Pauli gate equivalences
-///
-/// This test checks that certain gate combinations are equivalent
-/// to single Pauli gates, following quantum circuit identities.
+/// @brief On |0>, SS matches Z, HXH matches Z, HZH matches X, and St, X, S matches Y.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, PauliGateEquivalences) {
   StabilizerState state1 = CreateKnownState(1);
@@ -231,7 +226,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, PauliGateEquivalences) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test V and W gate equivalences
+/// @brief On |0>, V matches H followed by St, and W matches two V gates and the sequence H, St, H, St.
 ///
 /// V = S†·H (Hadamard then S† on the ket); W = V·V.
 ////////////////////////////////////////////////////////////
@@ -270,10 +265,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, VAndWGateEquivalences) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test composite gate equivalences
-///
-/// This test checks that composite gates are equivalent to their
-/// constituent operations applied in sequence on all six Pauli eigenstates.
+/// @brief Each composite gate matches its component gates applied in sequence on all six Pauli eigenstates.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, CompositeGateEquivalences) {
   std::unordered_map<std::string, std::vector<std::string>> gateEquivalences = {
@@ -322,10 +314,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, CompositeGateEquivalences) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test square root gate equivalences
-///
-/// This test checks that square root gates satisfy their expected
-/// properties, such as SqrtX² = X.
+/// @brief On |0>, SqrtX twice and SqrtXt twice each match X, and SqrtX followed by SqrtXt matches I.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, SquareRootGateEquivalences) {
   // Test SqrtX² = X equivalence
@@ -363,10 +352,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, SquareRootGateEquivalences) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test S gate equivalences
-///
-/// This test checks that S gate combinations match expected behavior,
-/// such as S⁴ = I and S†S = I.
+/// @brief On |0>, four S gates, St then S, and S then St each match I, and three S gates match St.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, SGateEquivalences) {
   // Test S⁴ = I equivalence
@@ -418,10 +404,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, SGateEquivalences) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test two-qubit gate equivalences
-///
-/// This test checks that two-qubit gate combinations match expected behavior
-/// and satisfy expected properties.
+/// @brief On |00>, CNOT, CZ and XCY each applied twice match I.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, TwoQubitGateEquivalences) {
   // Test CNOT² = I equivalence
@@ -459,10 +442,8 @@ TEST_F(StabilizerStateGateEquivalenceTest, TwoQubitGateEquivalences) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test state preparation equivalences
-///
-/// This test checks that different gate sequences can prepare
-/// the same quantum states.
+/// @brief H, H then Z, H then S, and H, S, Z prepare the same states as the fixture's |+>, |->, |+i> and |-i>
+///        helpers.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, StatePreparationEquivalences) {
   StabilizerState state1 = CreateKnownState(1);
@@ -499,10 +480,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, StatePreparationEquivalences) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test Bell state preparation equivalences
-///
-/// This test checks that different gate sequences can prepare
-/// the same Bell states.
+/// @brief H then CNOT matches the fixture's Bell pair, and Z on either qubit of that pair gives the same state.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, BellStatePreparationEquivalences) {
   // Test |00⟩ + |11⟩ Bell state preparation
@@ -533,10 +511,8 @@ TEST_F(StabilizerStateGateEquivalenceTest, BellStatePreparationEquivalences) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test measurement equivalences
-///
-/// Checks deterministic Pauli-eigenstate outcomes and compares MX/MY with
-/// basis-change MZ sequences, including their post-measurement states.
+/// @brief Pauli eigenstates measure to their eigenvalues, and MX and MY match basis-change MZ sequences in outcome and
+///        post-measurement state.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, MeasurementEquivalences) {
   // Test that measuring |+⟩ in X basis gives +1
@@ -613,14 +589,16 @@ TEST_F(StabilizerStateGateEquivalenceTest, MeasurementEquivalences) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test complex gate sequences
+/// @brief Ten sequences of randomly selected single-qubit gates, each gate immediately followed by its inverse, leave
+///        |0> unchanged.
 ///
-/// Checks ten sequences of randomly selected single-qubit gates, each immediately
-/// followed by its inverse, against the unchanged initial state.
+/// Gates are drawn with DrawIndex() on std::mt19937_64 from the sorted gate list, so the sequences are the same with
+/// every standard library.
 ////////////////////////////////////////////////////////////
 TEST_F(StabilizerStateGateEquivalenceTest, RandomSingleQubitInversePairsRestoreZeroState) {
-  std::uniform_int_distribution<int> dist(0, SQ_CLIFFORD_OPERATIONS.size() - 1);
+  std::mt19937_64 gateEngine(DeriveSeed("RandomSingleQubitInversePairsRestoreZeroState"));
   std::vector<std::string> gates(SQ_CLIFFORD_OPERATIONS.begin(), SQ_CLIFFORD_OPERATIONS.end());
+  std::sort(gates.begin(), gates.end());
 
   std::unordered_map<std::uint64_t, std::int8_t> cycleMeasurementRegister;
   for (std::size_t i = 0; i < 10; i++) {
@@ -628,7 +606,7 @@ TEST_F(StabilizerStateGateEquivalenceTest, RandomSingleQubitInversePairsRestoreZ
     StabilizerState state2 = CreateKnownState(1);
 
     for (std::size_t k = 0; k < 10; k++) {
-      std::string gate = gates[dist(rng)];
+      const std::string& gate = gates[DrawIndex(gateEngine, gates.size())];
       state1.ApplyOperation(gate, {0}, cycleMeasurementRegister);
       state1.ApplyOperation(INVERSE_CLIFFORD_OPERATIONS.at(gate), {0}, cycleMeasurementRegister);
     }

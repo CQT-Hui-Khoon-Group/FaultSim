@@ -26,11 +26,10 @@
 #include <sstream>
 #include <string>
 #include <test_paths.hpp>
-#include <unordered_set>
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// @brief Logical block identifier used by the Steane fixture.
+/// @brief Logical block identifier used by these tests.
 ////////////////////////////////////////////////////////////
 constexpr int STEANE_BLOCK_ID = 0;
 
@@ -45,7 +44,7 @@ constexpr std::uint64_t STEANE_PHYSICAL_QUBIT_COUNT = 11;
 constexpr unsigned int STEANE_TEST_RNG_SEED = 42U;
 
 ////////////////////////////////////////////////////////////
-/// @brief Build an identity cycle on logical qubit {0}.
+/// @brief Builds an identity cycle on logical qubit {0}.
 ///
 /// @return One-cycle identity body.
 ////////////////////////////////////////////////////////////
@@ -54,7 +53,7 @@ static CircuitLayout TestSteaneTransversalDataPrepBuildSingleQubitIdentityBody()
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Construct the fixture's depolarizing noise with a zero physical parameter and zero faults.
+/// @brief Constructs a depolarizing noise object with a zero physical parameter and zero faults.
 ///
 /// @return Zero-strength noise object.
 ////////////////////////////////////////////////////////////
@@ -66,7 +65,7 @@ static Noise TestSteaneTransversalDataPrepMakeNoiselessDepolarizing() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Detect references to the check ancilla in a circuit cycle.
+/// @brief Detects references to the check ancilla in a circuit cycle.
 ///
 /// @param instructionCycle One instruction cycle.
 /// @param blockId Steane logical-block identifier.
@@ -88,7 +87,7 @@ static bool TestSteaneTransversalDataPrepInstructionCycleUsesAncilla(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Extract the suffix beginning at the first ancilla-using cycle.
+/// @brief Extracts the suffix beginning at the first ancilla-using cycle.
 ///
 /// @param encodedOperationLayout Encoded operation layout containing syndrome extraction.
 /// @return Suffix beginning at the first cycle using ancilla coordinate {7, 0}.
@@ -111,7 +110,7 @@ static CircuitLayout TestSteaneTransversalDataPrepExtractSyndromeSubcircuit(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build the seven data and four ancilla coordinates for the configured Steane block.
+/// @brief Builds the seven data and four ancilla coordinates for the configured Steane block.
 ///
 /// @return Physical register coordinate set.
 ////////////////////////////////////////////////////////////
@@ -127,7 +126,7 @@ static QubitSet TestSteaneTransversalDataPrepBuildSteaneBlockQubitSet() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Reset each of the seven data qubits to the requested Pauli eigenstate.
+/// @brief Resets each of the seven data qubits to the requested Pauli eigenstate.
 ///
 /// @param prepLabel Signed Pauli preparation label.
 /// @return One-cycle data-only preparation.
@@ -142,7 +141,7 @@ static CircuitLayout TestSteaneTransversalDataPrepBuildTransversalDataPrep(const
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Measure every Steane data qubit in the requested Pauli basis.
+/// @brief Measures every Steane data qubit in the requested Pauli basis.
 ///
 /// @param measurementAxis Transversal readout axis.
 /// @return One-cycle transversal readout.
@@ -157,11 +156,12 @@ static CircuitLayout TestSteaneTransversalDataPrepBuildTransversalLogicalMeasure
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Hamming-correct the latest complete data readout and compute logical parity, reversing the sign for Y.
+/// @brief Hamming-corrects the latest complete data readout and computes logical parity, reversing the sign for Y.
 ///
 /// @param state Simulator state to inspect or evolve.
 /// @param axis Pauli axis.
-/// @return Logical parity sign; throws if the required measurements are absent.
+/// @return Logical parity sign.
+/// @throws std::runtime_error If the measurement register is empty or holds no complete data readout.
 ////////////////////////////////////////////////////////////
 static std::int8_t TestSteaneTransversalDataPrepReadStandaloneLogicalMeasurementOutcome(
     const Simulator& state,
@@ -204,7 +204,7 @@ static std::int8_t TestSteaneTransversalDataPrepReadStandaloneLogicalMeasurement
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build a signed logical Pauli observable from its label.
+/// @brief Builds a signed logical Pauli observable from its label.
 ///
 /// @param pauliLabel Signed Pauli label.
 /// @return Observable acting on the configured Steane block.
@@ -216,7 +216,7 @@ static PauliOperator TestSteaneTransversalDataPrepBuildPauliObservableFromLabel(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Convert a signed preparation label to the configured Steane block's initialization map.
+/// @brief Converts a signed preparation label to the configured Steane block's initialization map.
 ///
 /// @param prepLabel Signed Pauli preparation label.
 /// @return Preparation map; +Z uses the implicit empty representation.
@@ -233,6 +233,7 @@ static PauliEigenstate TestSteaneTransversalDataPrepBuildLogicalPrepState(const 
 }
 
 ////////////////////////////////////////////////////////////
+/// @struct TestSteaneTransversalDataPrepExperimentContext
 /// @brief Extracted syndrome circuit and register width for preparation comparisons.
 ////////////////////////////////////////////////////////////
 struct TestSteaneTransversalDataPrepExperimentContext {
@@ -248,11 +249,12 @@ struct TestSteaneTransversalDataPrepExperimentContext {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Initialize a Steane fixture and retain the extracted syndrome circuit and register width.
+/// @brief Initializes a Steane encoding and retains the extracted syndrome circuit and register width.
 ///
-/// @param encoding Encoding wrapper used by the fixture.
-/// @param noise Noise object used by the fixture.
+/// @param encoding Encoding wrapper to initialize.
+/// @param noise Noise object to initialize.
 /// @return Context for comparing transversal and encoded preparations.
+/// @throws std::runtime_error If the encoded circuit is empty.
 ////////////////////////////////////////////////////////////
 static TestSteaneTransversalDataPrepExperimentContext TestSteaneTransversalDataPrepBuildExperimentContext(
     Encoding& encoding,
@@ -279,7 +281,7 @@ static TestSteaneTransversalDataPrepExperimentContext TestSteaneTransversalDataP
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Construct the fixed-size Steane test register using the selected backend and seed.
+/// @brief Constructs the fixed-size Steane test register using the selected backend and seed.
 ///
 /// @param simulatorIdentifier Simulator backend identifier.
 /// @param rngSeed Seed for the simulator random engine.
@@ -292,7 +294,7 @@ static Simulator TestSteaneTransversalDataPrepMakeSteaneTestSimulator(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Execute product-state preparation, syndrome extraction, and transversal readout.
+/// @brief Executes product-state preparation, syndrome extraction, and transversal readout.
 ///
 /// @param context Prepared syndrome circuit and physical-register context.
 /// @param prepLabel Signed Pauli preparation label.
@@ -321,7 +323,7 @@ static double TestSteaneTransversalDataPrepRunTransversalDataPrepShot(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Run encoded preparation and readout through the native Steane path.
+/// @brief Runs encoded preparation and readout through the native Steane path.
 ///
 /// @param prepLabel Signed Pauli preparation label.
 /// @param measurementLabel Signed Pauli readout label.
@@ -339,7 +341,7 @@ static double TestSteaneTransversalDataPrepRunEncodedLogicalPrepShot(
   const PauliEigenstate initializationState = TestSteaneTransversalDataPrepBuildLogicalPrepState(prepLabel);
   const PauliOperator observable = TestSteaneTransversalDataPrepBuildPauliObservableFromLabel(measurementLabel);
 
-  Encoding encoding("SteaneCode(1|1)", simulatorIdentifier);
+  Encoding encoding("SteaneCode(1|1)");
   Noise noise = TestSteaneTransversalDataPrepMakeNoiselessDepolarizing();
 
   encoding().Initialize(
@@ -358,7 +360,7 @@ static double TestSteaneTransversalDataPrepRunEncodedLogicalPrepShot(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Average repeated scalar observations.
+/// @brief Averages repeated scalar observations.
 ///
 /// @param shotSampler Callable returning one scalar observation.
 /// @param numShots Number of shots; must be positive for averaging.
@@ -382,6 +384,7 @@ static double TestSteaneTransversalDataPrepSampleMean(
 ///
 /// @param state Simulator containing the standalone syndrome measurement register.
 /// @return Six raw ancilla-parity signs in Steane syndrome order.
+/// @throws std::runtime_error If the register holds more or fewer than six complete syndrome rounds.
 ////////////////////////////////////////////////////////////
 static std::array<std::int8_t, 6> TestSteaneTransversalDataPrepReadRawStandaloneSyndromeParitySigns(
     const Simulator& state) {
@@ -416,13 +419,13 @@ static std::array<std::int8_t, 6> TestSteaneTransversalDataPrepReadRawStandalone
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Execute transversal preparation and the extracted syndrome circuit.
+/// @brief Executes transversal preparation and the extracted syndrome circuit.
 ///
 /// @param context Prepared syndrome circuit and physical-register context.
 /// @param prepLabel Signed Pauli preparation label.
 /// @param simulatorIdentifier Simulator backend identifier.
 /// @param rngSeed Seed for the simulator random engine.
-/// @return Six latest CSS syndrome parity signs.
+/// @return The six Calderbank-Shor-Steane (CSS) syndrome parity signs.
 ////////////////////////////////////////////////////////////
 static std::array<std::int8_t, 6> TestSteaneTransversalDataPrepRunTransversalPrepSyndromeSigns(
     const TestSteaneTransversalDataPrepExperimentContext& context,
@@ -438,7 +441,7 @@ static std::array<std::int8_t, 6> TestSteaneTransversalDataPrepRunTransversalPre
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check all six CSS syndrome eigenvalues.
+/// @brief Checks all six CSS syndrome eigenvalues.
 ///
 /// @param syndromeParitySigns Six CSS syndrome eigenvalues.
 /// @return True only when every sign is +1.
@@ -454,7 +457,7 @@ static bool TestSteaneTransversalDataPrepAllSyndromeSignsPlusOne(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Format three syndrome signs as a bracketed comma-separated list.
+/// @brief Formats three syndrome signs as a bracketed comma-separated list.
 ///
 /// @param signs Three syndrome eigenvalues to format.
 /// @return Diagnostic sign string.
@@ -468,88 +471,90 @@ static std::string TestSteaneTransversalDataPrepFormatSyndromeSignArray(const st
 
 ////////////////////////////////////////////////////////////
 /// @class TestSteaneTransversalDataPrepScopedStreamSilencer
-/// @brief RAII redirect of `std::cout` and `std::cerr` to in-memory string streams.
+/// @brief Resource-acquisition-is-initialization (RAII) redirect of `std::cout` and `std::cerr` to in-memory string
+///        streams.
 ///
 /// Suppresses progress-bar and other library chatter during transversal-prep tests.
 ////////////////////////////////////////////////////////////
 class TestSteaneTransversalDataPrepScopedStreamSilencer {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Redirect stdout and stderr into this scope's capture buffers.
+    /// @brief Redirects stdout and stderr into this scope's capture buffers.
     ////////////////////////////////////////////////////////////
     TestSteaneTransversalDataPrepScopedStreamSilencer()
-        : oldCout_(std::cout.rdbuf(coutSink_.rdbuf())), oldCerr_(std::cerr.rdbuf(cerrSink_.rdbuf())) {
+        : oldCout(std::cout.rdbuf(coutSink.rdbuf())), oldCerr(std::cerr.rdbuf(cerrSink.rdbuf())) {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Restore the original stdout and stderr stream buffers.
+    /// @brief Restores the original stdout and stderr stream buffers.
     ////////////////////////////////////////////////////////////
     ~TestSteaneTransversalDataPrepScopedStreamSilencer() {
-      std::cout.rdbuf(oldCout_);
-      std::cerr.rdbuf(oldCerr_);
+      std::cout.rdbuf(oldCout);
+      std::cerr.rdbuf(oldCerr);
     }
 
   private:
     ////////////////////////////////////////////////////////////
     /// @brief Buffer receiving redirected standard output.
     ////////////////////////////////////////////////////////////
-    std::ostringstream coutSink_;
+    std::ostringstream coutSink;
 
     ////////////////////////////////////////////////////////////
     /// @brief Buffer receiving redirected standard error.
     ////////////////////////////////////////////////////////////
-    std::ostringstream cerrSink_;
+    std::ostringstream cerrSink;
 
     ////////////////////////////////////////////////////////////
     /// @brief Original standard-output stream buffer, restored at scope exit.
     ////////////////////////////////////////////////////////////
-    std::streambuf* oldCout_;
+    std::streambuf* oldCout;
 
     ////////////////////////////////////////////////////////////
     /// @brief Original standard-error stream buffer, restored at scope exit.
     ////////////////////////////////////////////////////////////
-    std::streambuf* oldCerr_;
+    std::streambuf* oldCerr;
 };
 
 ////////////////////////////////////////////////////////////
+/// @class SteaneTransversalDataPrepTest
 /// @brief Fixture comparing transversal product preparation with encoded logical preparation.
 ////////////////////////////////////////////////////////////
 class SteaneTransversalDataPrepTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Redirect shared test paths before this suite runs.
+    /// @brief Redirects shared test paths before this suite runs.
     ////////////////////////////////////////////////////////////
     static void SetUpTestSuite() {
       ApplyTestPathRedirects();
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Save the logging level and silence this test.
+    /// @brief Saves the logging level and silences this test.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      savedLogging_ = LOGGING;
+      savedLogging = LOGGING;
       LOGGING = Logging::NONE;
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Restore the logging level saved by SetUp.
+    /// @brief Restores the logging level saved by SetUp.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      LOGGING = savedLogging_;
+      LOGGING = savedLogging;
     }
 
   private:
     ////////////////////////////////////////////////////////////
     /// @brief Logging level saved for restoration.
     ////////////////////////////////////////////////////////////
-    Logging savedLogging_ = Logging::INFO;
+    Logging savedLogging = Logging::INFO;
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Record both preparation means and require unit same-basis fidelity only for encoded initialization.
+/// @brief Records both preparation means and requires unit same-basis fidelity only for encoded initialization.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneTransversalDataPrepTest, SameBasis_EncodedInitializationIsUnityAndTransversalMeanIsRecorded) {
-  Encoding encoding("SteaneCode(1|1)", "StabilizerState");
+TEST_F(SteaneTransversalDataPrepTest, SameBasisEncodedInitializationIsUnityAndTransversalMeanIsRecorded) {
+  Encoding encoding("SteaneCode(1|1)");
   Noise noise = TestSteaneTransversalDataPrepMakeNoiselessDepolarizing();
   const TestSteaneTransversalDataPrepExperimentContext context =
       TestSteaneTransversalDataPrepBuildExperimentContext(encoding, noise);
@@ -569,7 +574,8 @@ TEST_F(SteaneTransversalDataPrepTest, SameBasis_EncodedInitializationIsUnityAndT
     RecordProperty(("encoded_mean_" + prepLabel).c_str(), encodedMean);
 
     EXPECT_NEAR(encodedMean, 1.0, 0.05) << "Encoded logical prep is the reference (expectation 1 in same Pauli basis).";
-    // transversalMean is recorded via RecordProperty for inspection (ctest -V / XML).
+    // transversalMean is recorded via RecordProperty for inspection (ctest -V or Extensible Markup Language (XML)
+    // output).
     (void)(transversalMean);
   }
 }
@@ -577,8 +583,8 @@ TEST_F(SteaneTransversalDataPrepTest, SameBasis_EncodedInitializationIsUnityAndT
 ////////////////////////////////////////////////////////////
 /// @brief The fixed-seed transversal result differs from encoded preparation for at least one label.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneTransversalDataPrepTest, SameBasis_SeededTransversalDiffersFromEncodedForAtLeastOneLabel) {
-  Encoding encoding("SteaneCode(1|1)", "StabilizerState");
+TEST_F(SteaneTransversalDataPrepTest, SameBasisSeededTransversalDiffersFromEncodedForAtLeastOneLabel) {
+  Encoding encoding("SteaneCode(1|1)");
   Noise noise = TestSteaneTransversalDataPrepMakeNoiselessDepolarizing();
   const TestSteaneTransversalDataPrepExperimentContext context =
       TestSteaneTransversalDataPrepBuildExperimentContext(encoding, noise);
@@ -606,11 +612,11 @@ TEST_F(SteaneTransversalDataPrepTest, SameBasis_SeededTransversalDiffersFromEnco
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Record syndrome parities for each preparation label without asserting their values.
+/// @brief Records syndrome parities for each preparation label without asserting their values.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneTransversalDataPrepTest, SyndromeParities_AfterTransversalPrep_ReportedPerPauliLabel) {
+TEST_F(SteaneTransversalDataPrepTest, SyndromeParitiesAfterTransversalPrepReportedPerPauliLabel) {
   TestSteaneTransversalDataPrepScopedStreamSilencer silence;
-  Encoding encoding("SteaneCode(1|1)", "StabilizerState");
+  Encoding encoding("SteaneCode(1|1)");
   Noise noise = TestSteaneTransversalDataPrepMakeNoiselessDepolarizing();
   const TestSteaneTransversalDataPrepExperimentContext context =
       TestSteaneTransversalDataPrepBuildExperimentContext(encoding, noise);
@@ -634,10 +640,10 @@ TEST_F(SteaneTransversalDataPrepTest, SyndromeParities_AfterTransversalPrep_Repo
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify syndrome parities y transversal prep not all plus one.
+/// @brief Verifies syndrome parities y transversal prep not all plus one.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneTransversalDataPrepTest, SyndromeParities_YTransversalPrep_NotAllPlusOne) {
-  Encoding encoding("SteaneCode(1|1)", "StabilizerState");
+TEST_F(SteaneTransversalDataPrepTest, SyndromeParitiesYTransversalPrepNotAllPlusOne) {
+  Encoding encoding("SteaneCode(1|1)");
   Noise noise = TestSteaneTransversalDataPrepMakeNoiselessDepolarizing();
   const TestSteaneTransversalDataPrepExperimentContext context =
       TestSteaneTransversalDataPrepBuildExperimentContext(encoding, noise);
@@ -691,10 +697,10 @@ TEST_F(SteaneTransversalDataPrepTest, SyndromeParities_YTransversalPrep_NotAllPl
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Require the seeded transversal +X preparation/+Z readout mean to differ substantially from one half.
+/// @brief Requires the seeded transversal +X preparation/+Z readout mean to differ substantially from one half.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneTransversalDataPrepTest, CrossBasis_FixedSeedTransversalReadoutMeanIsNotHalf) {
-  Encoding encoding("SteaneCode(1|1)", "StabilizerState");
+TEST_F(SteaneTransversalDataPrepTest, CrossBasisFixedSeedTransversalReadoutMeanIsNotHalf) {
+  Encoding encoding("SteaneCode(1|1)");
   Noise noise = TestSteaneTransversalDataPrepMakeNoiselessDepolarizing();
   const TestSteaneTransversalDataPrepExperimentContext context =
       TestSteaneTransversalDataPrepBuildExperimentContext(encoding, noise);

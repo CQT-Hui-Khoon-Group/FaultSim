@@ -14,11 +14,16 @@
 #include <gtest/gtest.h>
 
 ////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values whose computation accumulates rounding over many floating-point operations.
+////////////////////////////////////////////////////////////
+constexpr double ACCUMULATED_ROUNDING_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
 /// @brief The mean of identical observations is that observation value.
 ////////////////////////////////////////////////////////////
 TEST(NumericsTest, MeanOfIdenticalValues) {
   const std::vector<double> data = {5.0, 5.0, 5.0, 5.0, 5.0};
-  EXPECT_NEAR(Mean(data), 5.0, 1e-10);
+  EXPECT_NEAR(Mean(data), 5.0, ACCUMULATED_ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -39,18 +44,19 @@ TEST(NumericsTest, MeanOfTenThousandValuesMatchesUniformlyWeightedMean) {
     data.push_back(i);
   }
   const double mean = Mean(data);
-  EXPECT_NEAR(mean, 4999.5, 1e-10);
+  EXPECT_NEAR(mean, 4999.5, ACCUMULATED_ROUNDING_TOLERANCE);
   const std::vector<double> weights(data.size(), 1.0);
-  EXPECT_NEAR(Mean(data, weights), mean, 1e-10);
+  EXPECT_NEAR(Mean(data, weights), mean, ACCUMULATED_ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Repeated calls and uniformly scaled weights preserve the mean.
+/// @brief The mean of 1 to 5 is 3, with uniform weights or uniformly scaled weights.
 ////////////////////////////////////////////////////////////
-TEST(NumericsTest, MeanIsRepeatableAndInvariantToUniformWeightScaling) {
+TEST(NumericsTest, MeanIsInvariantToUniformWeightScaling) {
   const std::vector<double> data = {1.0, 2.0, 3.0, 4.0, 5.0};
-  EXPECT_DOUBLE_EQ(Mean(data), Mean(data));
+  EXPECT_DOUBLE_EQ(Mean(data), 3.0);
   const std::vector<double> weights = {1.0, 1.0, 1.0, 1.0, 1.0};
   const std::vector<double> scaledWeights = {2.0, 2.0, 2.0, 2.0, 2.0};
-  EXPECT_DOUBLE_EQ(Mean(data, weights), Mean(data, scaledWeights));
+  EXPECT_DOUBLE_EQ(Mean(data, weights), 3.0);
+  EXPECT_DOUBLE_EQ(Mean(data, scaledWeights), 3.0);
 }

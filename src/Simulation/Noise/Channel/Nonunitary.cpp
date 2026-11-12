@@ -15,12 +15,35 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <functional>
 #include <numeric>
+
+////////////////////////////////////////////////////////////
+/// @brief Largest imaginary part of a Choi eigenvalue accepted as rounding during candidate validation.
+////////////////////////////////////////////////////////////
+static constexpr double CHOI_EIGENVALUE_IMAGINARY_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative precision with which a restricted decomposition must reconstruct a candidate's Pauli transfer
+///        matrix (PTM).
+////////////////////////////////////////////////////////////
+static constexpr double RESTRICTED_RECONSTRUCTION_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative precision with which a correlated two-qubit candidate must satisfy completeness.
+////////////////////////////////////////////////////////////
+static constexpr double TWO_QUBIT_COMPLETENESS_TOLERANCE = 1e-7;
+
+////////////////////////////////////////////////////////////
+/// @brief Most negative eigenvalue of the two-qubit completion operator accepted as rounding.
+////////////////////////////////////////////////////////////
+static constexpr double COMPLETION_EIGENVALUE_TOLERANCE = 1e-10;
 
 Nonunitary::Nonunitary(const std::string& channelArgs, const std::tuple<double, double, std::size_t>& noiseRange)
     : ChannelBase(ConstructParameterizedIdentifier("Nonunitary", NormalizeArgumentFormat(channelArgs)), noiseRange) {
   ParseArgs(NormalizeArgumentFormat(channelArgs));
-  SetKrausOperatorSeed();
+  ClearRequestedFamilyCaches(GetBaseIdentifier());
+  GenerateBaseKrausMatrices();
 }
 
 std::string Nonunitary::NormalizeArgumentFormat(const std::string& encodingArgs) {
@@ -82,7 +105,7 @@ void Nonunitary::ParseArgs(const std::string& args) {
   alpha1 = 1.0;
   alpha2 = 1.0;
   alpha3 = 1.0;
-  twoQubitSeedKey = "1_1_1";
+  twoQubitWeightKey = "1_1_1";
   if (tokens.size() == 5) {
     const std::size_t alphaRatio1 = ParseSize(tokens[2], "Nonunitary::ParseArgs alpha 1 weight");
     const std::size_t alphaRatio2 = ParseSize(tokens[3], "Nonunitary::ParseArgs alpha 2 weight");
@@ -91,7 +114,7 @@ void Nonunitary::ParseArgs(const std::string& args) {
     alpha1 = alphaRatio1 / mean;
     alpha2 = alphaRatio2 / mean;
     alpha3 = alphaRatio3 / mean;
-    twoQubitSeedKey = tokens[2] + "_" + tokens[3] + "_" + tokens[4];
+    twoQubitWeightKey = tokens[2] + "_" + tokens[3] + "_" + tokens[4];
   }
 
   if (numKrausOperators <= 1) {
@@ -99,44 +122,36 @@ void Nonunitary::ParseArgs(const std::string& args) {
   }
 }
 
-void Nonunitary::SetKrausOperatorSeed() {
-  const std::string baseArgs = std::to_string(numKrausOperators) + "|" + std::to_string(identifier);
-  const std::string seedIdentifier = ConstructParameterizedIdentifier("Nonunitary", baseArgs);
-  const std::filesystem::path seedDir =
-      GetChannelDir() / ConstructParameterizedIdentifier("Nonunitary", baseArgs, "()", true);
-  const std::filesystem::path filePath = seedDir / "KrausSeed.bin";
-  const std::filesystem::path correlatedSeedDir = seedDir / "TwoQubitSeeds";
-  const std::filesystem::path correlatedFilePath =
-      correlatedSeedDir / ("TwoQubitKrausSeed_" + twoQubitSeedKey + ".bin");
-  if (ShouldInvalidateDataCache("Channel", seedIdentifier)) {
-    ClearSeedFamilyCaches(seedIdentifier);
-  } else if (ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false))) {
-    ClearSeedFamilyCaches(GetChannelIdentifier(false));
-    ClearCachePath(correlatedFilePath);
-  }
-  std::filesystem::create_directories(correlatedSeedDir);
-  if (std::filesystem::exists(filePath)) {
-    LoadKrausOperatorSeedFromFile(filePath);
-  } else {
-    ClearCachePath(GetChannelDir() / GetChannelIdentifier(true) / "StableDistributionRegions" / "1q.bin");
-    GenerateRandomKrausSeed();
-    SaveKrausOperatorSeedToFile(filePath);
-    SaveStableChannelDistributionRegionsToFile(1, cachedStableChannelDistributionRegions.at(0).at(1));
-  }
-  if (alpha3 > 0.0 && std::filesystem::exists(correlatedFilePath)) {
-    LoadCorrelatedKrausOperatorSeedFromFile(correlatedFilePath);
-  }
+std::string Nonunitary::GetBaseIdentifier() const {
+  return ConstructParameterizedIdentifier(
+      "Nonunitary", std::to_string(numKrausOperators) + "|" + std::to_string(identifier));
 }
 
-void Nonunitary::GenerateRandomKrausSeed() {
-  std::random_device rd;
-  std::mt19937 gen(rd());
-  std::normal_distribution<double> dist(0.0, 0.25);
+std::vector<Eigen::MatrixXcd> Nonunitary::DrawKrausMatrices(std::mt19937_64& engine, Eigen::Index dimension) const {
+  std::vector<Eigen::MatrixXcd> matrices;
+  matrices.reserve(numKrausOperators - 1);
+  for (std::size_t matrixIndex = 0; matrixIndex + 1 < numKrausOperators; ++matrixIndex) {
+    Eigen::MatrixXcd matrix(dimension, dimension);
+    for (Eigen::Index row = 0; row < dimension; ++row) {
+      for (Eigen::Index col = 0; col < dimension; ++col) {
+        const double real = MATRIX_ENTRY_STANDARD_DEVIATION * DrawStandardNormal(engine);
+        const double imag = MATRIX_ENTRY_STANDARD_DEVIATION * DrawStandardNormal(engine);
+        matrix(row, col) = std::complex<double>(real, imag);
+      }
+    }
+    matrices.push_back(matrix);
+  }
+  return matrices;
+}
 
-  const std::size_t resolution = 9;
-  const double upperBound = 1e-1;
-  const double lowerBound = 1e-9;
-  std::vector<double> infidelities = GenerateRange(lowerBound, upperBound, resolution, true);
+void Nonunitary::GenerateBaseKrausMatrices() {
+  std::mt19937_64 engine(DeriveSeed(GetBaseIdentifier()));
+
+  std::vector<double> infidelities = GenerateRange(
+      RANDOM_CHANNEL_VALIDATION_MINIMUM_INFIDELITY,
+      RANDOM_CHANNEL_VALIDATION_MAXIMUM_INFIDELITY,
+      RANDOM_CHANNEL_VALIDATION_POINT_COUNT,
+      true);
   std::sort(infidelities.begin(), infidelities.end(), std::greater<double>());
 
   if (Verbose()) {
@@ -145,26 +160,17 @@ void Nonunitary::GenerateRandomKrausSeed() {
 
   const auto& stabilizerChannelPTMs = GetStabilizerChannelPTMs(1);
 
-  constexpr std::size_t maxAttempts = 200;
   std::string lastValidationFailure = "candidate failed validation without an exception";
   for (auto& [tolerance, regions] : cachedStableChannelDistributionRegions) {
     (void)tolerance;
     regions.erase(1);
   }
-  for (std::size_t attempt = 0; attempt < maxAttempts; ++attempt) {
+  std::vector<StableChannelDistributionRegion> acceptedRegions;
+  bool regionsToSave = false;
+  bool accepted = false;
+  for (std::size_t attempt = 0; attempt < RANDOM_CHANNEL_MAXIMUM_ATTEMPTS && !accepted; ++attempt) {
     try {
-      krausSeed.clear();
-      for (std::size_t i = 0; i < numKrausOperators - 1; ++i) {
-        Eigen::MatrixXcd randomMatrix(2, 2);
-        randomMatrix.setZero();
-        for (Eigen::Index row = 0; row < 2; ++row) {
-          for (Eigen::Index col = 0; col < 2; ++col) {
-            std::complex<double> value(dist(gen), dist(gen));
-            randomMatrix(row, col) = value;
-          }
-        }
-        krausSeed.push_back(randomMatrix);
-      }
+      baseKrausMatrices = DrawKrausMatrices(engine, SINGLE_QUBIT_DIMENSION);
 
       bool valid = true;
       for (const auto& infidelity : infidelities) {
@@ -175,11 +181,11 @@ void Nonunitary::GenerateRandomKrausSeed() {
         ces.compute(choiMatrix, false);
         const auto eigenValues = ces.eigenvalues();
         for (Eigen::Index i = 0; i < choiMatrix.rows(); ++i) {
-          if (std::abs(eigenValues(i).imag()) > 1e-12) {
+          if (std::abs(eigenValues(i).imag()) > CHOI_EIGENVALUE_IMAGINARY_TOLERANCE) {
             valid = false;
             break;
           }
-          if (eigenValues(i).real() <= -1 * infidelity / 100) {
+          if (eigenValues(i).real() <= -1 * infidelity / RANDOM_CHANNEL_VALIDATION_INFIDELITY_DIVISOR) {
             valid = false;
             break;
           }
@@ -200,7 +206,7 @@ void Nonunitary::GenerateRandomKrausSeed() {
         continue;
       }
 
-      const auto stableRegions = ConstructStableChannelDistributionRegions(1);
+      auto [stableRegions, regionsConstructed] = LoadOrConstructStableChannelDistributionRegions(1);
 
       for (const auto& infidelity : infidelities) {
         if (QuantizeDouble(infidelity) < stableRegions.front().minimumChannelInfidelityLane) {
@@ -221,13 +227,11 @@ void Nonunitary::GenerateRandomKrausSeed() {
             });
         if (regionIt == stableRegions.end()) {
           throw std::runtime_error(
-              "Nonunitary::GenerateRandomKrausSeed: stable regions do not cover a validation target.");
+              "Nonunitary::GenerateBaseKrausMatrices: stable regions do not cover a validation target.");
         }
         auto distribution =
             CalculateRestrictedChannelDistribution(channelPTM, infidelity, regionIt->referenceDistribution);
-        auto samplingDist = CalculateSamplingDistribution(distribution);
         double negativity = 0;
-        double maxWeight = 0;
         double exactSum = 0.0;
         Eigen::MatrixXd constructedChannelPTM = Eigen::MatrixXd::Zero(4, 4);
         for (const auto& [stabilizerOpName, qprob] : distribution) {
@@ -236,12 +240,12 @@ void Nonunitary::GenerateRandomKrausSeed() {
           }
           constructedChannelPTM += qprob * stabilizerChannelPTMs.at(stabilizerOpName);
           exactSum += qprob;
-          maxWeight = std::max(maxWeight, std::abs(qprob) / samplingDist.at(stabilizerOpName));
         }
-        if (!channelPTM.isApprox(constructedChannelPTM, 1e-12)) {
+        if (!channelPTM.isApprox(constructedChannelPTM, RESTRICTED_RECONSTRUCTION_TOLERANCE)) {
           valid = false;
         }
-        if (std::abs(1.0 - exactSum) > infidelity / 100 || negativity < infidelity / 100) {
+        if (std::abs(1.0 - exactSum) > infidelity / RANDOM_CHANNEL_VALIDATION_INFIDELITY_DIVISOR ||
+            negativity < infidelity / RANDOM_CHANNEL_VALIDATION_INFIDELITY_DIVISOR) {
           valid = false;
         }
         if (Verbose()) {
@@ -257,61 +261,64 @@ void Nonunitary::GenerateRandomKrausSeed() {
         continue;
       }
 
-      cachedStableChannelDistributionRegions[0][1] = stableRegions;
-      if (Verbose()) {
-        std::cout << "\n";
-      }
-      return;
+      acceptedRegions = std::move(stableRegions);
+      regionsToSave = regionsConstructed;
+      accepted = true;
     } catch (const std::exception& e) {
       lastValidationFailure = e.what();
       if (Verbose()) {
-        std::cerr << "Exception caught: " << e.what() << ". Retrying...\n";
+        std::cerr << "Note: rejected a candidate (" << e.what() << "); retrying.\n";
       }
     } catch (...) {
       lastValidationFailure = "unknown exception";
       if (Verbose()) {
-        std::cerr << "Unknown exception caught. Retrying...\n";
+        std::cerr << "Note: rejected a candidate (unknown exception); retrying.\n";
       }
     }
   }
 
-  krausSeed.clear();
-  throw std::runtime_error(
-      "Nonunitary::GenerateRandomKrausSeed: failed to generate a valid channel seed after " +
-      std::to_string(maxAttempts) + " attempts; last validation failure: " + lastValidationFailure + ".");
+  if (!accepted) {
+    baseKrausMatrices.clear();
+    throw std::runtime_error(
+        "Nonunitary::GenerateBaseKrausMatrices: failed to generate valid matrices for " + GetBaseIdentifier() +
+        " after " + std::to_string(RANDOM_CHANNEL_MAXIMUM_ATTEMPTS) +
+        " attempts; last validation failure: " + lastValidationFailure + ".");
+  }
+  // Saved outside the candidate loop so a write failure stops the run instead of rejecting the accepted candidate.
+  if (regionsToSave) {
+    SaveStableChannelDistributionRegionsToFile(1, acceptedRegions);
+  }
+  cachedStableChannelDistributionRegions[0][1] = std::move(acceptedRegions);
+  if (Verbose()) {
+    std::cout << "\n";
+  }
 }
 
-void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
-  std::random_device rd;
-  std::mt19937 gen(rd());
-  std::normal_distribution<double> dist(0.0, 0.25);
+void Nonunitary::EnsureCorrelatedKrausMatrices() const {
+  if (!correlatedKrausMatrices.empty()) {
+    return;
+  }
+  std::mt19937_64 engine(
+      DeriveSeed(GetBaseIdentifier() + std::string(CHANNEL_TWO_QUBIT_IDENTITY_SUFFIX) + twoQubitWeightKey));
 
-  const std::size_t resolution = 9;
-  const double upperBound = 1e-1;
-  const double lowerBound = 1e-9;
-  std::vector<double> infidelities = GenerateRange(lowerBound, upperBound, resolution, true);
+  std::vector<double> infidelities = GenerateRange(
+      RANDOM_CHANNEL_VALIDATION_MINIMUM_INFIDELITY,
+      RANDOM_CHANNEL_VALIDATION_MAXIMUM_INFIDELITY,
+      RANDOM_CHANNEL_VALIDATION_POINT_COUNT,
+      true);
   std::sort(infidelities.begin(), infidelities.end(), std::greater<double>());
 
-  constexpr std::size_t maxAttempts = 200;
   std::string lastValidationFailure = "candidate failed validation without an exception";
   for (auto& [tolerance, regions] : cachedStableChannelDistributionRegions) {
     (void)tolerance;
     regions.erase(2);
   }
-  for (std::size_t attempt = 0; attempt < maxAttempts; ++attempt) {
+  std::vector<StableChannelDistributionRegion> acceptedRegions;
+  bool regionsToSave = false;
+  bool accepted = false;
+  for (std::size_t attempt = 0; attempt < RANDOM_CHANNEL_MAXIMUM_ATTEMPTS && !accepted; ++attempt) {
     try {
-      correlatedKrausSeed.clear();
-      for (std::size_t i = 0; i < numKrausOperators - 1; ++i) {
-        Eigen::MatrixXcd correlatedMatrix(4, 4);
-        correlatedMatrix.setZero();
-        for (Eigen::Index row = 0; row < 4; ++row) {
-          for (Eigen::Index col = 0; col < 4; ++col) {
-            std::complex<double> value(dist(gen), dist(gen));
-            correlatedMatrix(row, col) = value;
-          }
-        }
-        correlatedKrausSeed.push_back(correlatedMatrix);
-      }
+      correlatedKrausMatrices = DrawKrausMatrices(engine, TWO_QUBIT_DIMENSION);
 
       bool valid = true;
       for (const auto& infidelity : infidelities) {
@@ -331,13 +338,15 @@ void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
         for (const auto& K : krausTwoQubit) {
           sumKrausConjugateProducts += K.adjoint() * K;
         }
-        if (!sumKrausConjugateProducts.isApprox(Eigen::MatrixXcd::Identity(krausDim, krausDim), 1e-7)) {
+        if (!sumKrausConjugateProducts.isApprox(
+                Eigen::MatrixXcd::Identity(krausDim, krausDim), TWO_QUBIT_COMPLETENESS_TOLERANCE)) {
           valid = false;
           break;
         }
 
         const double achievedInfidelity = CalculateChannelInfidelity(krausTwoQubit);
-        const double allowedError = std::max(1e-10, infidelity * 1e-3);
+        const double allowedError = std::max(
+            CHANNEL_STRENGTH_ABSOLUTE_METRIC_TOLERANCE, infidelity * CHANNEL_STRENGTH_RELATIVE_METRIC_TOLERANCE);
         if (std::abs(achievedInfidelity - infidelity) > allowedError) {
           valid = false;
           break;
@@ -349,8 +358,10 @@ void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
         continue;
       }
 
-      cachedStableChannelDistributionRegions[0][2] = ConstructStableChannelDistributionRegions(2);
-      return;
+      auto [stableRegions, regionsConstructed] = LoadOrConstructStableChannelDistributionRegions(2);
+      acceptedRegions = std::move(stableRegions);
+      regionsToSave = regionsConstructed;
+      accepted = true;
     } catch (const std::exception& e) {
       lastValidationFailure = e.what();
     } catch (...) {
@@ -358,61 +369,51 @@ void Nonunitary::GenerateRandomCorrelatedKrausSeed() const {
     }
   }
 
-  correlatedKrausSeed.clear();
-  throw std::runtime_error(
-      "Nonunitary::GenerateRandomCorrelatedKrausSeed: failed to generate a valid two-qubit correlated seed after " +
-      std::to_string(maxAttempts) + " attempts; last validation failure: " + lastValidationFailure + ".");
+  if (!accepted) {
+    correlatedKrausMatrices.clear();
+    throw std::runtime_error(
+        "Nonunitary::EnsureCorrelatedKrausMatrices: failed to generate valid two-qubit correlated matrices for " +
+        GetChannelIdentifier() + " after " + std::to_string(RANDOM_CHANNEL_MAXIMUM_ATTEMPTS) +
+        " attempts; last validation failure: " + lastValidationFailure + ".");
+  }
+  // Saved outside the candidate loop so a write failure stops the run instead of rejecting the accepted candidate.
+  if (regionsToSave) {
+    SaveStableChannelDistributionRegionsToFile(2, acceptedRegions);
+  }
+  cachedStableChannelDistributionRegions[0][2] = std::move(acceptedRegions);
 }
 
 std::vector<Eigen::MatrixXcd> Nonunitary::GenerateKrausOperators(double channelStrength, std::size_t numQubits) const {
   std::vector<Eigen::MatrixXcd> krausOperators;
 
   if (numQubits == 2) {
-    if (alpha3 > 0.0 && correlatedKrausSeed.empty()) {
-      const std::string baseArgs = std::to_string(numKrausOperators) + "|" + std::to_string(identifier);
-      const std::string seedIdentifier = ConstructParameterizedIdentifier("Nonunitary", baseArgs);
-      const std::filesystem::path seedDir =
-          GetChannelDir() / ConstructParameterizedIdentifier("Nonunitary", baseArgs, "()", true);
-      const std::filesystem::path correlatedSeedDir = seedDir / "TwoQubitSeeds";
-      const std::filesystem::path correlatedFilePath =
-          correlatedSeedDir / ("TwoQubitKrausSeed_" + twoQubitSeedKey + ".bin");
-      std::filesystem::create_directories(correlatedSeedDir);
-      if (ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false)) ||
-          ShouldInvalidateDataCache("Channel", seedIdentifier)) {
-        ClearCachePath(correlatedFilePath);
-      }
-      if (std::filesystem::exists(correlatedFilePath)) {
-        LoadCorrelatedKrausOperatorSeedFromFile(correlatedFilePath);
-      } else {
-        ClearCachePath(GetChannelDir() / GetChannelIdentifier(true) / "StableDistributionRegions" / "2q.bin");
-        GenerateRandomCorrelatedKrausSeed();
-        SaveCorrelatedKrausOperatorSeedToFile(correlatedFilePath);
-        SaveStableChannelDistributionRegionsToFile(2, cachedStableChannelDistributionRegions.at(0).at(2));
-      }
+    if (alpha3 > 0.0) {
+      EnsureCorrelatedKrausMatrices();
     }
 
     const double g1 = alpha1 * channelStrength;
     const double g2 = alpha2 * channelStrength;
     const double lambda = alpha3 * channelStrength;
-    for (std::size_t i = 0; i < krausSeed.size(); ++i) {
+    for (std::size_t i = 0; i < baseKrausMatrices.size(); ++i) {
       if (g1 > 0.0) {
-        krausOperators.push_back(std::sqrt(g1) * Eigen::kroneckerProduct(krausSeed[i], I).eval());
+        krausOperators.push_back(std::sqrt(g1) * Eigen::kroneckerProduct(baseKrausMatrices[i], I).eval());
       }
       if (g2 > 0.0) {
-        krausOperators.push_back(std::sqrt(g2) * Eigen::kroneckerProduct(I, krausSeed[i]).eval());
+        krausOperators.push_back(std::sqrt(g2) * Eigen::kroneckerProduct(I, baseKrausMatrices[i]).eval());
       }
       if (lambda > 0.0) {
-        krausOperators.push_back(std::sqrt(lambda) * correlatedKrausSeed.at(i));
+        krausOperators.push_back(std::sqrt(lambda) * correlatedKrausMatrices.at(i));
       }
     }
 
-    Eigen::MatrixXcd correctionTerm = Eigen::MatrixXcd::Identity(4, 4);
+    Eigen::MatrixXcd correctionTerm = Eigen::MatrixXcd::Identity(TWO_QUBIT_DIMENSION, TWO_QUBIT_DIMENSION);
     for (const auto& K : krausOperators) {
       correctionTerm -= K.adjoint() * K;
     }
     correctionTerm = 0.5 * (correctionTerm + correctionTerm.adjoint()).eval();
     Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd> eigensolver(correctionTerm);
-    if (eigensolver.info() != Eigen::Success || eigensolver.eigenvalues().minCoeff() < -1e-10) {
+    if (eigensolver.info() != Eigen::Success ||
+        eigensolver.eigenvalues().minCoeff() < -COMPLETION_EIGENVALUE_TOLERANCE) {
       throw std::runtime_error(
           "Nonunitary::GenerateKrausOperators: two-qubit completion is not positive semidefinite.");
     }
@@ -420,12 +421,11 @@ std::vector<Eigen::MatrixXcd> Nonunitary::GenerateKrausOperators(double channelS
     return krausOperators;
   }
 
-  for (const auto& K : krausSeed) {
+  for (const auto& K : baseKrausMatrices) {
     krausOperators.push_back(std::sqrt(channelStrength) * K);
   }
 
-  // Construct the last Kraus operator to ensure completeness
-  Eigen::MatrixXcd correctionTerm = Eigen::MatrixXcd::Identity(2, 2);
+  Eigen::MatrixXcd correctionTerm = Eigen::MatrixXcd::Identity(SINGLE_QUBIT_DIMENSION, SINGLE_QUBIT_DIMENSION);
   for (const auto& K : krausOperators) {
     correctionTerm -= K.adjoint() * K;
   }
@@ -436,73 +436,6 @@ std::vector<Eigen::MatrixXcd> Nonunitary::GenerateKrausOperators(double channelS
     return krausOperators;
   }
   return ExtendChannel(krausOperators, numQubits);
-}
-
-void Nonunitary::SaveKrausOperatorSeedToFile(const std::filesystem::path& filePath) const {
-  std::ofstream file(filePath, std::ios::binary);
-  for (const auto& matrix : krausSeed) {
-    for (Eigen::Index i = 0; i < matrix.rows(); ++i) {
-      for (Eigen::Index j = 0; j < matrix.cols(); ++j) {
-        double real = matrix(i, j).real();
-        double imag = matrix(i, j).imag();
-        file.write(reinterpret_cast<const char*>(&real), sizeof(double));
-        file.write(reinterpret_cast<const char*>(&imag), sizeof(double));
-      }
-    }
-  }
-}
-
-void Nonunitary::SaveCorrelatedKrausOperatorSeedToFile(const std::filesystem::path& filePath) const {
-  std::ofstream file(filePath, std::ios::binary);
-  for (const auto& matrix : correlatedKrausSeed) {
-    for (Eigen::Index i = 0; i < matrix.rows(); ++i) {
-      for (Eigen::Index j = 0; j < matrix.cols(); ++j) {
-        double real = matrix(i, j).real();
-        double imag = matrix(i, j).imag();
-        file.write(reinterpret_cast<const char*>(&real), sizeof(double));
-        file.write(reinterpret_cast<const char*>(&imag), sizeof(double));
-      }
-    }
-  }
-}
-
-void Nonunitary::LoadKrausOperatorSeedFromFile(const std::filesystem::path& filePath) {
-  std::ifstream file(filePath, std::ios::binary);
-  krausSeed.clear();
-
-  for (std::size_t i = 0; i < numKrausOperators - 1; ++i) {
-    // Read single-qubit (2x2) matrices from file
-    Eigen::MatrixXcd matrix(2, 2);
-    for (Eigen::Index row = 0; row < 2; ++row) {
-      for (Eigen::Index col = 0; col < 2; ++col) {
-        double real;
-        double imag;
-        file.read(reinterpret_cast<char*>(&real), sizeof(double));
-        file.read(reinterpret_cast<char*>(&imag), sizeof(double));
-        matrix(row, col) = std::complex<double>(real, imag);
-      }
-    }
-    krausSeed.push_back(matrix);
-  }
-}
-
-void Nonunitary::LoadCorrelatedKrausOperatorSeedFromFile(const std::filesystem::path& filePath) const {
-  std::ifstream file(filePath, std::ios::binary);
-  correlatedKrausSeed.clear();
-
-  for (std::size_t i = 0; i < numKrausOperators - 1; ++i) {
-    Eigen::MatrixXcd matrix(4, 4);
-    for (Eigen::Index row = 0; row < 4; ++row) {
-      for (Eigen::Index col = 0; col < 4; ++col) {
-        double real;
-        double imag;
-        file.read(reinterpret_cast<char*>(&real), sizeof(double));
-        file.read(reinterpret_cast<char*>(&imag), sizeof(double));
-        matrix(row, col) = std::complex<double>(real, imag);
-      }
-    }
-    correlatedKrausSeed.push_back(matrix);
-  }
 }
 
 std::unique_ptr<ChannelBase> Nonunitary::Clone() const {

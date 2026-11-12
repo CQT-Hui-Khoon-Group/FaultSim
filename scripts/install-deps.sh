@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Installs the system packages FaultSim needs to build, draw circuit diagrams and encode videos.
-# Supports macOS (Homebrew), Debian and Ubuntu (apt), Fedora (dnf), Arch (pacman) and openSUSE (zypper).
-# On Fedora and openSUSE it adds the RPM Fusion or Packman repository for an FFmpeg with libx264.
-# Without root on Linux (for example on a cluster), --prefix installs everything into one folder instead.
+# Supports macOS (Homebrew), Debian and Ubuntu (apt), Fedora (dnf), Arch (pacman) and openSUSE Tumbleweed (zypper).
+# On Fedora and openSUSE Tumbleweed it adds the RPM Fusion or Packman repository for FFmpeg with the libx264 video
+# encoder.
+# Without root on Linux, or on another dnf or zypper distribution, --prefix installs everything into one folder.
 #
 # Usage: scripts/install-deps.sh [--docs] [--print] [--prefix DIR]
-#   --docs        also install Doxygen and Graphviz for the docs target
+#   --docs        also install what the docs target needs: the Doxygen documentation generator, Graphviz graph
+#                 drawing, and Ghostscript and the LaTeX packages that turn formulas into images
 #   --print       print the install commands instead of running them
-#   --prefix DIR  install into DIR without root: conda-forge packages with micromamba and TeX Live;
-#                 then run `source DIR/env.sh` before building or running FaultSim
+#   --prefix DIR  install into DIR without root: conda-forge packages via the micromamba package manager, and the
+#                 TeX Live distribution; then run `. DIR/env.sh` before building or running FaultSim
 set -euo pipefail
 
 docs=0
@@ -27,7 +29,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     -h | --help)
-      sed -n '2,11p' "$0" | sed -E 's/^# ?//'
+      sed -n '2,13p' "$0" | sed -E 's/^# ?//'
       exit 0
       ;;
     *)
@@ -72,9 +74,7 @@ require_distribution() {
 }
 
 # TeX Live package:file pairs for circuit diagrams, checked where the script installs TeX Live's basic scheme.
-latex_packages=(quantikz:quantikz.sty standalone:standalone.cls pgf:tikz.sty xcolor:xcolor.sty amsmath:amsmath.sty
-  amsfonts:cmr10.pfb xargs:xargs.sty xstring:xstring.sty l3packages:xparse.sty mathtools:mathtools.sty
-  environ:environ.sty trimspaces:trimspaces.sty tikz-cd:tikzlibrarycd.code.tex)
+latex_packages=(standalone:standalone.cls pgf:tikz.sty xcolor:xcolor.sty amsfonts:cmr10.pfb)
 # Doxygen's formula images load newunicodechar, which the basic scheme lacks.
 if [ "$docs" = 1 ]; then
   latex_packages+=(newunicodechar:newunicodechar.sty)
@@ -105,16 +105,23 @@ if [ -n "$prefix" ]; then
     /*) ;;
     *) prefix="$PWD/${prefix#./}" ;;
   esac
+  # env.sh puts the library folder into LDFLAGS, which build tools split at whitespace.
+  case "$prefix" in
+    *[[:space:]]*)
+      echo "--prefix: the folder path must not contain spaces or tabs: $prefix" >&2
+      exit 2
+      ;;
+  esac
   mamba="$prefix/bin/micromamba"
   if [ ! -x "$mamba" ]; then
     run mkdir -p "$prefix/bin"
     run curl -fsSL -o "$prefix/bin/micromamba.tar.bz2" "https://micro.mamba.pm/api/micromamba/$platform/latest"
     run tar -xjf "$prefix/bin/micromamba.tar.bz2" -C "$prefix" bin/micromamba
   fi
-  # binutils supplies ar under its plain name, which CMake looks for. expat and xorg-xorgproto supply the pkg-config
-  # files that Cairo, Pango and Poppler refer to.
-  packages=(gxx binutils cmake ninja make git pkg-config eigen tbb-devel coin-or-clp nlopt glpk zlib zstd poppler cairo
-    pango libpng libboost-headers gmp mpfr expat xorg-xorgproto ffmpeg gnuplot perl)
+  # binutils supplies ar under its plain name, which CMake looks for. glib, expat and xorg-xorgproto supply the
+  # headers and pkg-config files that Cairo, Pango and Poppler refer to.
+  packages=(gxx binutils cmake ninja make git pkg-config eigen tbb-devel coin-or-clp nlopt zlib zstd poppler cairo pango
+    glib libpng libboost-headers gmp mpfr expat xorg-xorgproto ffmpeg perl)
   # Doxygen converts formulas to images with Ghostscript.
   if [ "$docs" = 1 ]; then
     packages+=(doxygen graphviz ghostscript)
@@ -127,8 +134,10 @@ if [ -n "$prefix" ]; then
     --override-channels --channel conda-forge "${packages[@]}"
   texbin="$prefix/texlive/bin/$(uname -m)-linux"
   if [ ! -x "$texbin/pdflatex" ]; then
-    # CTAN's redirector can choose a mirror that is part-way through a sync, which fails the signature check.
-    for repository in https://mirror.ctan.org/systems/texlive/tlnet https://mirrors.mit.edu/CTAN/systems/texlive/tlnet; do
+    # The Comprehensive TeX Archive Network's redirector can choose a mirror part-way through a sync, which fails
+    # the signature check.
+    for repository in https://mirror.ctan.org/systems/texlive/tlnet \
+      https://mirrors.mit.edu/CTAN/systems/texlive/tlnet; do
       run rm -rf "$prefix/texlive" "$prefix/texlive-installer"
       run mkdir -p "$prefix/texlive-installer"
       run curl -fsSL -o "$prefix/texlive-installer.tar.gz" "$repository/install-tl-unx.tar.gz" || continue
@@ -177,10 +186,10 @@ elif [ "$(uname -s)" = Darwin ]; then
     echo "Install Homebrew first: https://brew.sh" >&2
     exit 1
   fi
-  packages=(gcc tbb cmake ninja pkgconf eigen clp nlopt glpk zstd poppler cairo pango libpng boost gmp mpfr ffmpeg
-    gnuplot)
+  packages=(gcc tbb cmake ninja pkgconf eigen clp nlopt zstd poppler cairo pango libpng boost gmp mpfr ffmpeg)
+  # Doxygen converts formulas to images with Ghostscript.
   if [ "$docs" = 1 ]; then
-    packages+=(doxygen graphviz)
+    packages+=(doxygen graphviz ghostscript)
   fi
   run brew install "${packages[@]}"
   texbin=/Library/TeX/texbin
@@ -194,9 +203,9 @@ elif [ "$(uname -s)" = Darwin ]; then
   fi
 elif command -v apt-get >/dev/null 2>&1; then
   packages=(build-essential cmake ninja-build git ca-certificates pkg-config
-    libeigen3-dev libtbb-dev coinor-libclp-dev libnlopt-cxx-dev libglpk-dev libzstd-dev
+    libeigen3-dev libtbb-dev coinor-libclp-dev libnlopt-cxx-dev libzstd-dev
     libpoppler-glib-dev libcairo2-dev libpango1.0-dev libpng-dev libboost-dev libgmp-dev libmpfr-dev
-    texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-pictures ffmpeg gnuplot-nox)
+    texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-pictures ffmpeg)
   if [ "$docs" = 1 ]; then
     packages+=(doxygen graphviz ghostscript)
   fi
@@ -205,36 +214,38 @@ elif command -v apt-get >/dev/null 2>&1; then
 elif command -v dnf >/dev/null 2>&1; then
   require_distribution fedora Fedora dnf
   packages=(gcc gcc-c++ make cmake ninja-build git pkgconf-pkg-config
-    eigen3-devel tbb-devel coin-or-Clp-devel NLopt-devel glpk-devel libzstd-devel
+    eigen3-devel tbb-devel coin-or-Clp-devel NLopt-devel libzstd-devel
     poppler-glib-devel cairo-devel pango-devel libpng-devel boost-devel gmp-devel mpfr-devel
-    texlive-latex texlive-standalone texlive-pgf texlive-quantikz texlive-amsmath texlive-amsfonts texlive-xcolor
-    texlive-xargs texlive-xstring texlive-l3packages texlive-mathtools texlive-environ texlive-tikz-cd gnuplot)
+    texlive-latex texlive-standalone texlive-pgf texlive-amsfonts texlive-xcolor)
+  # Doxygen converts formulas to images with dvips and Ghostscript, and its formula pages load newunicodechar.
   if [ "$docs" = 1 ]; then
-    packages+=(doxygen graphviz)
+    packages+=(doxygen graphviz ghostscript texlive-dvips texlive-newunicodechar)
   fi
   # Fedora's own ffmpeg-free has no libx264 for the topology videos; RPM Fusion's ffmpeg does.
   if ! dnf repolist --enabled 2>/dev/null | grep -q rpmfusion-free; then
-    as_root dnf install -y "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
+    as_root dnf install -y \
+      "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
   fi
   as_root dnf install -y --allowerasing "${packages[@]}" ffmpeg
 elif command -v pacman >/dev/null 2>&1; then
   packages=(base-devel cmake ninja git pkgconf
-    eigen onetbb coin-or-clp nlopt glpk zstd poppler-glib cairo pango libpng boost gmp mpfr
-    texlive-basic texlive-latex texlive-latexrecommended texlive-latexextra texlive-pictures texlive-mathscience
-    ffmpeg gnuplot)
+    eigen onetbb coin-or-clp nlopt zstd poppler-glib cairo pango libpng boost gmp mpfr
+    texlive-basic texlive-latex texlive-latexrecommended texlive-latexextra texlive-pictures ffmpeg)
+  # Doxygen converts formulas to images with Ghostscript; texlive-latexextra holds the newunicodechar package its
+  # formula pages load.
   if [ "$docs" = 1 ]; then
-    packages+=(doxygen graphviz)
+    packages+=(doxygen graphviz ghostscript)
   fi
   as_root pacman -Syu --needed --noconfirm "${packages[@]}"
 elif command -v zypper >/dev/null 2>&1; then
   require_distribution opensuse-tumbleweed "openSUSE Tumbleweed" zypper
   packages=(gcc-c++ make cmake ninja git pkgconf
-    eigen3-devel tbb-devel coin-or-Clp-devel coin-or-CoinUtils-devel nlopt-devel glpk-devel libzstd-devel
+    eigen3-devel tbb-devel coin-or-Clp-devel coin-or-CoinUtils-devel nlopt-devel libzstd-devel
     libpoppler-glib-devel cairo-devel pango-devel libpng16-devel libboost_headers-devel gmp-devel mpfr-devel
-    texlive-latex-bin texlive-standalone texlive-pgf texlive-quantikz texlive-amsmath texlive-xcolor
-    texlive-xargs texlive-mathtools texlive-tikz-cd gnuplot)
+    texlive-latex-bin texlive-standalone texlive-pgf texlive-xcolor)
+  # Doxygen converts formulas to images with dvips and Ghostscript, and its formula pages load newunicodechar.
   if [ "$docs" = 1 ]; then
-    packages+=(doxygen graphviz)
+    packages+=(doxygen graphviz ghostscript texlive-dvips texlive-newunicodechar)
   fi
   as_root zypper --non-interactive install "${packages[@]}"
   # openSUSE's own ffmpeg has no libx264 for the topology videos; Packman's ffmpeg does.
@@ -253,12 +264,41 @@ elif command -v zypper >/dev/null 2>&1; then
   as_root zypper --non-interactive install --from "$packman" --allow-vendor-change ffmpeg
 else
   echo "No supported package manager found (brew, apt-get, dnf, pacman or zypper)." >&2
-  echo "Install the packages listed under Installation in README.md by hand." >&2
+  echo "Install everything into one folder instead: scripts/install-deps.sh --prefix ./deps" >&2
+  echo "or install the packages listed under Installation in README.md by hand." >&2
   exit 1
 fi
 
+# SoPlex, the linear-programming solver built with FaultSim, silently loosens FaultSim's tolerances when the GNU
+# Multiple Precision Arithmetic Library (GMP), Boost or the GNU Multiple Precision Floating-Point Reliable Library
+# (MPFR) is missing, so a compiler must find all three. Arguments are the compiler and its include and library flags.
+check_solver_libraries() {
+  local folder status
+  folder=$(mktemp -d)
+  printf '%s\n' '#include <boost/version.hpp>' '#include <gmp.h>' '#include <mpfr.h>' \
+    'int main() { mpz_t z; mpz_init(z); mpz_clear(z); mpfr_t x; mpfr_init2(x, 64); mpfr_clear(x);' \
+    '  return BOOST_VERSION >= 107000 ? 0 : 1; }' >"$folder/check.cpp"
+  status=0
+  "$@" "$folder/check.cpp" -o "$folder/check" -lmpfr -lgmp >"$folder/log" 2>&1 && "$folder/check" || status=$?
+  if [ "$status" != 0 ]; then
+    cat "$folder/log" >&2
+    echo "GMP, Boost 1.70 or newer, and MPFR must be usable for FaultSim's solver build, and they are not." >&2
+    echo "Install them (see Installation in README.md) and run this script again." >&2
+  fi
+  rm -rf "$folder"
+  return "$status"
+}
+
 if [ "$print" = 0 ]; then
-  cmake_version=$(cmake --version | head -n 1 | awk '{print $3}')
+  if [ -n "$prefix" ]; then
+    check_solver_libraries "$prefix/env/bin/g++" -I"$prefix/env/include" -L"$prefix/env/lib" \
+      -Wl,-rpath,"$prefix/env/lib"
+  elif [ "$(uname -s)" = Darwin ]; then
+    check_solver_libraries c++ -I"$(brew --prefix)/include" -L"$(brew --prefix)/lib"
+  else
+    check_solver_libraries g++
+  fi
+  read -r _ _ cmake_version < <(cmake --version)
   if older "$cmake_version" 3.28; then
     notes+=("CMake $cmake_version is older than 3.28. Install a newer one with: python3 -m pip install --user cmake")
   fi
@@ -274,7 +314,7 @@ for note in "${notes[@]+"${notes[@]}"}"; do
   echo "Note: $note"
 done
 if [ -n "$prefix" ]; then
-  echo "Next: source $prefix/env.sh && cmake -S . -B build -G Ninja && cmake --build build"
+  echo "Next: . $prefix/env.sh && cmake -S . -B build -G Ninja && cmake --build build"
 else
   echo "Next: cmake -S . -B build -G Ninja && cmake --build build"
 fi

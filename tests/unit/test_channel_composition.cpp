@@ -2,7 +2,7 @@
 /// @file test_channel_composition.cpp
 /// @brief Compares ordered channel composition and signed-decomposition costs.
 ///
-/// Checks ordered PTM composition at explicit child infidelities and compares
+/// Checks ordered Pauli transfer matrix (PTM) composition at explicit child infidelities and compares
 /// its signed-decomposition cost with separately decomposed channels. Cancellation
 /// cases verify that composition can reduce negativity without changing the map.
 ///
@@ -19,6 +19,53 @@
 #include <test_paths.hpp>
 
 ////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values whose computation accumulates rounding over many floating-point operations.
+////////////////////////////////////////////////////////////
+constexpr double ACCUMULATED_ROUNDING_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Primal and dual feasibility tolerance of the minimum-L1 linear program.
+////////////////////////////////////////////////////////////
+constexpr double LINEAR_PROGRAM_SOLVER_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for the normalization and reconstruction of linear-program decompositions and for
+///        comparing the L1 norms of repeated decompositions.
+////////////////////////////////////////////////////////////
+constexpr double LINEAR_PROGRAM_RECONSTRUCTION_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Slack allowed when the minimum-L1 norm is compared with the norm of the proxy distribution.
+////////////////////////////////////////////////////////////
+constexpr double L1_COMPARISON_SLACK = 1e-7;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for reconstructing a composite PTM from its proxy distribution.
+////////////////////////////////////////////////////////////
+constexpr double PROXY_RECONSTRUCTION_TOLERANCE = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest PTM difference that counts as a change caused by reversing the composition order.
+////////////////////////////////////////////////////////////
+constexpr double ORDER_DIFFERENCE_THRESHOLD = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Magnitude below which a quasi-distribution coefficient counts as zero.
+////////////////////////////////////////////////////////////
+constexpr double ZERO_COEFFICIENT_THRESHOLD = 1e-14;
+
+////////////////////////////////////////////////////////////
+/// @brief Lower bound required of the product of the separate rotation and inverse-rotation L1 norms; a decomposition
+///        without negative weights has norm one.
+////////////////////////////////////////////////////////////
+constexpr double SIGNED_OVERHEAD_THRESHOLD = 1.01;
+
+////////////////////////////////////////////////////////////
 /// @brief Solves minimum L1 decomposition with exact PTM constraints for comparison.
 ///
 /// This diagnostic does not replace the production decomposition objective.
@@ -26,6 +73,7 @@
 /// @param target Channel PTM to reconstruct.
 /// @param basis Stabilizer-channel PTMs indexed by operation label.
 /// @return Minimum-L1 signed coefficients in the supplied basis.
+/// @throws std::runtime_error If the linear program is not solved to proven optimality.
 ////////////////////////////////////////////////////////////
 static std::unordered_map<std::string, double> TestChannelCompositionMinimumL1(
     const Eigen::MatrixXd& target,
@@ -57,12 +105,12 @@ static std::unordered_map<std::string, double> TestChannelCompositionMinimumL1(
   std::vector<double> cost(columns, 1.0);
   ClpSimplex model;
   model.setLogLevel(0);
-  model.setPrimalTolerance(1e-10);
-  model.setDualTolerance(1e-10);
+  model.setPrimalTolerance(LINEAR_PROGRAM_SOLVER_TOLERANCE);
+  model.setDualTolerance(LINEAR_PROGRAM_SOLVER_TOLERANCE);
   model.loadProblem(matrix, lower.data(), upper.data(), cost.data(), target.data(), target.data());
   model.dual();
   if (!model.isProvenOptimal()) {
-    throw std::runtime_error("JointComposition diagnostic: L1 solve failed.");
+    throw std::runtime_error("Minimum-L1 diagnostic: L1 solve failed.");
   }
   std::unordered_map<std::string, double> result;
   const auto solution = model.primalColumnSolution();
@@ -78,8 +126,8 @@ static std::unordered_map<std::string, double> TestChannelCompositionMinimumL1(
     reconstructed += coefficient * basis.at(label);
     normalization += coefficient;
   }
-  EXPECT_NEAR(normalization, 1.0, 1e-8);
-  EXPECT_LT((reconstructed - target).norm(), 1e-8);
+  EXPECT_NEAR(normalization, 1.0, LINEAR_PROGRAM_RECONSTRUCTION_TOLERANCE);
+  EXPECT_LT((reconstructed - target).norm(), LINEAR_PROGRAM_RECONSTRUCTION_TOLERANCE);
   return result;
 }
 
@@ -106,7 +154,7 @@ static double TestChannelCompositionL1(const std::unordered_map<std::string, dou
 ////////////////////////////////////////////////////////////
 static double TestChannelCompositionProxyNegativity(const std::unordered_map<std::string, double>& distribution) {
   const double nonIdentity = 1.0 - (distribution.contains("I") ? distribution.at("I") : 0.0);
-  if (std::abs(nonIdentity) < 1e-14) {
+  if (std::abs(nonIdentity) < ZERO_COEFFICIENT_THRESHOLD) {
     return 0.0;
   }
   double absolute = 0.0;
@@ -132,11 +180,11 @@ static double TestChannelCompositionRejectionAcceptance(
   const double targetNorm = TestChannelCompositionL1(target);
   double envelope = 1.0;
   for (const auto& [label, coefficient] : target) {
-    if (std::abs(coefficient) < 1e-14) {
+    if (std::abs(coefficient) < ZERO_COEFFICIENT_THRESHOLD) {
       continue;
     }
     const auto found = reference.find(label);
-    if (found == reference.end() || std::abs(found->second) < 1e-14) {
+    if (found == reference.end() || std::abs(found->second) < ZERO_COEFFICIENT_THRESHOLD) {
       return 0.0;
     }
     envelope = std::max(envelope, std::abs(coefficient / found->second) * referenceNorm / targetNorm);
@@ -177,23 +225,24 @@ static double TestChannelCompositionEstimatorVariance(
     norm *= TestChannelCompositionL1(distribution);
   }
   double secondMoment = 0.0;
-  std::function<void(std::size_t, const Eigen::VectorXd&, double)> visit;
-  visit = [&](std::size_t index, const Eigen::VectorXd& state, double absoluteWeight) {
+  std::function<void(std::size_t, const Eigen::VectorXd&, double)> Visit;
+  Visit = [&](std::size_t index, const Eigen::VectorXd& state, double absoluteWeight) {
     if (index == distributions.size()) {
       secondMoment += norm * absoluteWeight * state[3] * state[3];
       return;
     }
     for (const auto& [label, weight] : distributions[index]) {
-      visit(index + 1, (basis.at(label) * state).eval(), absoluteWeight * std::abs(weight));
+      Visit(index + 1, (basis.at(label) * state).eval(), absoluteWeight * std::abs(weight));
     }
   };
-  visit(0, input, 1.0);
+  Visit(0, input, 1.0);
   const double mean = (target * input)[3];
   return std::max(0.0, secondMoment - mean * mean);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify PTM composition order, independently specified child infidelities, and the empty identity.
+/// @brief PTM composition applies the children in list order, each at its own infidelity, so reversing the list
+///        changes the result; an empty list gives the identity and an unsupported arity is rejected.
 ////////////////////////////////////////////////////////////
 TEST(ChannelComposition, OrderedIndividualStrengthsAndEmptyComposition) {
   Channel damping("AmplitudeDamping", {1e-5, 0.1, 5});
@@ -202,15 +251,25 @@ TEST(ChannelComposition, OrderedIndividualStrengthsAndEmptyComposition) {
     auto composed = ScaledComposition::ComposePTM({{damping, 0.01}, {rotation, 0.02}}, qubits);
     const Eigen::MatrixXd expected =
         rotation().GetPauliTransferMatrix(0.02, qubits) * damping().GetPauliTransferMatrix(0.01, qubits);
-    EXPECT_LT((composed - expected).norm(), 1e-12);
-    EXPECT_GT((composed - ScaledComposition::ComposePTM({{rotation, 0.02}, {damping, 0.01}}, qubits)).norm(), 1e-6);
-    EXPECT_TRUE(ScaledComposition::ComposePTM({}, qubits).isIdentity(1e-12));
+    EXPECT_LT((composed - expected).norm(), ROUNDING_TOLERANCE);
+    EXPECT_GT(
+        (composed - ScaledComposition::ComposePTM({{rotation, 0.02}, {damping, 0.01}}, qubits)).norm(),
+        ORDER_DIFFERENCE_THRESHOLD);
+    EXPECT_TRUE(ScaledComposition::ComposePTM({}, qubits).isIdentity(ROUNDING_TOLERANCE));
   }
   EXPECT_THROW(ScaledComposition::ComposePTM({}, 3), std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Compare separate and composed decompositions, reporting overhead, variance, timing, and reuse.
+/// @brief Compares separate and composed decompositions, reporting overhead, variance, timing, and reuse.
+///
+/// Covers one- and two-qubit channel sequences at independent strengths: decomposition cost, L1 overhead,
+/// observable variance and neighboring-strength sample reuse. By default it checks two strengths and one two-qubit
+/// sequence; setting the environment variable FAULTSIM_COMPOSITION_BENCHMARK runs every sequence at five strengths
+/// from 1e-5 to 0.1, for example
+/// `(cd build && FAULTSIM_COMPOSITION_BENCHMARK=1 ./FaultSimTests --gtest_filter='ChannelComposition.*')`.
+/// Either way it writes `channel-composition.csv` to GetTestResultsPath() (`build/Testing/Results`). It measures
+/// decomposition overhead only and gives no end-to-end time-to-precision guarantee.
 ////////////////////////////////////////////////////////////
 TEST(ChannelComposition, NegativityAndCostComparison) {
   const bool extensive = (std::getenv("FAULTSIM_COMPOSITION_BENCHMARK") != nullptr);
@@ -259,15 +318,18 @@ TEST(ChannelComposition, NegativityAndCostComparison) {
           const auto warmTarget = ScaledComposition::ComposePTM(applications, qubits);
           const auto warmProxy = CalculateChannelDistribution(warmTarget, strength);
           const auto warm = std::chrono::steady_clock::now();
-          EXPECT_LT((warmTarget - target).norm(), 1e-12);
-          EXPECT_NEAR(TestChannelCompositionL1(warmProxy), TestChannelCompositionL1(proxy), 1e-8);
+          EXPECT_LT((warmTarget - target).norm(), ROUNDING_TOLERANCE);
+          EXPECT_NEAR(
+              TestChannelCompositionL1(warmProxy),
+              TestChannelCompositionL1(proxy),
+              LINEAR_PROGRAM_RECONSTRUCTION_TOLERANCE);
           const auto optimum = TestChannelCompositionMinimumL1(target, basis);
-          EXPECT_LE(TestChannelCompositionL1(optimum), TestChannelCompositionL1(proxy) + 1e-7);
+          EXPECT_LE(TestChannelCompositionL1(optimum), TestChannelCompositionL1(proxy) + L1_COMPARISON_SLACK);
           Eigen::MatrixXd reconstructed = Eigen::MatrixXd::Zero(target.rows(), target.cols());
           for (const auto& [label, weight] : proxy) {
             reconstructed += weight * basis.at(label);
           }
-          EXPECT_LT((reconstructed - target).norm(), 1e-6);
+          EXPECT_LT((reconstructed - target).norm(), PROXY_RECONSTRUCTION_TOLERANCE);
           std::string name;
           for (const auto& part : names) {
             name += (name.empty() ? "" : "+") + part;
@@ -296,18 +358,20 @@ TEST(ChannelComposition, NegativityAndCostComparison) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify inverse unitary composition removes signed-weight overhead.
+/// @brief A rotation composed with its inverse gives the identity, whose minimum-L1 decomposition has norm one,
+///        although the separate rotation and inverse decompositions carry signed-weight overhead.
 ////////////////////////////////////////////////////////////
 TEST(ChannelComposition, InverseUnitaryCancelsNegativity) {
   Channel rotation("Unitary(X)", {0.01, 0.01, 1});
   const auto u = rotation().GetPauliTransferMatrix(0.01, 1);
   const Eigen::MatrixXd inverse = u.transpose();
   const Eigen::MatrixXd composed = inverse * u;
-  EXPECT_TRUE(composed.isIdentity(1e-12));
+  EXPECT_TRUE(composed.isIdentity(ROUNDING_TOLERANCE));
   const auto& basis = GetStabilizerChannelPTMs(1);
   EXPECT_GT(
       TestChannelCompositionL1(TestChannelCompositionMinimumL1(u, basis)) *
           TestChannelCompositionL1(TestChannelCompositionMinimumL1(inverse, basis)),
-      1.01);
-  EXPECT_NEAR(TestChannelCompositionL1(TestChannelCompositionMinimumL1(composed, basis)), 1.0, 1e-10);
+      SIGNED_OVERHEAD_THRESHOLD);
+  EXPECT_NEAR(
+      TestChannelCompositionL1(TestChannelCompositionMinimumL1(composed, basis)), 1.0, ACCUMULATED_ROUNDING_TOLERANCE);
 }

@@ -3,7 +3,7 @@
 /// @brief Timing benchmark for rotated-surface-code fault outcomes and decoder initialization.
 ///
 /// Builds distance 3/5/7 rotated memory circuits, forces fresh single-fault
-/// outcome generation, times MWPM initialization from those outcomes, and
+/// outcome generation, times minimum-weight perfect matching (MWPM) initialization from those outcomes, and
 /// writes a timing table plus plot under the performance results directory.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -49,7 +49,7 @@ TEST(DecodingPerformance, SurfaceBellSingleFaultCalibration) {
   const PauliOperator observable{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
   Noise noise("StochasticStabilizer(29|0|1|1|0)[CircuitLevel(0)]", {1e-3, 1e-3, 1});
   noise.localization().UpdateNoiseParameter(1e-3, 0);
-  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(3)");
   encoding().Initialize(
       {{"BellCalibrationCost", circuit}},
       {{initial, {{observable, "BellCalibrationCost"}}}},
@@ -77,7 +77,7 @@ TEST(DecodingPerformance, SurfaceBellSingleFaultCalibration) {
       SampledFaultConfiguration faults;
       auto& cycle = faults[schedule[site].first.cycleIndex];
       auto& slot =
-          ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) ? cycle.first
+          ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::BEFORE) ? cycle.first
                                                                                                     : cycle.second);
       slot.first.push_back(site);
       slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at(label));
@@ -96,6 +96,7 @@ TEST(DecodingPerformance, SurfaceBellSingleFaultCalibration) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @struct TestRotatedDecoderInitializationPerformanceTiming
 /// @brief Per-stage decoder initialization timings and workload sizes.
 ////////////////////////////////////////////////////////////
 struct TestRotatedDecoderInitializationPerformanceTiming {
@@ -141,14 +142,16 @@ struct TestRotatedDecoderInitializationPerformanceTiming {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief RAII resource/cache/logging scope for cold and warm initialization benchmarks.
+/// @class TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot
+/// @brief Resource-acquisition-is-initialization (RAII) resource/cache/logging scope for cold and warm initialization
+///        benchmarks.
 ////////////////////////////////////////////////////////////
 class TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Save the resource/cache settings and select this scope's test directory.
+    /// @brief Saves the resource/cache settings and selects this scope's test directory.
     ///
-    /// @param resourcesPath Isolated resource directory used by the fixture.
+    /// @param resourcesPath Isolated resource directory for this scope.
     ////////////////////////////////////////////////////////////
     explicit TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot(
         const std::filesystem::path& resourcesPath)
@@ -158,7 +161,7 @@ class TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Restore the saved resource/cache settings.
+    /// @brief Restores the saved resource/cache settings.
     ////////////////////////////////////////////////////////////
     ~TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot() {
       RESET_CACHE = priorResetCache;
@@ -167,19 +170,19 @@ class TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Disable copying of the scope guard to preserve single ownership of cleanup.
+    /// @brief Disables copying of the scope guard to preserve single ownership of cleanup.
     ////////////////////////////////////////////////////////////
     TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot(
         const TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot&) = delete;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Disable assignment of the scope guard to preserve single ownership of cleanup.
+    /// @brief Disables assignment of the scope guard to preserve single ownership of cleanup.
     ////////////////////////////////////////////////////////////
     TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot& operator=(
         const TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot&) = delete;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Enable RESET_CACHE and suppress logging for a cold benchmark pass.
+    /// @brief Enables RESET_CACHE and suppresses logging for a cold benchmark pass.
     ////////////////////////////////////////////////////////////
     void ForceColdFaultOutcomeCache() const {
       RESET_CACHE = true;
@@ -187,7 +190,7 @@ class TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Disable RESET_CACHE and suppress logging for a warm benchmark pass.
+    /// @brief Disables RESET_CACHE and suppresses logging for a warm benchmark pass.
     ////////////////////////////////////////////////////////////
     void UseWarmCaches() const {
       RESET_CACHE = false;
@@ -212,7 +215,7 @@ class TestRotatedDecoderInitializationPerformanceScopedBenchmarkCacheRoot {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Convert the difference between two timestamps to seconds.
+/// @brief Converts the difference between two timestamps to seconds.
 ///
 /// @param start Start timestamp.
 /// @param end End timestamp.
@@ -225,7 +228,7 @@ static double TestRotatedDecoderInitializationPerformanceSecondsSince(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Sum branch counts across fault events.
+/// @brief Sums branch counts across fault events.
 ///
 /// @param faultEvents Localized fault events and their conditional outcomes.
 /// @return Total number of stored outcomes.
@@ -246,7 +249,7 @@ using TestRotatedDecoderInitializationPerformanceCircuits =
     std::tuple<std::unordered_map<std::string, CircuitLayout>, CircuitConfigurationMap>;
 
 ////////////////////////////////////////////////////////////
-/// @brief Build the memory circuit and preparation/readout maps for decoder timing.
+/// @brief Builds the memory circuit and preparation/readout maps for decoder timing.
 ///
 /// @return Circuit-layout map and initialization-to-observable/circuit map.
 ////////////////////////////////////////////////////////////
@@ -263,7 +266,7 @@ static TestRotatedDecoderInitializationPerformanceCircuits TestRotatedDecoderIni
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Time fault-outcome retrieval, two decoder initializations, and weight refresh at one distance.
+/// @brief Times fault-outcome retrieval, two decoder initializations, and weight refresh at one distance.
 ///
 /// Requests fault-cache clearing, then disables clearing before decoder initialization.
 /// Existing topology files are not explicitly removed, so the first initialization is not
@@ -281,7 +284,7 @@ static TestRotatedDecoderInitializationPerformanceTiming TestRotatedDecoderIniti
   const auto [circuitLayouts, initializationObservableConfigs] =
       TestRotatedDecoderInitializationPerformanceBuildCircuits();
 
-  Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")");
   Noise noise("Depolarizing[CircuitLevel]", fixedNoiseRange);
   encoding().Initialize(circuitLayouts, initializationObservableConfigs, noise, false, false, "StabilizerState");
   noise.localization().Initialize(encoding, noise);
@@ -328,8 +331,6 @@ static TestRotatedDecoderInitializationPerformanceTiming TestRotatedDecoderIniti
 /// @brief Benchmarks rotated fault-outcome generation and MWPM initialization.
 ////////////////////////////////////////////////////////////
 TEST(DecodingPerformance, BenchmarkRotatedSurfaceCodeDecoderInitializationScaling) {
-  ApplyTestPathRedirects();
-
   const bool verbose =
       ((std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) || (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr));
   const std::vector<int> distances = {3, 5, 7};

@@ -19,7 +19,8 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// @brief A constant XOR a packed set of independent fair binary variables.
+/// @struct AffineBit
+/// @brief A constant combined by exclusive-or (XOR) with a packed set of independent fair binary variables.
 ///
 /// Reusing a variable preserves correlations between measurements. Coefficients
 /// identify shared random decisions; they are not independently resampled outcomes.
@@ -69,6 +70,7 @@ struct AffineBit {
 };
 
 ////////////////////////////////////////////////////////////
+/// @class BinaryConstraints
 /// @brief Incremental binary elimination; dependent equations do not increase rank.
 ///
 /// Consistent constraints have probability 2^-rank for the fair variables in AffineBit.
@@ -101,10 +103,9 @@ class BinaryConstraints {
     ////////////////////////////////////////////////////////////
     /// @brief Probability of this system conditional on a consistent subset system.
     ///
-    /// @throws std::logic_error If the denominator is inconsistent or has a larger rank.
-    ///
     /// @param subset Conditioning constraints already imposed.
     /// @return Probability of these constraints conditional on the supplied subset.
+    /// @throws std::logic_error If the denominator is inconsistent or has a larger rank.
     ////////////////////////////////////////////////////////////
     double ProbabilityGiven(const BinaryConstraints& subset) const;
 
@@ -121,13 +122,14 @@ class BinaryConstraints {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct OutcomeAnalysis
 /// @brief Simulator-owned relative Pauli frame, outcome expressions, and acceptance equations.
 ///
 /// Copies own all their storage; zero branch differences reproduce the reference trajectory.
 ////////////////////////////////////////////////////////////
 struct OutcomeAnalysis {
     ////////////////////////////////////////////////////////////
-    /// @brief Relative X components indexed by simulator qubit ID.
+    /// @brief Relative X components indexed by simulator qubit identifier (ID).
     ////////////////////////////////////////////////////////////
     std::vector<AffineBit> x;
 
@@ -190,6 +192,7 @@ struct OutcomeAnalysis {
     /// @param target Tracked physical qubit index.
     /// @param basis Pauli measurement basis.
     /// @return Affine expression for anticommutation with the tracked frame.
+    /// @throws std::invalid_argument If @p basis is not X, Y or Z.
     ////////////////////////////////////////////////////////////
     AffineBit Anticommutes(std::size_t target, char basis) const;
 
@@ -198,6 +201,7 @@ struct OutcomeAnalysis {
     ///
     /// @param target Tracked physical qubit index.
     /// @return Most recently recorded symbolic outcome for that qubit.
+    /// @throws std::logic_error If no explicit measurement on @p target has been recorded.
     ////////////////////////////////////////////////////////////
     const AffineBit& Latest(std::size_t target) const;
 };

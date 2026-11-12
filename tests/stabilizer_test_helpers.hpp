@@ -1,10 +1,9 @@
 ////////////////////////////////////////////////////////////
 /// @file stabilizer_test_helpers.hpp
-/// @brief Exact stabilizer-state comparison shared by simulator regression tests.
+/// @brief Exact stabilizer-state comparison shared by simulator tests.
 ///
-/// Test-only overlap uses sequential commuting-projector probabilities instead
-/// of the removed canonical-row similarity score. Production estimation does
-/// not depend on this helper.
+/// Test-only overlap uses sequential commuting-projector probabilities. Production
+/// estimation does not depend on this helper.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -16,6 +15,7 @@
 #include <Simulation/Simulator/StabilizerState.hpp>
 
 ////////////////////////////////////////////////////////////
+/// @class StabilizerTestCoordinateState
 /// @brief Test copy exposing every physical index through a canonical coordinate.
 ///
 /// Direct indexed gates do not register layout coordinates. Canonicalizing only

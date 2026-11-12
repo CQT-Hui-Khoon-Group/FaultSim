@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file Visualization.hpp
-/// @brief Public plotting API for circuit simulations and noise diagnostics.
+/// @brief Public plotting interface for circuit simulations and noise diagnostics.
 ///
 /// This header declares the public visualization entry points used to generate
 /// GNUplot-backed reports from simulation results.
@@ -28,10 +28,6 @@ class Noise;
 ////////////////////////////////////////////////////////////
 /// @struct PlotCommandConfig
 /// @brief Configuration structure for GNUplot command generation.
-///
-/// This structure contains all the parameters needed to generate a complete
-/// GNUplot script, including terminal settings, axis configuration, data
-/// series information, and output formatting options.
 ////////////////////////////////////////////////////////////
 struct PlotCommandConfig {
     ////////////////////////////////////////////////////////////
@@ -52,7 +48,10 @@ struct PlotCommandConfig {
     std::string plotFont = "Arial,32";
 
     ////////////////////////////////////////////////////////////
-    /// @brief Canvas size "W,H" passed unchanged to the selected terminal; units depend on the terminal.
+    /// @brief Canvas size "W,H" for the selected terminal; units depend on the terminal.
+    ///
+    /// Portable Network Graphics (PNG) and Scalable Vector Graphics (SVG) heights grow to fit legends with more than
+    /// 12 entries.
     ////////////////////////////////////////////////////////////
     std::string plotSize = "3240,1440";
 
@@ -117,7 +116,7 @@ struct PlotCommandConfig {
     bool xLogScale = true;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Explicit x-range minimum; NaN means automatic.
+    /// @brief Explicit x-range minimum; not-a-number (NaN) means automatic.
     ///
     /// Equal finite limits are padded for singleton plots: five percent on linear axes
     /// (half a unit at zero), or a factor of two on positive logarithmic axes.
@@ -145,7 +144,8 @@ struct PlotCommandConfig {
     std::string keyFont = "Arial,20";
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether confidence intervals render as y-error bars.
+    /// @brief Whether confidence intervals render as y-error bars; applies only to four-column (x:y:low:high)
+    ///        series.
     ////////////////////////////////////////////////////////////
     bool useErrorBarsForUncertainty = false;
 
@@ -163,16 +163,6 @@ struct PlotCommandConfig {
     /// @brief Label for the secondary y-axis.
     ////////////////////////////////////////////////////////////
     std::string y2Label = "Fault Probability";
-
-    ////////////////////////////////////////////////////////////
-    /// @brief `printf`-style y2-axis tic label format.
-    ////////////////////////////////////////////////////////////
-    std::string y2LabelFormat = "%1.1e";
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Explicit y2-tics specification; empty means automatic.
-    ////////////////////////////////////////////////////////////
-    std::string y2Tics;
 
     ////////////////////////////////////////////////////////////
     /// @brief Whether to enable log scale on the y2-axis.
@@ -238,7 +228,7 @@ struct PlotCommandConfig {
         std::string,  // data file path
         std::string,  // column specification (e.g. "1:2" for columns 1 and 2)
         std::string,  // legend label (empty means notitle)
-        std::string,  // color HEX
+        std::string,  // hexadecimal color code
         int  // gnuplot dashtype (non-negative; -1 means omit `dt`, solid line)
         >>
         dataFileInfo;
@@ -246,6 +236,32 @@ struct PlotCommandConfig {
 
 ////////////////////////////////////////////////////////////
 /// @brief Handles the full visualization pipeline for a simulation run.
+///
+/// Dispatches each configured sweep factor to its figure family. FaultCount figures are produced only when
+/// StabilizerState is among the configured simulators, since only that backend records fault-count strata.
+///
+/// `SweepFactors` entries and the figures they produce:
+/// - `ChannelInfidelity`, `ChannelInfidelity(WRST)` (worst-case) or `ChannelInfidelity(AVG)` (average): the logical
+///   metric against physical channel infidelity in that metric, worst-case when none is given
+///   (VisualizeChannelInfidelitySweepCurves()).
+/// - `FaultCount`: the logical fidelity F(k) given k faults against k, whatever `LogicalMetric` is, with fault-count
+///   probability bars on a second axis, read from the collated fault-count products (FaultCountData).
+///   `FaultCount(a:b)` shows at least counts a to b, `FaultCount(N)` the N most probable counts and a decimal such as
+///   `FaultCount(0.001)` the counts whose probability exceeds it (ComputeSignificantFaultCountRange()). Rejecting
+///   encodings also get acceptance figures (VisualizeFaultCountInternal()).
+/// - `Encoding(Distance)`: the logical metric against code distance at each physical-metric value, one curve per
+///   code family (Encoding::GetRelevantEncodingInfo()); encodings without a code distance, such as None and CliNR,
+///   are rejected.
+/// - `Circuit(QubitCount)` or `Circuit(Depth)`: the logical metric against circuit width or depth
+///   (VisualizeSweepFactorCurves()).
+/// - `CircuitDiagrams` or `CircuitDiagrams(N)`: diagrams of up to N (default 10) replayed saved trials per context
+///   and source; `CircuitDiagrams(0)` draws none (VisualizeCircuitDiagrams()).
+/// - `QuasiDistribution` and `SamplingDistribution`: each channel's signed decomposition or its sampling distribution,
+///   both in full and renormalized without the identity term (VisualizeDistributions()).
+/// - `ChannelStrength`, `FaultProbability`, `Negativity`, `ProxyNegativity`, `StratifiedTrialWeight` and
+///   `RejectionRanges`: channel and sampling diagnostics (the matching Visualize functions below).
+///
+/// The channel diagnostics also accept a `(WRST)` or `(AVG)` metric; without one they use worst-case infidelity.
 ///
 /// @param cfg Configuration object containing parameters and paths for visualization.
 ////////////////////////////////////////////////////////////
@@ -257,7 +273,7 @@ void Visualization(const Configurator& cfg);
 /// @param attribute Optional physical metric attribute from a parameterized identifier.
 /// @param context Caller label used in error messages.
 /// @return Canonical physical metric identifier.
-/// @throws std::invalid_argument if the attribute is unsupported.
+/// @throws std::invalid_argument If the attribute is unsupported.
 ////////////////////////////////////////////////////////////
 std::string CanonicalChannelPhysicalMetric(const std::string& attribute, const std::string& context);
 
@@ -267,7 +283,7 @@ std::string CanonicalChannelPhysicalMetric(const std::string& attribute, const s
 /// @param sweepFactor Original sweep-factor string.
 /// @param sweepFactorRoot Parsed sweep-factor root.
 /// @param sweepFactorAttribute Parsed sweep-factor attribute.
-/// @throws std::invalid_argument if the original factor contains unsupported syntax.
+/// @throws std::invalid_argument If the original factor contains unsupported syntax.
 ////////////////////////////////////////////////////////////
 void RequireExactPhysicalSweepFactor(
     const std::string& sweepFactor,
@@ -281,9 +297,10 @@ void RequireExactPhysicalSweepFactor(
 /// @param value Stored physical metric value.
 /// @param storedPhysicalMetric Metric represented by `value`.
 /// @param requestedPhysicalMetric Metric requested for plotting.
-/// @return Converted value, or NaN when active mappings disagree or no common coordinate exists.
-/// @throws std::invalid_argument if the metric conversion is unsupported.
-/// @throws std::runtime_error if the initialized localized schedule is inconsistent.
+/// @return Converted value, or NaN for absolute metric values, an empty localized schedule, a nonfinite
+///         conversion, or disagreeing active mappings.
+/// @throws std::invalid_argument If the metric conversion is unsupported.
+/// @throws std::runtime_error If the initialized localized schedule is inconsistent.
 ////////////////////////////////////////////////////////////
 double ConvertChannelPhysicalMetricValue(
     const Noise& noise,
@@ -294,7 +311,9 @@ double ConvertChannelPhysicalMetricValue(
 ////////////////////////////////////////////////////////////
 /// @brief Produces logical metric plots against a requested physical channel metric.
 ///
-/// Missing or malformed fitted series are skipped. Each estimator remains a separate series.
+/// Missing, unreadable or malformed fitted series are skipped, as are series in a collated folder whose saved
+/// collation settings are missing or differ from @p cfg (CollatedFolderIsCurrent()); an unreadable series counts as
+/// missing. The skip summary prints only when Verbose() holds. Each estimator remains a separate series.
 ///
 /// @param cfg Fully-initialized Configurator.
 /// @param requestedPhysicalMetric Physical metric to display on the x-axis.
@@ -305,11 +324,15 @@ void VisualizeChannelInfidelitySweepCurves(const Configurator& cfg, const std::s
 /// @brief Produces plots that sweep over specified parameters at fixed noise parameters.
 ///
 /// Reads fitted component statistics and averages components sharing a sweep value,
-/// propagating their uncertainty. Missing files and NaN statistics are skipped.
+/// propagating their uncertainty. Missing or unreadable files, NaN statistics and collated folders whose saved
+/// collation settings are missing or differ from @p cfg (CollatedFolderIsCurrent()) are skipped; the skip count
+/// prints only when Verbose() holds.
 ///
 /// @param cfg Configurator with experiment grid.
 /// @param sweepFactorRoot Sweep factor type (e.g. "Encoding", "Circuit").
-/// @param sweepFactorAttribute Attribute to sweep over (e.g. "QubitCount").
+/// @param sweepFactorAttribute Attribute to sweep over: "QubitCount" or "Depth" for "Circuit", "Distance" for
+///        "Encoding".
+/// @throws std::invalid_argument If @p sweepFactorAttribute is not supported for @p sweepFactorRoot.
 ////////////////////////////////////////////////////////////
 void VisualizeSweepFactorCurves(
     const Configurator& cfg,
@@ -329,7 +352,7 @@ void VisualizeSweepFactorCurves(
 /// @param resolution Number of sweep samples.
 /// @param physicalMetric Physical metric represented by the sweep values.
 /// @param plotExtension Output extension (png/pdf/svg).
-/// @param decompositionApproximationTolerance Relative PTM allowance used by
+/// @param decompositionApproximationTolerance Relative Pauli-transfer-matrix (PTM) allowance used by
 ///        quasi-distribution diagnostics and cache paths.
 /// @param darkMode Whether to use a dark background and light neutral foregrounds.
 ////////////////////////////////////////////////////////////
@@ -447,11 +470,12 @@ void VisualizeStratifiedTrialWeight(
 /// @brief Produces RejectionRanges visualization plots.
 ///
 /// Initializes relative-metric configurations and displays their reference coverage.
-/// Disabled rejection sampling, absolute metrics, and failed configurations are skipped.
+/// Disabled rejection sampling, absolute metrics, and failed configurations are skipped; their counts and each
+/// failure print only when Verbose() holds.
 ///
 /// @param cfg Complete configuration used to initialize each circuit-specific localization.
 /// @param physicalMetric Physical metric represented by the sweep values.
-/// @throws std::runtime_error if the combined data output cannot be opened.
+/// @throws std::runtime_error If the combined data output cannot be opened.
 ////////////////////////////////////////////////////////////
 void VisualizeRejectionRanges(const Configurator& cfg, const std::string& physicalMetric);
 
@@ -486,12 +510,17 @@ void VisualizeDistributions(
 /// @brief Builds a fully-formed GNUplot script string.
 ///
 /// Resets session state and closes the output, so returned scripts may be
-/// concatenated to render independent plots in one process.
+/// concatenated to render independent plots in one process. A legend with more than 12 labeled series moves below
+/// the plot in two columns, and PNG and SVG canvases grow taller so the graph keeps its size.
 ///
 /// @param cfg Plot configuration containing output filename, axis labels, tic settings, log-scale flags,
 ///            range limits, legend font, and data-series tuples.
 /// @param withBoxes Flag to indicate whether to use boxes for the plot.
 /// @return GNUplot command string ready for execution.
+/// @throws std::invalid_argument If a series without a points, linespoints, yerrorbars, boxes or filledcurves style
+///         override has a column specification other than 2 or 3 columns, or 4 columns with
+///         PlotCommandConfig::useErrorBarsForUncertainty set, or if a quoted file name, label or font contains a
+///         line break.
 ////////////////////////////////////////////////////////////
 std::string BuildGnuplotCommand(const PlotCommandConfig& cfg, bool withBoxes = false);
 
@@ -504,7 +533,7 @@ std::string BuildGnuplotCommand(const PlotCommandConfig& cfg, bool withBoxes = f
 /// the parent environment; that scratch directory is removed when the child finishes.
 ///
 /// @param gnuplotCommands Full GNUplot command string.
-/// @note GNUplot must be installed and accessible on system PATH.
+/// @note Runs the GNUplot renderer that FaultSim builds in its build tree.
 /// @throws std::runtime_error If pipe setup, writing, or the renderer exit status indicates failure.
 ////////////////////////////////////////////////////////////
 void ExecuteGnuplotCommand(const std::string& gnuplotCommands);
@@ -514,7 +543,7 @@ void ExecuteGnuplotCommand(const std::string& gnuplotCommands);
 ///
 /// Uses parallel execution, waits for all scripts, and reports
 /// the first captured failure in input order. Scripts must write distinct outputs.
-/// An empty queue does nothing; a captured failure does not cancel other scripts.
+/// An empty queue renders nothing; a captured failure does not cancel other scripts.
 /// Uses @c par because renderer launch locks a mutex
 /// and process I/O blocks.
 /// Plotting inputs and generated outputs are staged under LogsDirectory/Temporary.
@@ -527,13 +556,21 @@ void ExecuteGnuplotCommand(const std::string& gnuplotCommands);
 void ExecuteGnuplotCommands(const std::vector<std::string>& commands);
 
 ////////////////////////////////////////////////////////////
-/// @brief Produces fault-count expectation and variance plots per component and composite lane.
+/// @brief Produces fault-count expectation, variance and acceptance plots per component and composite lane.
 ///
-/// Shares styles across reference groups, prepares independent targets in parallel,
-/// then renders their scripts with the parallel execution policy.
+/// Acceptance plots are written only when acceptance diagnostics exist. Shares styles across reference
+/// groups, prepares distinct strength directories in parallel, then renders their scripts with the
+/// parallel execution policy. When a composite or other non-leaf target has no fault-count product at a strength,
+/// its existing expectation, variance and acceptance figures (and the acceptance script) there are deleted; a
+/// missing product of a concrete leaf whose strength directory exists is an error. A target whose collated folder
+/// exists but whose saved collation settings are missing or differ from @p cfg (CollatedFolderIsCurrent()), and a
+/// product that cannot be read, are treated as having no products: a concrete leaf is skipped, and a composite or
+/// other non-leaf target's figures are deleted as above. The skip count prints only when Verbose() holds.
 ///
 /// @param cfg Fully-initialized configurator.
 /// @param sweepFactorAttribute Optional `FaultCount(...)` sweep attribute.
+/// @throws std::invalid_argument If @p cfg names no estimator.
+/// @throws std::runtime_error If a concrete leaf's strength directory exists but its fault-count product does not.
 ////////////////////////////////////////////////////////////
 void VisualizeFaultCountInternal(const Configurator& cfg, const std::string& sweepFactorAttribute = "");
 
@@ -543,15 +580,13 @@ void VisualizeFaultCountInternal(const Configurator& cfg, const std::string& swe
 /// @param cfg Configuration providing requested decoders and the physical-metric range.
 /// @param encoding Encoding identifier, possibly a composite parent.
 /// @param circuit Circuit identifier, possibly a composite parent.
-/// @param backend Simulator identifier used to construct capability probes.
-/// @param selections Selection cache owned by the current visualization invocation.
+/// @param selections Selection cache owned by the current visualization invocation, keyed by (encoding, circuit).
 /// @return Supported requested entries, without warning output.
 ////////////////////////////////////////////////////////////
 const std::vector<std::string>& GetVisualizationDecoders(
     const Configurator& cfg,
     const std::string& encoding,
     const std::string& circuit,
-    const std::string& backend,
-    std::map<std::tuple<std::string, std::string, std::string>, std::vector<std::string>>& selections);
+    std::map<std::pair<std::string, std::string>, std::vector<std::string>>& selections);
 
 #endif  // VISUALIZATION_HPP

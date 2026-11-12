@@ -16,16 +16,26 @@
 
 #include <gtest/gtest.h>
 #include <map>
-#include <numeric>
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values whose computation accumulates rounding over many floating-point operations.
+////////////////////////////////////////////////////////////
+constexpr double ACCUMULATED_ROUNDING_TOLERANCE = 1e-10;
 
 ////////////////////////////////////////////////////////////
 /// @brief Enumerates all measurement branches of a small stabilizer circuit.
 ///
-/// Prefix expansion follows each fault configuration's actual random decisions. Intended only for small tests.
+/// Prefix expansion branches on each random measurement decision of the circuit. Intended only for small tests.
 ///
 /// @param circuit Circuit including the measurements whose joint distribution is returned.
 /// @param numQubits Register size; coordinates are initialized in ascending order.
 /// @return Joint eigenvalue strings and their probabilities, including reset measurements.
+/// @throws std::runtime_error If a branch needs more than 16 random measurement decisions.
 ////////////////////////////////////////////////////////////
 static std::map<std::vector<std::int8_t>, double> TestCliffordFaultStatisticsExactMeasurementDistribution(
     const CircuitLayout& circuit,
@@ -151,11 +161,11 @@ TEST(CliffordFaultStatisticsTest, EverySingleCliffordTwirlMatchesCompleteBellChe
       }
     }
     for (const auto& [outcome, probability] : literal) {
-      EXPECT_NEAR(mixture[outcome], probability, 1e-12);
+      EXPECT_NEAR(mixture[outcome], probability, ROUNDING_TOLERANCE);
     }
     for (const auto& [outcome, probability] : mixture) {
       const auto expected = literal.find(outcome);
-      EXPECT_NEAR(probability, (expected == literal.end()) ? 0.0 : expected->second, 1e-12);
+      EXPECT_NEAR(probability, (expected == literal.end()) ? 0.0 : expected->second, ROUNDING_TOLERANCE);
     }
   }
 }
@@ -197,7 +207,7 @@ TEST(CliffordFaultStatisticsTest, TwoHadamardsCancelOnlyBeforeIndependentTwirlin
 ////////////////////////////////////////////////////////////
 /// @brief Literal SS is Z; commuting I/Z probability mixtures do not reproduce that result.
 ////////////////////////////////////////////////////////////
-TEST(CliffordFaultStatisticsTest, TwoPhaseGatesComposeToDeterministicLogicalFlip) {
+TEST(CliffordFaultStatisticsTest, TwoPhaseGatesComposeToDeterministicFlip) {
   const auto literal = TestCliffordFaultStatisticsExactMeasurementDistribution(
       {{{"H", {{0}}}}, {{"S", {{0}}}}, {{"S", {{0}}}}, {{"MX", {{0}}}}});
   EXPECT_EQ(literal, (std::map<std::vector<std::int8_t>, double>{{{-1}, 1.0}}));
@@ -234,16 +244,16 @@ TEST(CliffordFaultStatisticsTest, MeasurementsAndResetsChangeJointFaultResponse)
 ////////////////////////////////////////////////////////////
 TEST(CliffordFaultStatisticsTest, FixedOperationPauliProbabilities) {
   const auto h = PauliTwirling::CalculateTwirledPauliDistribution({H}, 1);
-  EXPECT_NEAR(h.at("X"), 0.5, 1e-12);
-  EXPECT_NEAR(h.at("Z"), 0.5, 1e-12);
+  EXPECT_NEAR(h.at("X"), 0.5, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(h.at("Z"), 0.5, ROUNDING_TOLERANCE);
   const Eigen::Matrix2cd phase = (Eigen::Matrix2cd() << 1.0, 0.0, 0.0, std::complex<double>(0.0, 1.0)).finished();
   const auto s = PauliTwirling::CalculateTwirledPauliDistribution({phase}, 1);
-  EXPECT_NEAR(s.at("I"), 0.5, 1e-12);
-  EXPECT_NEAR(s.at("Z"), 0.5, 1e-12);
+  EXPECT_NEAR(s.at("I"), 0.5, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(s.at("Z"), 0.5, ROUNDING_TOLERANCE);
   const auto hh = PauliTwirling::CalculateTwirledPauliDistribution({H * H}, 1);
-  EXPECT_NEAR(hh.at("I"), 1.0, 1e-12);
+  EXPECT_NEAR(hh.at("I"), 1.0, ROUNDING_TOLERANCE);
   const auto ss = PauliTwirling::CalculateTwirledPauliDistribution({phase * phase}, 1);
-  EXPECT_NEAR(ss.at("Z"), 1.0, 1e-12);
+  EXPECT_NEAR(ss.at("Z"), 1.0, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -258,7 +268,9 @@ TEST(CliffordFaultStatisticsTest, TwoQubitMatricesMatchExecutedTemplates) {
     for (std::size_t index = 0; index < generators.size(); ++index) {
       const Eigen::MatrixXcd expected =
           matrix * TestCliffordFaultStatisticsPauliMatrix(generators[index], 2) * matrix.adjoint();
-      ASSERT_LT((expected - TestCliffordFaultStatisticsPauliMatrix(conjugated[index], 2)).norm(), 1e-10)
+      ASSERT_LT(
+          (expected - TestCliffordFaultStatisticsPauliMatrix(conjugated[index], 2)).norm(),
+          ACCUMULATED_ROUNDING_TOLERANCE)
           << label << " generator " << index;
     }
   }

@@ -28,7 +28,6 @@ std::string CodeCapacity::NormalizeArgumentFormat(const std::string& localizatio
   if (!normalizedArgs.empty()) {
     throw std::invalid_argument("CodeCapacity::NormalizeArgumentFormat : does not accept any arguments.");
   }
-  // Optional: Normalize/format new localization scheme args here.
   return normalizedArgs;
 }
 
@@ -129,7 +128,6 @@ void CodeCapacity::Initialize(const Encoding& encoding, const Noise& noise) {
             if (IsNoisyOperation(circuitLocation)) {
               encodedLocalizedInfo.push_back({circuitLocation, channelIndex});
               encodedLocalizedMultipliers.push_back(GetLocalizedPhysicalMetricMultiplier(circuitLocation));
-              encodedLocalizedFaultProbabilities.push_back(1.0);
             }
           }
         }
@@ -143,7 +141,6 @@ void CodeCapacity::Initialize(const Encoding& encoding, const Noise& noise) {
         if (IsNoisyOperation(circuitLocation)) {
           encodedLocalizedInfo.push_back({circuitLocation, channelIndex});
           encodedLocalizedMultipliers.push_back(GetLocalizedPhysicalMetricMultiplier(circuitLocation));
-          encodedLocalizedFaultProbabilities.push_back(1.0);
         }
       }
     }

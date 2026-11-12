@@ -3,7 +3,7 @@
 /// @brief Implementation of the PauliTwirling channel wrapper.
 ///
 /// Wraps an existing channel and removes its off-diagonal Pauli-transfer terms.
-/// The wrapper participates in the ordinary channel factory and calibration API
+/// The wrapper participates in the ordinary channel factory and calibration interface
 /// while retaining the wrapped channel identifier and noise-range configuration.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -44,13 +44,13 @@ std::vector<Eigen::MatrixXcd> PauliTwirling::GetKrausOperators(double channelInf
     return cachedOperatorsForQubitCount.at(infidelityLane);
   }
 
-  if (HasCachedIndex(CacheIndex::Kraus, numQubits, infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::KRAUS, numQubits, infidelityLane)) {
     try {
       auto krausOperators = LoadKrausFromFile(channelInfidelity, numQubits);
       cachedOperatorsForQubitCount[infidelityLane] = krausOperators;
       return krausOperators;
     } catch (const std::runtime_error&) {
-      SetCachedIndex(CacheIndex::Kraus, numQubits, infidelityLane, false);
+      SetCachedIndex(CacheIndex::KRAUS, numQubits, infidelityLane, false);
     }
   }
 
@@ -59,7 +59,7 @@ std::vector<Eigen::MatrixXcd> PauliTwirling::GetKrausOperators(double channelInf
   auto krausOperators = BuildTwirledKrausOperators(distribution, numQubits);
 
   SaveKrausToFile(channelInfidelity, numQubits, krausOperators);
-  SetCachedIndex(CacheIndex::Kraus, numQubits, infidelityLane, true);
+  SetCachedIndex(CacheIndex::KRAUS, numQubits, infidelityLane, true);
   cachedOperatorsForQubitCount[infidelityLane] = krausOperators;
 
   return krausOperators;
@@ -74,11 +74,11 @@ std::unordered_map<std::string, double> PauliTwirling::GetQuasiDistribution(
   }
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
 
-  if (HasCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::QUASI_DISTRIBUTION, numQubits, infidelityLane)) {
     try {
       return LoadQuasiDistributionFromFile(channelInfidelity, numQubits);
     } catch (const std::runtime_error&) {
-      SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, false);
+      SetCachedIndex(CacheIndex::QUASI_DISTRIBUTION, numQubits, infidelityLane, false);
     }
   }
 
@@ -86,7 +86,7 @@ std::unordered_map<std::string, double> PauliTwirling::GetQuasiDistribution(
   auto distribution = CalculateTwirledPauliDistribution(innerKraus, numQubits);
 
   SaveQuasiDistributionToFile(channelInfidelity, numQubits, distribution);
-  SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, true);
+  SetCachedIndex(CacheIndex::QUASI_DISTRIBUTION, numQubits, infidelityLane, true);
 
   return distribution;
 }

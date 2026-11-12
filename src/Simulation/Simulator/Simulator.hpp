@@ -2,9 +2,9 @@
 /// @file Simulator.hpp
 /// @brief Runtime facade over registered quantum-simulation backends.
 ///
-/// Selects the configured backend and forwards state, gate, measurement and
-/// noise operations through SimulatorBase. Copying the facade clones its backend
-/// state without sharing a mutable quantum register.
+/// Selects the configured backend and exposes it as a SimulatorBase through
+/// operator(). Copying the facade clones its backend state without sharing a
+/// mutable quantum register.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -30,6 +30,12 @@
 /// Copy and copy-assignment deep-clone the backend through @c SimulatorBase::Clone().
 /// Default construction and move-from leave the facade without a backend until copy-assigned
 /// or constructed with an identifier; @c operator() throws in that state.
+///
+/// A new backend is registered in Simulator.cpp (its header include and a branch in the constructor), named in the
+/// `--simulators` help text in Configurator.cpp, and, as a direct backend, added to the backends that
+/// MetricSeriesStyles::Get() in VisualizationHelpers.cpp draws with open markers. Every backend other than
+/// StabilizerState runs as a direct backend: ordinary trials without fault-count stratification or rejection-sampling
+/// reuse, stored under `Direct/` (TrialStorageFile()).
 ////////////////////////////////////////////////////////////
 class Simulator {
   public:
@@ -85,7 +91,7 @@ class Simulator {
     /// @brief Replaces the active backend's stochastic-evolution random stream.
     ///
     /// StateVector and FrameFactoredStateVector use this stream for both measurements
-    /// and Kraus trajectories; StabilizerState uses it for measurements.
+    /// and Kraus trajectories; StabilizerState and DensityMatrix use it for measurements.
     ///
     /// @param seed Optional explicit seed; omit it to use fresh entropy.
     /// @throws std::logic_error If no backend is owned.
@@ -126,7 +132,7 @@ class Simulator {
     /// @brief Returns a simulator identifier, optionally sanitized for filesystem paths.
     ///
     /// @param simulatorIdentifier Identifier text; no alias normalization or registration check is performed.
-    /// @param filesystemSafe If true, replace characters unsafe for directory names.
+    /// @param filesystemSafe If true, replaces characters unsafe for directory names.
     /// @return Input string or its filesystem-sanitized form.
     ////////////////////////////////////////////////////////////
     static std::string ConstructSimulatorIdentifier(
@@ -136,6 +142,8 @@ class Simulator {
   private:
     ////////////////////////////////////////////////////////////
     /// @brief Throws if @c backend is null.
+    ///
+    /// @throws std::logic_error If no backend is owned.
     ////////////////////////////////////////////////////////////
     void EnsureHasBackend() const;
 

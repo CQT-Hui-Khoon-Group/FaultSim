@@ -10,14 +10,20 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
+#include "Types.hpp"
+
 #include <Simulation/Utility/Serialization.hpp>
-#include <Simulation/Utility/Types.hpp>
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+
+////////////////////////////////////////////////////////////
+/// @brief Weight proxy of a fault edge whose combined fault probability is zero, larger than any finite edge's.
+////////////////////////////////////////////////////////////
+static constexpr double IMPOSSIBLE_EDGE_WEIGHT = 1e9;
 
 NoisePlacement ParseNoisePlacement(const std::string& value) {
   const auto first =
@@ -34,19 +40,19 @@ NoisePlacement ParseNoisePlacement(const std::string& value) {
         });
   }
   if (normalizedValue == "BEFORE") {
-    return NoisePlacement::before;
+    return NoisePlacement::BEFORE;
   }
   if (normalizedValue == "AFTER") {
-    return NoisePlacement::after;
+    return NoisePlacement::AFTER;
   }
   throw std::invalid_argument("Unsupported NoisePlacement value '" + value + "'. Supported values are Before, After.");
 }
 
 std::string NoisePlacementToString(const NoisePlacement noisePlacement) {
   switch (noisePlacement) {
-    case NoisePlacement::before:
+    case NoisePlacement::BEFORE:
       return "Before";
-    case NoisePlacement::after:
+    case NoisePlacement::AFTER:
       return "After";
   }
   throw std::invalid_argument("Unsupported NoisePlacement enum value.");
@@ -54,11 +60,11 @@ std::string NoisePlacementToString(const NoisePlacement noisePlacement) {
 
 std::string DetectorFamilyToString(const DetectorFamily family) {
   switch (family) {
-    case DetectorFamily::Generic:
+    case DetectorFamily::GENERIC:
       return "Generic";
-    case DetectorFamily::XCheck:
+    case DetectorFamily::X_CHECK:
       return "XCheck";
-    case DetectorFamily::ZCheck:
+    case DetectorFamily::Z_CHECK:
       return "ZCheck";
   }
   throw std::invalid_argument("DetectorFamilyToString: invalid detector family.");
@@ -66,13 +72,13 @@ std::string DetectorFamilyToString(const DetectorFamily family) {
 
 DetectorFamily ParseDetectorFamily(const std::string& value) {
   if (value == "Generic") {
-    return DetectorFamily::Generic;
+    return DetectorFamily::GENERIC;
   }
   if (value == "XCheck") {
-    return DetectorFamily::XCheck;
+    return DetectorFamily::X_CHECK;
   }
   if (value == "ZCheck") {
-    return DetectorFamily::ZCheck;
+    return DetectorFamily::Z_CHECK;
   }
   throw std::invalid_argument("ParseDetectorFamily: invalid detector family '" + value + "'.");
 }
@@ -101,9 +107,9 @@ std::uint64_t DecodeFlatQubitIndex(const QubitCoordinates& coords) {
 std::size_t ProjectHash<PauliEigenstate>::operator()(const PauliEigenstate& m) const noexcept {
   std::size_t seed = m.size();
   for (const auto& [q, axisPlus] : m) {
-    seed ^= ProjectHash<QubitCoordinates>{}(q) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-    seed ^= std::hash<char>{}(axisPlus.first) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-    seed ^= std::hash<bool>{}(axisPlus.second) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    seed ^= ProjectHash<QubitCoordinates>{}(q) + HASH_COMBINE_CONSTANT + (seed << 6) + (seed >> 2);
+    seed ^= std::hash<char>{}(axisPlus.first) + HASH_COMBINE_CONSTANT + (seed << 6) + (seed >> 2);
+    seed ^= std::hash<bool>{}(axisPlus.second) + HASH_COMBINE_CONSTANT + (seed << 6) + (seed >> 2);
   }
   return seed;
 }
@@ -160,10 +166,10 @@ const std::vector<std::uint64_t>& Detector::at(const QubitCoordinates& qubit) co
 
 std::size_t ProjectHash<PauliOperator>::operator()(const PauliOperator& p) const noexcept {
   std::size_t seed = std::hash<bool>{}(p.first);
-  seed ^= std::hash<std::size_t>{}(p.second.size()) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+  seed ^= std::hash<std::size_t>{}(p.second.size()) + HASH_COMBINE_CONSTANT + (seed << 6) + (seed >> 2);
   for (const auto& [q, ch] : p.second) {
-    seed ^= ProjectHash<QubitCoordinates>{}(q) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-    seed ^= std::hash<char>{}(ch) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    seed ^= ProjectHash<QubitCoordinates>{}(q) + HASH_COMBINE_CONSTANT + (seed << 6) + (seed >> 2);
+    seed ^= std::hash<char>{}(ch) + HASH_COMBINE_CONSTANT + (seed << 6) + (seed >> 2);
   }
   return seed;
 }
@@ -182,10 +188,10 @@ bool CircuitLocation::operator>(const CircuitLocation& rhs) const {
 
 std::size_t std::hash<CircuitLocation>::operator()(const CircuitLocation& loc) const {
   std::size_t h = std::hash<std::uint64_t>()(loc.cycleIndex);
-  h ^= std::hash<std::string>()(loc.operationType) + 0x9e3779b9 + (h << 6) + (h >> 2);
+  h ^= std::hash<std::string>()(loc.operationType) + HASH_COMBINE_CONSTANT + (h << 6) + (h >> 2);
   for (const auto& qubit : loc.qubits) {
     for (const auto& cord : qubit) {
-      h ^= std::hash<std::uint16_t>()(cord) + 0x9e3779b9 + (h << 6) + (h >> 2);
+      h ^= std::hash<std::uint16_t>()(cord) + HASH_COMBINE_CONSTANT + (h << 6) + (h >> 2);
     }
   }
   return h;
@@ -343,7 +349,7 @@ FaultEdgeData::operator double() const {
   }
   double pTotal = 1.0 - product;
   if (pTotal <= 0.0) {
-    return 1e9;
+    return IMPOSSIBLE_EDGE_WEIGHT;
   }
   return -std::log(pTotal);
 }
@@ -371,9 +377,9 @@ std::size_t ProjectHash<StabilizerGate>::operator()(const StabilizerGate& t) con
   std::size_t h3 = ProjectHash<std::vector<std::uint16_t>>()(qubitA);
   std::size_t h4 = ProjectHash<std::vector<std::uint16_t>>()(qubitB);
   std::size_t seed = h1;
-  seed ^= h2 + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-  seed ^= h3 + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-  seed ^= h4 + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+  seed ^= h2 + HASH_COMBINE_CONSTANT + (seed << 6) + (seed >> 2);
+  seed ^= h3 + HASH_COMBINE_CONSTANT + (seed << 6) + (seed >> 2);
+  seed ^= h4 + HASH_COMBINE_CONSTANT + (seed << 6) + (seed >> 2);
   return seed;
 }
 
@@ -381,18 +387,20 @@ std::size_t ProjectHash<Stabilizer>::operator()(const Stabilizer& stab) const {
   const auto& [ancillaryQubits, dataQubits, opScheduleCandidates] = stab;
   std::size_t seed = 0;
   for (const auto& qubit : ancillaryQubits) {
-    seed ^= ProjectHash<std::vector<std::uint16_t>>()(qubit) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    seed ^= ProjectHash<std::vector<std::uint16_t>>()(qubit) + HASH_COMBINE_CONSTANT + (seed << 6) + (seed >> 2);
   }
   for (const auto& qubit : dataQubits) {
-    seed ^= ProjectHash<std::vector<std::uint16_t>>()(qubit) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+    seed ^= ProjectHash<std::vector<std::uint16_t>>()(qubit) + HASH_COMBINE_CONSTANT + (seed << 6) + (seed >> 2);
   }
   for (const auto& candidate : opScheduleCandidates) {
     for (const auto& gate : candidate) {
       const auto& [cycleIndex, operationType, controlQubits, targetQubits] = gate;
-      seed ^= std::hash<std::uint64_t>()(cycleIndex) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-      seed ^= std::hash<char>()(operationType) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-      seed ^= ProjectHash<std::vector<QubitCoordinates>>()(controlQubits) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-      seed ^= ProjectHash<std::vector<QubitCoordinates>>()(targetQubits) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+      seed ^= std::hash<std::uint64_t>()(cycleIndex) + HASH_COMBINE_CONSTANT + (seed << 6) + (seed >> 2);
+      seed ^= std::hash<char>()(operationType) + HASH_COMBINE_CONSTANT + (seed << 6) + (seed >> 2);
+      seed ^= ProjectHash<std::vector<QubitCoordinates>>()(controlQubits) + HASH_COMBINE_CONSTANT + (seed << 6) +
+          (seed >> 2);
+      seed ^= ProjectHash<std::vector<QubitCoordinates>>()(targetQubits) + HASH_COMBINE_CONSTANT + (seed << 6) +
+          (seed >> 2);
     }
   }
   return seed;

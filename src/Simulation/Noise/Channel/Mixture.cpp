@@ -1,6 +1,9 @@
 ////////////////////////////////////////////////////////////
 /// @file Mixture.cpp
-/// @brief Implements a convex mixture of registered CPTP channel implementations.
+/// @brief Implements a convex mixture of registered completely positive and trace-preserving (CPTP) channel
+///        implementations.
+///
+/// WRST denotes the worst-case channel infidelity.
 ///
 /// This file implements recursive identifier parsing, component
 /// canonicalization, common-WRST child construction, and Kraus completeness
@@ -19,6 +22,16 @@
 #include <ranges>
 
 #include "ChannelCalculations.hpp"
+
+////////////////////////////////////////////////////////////
+/// @brief Character capacity of the buffer that holds a formatted probability.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t PROBABILITY_FORMAT_BUFFER_SIZE = 128;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative precision with which the combined Kraus set must satisfy completeness.
+////////////////////////////////////////////////////////////
+static constexpr double KRAUS_COMPLETENESS_TOLERANCE = 1e-10;
 
 Mixture::Mixture(const std::string& channelArgs, const std::tuple<double, double, std::size_t>& noiseRange)
     : ChannelBase(ConstructParameterizedIdentifier("Mixture", NormalizeArgumentFormat(channelArgs)), noiseRange) {
@@ -114,7 +127,7 @@ std::vector<std::string> Mixture::SplitTopLevelTerms(const std::string& channelA
 }
 
 std::string Mixture::FormatProbability(double value) {
-  char buffer[128];
+  char buffer[PROBABILITY_FORMAT_BUFFER_SIZE];
   const auto result = std::to_chars(std::begin(buffer), std::end(buffer), value, std::chars_format::general);
   if (result.ec != std::errc{}) {
     throw std::runtime_error("Mixture::FormatProbability: failed to format probability.");
@@ -154,7 +167,8 @@ std::vector<Eigen::MatrixXcd> Mixture::GenerateKrausOperators(double channelStre
     }
 
     const double achievedChildInfidelity = CalculateChannelInfidelity(childKrausOperators);
-    const double childMetricTolerance = std::max(1e-10, channelStrength * 1e-3);
+    const double childMetricTolerance = std::max(
+        CHANNEL_STRENGTH_ABSOLUTE_METRIC_TOLERANCE, channelStrength * CHANNEL_STRENGTH_RELATIVE_METRIC_TOLERANCE);
     if (std::abs(achievedChildInfidelity - channelStrength) > childMetricTolerance) {
       throw std::runtime_error(
           "Mixture::GenerateKrausOperators: a child channel did not achieve the requested common WRST infidelity.");
@@ -176,7 +190,7 @@ std::vector<Eigen::MatrixXcd> Mixture::GenerateKrausOperators(double channelStre
   for (const Eigen::MatrixXcd& krausOperator : mixedKrausOperators) {
     completeness += krausOperator.adjoint() * krausOperator;
   }
-  if (!completeness.isApprox(Eigen::MatrixXcd::Identity(dimension, dimension), 1e-10)) {
+  if (!completeness.isApprox(Eigen::MatrixXcd::Identity(dimension, dimension), KRAUS_COMPLETENESS_TOLERANCE)) {
     throw std::runtime_error("Mixture::GenerateKrausOperators: combined Kraus representation is not trace preserving.");
   }
   return mixedKrausOperators;

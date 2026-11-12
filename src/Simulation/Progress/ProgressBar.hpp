@@ -27,12 +27,12 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// Width of the textual progress bar drawn to stdout.
+/// @brief Width of the textual progress bar drawn to stdout.
 ////////////////////////////////////////////////////////////
-const std::size_t BAR_WIDTH = 30;
+inline constexpr std::size_t BAR_WIDTH = 30;
 
 ////////////////////////////////////////////////////////////
-/// Progress statistics keyed as decoder -> circuit config -> stat label -> value.
+/// @brief Progress statistics keyed as decoder -> circuit config -> stat label -> value.
 ////////////////////////////////////////////////////////////
 using ProgressStats =
     std::unordered_map<std::string, std::unordered_map<std::string, std::unordered_map<std::string, double>>>;
@@ -71,11 +71,12 @@ class ProgressBar {
     void StartTask(const std::string& taskTag = "");
 
     ////////////////////////////////////////////////////////////
-    /// @brief Dynamically add additional tasks to the total task count.
+    /// @brief Adds tasks to the total task count at run time.
     ///
     /// This function allows increasing the total number of tasks during runtime,
     /// which is useful for simulations where the number of total tasks may not
-    /// be known at initialization.
+    /// be known at initialization. Outside quiet mode it also moves the cursor to
+    /// the previous line and clears it; in quiet mode it prints nothing.
     ///
     /// @param numAdditionalTasks The number of additional tasks to add.
     ////////////////////////////////////////////////////////////
@@ -110,7 +111,7 @@ class ProgressBar {
     /// Has no effect when logging is quiet.
     ///
     /// @param taskTag Optional task label (same as passed to StartTask).
-    /// @param earlyTermination Set to true if task ended before reaching 100% (e.g., convergence detected).
+    /// @param earlyTermination True when the task ended before reaching 100% (e.g., convergence detected).
     ////////////////////////////////////////////////////////////
     void EndTask(const std::string& taskTag = "", bool earlyTermination = false);
 
@@ -121,52 +122,50 @@ class ProgressBar {
 
   private:
     ////////////////////////////////////////////////////////////
-    /// Total number of high-level tasks expected.
+    /// @brief Total number of high-level tasks expected.
     ////////////////////////////////////////////////////////////
     std::size_t totalTasks;
 
     ////////////////////////////////////////////////////////////
-    /// Number of completed high-level tasks.
+    /// @brief Number of completed high-level tasks.
     ////////////////////////////////////////////////////////////
     std::size_t currentTasksCompleted;
 
     ////////////////////////////////////////////////////////////
-    /// Number of operations per batch for batch-level reporting.
+    /// @brief Number of operations per batch for batch-level reporting.
     ////////////////////////////////////////////////////////////
     std::uint64_t batchSize;
 
     ////////////////////////////////////////////////////////////
-    /// Number of operations completed in the current batch.
+    /// @brief Number of operations completed in the current batch.
     ////////////////////////////////////////////////////////////
     std::uint64_t currentBatchOperationsCompleted;
 
     ////////////////////////////////////////////////////////////
-    /// Number of operations reported since the current task started.
+    /// @brief Number of operations reported since the current task started.
     ////////////////////////////////////////////////////////////
     std::uint64_t totalTaskOperationsCompleted;
 
     ////////////////////////////////////////////////////////////
-    /// Number of terminal lines occupied by the current batch display block.
+    /// @brief Number of terminal lines occupied by the current batch display block.
     ////////////////////////////////////////////////////////////
     std::size_t lastBatchDisplayLineCount = 0;
 
     ////////////////////////////////////////////////////////////
-    /// Wall-clock time at which the overall progress started.
+    /// @brief Wall-clock time at which the overall progress started.
     ////////////////////////////////////////////////////////////
     std::chrono::high_resolution_clock::time_point startTime;
 
     ////////////////////////////////////////////////////////////
-    /// Wall-clock time at which the current task started.
+    /// @brief Wall-clock time at which the current task started.
     ////////////////////////////////////////////////////////////
     std::chrono::high_resolution_clock::time_point taskStartTime;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Helper function to print the full progress bar.
-    ///
-    /// Prints both task-level and batch-level progress displays.
+    /// @brief Prints one task progress line: label, optional bar and percentage, then status text.
     ///
     /// @param progress Value between 0 and 1 representing fractional completion.
-    /// @param label Optional progress label to prepend (e.g., task or batch ID).
+    /// @param label Optional progress label to prepend (e.g., task or batch identifier).
     /// @param progInfo Extra progress statistics to display beside bar.
     /// @param showBar Whether to draw the bar (true) or print a single-line status (false).
     ////////////////////////////////////////////////////////////
@@ -185,9 +184,9 @@ class ProgressBar {
     /// @brief Prints batch status text plus per-decoder/circuit statistics.
     ///
     /// @param progress Unused; the batch display does not draw a fractional progress bar.
-    /// @param label Short label shown beside the progress bar.
-    /// @param progInfo Additional status text displayed with the bar.
-    /// @param statistics Per-decoder/circuit statistics to include below the bar.
+    /// @param label Batch label printed at the start of the status line.
+    /// @param progInfo Status text printed after the label.
+    /// @param statistics Per-decoder/circuit statistics printed below the status line.
     ////////////////////////////////////////////////////////////
     void DisplayBatchProgress(
         double progress,

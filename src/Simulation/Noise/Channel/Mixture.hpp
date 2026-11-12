@@ -1,6 +1,8 @@
 ////////////////////////////////////////////////////////////
 /// @file Mixture.hpp
-/// @brief Defines a convex mixture of registered CPTP channel implementations.
+/// @brief Defines a convex mixture of registered completely positive and trace-preserving (CPTP) channels.
+///
+/// WRST and AVG denote worst-case and average channel infidelity.
 ///
 /// A mixture identifier contains alternating positive weights and recursively
 /// parsed child identifiers, for example
@@ -69,6 +71,8 @@ class Mixture : public ChannelBase {
     ///
     /// @param channelArgs Argument text to split.
     /// @return Top-level tokens.
+    /// @throws std::invalid_argument If a closing parenthesis or bracket is unmatched or a nested delimiter is left
+    ///         open.
     ////////////////////////////////////////////////////////////
     static std::vector<std::string> SplitTopLevelTerms(const std::string& channelArgs);
 
@@ -77,6 +81,7 @@ class Mixture : public ChannelBase {
     ///
     /// @param value Probability to format.
     /// @return Canonical floating-point token.
+    /// @throws std::runtime_error If @p value cannot be formatted.
     ////////////////////////////////////////////////////////////
     static std::string FormatProbability(double value);
 
@@ -94,9 +99,9 @@ class Mixture : public ChannelBase {
     /// @param channelStrength Common child WRST infidelity.
     /// @param numQubits Channel arity.
     /// @return Kraus representation of the convex mixture.
-    /// @throws std::invalid_argument If the common child metric or arity is invalid.
-    /// @throws std::runtime_error If a child misses the requested WRST metric or
-    ///         the combined Kraus representation is malformed or incomplete.
+    /// @throws std::invalid_argument If @p channelStrength is outside `[0, 1]`.
+    /// @throws std::runtime_error If the components are not parsed, a child returns no Kraus operators or misses the
+    ///         requested WRST metric, or the combined Kraus representation is malformed or incomplete.
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double channelStrength, std::size_t numQubits) const override;
 

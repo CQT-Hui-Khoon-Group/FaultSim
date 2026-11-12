@@ -1,10 +1,12 @@
 ////////////////////////////////////////////////////////////
 /// @file StochasticStabilizer.cpp
-/// @brief Implements a persisted stochastic mixture of stabilizer channels.
+/// @brief Implements an identifier-generated stochastic mixture of stabilizer channels.
 ///
-/// This file implements canonical ratio parsing, indexed ensemble persistence,
+/// WRST denotes the worst-case channel infidelity.
+///
+/// This file implements canonical ratio parsing, identifier-derived ensemble generation,
 /// exact nonnegative distributions, direct sampling, linear metric resolution,
-/// and CPTP Kraus construction for @c StochasticStabilizer.
+/// and completely positive and trace-preserving (CPTP) Kraus construction for @c StochasticStabilizer.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -19,6 +21,21 @@
 #include <numeric>
 #include <unordered_set>
 
+////////////////////////////////////////////////////////////
+/// @brief Allowed deviation from one of the summed probabilities of a direct or cached distribution.
+////////////////////////////////////////////////////////////
+static constexpr double PROBABILITY_NORMALIZATION_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative precision with which a generated Kraus set must satisfy completeness.
+////////////////////////////////////////////////////////////
+static constexpr double KRAUS_COMPLETENESS_TOLERANCE = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Rounding allowance above one for a resolved channel strength.
+////////////////////////////////////////////////////////////
+static constexpr double REACHABLE_STRENGTH_TOLERANCE = 1e-12;
+
 StochasticStabilizer::StochasticStabilizer(
     const std::string& channelArgs,
     const std::tuple<double, double, std::size_t>& noiseRange)
@@ -27,7 +44,8 @@ StochasticStabilizer::StochasticStabilizer(
           noiseRange) {
   const std::string normalizedArgs = NormalizeArgumentFormat(channelArgs);
   ParseArgs(normalizedArgs);
-  SetStabilizerRatios();
+  ClearRequestedFamilyCaches(GetBaseIdentifier());
+  GenerateRandomStabilizerRatios();
 }
 
 std::string StochasticStabilizer::NormalizeArgumentFormat(const std::string& channelArgs) {
@@ -89,59 +107,23 @@ void StochasticStabilizer::ParseArgs(const std::string& channelArgs) {
   localLeftWeight = 1.0 / 3.0;
   localRightWeight = 1.0 / 3.0;
   correlatedWeight = 1.0 / 3.0;
-  twoQubitSeedKey = "1_1_1";
+  twoQubitWeightKey = "1_1_1";
   if (tokens.size() == 5) {
     const std::size_t leftRatio = ParseSize(tokens[2], "StochasticStabilizer left family ratio");
     const std::size_t rightRatio = ParseSize(tokens[3], "StochasticStabilizer right family ratio");
     const std::size_t correlatedRatio = ParseSize(tokens[4], "StochasticStabilizer correlated family ratio");
-    const long double total = static_cast<long double>(leftRatio) + static_cast<long double>(rightRatio) +
-        static_cast<long double>(correlatedRatio);
-    localLeftWeight = static_cast<double>(leftRatio / total);
-    localRightWeight = static_cast<double>(rightRatio / total);
-    correlatedWeight = static_cast<double>(correlatedRatio / total);
-    twoQubitSeedKey = tokens[2] + "_" + tokens[3] + "_" + tokens[4];
+    const double total =
+        static_cast<double>(leftRatio) + static_cast<double>(rightRatio) + static_cast<double>(correlatedRatio);
+    localLeftWeight = static_cast<double>(leftRatio) / total;
+    localRightWeight = static_cast<double>(rightRatio) / total;
+    correlatedWeight = static_cast<double>(correlatedRatio) / total;
+    twoQubitWeightKey = tokens[2] + "_" + tokens[3] + "_" + tokens[4];
   }
 }
 
-void StochasticStabilizer::SetStabilizerRatios() {
-  const std::string baseArgs = std::to_string(stabilizerCount) + "|" + std::to_string(identifier);
-  const std::string seedIdentifier = ConstructParameterizedIdentifier("StochasticStabilizer", baseArgs);
-  const std::filesystem::path seedDirectory =
-      GetChannelDir() / ConstructParameterizedIdentifier("StochasticStabilizer", baseArgs, "()", true);
-  const std::filesystem::path seedFile = seedDirectory / "StabilizerRatios.bin";
-
-  if (ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false)) ||
-      ShouldInvalidateDataCache("Channel", seedIdentifier)) {
-    InvalidateEnsembleCaches();
-  }
-
-  if (std::filesystem::exists(seedFile)) {
-    try {
-      LoadStabilizerRatiosFromFile(seedFile);
-      return;
-    } catch (const std::runtime_error&) {
-      InvalidateEnsembleCaches();
-    }
-  }
-
-  std::filesystem::create_directories(seedDirectory);
-  GenerateRandomStabilizerRatios();
-  SaveStabilizerRatiosToFile(seedFile);
-}
-
-void StochasticStabilizer::InvalidateEnsembleCaches() const {
-  ClearKrausCaches();
-  ClearCacheIndexes();
-  cachedApproximateQuasiDistributions.clear();
-  cachedApproximateSamplingDistributions.clear();
-  cachedSamplingDistributions.clear();
-  cachedStableChannelDistributionRegions.clear();
-  cachedResolvedChannelInfidelities.clear();
-  infidelityPerStrengthByQubitCount.clear();
-  twoQubitCorrelatedLabels.clear();
-
-  const std::string baseArgs = std::to_string(stabilizerCount) + "|" + std::to_string(identifier);
-  ClearSeedFamilyCaches(ConstructParameterizedIdentifier("StochasticStabilizer", baseArgs));
+std::string StochasticStabilizer::GetBaseIdentifier() const {
+  return ConstructParameterizedIdentifier(
+      "StochasticStabilizer", std::to_string(stabilizerCount) + "|" + std::to_string(identifier));
 }
 
 void StochasticStabilizer::GenerateRandomStabilizerRatios() {
@@ -159,33 +141,10 @@ void StochasticStabilizer::GenerateRandomStabilizerRatios() {
         "registered.");
   }
 
-  std::random_device randomDevice;
-  std::mt19937 generator(randomDevice());
-  std::shuffle(availableLabels.begin(), availableLabels.end(), generator);
+  std::mt19937_64 engine(DeriveSeed(GetBaseIdentifier()));
+  ChannelBaseShuffleLabels(availableLabels, engine);
 
-  std::vector<double> weights(stabilizerCount, 1.0);
-  if (stabilizerCount > 1) {
-    std::uniform_real_distribution<double> uniform(0.0, std::nextafter(1.0, 0.0));
-    long double total = 0.0;
-    for (double& weight : weights) {
-      do {
-        weight = -std::log1p(-uniform(generator));
-      } while (weight <= 0.0);
-      total += weight;
-    }
-
-    double normalizedTotal = 0.0;
-    for (std::size_t weightIndex = 0; weightIndex + 1 < weights.size(); ++weightIndex) {
-      weights[weightIndex] = static_cast<double>(weights[weightIndex] / total);
-      normalizedTotal += weights[weightIndex];
-    }
-    weights.back() = 1.0 - normalizedTotal;
-    if (weights.back() <= 0.0) {
-      throw std::runtime_error(
-          "StochasticStabilizer::GenerateRandomStabilizerRatios: failed to generate strictly positive normalized "
-          "weights.");
-    }
-  }
+  const std::vector<double> weights = ChannelBaseDrawSimplexWeights(stabilizerCount, engine);
 
   stabilizerRatios.clear();
   infidelityPerStrengthByQubitCount.clear();
@@ -195,70 +154,7 @@ void StochasticStabilizer::GenerateRandomStabilizerRatios() {
   twoQubitCorrelatedLabels.clear();
 }
 
-void StochasticStabilizer::SaveStabilizerRatiosToFile(const std::filesystem::path& filePath) const {
-  std::vector<std::pair<std::string, double>> sortedRatios(stabilizerRatios.begin(), stabilizerRatios.end());
-  std::sort(sortedRatios.begin(), sortedRatios.end());
-
-  std::ofstream file(filePath, std::ios::binary | std::ios::trunc);
-  if (!file) {
-    throw std::runtime_error("StochasticStabilizer::SaveStabilizerRatiosToFile: unable to open " + filePath.string());
-  }
-  for (const auto& [label, weight] : sortedRatios) {
-    const std::size_t labelLength = label.size();
-    file.write(reinterpret_cast<const char*>(&labelLength), sizeof(labelLength));
-    file.write(
-        label.data(), CheckedIntegerCast<std::streamsize>(labelLength, "StochasticStabilizer ratio label length"));
-    file.write(reinterpret_cast<const char*>(&weight), sizeof(weight));
-  }
-  if (!file) {
-    throw std::runtime_error(
-        "StochasticStabilizer::SaveStabilizerRatiosToFile: failed while writing " + filePath.string());
-  }
-}
-
-void StochasticStabilizer::LoadStabilizerRatiosFromFile(const std::filesystem::path& filePath) {
-  std::ifstream file(filePath, std::ios::binary);
-  if (!file) {
-    throw std::runtime_error("StochasticStabilizer::LoadStabilizerRatiosFromFile: unable to open " + filePath.string());
-  }
-
-  std::unordered_map<std::string, double> loadedRatios;
-  while (file.peek() != std::char_traits<char>::eof()) {
-    std::size_t labelLength = 0;
-    if (!file.read(reinterpret_cast<char*>(&labelLength), sizeof(labelLength)) || labelLength == 0) {
-      throw std::runtime_error("StochasticStabilizer::LoadStabilizerRatiosFromFile: invalid label length.");
-    }
-    std::string label(labelLength, ' ');
-    double weight = 0.0;
-    if (!file.read(
-            label.data(), CheckedIntegerCast<std::streamsize>(labelLength, "StochasticStabilizer ratio label bytes")) ||
-        !file.read(reinterpret_cast<char*>(&weight), sizeof(weight)) || !ChannelBaseIsFiniteChannelDouble(weight) ||
-        weight <= 0.0 || label == "I" || !GetStabilizerChannelPTMs(1).contains(label) ||
-        !loadedRatios.emplace(label, weight).second) {
-      throw std::runtime_error("StochasticStabilizer::LoadStabilizerRatiosFromFile: invalid ratio entry.");
-    }
-  }
-  if (!file.eof() || loadedRatios.size() != stabilizerCount) {
-    throw std::runtime_error(
-        "StochasticStabilizer::LoadStabilizerRatiosFromFile: invalid entry count or trailing data.");
-  }
-
-  double weightSum = 0.0;
-  for (const auto& [label, weight] : loadedRatios) {
-    (void)label;
-    weightSum += weight;
-  }
-  if (std::abs(weightSum - 1.0) > 1e-12) {
-    throw std::runtime_error(
-        "StochasticStabilizer::LoadStabilizerRatiosFromFile: weights do not form a normalized simplex.");
-  }
-
-  stabilizerRatios = std::move(loadedRatios);
-  twoQubitCorrelatedLabels.clear();
-  infidelityPerStrengthByQubitCount.clear();
-}
-
-void StochasticStabilizer::GenerateTwoQubitCorrelatedLabels(std::mt19937& generator) const {
+void StochasticStabilizer::GenerateTwoQubitCorrelatedLabels(std::mt19937_64& engine) const {
   std::unordered_set<std::string> selectedLabels;
   for (const auto& [label, weight] : stabilizerRatios) {
     (void)weight;
@@ -273,7 +169,7 @@ void StochasticStabilizer::GenerateTwoQubitCorrelatedLabels(std::mt19937& genera
     for (const auto& cycle : layout) {
       for (const auto& [operation, qubits] : cycle) {
         (void)qubits;
-        if (operation == "I" || operation == "CNOT" || operation == "iSWAP" || operation == "SWAP") {
+        if (operation == "I" || operation == "CNOT" || operation == "SWAP") {
           continue;
         }
         if (!selectedLabels.contains(operation)) {
@@ -305,50 +201,24 @@ void StochasticStabilizer::GenerateTwoQubitCorrelatedLabels(std::mt19937& genera
       throw std::runtime_error(
           "StochasticStabilizer::GenerateTwoQubitCorrelatedLabels: no compatible two-qubit label for " + label);
     }
-    const std::size_t candidateIndex = std::uniform_int_distribution<std::size_t>(0, candidates.size() - 1)(generator);
-    twoQubitCorrelatedLabels[label] = candidates[candidateIndex];
+    twoQubitCorrelatedLabels[label] = candidates[DrawIndex(engine, candidates.size())];
   }
 }
 
 void StochasticStabilizer::EnsureTwoQubitCorrelatedLabels() const {
-  if (!twoQubitCorrelatedLabels.empty() && ValidateTwoQubitCorrelatedLabels()) {
+  if (!twoQubitCorrelatedLabels.empty()) {
     return;
   }
 
-  const std::string baseArgs = std::to_string(stabilizerCount) + "|" + std::to_string(identifier);
-  const std::string seedIdentifier = ConstructParameterizedIdentifier("StochasticStabilizer", baseArgs);
-  const std::filesystem::path seedDirectory =
-      GetChannelDir() / ConstructParameterizedIdentifier("StochasticStabilizer", baseArgs, "()", true);
-  const std::filesystem::path correlatedDirectory = seedDirectory / "TwoQubitSeeds";
-  const std::filesystem::path correlatedFile =
-      correlatedDirectory / ("TwoQubitCorrelatedLabels_" + twoQubitSeedKey + ".bin");
-
-  if (ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false)) ||
-      ShouldInvalidateDataCache("Channel", seedIdentifier)) {
-    ClearCachePath(correlatedFile);
-  }
-
-  if (std::filesystem::exists(correlatedFile)) {
-    try {
-      LoadTwoQubitCorrelatedLabelsFromFile(correlatedFile);
-      if (ValidateTwoQubitCorrelatedLabels()) {
-        return;
-      }
-    } catch (const std::runtime_error&) {
-    }
-    ClearCachePath(correlatedFile);
-  }
-
-  std::filesystem::create_directories(correlatedDirectory);
-  std::random_device randomDevice;
-  std::mt19937 generator(randomDevice());
-  GenerateTwoQubitCorrelatedLabels(generator);
+  std::mt19937_64 engine(
+      DeriveSeed(GetBaseIdentifier() + std::string(CHANNEL_TWO_QUBIT_IDENTITY_SUFFIX) + twoQubitWeightKey));
+  GenerateTwoQubitCorrelatedLabels(engine);
   if (!ValidateTwoQubitCorrelatedLabels()) {
     twoQubitCorrelatedLabels.clear();
     throw std::runtime_error(
-        "StochasticStabilizer::EnsureTwoQubitCorrelatedLabels: generated an invalid correlated-label map.");
+        "StochasticStabilizer::EnsureTwoQubitCorrelatedLabels: generated an invalid correlated-label map for " +
+        GetChannelIdentifier() + ".");
   }
-  SaveTwoQubitCorrelatedLabelsToFile(correlatedFile);
 }
 
 bool StochasticStabilizer::ValidateTwoQubitCorrelatedLabels() const {
@@ -371,7 +241,7 @@ bool StochasticStabilizer::ValidateTwoQubitCorrelatedLabels() const {
     for (const auto& cycle : layouts.at(twoQubitLabel)) {
       for (const auto& [operation, qubits] : cycle) {
         (void)qubits;
-        if (operation == "I" || operation == "CNOT" || operation == "iSWAP" || operation == "SWAP") {
+        if (operation == "I" || operation == "CNOT" || operation == "SWAP") {
           continue;
         }
         if (!selectedLabels.contains(operation)) {
@@ -385,72 +255,6 @@ bool StochasticStabilizer::ValidateTwoQubitCorrelatedLabels() const {
     }
   }
   return true;
-}
-
-void StochasticStabilizer::SaveTwoQubitCorrelatedLabelsToFile(const std::filesystem::path& filePath) const {
-  std::vector<std::pair<std::string, std::string>> sortedLabels(
-      twoQubitCorrelatedLabels.begin(), twoQubitCorrelatedLabels.end());
-  std::sort(sortedLabels.begin(), sortedLabels.end());
-
-  std::ofstream file(filePath, std::ios::binary | std::ios::trunc);
-  if (!file) {
-    throw std::runtime_error(
-        "StochasticStabilizer::SaveTwoQubitCorrelatedLabelsToFile: unable to open " + filePath.string());
-  }
-  for (const auto& [label, twoQubitLabel] : sortedLabels) {
-    const std::size_t labelLength = label.size();
-    const std::size_t twoQubitLabelLength = twoQubitLabel.size();
-    file.write(reinterpret_cast<const char*>(&labelLength), sizeof(labelLength));
-    file.write(
-        label.data(), CheckedIntegerCast<std::streamsize>(labelLength, "StochasticStabilizer correlated key bytes"));
-    file.write(reinterpret_cast<const char*>(&twoQubitLabelLength), sizeof(twoQubitLabelLength));
-    file.write(
-        twoQubitLabel.data(),
-        CheckedIntegerCast<std::streamsize>(twoQubitLabelLength, "StochasticStabilizer correlated value bytes"));
-  }
-  if (!file) {
-    throw std::runtime_error(
-        "StochasticStabilizer::SaveTwoQubitCorrelatedLabelsToFile: failed while writing " + filePath.string());
-  }
-}
-
-void StochasticStabilizer::LoadTwoQubitCorrelatedLabelsFromFile(const std::filesystem::path& filePath) const {
-  std::ifstream file(filePath, std::ios::binary);
-  if (!file) {
-    throw std::runtime_error(
-        "StochasticStabilizer::LoadTwoQubitCorrelatedLabelsFromFile: unable to open " + filePath.string());
-  }
-
-  std::unordered_map<std::string, std::string> loadedLabels;
-  while (file.peek() != std::char_traits<char>::eof()) {
-    std::size_t labelLength = 0;
-    if (!file.read(reinterpret_cast<char*>(&labelLength), sizeof(labelLength)) || labelLength == 0) {
-      throw std::runtime_error("StochasticStabilizer::LoadTwoQubitCorrelatedLabelsFromFile: invalid key length.");
-    }
-    std::string label(labelLength, ' ');
-    std::size_t valueLength = 0;
-    if (!file.read(
-            label.data(),
-            CheckedIntegerCast<std::streamsize>(labelLength, "StochasticStabilizer correlated key bytes")) ||
-        !file.read(reinterpret_cast<char*>(&valueLength), sizeof(valueLength)) || valueLength == 0) {
-      throw std::runtime_error("StochasticStabilizer::LoadTwoQubitCorrelatedLabelsFromFile: invalid entry.");
-    }
-    std::string twoQubitLabel(valueLength, ' ');
-    if (!file.read(
-            twoQubitLabel.data(),
-            CheckedIntegerCast<std::streamsize>(valueLength, "StochasticStabilizer correlated value bytes")) ||
-        !loadedLabels.emplace(label, twoQubitLabel).second) {
-      throw std::runtime_error(
-          "StochasticStabilizer::LoadTwoQubitCorrelatedLabelsFromFile: invalid correlated-label entry.");
-    }
-  }
-  if (!file.eof() || loadedLabels.size() != stabilizerCount) {
-    throw std::runtime_error(
-        "StochasticStabilizer::LoadTwoQubitCorrelatedLabelsFromFile: invalid entry count or trailing data.");
-  }
-
-  twoQubitCorrelatedLabels = std::move(loadedLabels);
-  infidelityPerStrengthByQubitCount.erase(2);
 }
 
 std::string StochasticStabilizer::BuildLocalLabel(const std::string& label, bool left) {
@@ -517,7 +321,7 @@ std::unordered_map<std::string, double> StochasticStabilizer::BuildStrengthDistr
     }
     probabilitySum += probability;
   }
-  if (std::abs(probabilitySum - 1.0) > 1e-12) {
+  if (std::abs(probabilitySum - 1.0) > PROBABILITY_NORMALIZATION_TOLERANCE) {
     throw std::runtime_error("StochasticStabilizer::BuildStrengthDistribution: probabilities are not normalized.");
   }
   return distribution;
@@ -563,7 +367,7 @@ std::vector<Eigen::MatrixXcd> StochasticStabilizer::GenerateKrausOperators(
     }
     completeness += krausOperator.adjoint() * krausOperator;
   }
-  if (!completeness.isApprox(Eigen::MatrixXcd::Identity(dimension, dimension), 1e-9)) {
+  if (!completeness.isApprox(Eigen::MatrixXcd::Identity(dimension, dimension), KRAUS_COMPLETENESS_TOLERANCE)) {
     throw std::runtime_error("StochasticStabilizer::GenerateKrausOperators: Kraus operators are incomplete.");
   }
   return krausOperators;
@@ -581,7 +385,7 @@ std::unordered_map<std::string, double> StochasticStabilizer::GetQuasiDistributi
   }
 
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
-  if (HasCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::QUASI_DISTRIBUTION, numQubits, infidelityLane)) {
     try {
       const auto cachedDistribution = LoadQuasiDistributionFromFile(channelInfidelity, numQubits);
       double probabilitySum = 0.0;
@@ -590,19 +394,19 @@ std::unordered_map<std::string, double> StochasticStabilizer::GetQuasiDistributi
         valid = (valid && !label.empty() && probability >= 0.0);
         probabilitySum += probability;
       }
-      if (valid && std::abs(probabilitySum - 1.0) <= 1e-12) {
+      if (valid && std::abs(probabilitySum - 1.0) <= PROBABILITY_NORMALIZATION_TOLERANCE) {
         return cachedDistribution;
       }
-      SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, false);
+      SetCachedIndex(CacheIndex::QUASI_DISTRIBUTION, numQubits, infidelityLane, false);
     } catch (const std::runtime_error&) {
-      SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, false);
+      SetCachedIndex(CacheIndex::QUASI_DISTRIBUTION, numQubits, infidelityLane, false);
     }
   }
 
   const double channelStrength = GetStrength(channelInfidelity, numQubits);
   auto distribution = BuildStrengthDistribution(channelStrength, numQubits);
   SaveQuasiDistributionToFile(channelInfidelity, numQubits, distribution);
-  SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, true);
+  SetCachedIndex(CacheIndex::QUASI_DISTRIBUTION, numQubits, infidelityLane, true);
   return distribution;
 }
 
@@ -625,7 +429,7 @@ const std::unordered_map<std::string, double>& StochasticStabilizer::GetSampling
   }
 
   const auto quasiDistribution = GetQuasiDistribution(channelInfidelity, numQubits);
-  if (HasCachedIndex(CacheIndex::SamplingDistribution, numQubits, infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::SAMPLING_DISTRIBUTION, numQubits, infidelityLane)) {
     try {
       auto storedDistribution = LoadSamplingDistributionFromFile(channelInfidelity, numQubits);
       if (storedDistribution == quasiDistribution) {
@@ -633,11 +437,11 @@ const std::unordered_map<std::string, double>& StochasticStabilizer::GetSampling
       }
     } catch (const std::runtime_error&) {
     }
-    SetCachedIndex(CacheIndex::SamplingDistribution, numQubits, infidelityLane, false);
+    SetCachedIndex(CacheIndex::SAMPLING_DISTRIBUTION, numQubits, infidelityLane, false);
   }
 
   SaveSamplingDistributionToFile(channelInfidelity, numQubits, quasiDistribution);
-  SetCachedIndex(CacheIndex::SamplingDistribution, numQubits, infidelityLane, true);
+  SetCachedIndex(CacheIndex::SAMPLING_DISTRIBUTION, numQubits, infidelityLane, true);
   return arityCache.insert_or_assign(infidelityLane, quasiDistribution).first->second;
 }
 
@@ -688,7 +492,7 @@ double StochasticStabilizer::ComputeChannelStrengthAtTargetInfidelity(double tar
   const auto [wrstSlope, averageSlope] = GetInfidelityPerStrength(numQubits);
   (void)averageSlope;
   const double channelStrength = targetInfidelity / wrstSlope;
-  if (channelStrength < 0.0 || channelStrength > 1.0 + 1e-12) {
+  if (channelStrength < 0.0 || channelStrength > 1.0 + REACHABLE_STRENGTH_TOLERANCE) {
     throw std::runtime_error(
         "StochasticStabilizer::ComputeChannelStrengthAtTargetInfidelity: target exceeds the reachable WRST range.");
   }
@@ -712,7 +516,7 @@ double StochasticStabilizer::ComputeChannelStrengthAtTargetAverageInfidelity(
   const auto [wrstSlope, averageSlope] = GetInfidelityPerStrength(numQubits);
   (void)wrstSlope;
   const double channelStrength = targetInfidelity / averageSlope;
-  if (channelStrength < 0.0 || channelStrength > 1.0 + 1e-12) {
+  if (channelStrength < 0.0 || channelStrength > 1.0 + REACHABLE_STRENGTH_TOLERANCE) {
     throw std::runtime_error(
         "StochasticStabilizer::ComputeChannelStrengthAtTargetAverageInfidelity: target exceeds the reachable "
         "average-infidelity range.");

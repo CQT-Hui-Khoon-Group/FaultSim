@@ -2,6 +2,8 @@
 /// @file ScaledComposition.cpp
 /// @brief Implements scaled composition and reference-infidelity calibration.
 ///
+/// WRST and AVG denote worst-case and average channel infidelity.
+///
 /// Combines ordered child channels at independently weighted reference
 /// infidelities and exposes the result as one channel. The scalar strength is the
 /// reference child infidelity; reported infidelity describes the composite map.
@@ -21,13 +23,45 @@
 
 #include "ChannelCalculations.hpp"
 
-bool ScaledCompositionIsFinite(double value) {
-  ////////////////////////////////////////////////////////////
-  /// @brief IEEE-754 binary64 exponent-bit mask; all bits set denotes infinity or NaN.
-  ////////////////////////////////////////////////////////////
-  constexpr std::uint64_t exponentMask = 0x7ff0000000000000ULL;
-  return (std::bit_cast<std::uint64_t>(value) & exponentMask) != exponentMask;
-}
+////////////////////////////////////////////////////////////
+/// @brief Character capacity of the buffer that holds a formatted multiplier.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t MULTIPLIER_FORMAT_BUFFER_SIZE = 64;
+
+////////////////////////////////////////////////////////////
+/// @brief Number of evenly spaced strengths probed when the increasing strength branch is located.
+////////////////////////////////////////////////////////////
+static constexpr int MAXIMUM_STRENGTH_PROBE_COUNT = 64;
+
+////////////////////////////////////////////////////////////
+/// @brief Increase in WRST and AVG infidelity a probe must exceed to extend the increasing branch.
+////////////////////////////////////////////////////////////
+static constexpr double MONOTONE_INCREASE_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Divisor of the strength bound giving the first fine probe when no coarse probe is physical.
+////////////////////////////////////////////////////////////
+static constexpr double FINE_PROBE_INITIAL_DIVISOR = 128.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Number of halvings of the fine probe before the branch search gives up.
+////////////////////////////////////////////////////////////
+static constexpr int FINE_PROBE_HALVING_COUNT = 40;
+
+////////////////////////////////////////////////////////////
+/// @brief WRST infidelity a fine probe must exceed to count as a nonconstant branch endpoint.
+////////////////////////////////////////////////////////////
+static constexpr double NONZERO_INFIDELITY_THRESHOLD = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute floor of the strength difference that marks a composite infidelity as ambiguous.
+////////////////////////////////////////////////////////////
+static constexpr double AMBIGUOUS_STRENGTH_ABSOLUTE_TOLERANCE = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Strength difference, relative to the reference strength, that marks a composite infidelity as ambiguous.
+////////////////////////////////////////////////////////////
+static constexpr double AMBIGUOUS_STRENGTH_RELATIVE_TOLERANCE = 2e-3;
 
 std::vector<std::string> ScaledComposition::SplitTerms(const std::string& args) {
   std::vector<std::string> terms;
@@ -69,7 +103,7 @@ std::string ScaledComposition::NormalizeArgumentFormat(const std::string& args) 
   for (std::size_t i = 0; i < terms.size(); i += 2) {
     double weight = 0;
     const auto [end, error] = std::from_chars(terms[i].data(), terms[i].data() + terms[i].size(), weight);
-    if (error != std::errc{} || end != terms[i].data() + terms[i].size() || !ScaledCompositionIsFinite(weight) ||
+    if (error != std::errc{} || end != terms[i].data() + terms[i].size() || !IsFiniteDistributionDouble(weight) ||
         weight < 0) {
       throw std::invalid_argument("ScaledComposition: multipliers must be finite and nonnegative.");
     }
@@ -79,7 +113,7 @@ std::string ScaledComposition::NormalizeArgumentFormat(const std::string& args) 
     if (std::find(CHANNEL_SUBMODULES.begin(), CHANNEL_SUBMODULES.end(), type) == CHANNEL_SUBMODULES.end()) {
       throw std::invalid_argument("ScaledComposition: unknown child channel.");
     }
-    char buffer[64];
+    char buffer[MULTIPLIER_FORMAT_BUFFER_SIZE];
     auto formatted = std::to_chars(buffer, buffer + sizeof(buffer), (weight == 0) ? 0.0 : weight);
     if (i != 0) {
       result += '|';
@@ -112,7 +146,9 @@ ScaledComposition::ScaledComposition(
     terms.erase(terms.begin());
   }
   for (std::size_t i = 0; i < terms.size(); i += 2) {
-    components.emplace_back(Channel(terms[i + 1], noiseRange), std::stod(terms[i]));
+    components.emplace_back(
+        Channel(terms[i + 1], noiseRange),
+        ParseFloatingPoint(terms[i], "ScaledComposition::ScaledComposition multiplier"));
   }
 }
 
@@ -141,7 +177,7 @@ Eigen::MatrixXd ScaledComposition::ComposePTM(
 }
 
 Eigen::MatrixXd ScaledComposition::BuildPTM(double s, std::size_t numQubits) const {
-  if (!ScaledCompositionIsFinite(s) || s < 0 || (numQubits != 1 && numQubits != 2)) {
+  if (!IsFiniteDistributionDouble(s) || s < 0 || (numQubits != 1 && numQubits != 2)) {
     throw std::invalid_argument("ScaledComposition: invalid reference infidelity or arity.");
   }
   const Eigen::Index dimension = Eigen::Index{1} << (2 * numQubits);
@@ -151,7 +187,7 @@ Eigen::MatrixXd ScaledComposition::BuildPTM(double s, std::size_t numQubits) con
       continue;
     }
     const double target = s * weight;
-    if (!ScaledCompositionIsFinite(target) || target > 1) {
+    if (!IsFiniteDistributionDouble(target) || target > 1) {
       throw std::invalid_argument("ScaledComposition: weighted child infidelity is outside [0,1].");
     }
     Eigen::MatrixXd next;
@@ -189,13 +225,14 @@ double ScaledComposition::GetMaximumStrength(std::size_t numQubits) const {
   double previousWrst = 0;
   double previousAverage = 0;
   double endpoint = 0;
-  for (int i = 1; i <= 64; ++i) {
-    const double s = bound * i / 64.0;
+  for (int i = 1; i <= MAXIMUM_STRENGTH_PROBE_COUNT; ++i) {
+    const double s = bound * i / static_cast<double>(MAXIMUM_STRENGTH_PROBE_COUNT);
     try {
       const auto kraus = GenerateKrausOperators(s, numQubits);
       const double wrst = CalculateChannelInfidelity(kraus);
       const double average = CalculateAverageChannelInfidelity(kraus);
-      if (wrst <= previousWrst + 1e-12 || average <= previousAverage + 1e-12) {
+      if (wrst <= previousWrst + MONOTONE_INCREASE_TOLERANCE ||
+          average <= previousAverage + MONOTONE_INCREASE_TOLERANCE) {
         break;
       }
       previousWrst = wrst;
@@ -207,10 +244,10 @@ double ScaledComposition::GetMaximumStrength(std::size_t numQubits) const {
   }
   if (endpoint == 0) {
     // A small physical domain can end before the first coarse probe.
-    double probe = bound / 128.0;
-    for (int i = 0; i < 40 && endpoint == 0; ++i, probe *= 0.5) {
+    double probe = bound / FINE_PROBE_INITIAL_DIVISOR;
+    for (int i = 0; i < FINE_PROBE_HALVING_COUNT && endpoint == 0; ++i, probe *= 0.5) {
       try {
-        if (CalculateChannelInfidelity(GenerateKrausOperators(probe, numQubits)) > 1e-12) {
+        if (CalculateChannelInfidelity(GenerateKrausOperators(probe, numQubits)) > NONZERO_INFIDELITY_THRESHOLD) {
           endpoint = probe;
         }
       } catch (const std::exception&) {
@@ -233,7 +270,7 @@ double ScaledComposition::ResolveChannelInfidelity(double s, std::size_t numQubi
   if (average != averageChildren) {
     throw std::invalid_argument("ScaledComposition: reference metric differs from its configured child metric.");
   }
-  if (!ScaledCompositionIsFinite(s) || s < 0) {
+  if (!IsFiniteDistributionDouble(s) || s < 0) {
     throw std::invalid_argument("ScaledComposition: reference infidelity must be finite and nonnegative.");
   }
   if (s == 0) {
@@ -251,7 +288,9 @@ double ScaledComposition::ResolveChannelInfidelity(double s, std::size_t numQubi
   const double achieved = CalculateChannelInfidelity(kraus);
   const auto lane = QuantizeDouble(achieved);
   const auto found = cachedChannelStrengths[numQubits].find(lane);
-  if (found != cachedChannelStrengths[numQubits].end() && std::abs(found->second - s) > std::max(1e-9, s * 2e-3)) {
+  if (found != cachedChannelStrengths[numQubits].end() &&
+      std::abs(found->second - s) >
+          std::max(AMBIGUOUS_STRENGTH_ABSOLUTE_TOLERANCE, s * AMBIGUOUS_STRENGTH_RELATIVE_TOLERANCE)) {
     throw std::runtime_error("ScaledComposition: ambiguous composite infidelity on the requested strength branch.");
   }
   cachedChannelStrengths[numQubits][lane] = s;

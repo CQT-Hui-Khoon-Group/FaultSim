@@ -51,7 +51,8 @@ class Noise;
 struct EncodingRunResult {
     ////////////////////////////////////////////////////////////
     /// @brief All accepted trials keyed by decoder and circuit configuration.
-    /// Shared proposals continue through complete initialization passes until every state accepts.
+    ///
+    /// Shared proposals run complete initialization passes until every state accepts or the attempt limit is reached.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<TrialData>>> acceptedTrials;
 
@@ -63,6 +64,7 @@ struct EncodingRunResult {
 
     ////////////////////////////////////////////////////////////
     /// @brief Ordered shared proposals, mapping each readout context to its attempt seed.
+    ///
     /// Seeds identify records in the accepted/rejected streams, including repeated fault configurations.
     ////////////////////////////////////////////////////////////
     std::vector<std::map<std::string, std::uint64_t>> proposalSeeds;
@@ -73,7 +75,12 @@ struct EncodingRunResult {
 /// @brief Abstract base class for different types of encodings.
 ///
 /// This class provides a common interface for encoding circuits and mapping logical
-/// qubits to physical qubits, as well as managing the decoder graph.
+/// qubits to physical qubits, as well as declaring supported decoders and supplying their fault outcomes.
+///
+/// An implementation fills supportedDecoderIdentifiers in its constructor with the canonical decoder identifiers
+/// it accepts, and distancePreservingDecoderIdentifiers with those that keep its code distance. Before a run,
+/// Encoding::FilterSupportedDecoders drops configured decoders the encoding does not list; CheckDecoderSupport
+/// throws for any that still reach it.
 ////////////////////////////////////////////////////////////
 class EncodingBase {
   public:
@@ -81,8 +88,9 @@ class EncodingBase {
     /// @brief Sets how many fault configurations one run of a rejecting encoding may attempt.
     ///
     /// A run repeats attempts until every initialization accepts or this many attempts were made;
-    /// initializations still unaccepted then contribute only their rejections. Accepted / attempted
-    /// counts estimate P(A|k) for any limit, so the limit bounds work, not the estimate.
+    /// initializations still unaccepted then contribute only their rejections. Accepted / attempted counts estimate
+    /// P(A|k), the probability that an attempt with k faults is accepted (event A), for any limit, so the limit bounds
+    /// work, not the estimate.
     ///
     /// @param attempts Positive attempt limit (@c MaxAttemptsPerTrial).
     /// @throws std::invalid_argument If @p attempts is zero.
@@ -106,12 +114,37 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Saves the resolved circuit, ordered readouts, and encoding checks for replay.
     ///
-    /// An existing matching snapshot is left unchanged.
+    /// The snapshot holds this encoding's whole context list, so a composite saves every component's context in each
+    /// component's folder. An existing snapshot compatible with @p circuitIdentifier's trials (ReplaySetupMatches()) is
+    /// kept unchanged; it still holds that circuit's own context. Experiment::Export() deletes a folder's stored trials
+    /// when ReplaySetupMatches() fails, before saving, so an incompatible snapshot here means a caller skipped that
+    /// check. A new snapshot writes the encoding checks first, then @c setup.json atomically (WriteFileAtomically()).
     ///
     /// @param directory Experiment's ReplaySetup directory.
-    /// @throws std::runtime_error If the saved context differs or writing fails.
+    /// @param circuitIdentifier Component circuit whose trials the directory's experiment folder stores.
+    /// @throws std::runtime_error If the saved snapshot is incompatible or cannot be read, or writing fails.
+    /// @throws std::filesystem::filesystem_error If the directory cannot be created or the written @c setup.json
+    ///         cannot be renamed into place.
     ////////////////////////////////////////////////////////////
-    void SaveReplaySetup(const std::filesystem::path& directory) const;
+    void SaveReplaySetup(const std::filesystem::path& directory, const std::string& circuitIdentifier) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether a saved replay snapshot can replay the trials of one circuit with this encoding.
+    ///
+    /// Compares what those trials depend on with SaveReplaySetup()'s @c setup.json: the logical circuit body, the
+    /// encoded circuit, the noisy initialization and readout flags, the declared width, and the initialization and
+    /// observable entries of @p circuitIdentifier. Entries of other circuits are not compared. The saved encoding
+    /// checks must hold exactly the bytes SaveReplayChecks() writes now; they are written to a temporary folder inside
+    /// @p directory for the comparison.
+    ///
+    /// @param directory Experiment's ReplaySetup directory.
+    /// @param circuitIdentifier Component circuit whose trials the directory's experiment folder stores.
+    /// @return True when no snapshot exists or it matches; false when it or a checks file differs, is missing, or
+    ///         cannot be read or parsed.
+    /// @throws std::runtime_error If the temporary checks cannot be written.
+    /// @throws std::filesystem::filesystem_error If the temporary folder cannot be created or removed.
+    ////////////////////////////////////////////////////////////
+    bool ReplaySetupMatches(const std::filesystem::path& directory, const std::string& circuitIdentifier) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Rebuilds an encoding from its saved replay setup.
@@ -121,7 +154,8 @@ class EncodingBase {
     /// @param directory Experiment's ReplaySetup directory.
     /// @param noise Noise model for the original experiment.
     /// @param simulatorIdentifier Original simulator backend.
-    /// @throws std::exception If the snapshot is missing, invalid, or incompatible.
+    /// @throws std::runtime_error If the snapshot or its saved checks are missing or damaged, or the saved encoded
+    ///         circuit does not match this implementation; errors of Initialize() propagate.
     ////////////////////////////////////////////////////////////
     void LoadReplaySetup(const std::filesystem::path& directory, Noise& noise, const std::string& simulatorIdentifier);
 
@@ -142,9 +176,11 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Replays one saved attempt using its seed and optional sampled faults.
     ///
-    /// Requires the original setup, noise strength, and decoder context. Earlier readouts
-    /// execute in their original order; rejected attempts are not retried. Saved
-    /// faults must belong to the restored localized schedule and channel support.
+    /// Requires the original setup, noise strength, and decoder context. Encodings whose readouts share one state
+    /// (None, CliNR) first execute the earlier readouts in their original order; error-correction codes start each
+    /// readout from the accepted body. Rejected attempts are not retried. Saved faults must belong to the restored
+    /// localized schedule and channel support. Exact reproduction also needs the original numerical environment
+    /// (compiler, libraries and processor), since floating-point results can differ between them.
     ///
     /// @param circuitConfig Initialization/observable context to reproduce.
     /// @param trial Saved contribution, seed, and at most one fault configuration.
@@ -206,11 +242,8 @@ class EncodingBase {
     /// Stores the encoding identifier. Backend selection is deferred to initialization and execution.
     ///
     /// @param encodingIdentifier The identifier for the encoding scheme.
-    /// @param simulatorIdentifier Reserved backend argument; unused by this base constructor.
     ////////////////////////////////////////////////////////////
-    explicit EncodingBase(
-        const std::string& encodingIdentifier,
-        const std::string& simulatorIdentifier = "StabilizerState");
+    explicit EncodingBase(const std::string& encodingIdentifier);
 
     ////////////////////////////////////////////////////////////
     /// @brief Virtual destructor for the base class.
@@ -280,6 +313,7 @@ class EncodingBase {
     /// @param decoding The decoding object that determines some structures of the encoding.
     /// @param simulatorIdentifier Registered quantum-simulator backend identifier used for trial evolution.
     /// @return Accepted trial data and, for rejection-capable encodings, rejected configurations.
+    /// @throws std::runtime_error If the encoding is not initialized.
     ////////////////////////////////////////////////////////////
     virtual EncodingRunResult Run(
         Noise& noise,
@@ -300,8 +334,6 @@ class EncodingBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes a single circuit for the encoding scheme.
-    ///
-    /// This function encodes a single circuit layout into its encoded form.
     ///
     /// @param noise The noise object that determines some structures of the encoded circuit.
     ////////////////////////////////////////////////////////////
@@ -376,15 +408,16 @@ class EncodingBase {
     /// The result is true only when the encoding explicitly registers the
     /// encoding-decoder combination as distance preserving.
     ///
-    /// @param decoderIdentifier Canonical decoder identifier.
-    /// @return Whether the combination is registered as distance preserving; no validation is run here.
+    /// @param decoderIdentifier Decoder identifier, canonicalized before the lookup.
+    /// @return Whether the combination is registered as distance preserving.
+    /// @throws std::invalid_argument If the decoder name is neither Native, None nor a registered decoder.
     ////////////////////////////////////////////////////////////
     bool DecoderPreservesCodeDistance(const std::string& decoderIdentifier) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves fault outcomes used to initialize algorithmic decoders.
     ///
-    /// Encodings without algorithmic decoder support return an empty collection.
+    /// The base implementation returns an empty collection.
     ///
     /// @param noise Noise model for the encoded circuit.
     /// @param circuitIdentifier Circuit layout identifier used for cache paths.
@@ -394,7 +427,7 @@ class EncodingBase {
     virtual const std::vector<FaultEvent>& GetFaultOutcomes(
         const Noise& noise,
         const std::string& circuitIdentifier,
-        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const;
+        DecoderFaultModelMode mode = DecoderFaultModelMode::ADAPTIVE) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Augmented logical circuit used by localization and encoding (single pipeline per experiment).
@@ -465,9 +498,6 @@ class EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Creates a clone of the EncodingBase object.
     ///
-    /// This pure virtual method must be implemented by derived classes to create a copy
-    /// of the object. It returns a unique pointer to a new instance of the derived class.
-    ///
     /// @return A unique pointer to a copy of the EncodingBase derived object.
     ////////////////////////////////////////////////////////////
     virtual std::unique_ptr<EncodingBase> Clone() const = 0;
@@ -480,7 +510,7 @@ class EncodingBase {
     /// @param measurementRegister Measured eigenvalue samples keyed by qubit coordinates (@c +/-1 deterministic, @c
     ///        +/-2 random).
     /// @return Joint sampled indicator: 1 if all signs match, otherwise 0; random results use their sampled sign.
-    /// @throws std::runtime_error if a qubit in @p qubitsToCheck is missing from @p measurementRegister.
+    /// @throws std::runtime_error If a qubit in @p qubitsToCheck is missing from @p measurementRegister.
     ////////////////////////////////////////////////////////////
     double ComputeSampleFidelity(
         const PauliEigenstate& initialization,
@@ -497,7 +527,7 @@ class EncodingBase {
     ///        (sample sign used; @c +/-2 randomness magnitude ignored).
     /// @return Product of support outcome signs, @c +1.0 or @c -1.0, as a
     ///         single-shot estimator of the Pauli observable expectation.
-    /// @throws std::runtime_error if a support qubit is missing from @p measurementRegister.
+    /// @throws std::runtime_error If a support qubit is missing from @p measurementRegister.
     ////////////////////////////////////////////////////////////
     double ComputeSampleObservableExpectation(const PauliOperator& observable, const QubitOutcomes& measurementRegister)
         const;
@@ -519,7 +549,10 @@ class EncodingBase {
     /// @param faults Sampled fault configuration to replay.
     /// @param simulatorIdentifier Simulation backend identifier.
     /// @param seed Random seed used to reproduce the selected trial.
-    /// @return Initialized trace containing preparation, provenance, and sampled faults.
+    /// @return Trace holding the context, sampled faults, and resolved seed.
+    /// @throws std::runtime_error If the encoding is not initialized.
+    /// @throws std::invalid_argument If a direct backend receives sampled faults, or @p circuitConfig does not match
+    ///         exactly one configuration row.
     ////////////////////////////////////////////////////////////
     CircuitExecutionTrace InitializeCircuitTrace(
         const std::string& circuitConfig,
@@ -627,7 +660,7 @@ class EncodingBase {
     std::vector<QubitCoordinates> logicalQubits;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Map from logical qubit coordinates to their backend ID.
+    /// @brief Map from logical qubit coordinates to their index in @c logicalQubits.
     ////////////////////////////////////////////////////////////
     std::unordered_map<QubitCoordinates, std::size_t, ProjectHash<QubitCoordinates>> logicalQubitID;
 
@@ -662,11 +695,17 @@ class EncodingBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Canonical decoder identifiers explicitly registered by the concrete encoding.
+    ///
+    /// Filled by the implementation's constructor. An @c MWPM (minimum-weight perfect matching) entry accepts every
+    /// MWPM mode; configured decoders that are not listed are dropped by Encoding::FilterSupportedDecoders.
     ////////////////////////////////////////////////////////////
     std::unordered_set<std::string> supportedDecoderIdentifiers;
 
     ////////////////////////////////////////////////////////////
     /// @brief Supported decoders explicitly registered as preserving the advertised code distance.
+    ///
+    /// Filled by the implementation's constructor with canonical identifiers; DecoderPreservesCodeDistance() matches
+    /// them exactly.
     ////////////////////////////////////////////////////////////
     std::unordered_set<std::string> distancePreservingDecoderIdentifiers;
 

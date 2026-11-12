@@ -3,8 +3,10 @@
 /// @brief Defines the Unitary class, implementing a customizable
 ///        unitary noise model as a derived class of ChannelBase.
 ///
+/// WRST and AVG denote worst-case and average channel infidelity.
+///
 /// The Unitary class introduces rotation noise along a specified axis
-/// or a random rotation based on saved or generated angles.
+/// or a random rotation whose angles are generated from its index.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -21,8 +23,9 @@
 ///        class of ChannelBase.
 ///
 /// The Unitary class allows for fixed or random rotations based on
-/// specified arguments. If a random rotation is specified, it is saved
-/// for future reuse to maintain consistency across simulations.
+/// specified arguments. A random rotation `Unitary(index)` is drawn from a std::mt19937_64 engine seeded with
+/// DeriveSeed() of `Unitary(index)`, so the index determines the axis on every machine and in every process, and
+/// weighted variants of the same index share that axis.
 ////////////////////////////////////////////////////////////
 class Unitary : public ChannelBase {
   public:
@@ -30,20 +33,22 @@ class Unitary : public ChannelBase {
     /// @brief Constructor for Unitary.
     ///
     /// @param channelArgs Normalized argument string inside the channel parentheses.
-    /// @param noiseRange Configured physical noise-parameter range used by channel-strength solvers.
+    /// @param noiseRange Configured physical noise-parameter range; stored for GetChannelInfidelityRange() only.
     ////////////////////////////////////////////////////////////
     Unitary(const std::string& channelArgs, const std::tuple<double, double, std::size_t>& noiseRange);
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalizes the argument format for the Unitary channel.
     ///
-    /// Accepts an axis X/Y/Z or unsigned cache index, optionally followed by three nonnegative
+    /// Accepts an axis X/Y/Z or unsigned index, optionally followed by three nonnegative
     /// integer weights for A tensor I, I tensor A, and A tensor A. Weights are reduced by their
-    /// greatest common divisor; the default 0|0|1 suffix is omitted. Numeric indices name cached
-    /// random axes and do not seed the random engine.
+    /// greatest common divisor; the default 0|0|1 suffix is omitted. A numeric index determines a
+    /// random axis.
     ///
     /// @param encodingArgs Channel arguments to normalize.
     /// @return The normalized channel arguments.
+    /// @throws std::invalid_argument If the arguments are not one or four fields, the rotation is not X, Y, Z or an
+    ///         unsigned index, a weight is not a nonnegative integer, or every weight is zero.
     ////////////////////////////////////////////////////////////
     static std::string NormalizeArgumentFormat(const std::string& encodingArgs);
 
@@ -111,7 +116,7 @@ class Unitary : public ChannelBase {
     ///
     /// @param numQubits Channel arity.
     /// @return Generator eigenvalues.
-    /// @throws std::invalid_argument For unsupported arity.
+    /// @throws std::invalid_argument If the arity is unsupported.
     ////////////////////////////////////////////////////////////
     std::vector<double> CalculateGeneratorEigenvalues(std::size_t numQubits) const;
 
@@ -152,9 +157,9 @@ class Unitary : public ChannelBase {
     double phi;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Base rotation argument used for random-axis seed files.
+    /// @brief Rotation argument without weights: the axis label or the index of the random axis.
     ////////////////////////////////////////////////////////////
-    std::string rotationSeedArgs;
+    std::string rotationIndexArgs;
 
     ////////////////////////////////////////////////////////////
     /// @brief Normalized weight for @f$A\otimes I@f$ generator terms.
@@ -175,28 +180,34 @@ class Unitary : public ChannelBase {
     /// @brief Parses the `channelArgs` string to determine if a
     ///        fixed or random rotation axis is specified.
     ///
-    /// @param args Normalized axis/cache index, optionally followed by AI|IA|AA integer weights.
+    /// @param args Normalized axis or index, optionally followed by the integer weights `AI|IA|AA` of the
+    ///        @f$A\otimes I@f$, @f$I\otimes A@f$ and @f$A\otimes A@f$ generator terms.
     ////////////////////////////////////////////////////////////
     void ParseRotation(const std::string& args);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Loads or generates random angles for rotation,
-    ///        ensuring angles are saved for future reuse.
+    /// @brief Sets the random axis of `Unitary(index)` after applying any `ClearData` request.
     ///
-    /// RandomRotationAngles.txt stores theta and phi as whitespace-separated decimal values
-    /// under the unweighted rotation identifier. Weighted variants therefore share that axis.
-    /// Regeneration also saves the current variant's one- and two-qubit stable regions.
+    /// The unweighted channel generates the axis with GenerateRandomRotation(). A weighted variant constructs the
+    /// unweighted channel of the same index and takes its axis, so every variant of an index shares one axis.
+    ///
+    /// @throws std::runtime_error If no candidate axis passes validation.
     ////////////////////////////////////////////////////////////
     void SetRandomRotation();
 
     ////////////////////////////////////////////////////////////
-    /// @brief Tries up to 200 random axes, retaining one with valid generators and stable decompositions.
+    /// @brief Tries up to RANDOM_CHANNEL_MAXIMUM_ATTEMPTS random axes, retaining one with valid generators and stable
+    ///        decompositions.
     ///
-    /// Proposes theta and phi from scaled normal samples, giving a nonuniform sphere distribution.
-    /// Checks both arities and tests restricted-distribution normalization and nonzero negativity
-    /// on a fixed infidelity grid. Successful stable regions are retained in memory.
+    /// Proposes theta as pi and phi as 2 pi times DrawStandardNormal() draws from a std::mt19937_64 engine seeded
+    /// with DeriveSeed() of `Unitary(index)`, giving a nonuniform sphere distribution. Checks both arities on a
+    /// nine-point infidelity grid from 1e-9 to 0.1: restricted decompositions must sum to one within 1% of the
+    /// infidelity and have negativity of at least 1% of the infidelity. Each candidate's stable regions come from the
+    /// region cache when they validate for it; the accepted candidate's regions are retained in memory and saved,
+    /// after the candidate loop, when they were constructed. Only validation results reject a candidate.
     ///
-    /// @throws std::runtime_error If no candidate passes within the attempt limit.
+    /// @throws std::runtime_error If no candidate passes within the attempt limit, or the accepted candidate's regions
+    ///         cannot be saved.
     ////////////////////////////////////////////////////////////
     void GenerateRandomRotation();
 

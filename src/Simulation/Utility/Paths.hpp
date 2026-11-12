@@ -1,8 +1,8 @@
 ////////////////////////////////////////////////////////////
 /// @file Paths.hpp
-/// @brief Shared resource paths, cache invalidation helpers, and timestamp utilities.
+/// @brief Shared resource paths and cache invalidation helpers.
 ///
-/// Provides the configurable roots for resources, raw data, results and logs.
+/// Provides the resource root and its circuit and encoding folders.
 /// Cache-clear helpers track paths already invalidated in the current invocation
 /// so later work does not repeatedly delete freshly regenerated artifacts.
 ///
@@ -53,7 +53,10 @@ std::filesystem::path GetCircuitsPath();
 std::filesystem::path GetEncodingsPath();
 
 ////////////////////////////////////////////////////////////
-/// @brief Global switch to clear cached artifacts at runtime.
+/// @brief Global switch requesting removal when each eligible cache path is first accessed (`ClearCache`).
+///
+/// Eligible paths are regenerable derived caches of channels, localizations, encodings and decoders; simulation
+/// data, collated results and figures are cleared only through `ClearData` (CLEAR_DATA_TARGETS).
 ////////////////////////////////////////////////////////////
 extern bool RESET_CACHE;
 
@@ -72,7 +75,10 @@ bool ShouldInvalidateCache();
 ////////////////////////////////////////////////////////////
 /// @brief Constructs the canonical clear-data target identifier for a user token.
 ///
-/// @param token Clear-data token from the CLI or configuration file.
+/// Tokens are case-sensitive: a module of FAULTSIM_MODULES such as `Data`, a registered submodule such as `Random`
+/// or `CliNR`, or a full identifier such as `Nonunitary(2|0)`, which is normalized like a configured identifier.
+///
+/// @param token Clear-data token from the command line or configuration file.
 /// @return Canonical broad module, submodule, or full identifier string.
 /// @throws std::invalid_argument If @p token is not a known clear-data target.
 ////////////////////////////////////////////////////////////
@@ -111,25 +117,5 @@ void RemoveCacheArtifacts(
     const std::filesystem::path& cacheDir,
     const std::vector<std::filesystem::path>& cacheFiles,
     const std::vector<std::filesystem::path>& cacheDirs);
-
-////////////////////////////////////////////////////////////
-/// @brief Checks if a file's timestamp matches a reference timestamp.
-///
-/// @param referenceFile The file whose modification time to check.
-/// @param timestampFile The file containing the stored timestamp.
-/// @return True if timestamps match.
-////////////////////////////////////////////////////////////
-bool FileTimestampMatches(const std::filesystem::path& referenceFile, const std::filesystem::path& timestampFile);
-
-////////////////////////////////////////////////////////////
-/// @brief Writes a file's modification timestamp to a timestamp file.
-///
-/// Stores one native binary std::time_t value after converting the file clock to
-/// system-clock time. This timestamp format is platform-dependent.
-///
-/// @param referenceFile The file whose timestamp to store.
-/// @param timestampFile The file to store the timestamp in.
-////////////////////////////////////////////////////////////
-void WriteFileTimestamp(const std::filesystem::path& referenceFile, const std::filesystem::path& timestampFile);
 
 #endif  // PATHS_HPP

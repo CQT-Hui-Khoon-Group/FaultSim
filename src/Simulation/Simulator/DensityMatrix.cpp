@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file DensityMatrix.cpp
-/// @brief Density-matrix quantum simulator backed by QuEST.
+/// @brief Density-matrix quantum simulator backed by the Quantum Exact Simulation Toolkit (QuEST).
 ///
 /// Implements mixed-state evolution, measurement and observables using QuEST
 /// density registers. Kraus channels act directly on the state, while the common
@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <limits>
 #include <random>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -70,7 +71,7 @@ void DensityMatrix::Evolve(
     const Noise& noise) {
   (void)faultConfiguration;
   if (executionRecord) {
-    RecordExecution(*PrepareCircuit(circuitLayout), nullptr, &noise, noisyCycleIndex);
+    RecordExecution(std::span(&circuitLayout, 1), nullptr, noise, noisyCycleIndex);
   }
 
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
@@ -93,7 +94,7 @@ void DensityMatrix::Evolve(
     const Noise& noise) {
   (void)faultConfiguration;
   if (executionRecord) {
-    RecordExecution(*PrepareCircuit(instructionCycleCircuits), nullptr, &noise, noisyCycleIndex);
+    RecordExecution(instructionCycleCircuits, nullptr, noise, noisyCycleIndex);
   }
 
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());

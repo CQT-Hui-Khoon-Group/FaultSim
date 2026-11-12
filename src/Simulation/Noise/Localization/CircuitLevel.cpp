@@ -96,14 +96,12 @@ void CircuitLevel::Initialize(const Encoding& encoding, const Noise& noise) {
               if (physicalMetricMultiplier > 0.0) {
                 encodedLocalizedInfo.push_back({circuitLocation, channelIndex});
                 encodedLocalizedMultipliers.push_back(physicalMetricMultiplier);
-                encodedLocalizedFaultProbabilities.push_back(1.0);
               }
             }
           }
         }
       }
 
-      // Handle noise on idle qubits
       for (const auto& qubit : idleQubits) {
         CircuitLocation circuitLocation;
         circuitLocation.cycleIndex = cycle + encodedCycleOffset;
@@ -114,7 +112,6 @@ void CircuitLevel::Initialize(const Encoding& encoding, const Noise& noise) {
           if (physicalMetricMultiplier > 0.0) {
             encodedLocalizedInfo.push_back({circuitLocation, channelIndex});
             encodedLocalizedMultipliers.push_back(physicalMetricMultiplier);
-            encodedLocalizedFaultProbabilities.push_back(1.0);
           }
         }
       }

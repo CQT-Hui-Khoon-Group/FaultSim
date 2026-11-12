@@ -1,12 +1,12 @@
 ////////////////////////////////////////////////////////////
 /// @file test_encoding_clinr.cpp
-/// @brief Tests for the CliNR (Clifford Noise Reduction) encoding scheme in FaultSim
+/// @brief Tests for the Clifford Noise Reduction (CliNR) encoding scheme in FaultSim
 ///
 /// This test file checks the CliNR encoding scheme integration and behavior, including:
-/// - Construction via the public Encoding API with parameter parsing
-/// - Initialization with logical circuit layouts and init/observable configs
+/// - Construction via the public Encoding application programming interface (API) with parameter parsing
+/// - Initialization with logical circuit layouts and initialization/observable configurations
 /// - Encoding via EncodeCircuits and running via Run under a simple noise model
-/// - Clone/NormalizeArgumentFormat utilities
+/// - NormalizeArgumentFormat idempotence
 /// - Signed teleport-correction equivalence for batched and individual conjugation
 ///
 /// The tests exercise the public `Encoding` and `CliNR` API, including
@@ -38,11 +38,29 @@
 #include <gtest/gtest.h>
 #include <iomanip>
 #include <map>
+#include <random>
+#include <set>
 #include <sstream>
 #include <stdexcept>
+#include <test_paths.hpp>
 #include <unordered_map>
 #include <unordered_set>
 #include <visualization_test_theme.hpp>
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance on aggregated confidence-interval bounds recomputed in closed form.
+////////////////////////////////////////////////////////////
+static constexpr double AGGREGATED_BOUND_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest rise of the mean expectation from the lowest to the highest swept fault count.
+////////////////////////////////////////////////////////////
+static constexpr double FAULT_SWEEP_FINAL_MEAN_SLACK = 0.05;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest least-squares slope of the mean expectation against the fault count.
+////////////////////////////////////////////////////////////
+static constexpr double FAULT_SWEEP_MAXIMUM_SLOPE = 0.01;
 
 ////////////////////////////////////////////////////////////
 /// @brief Rejection encodings evaluate shared signed fault proposals on every state and preserve replay.
@@ -53,7 +71,7 @@ TEST(CliNRSharedProposals, PairedConfigurationsAndSeeds) {
   for (const std::string scheme : {"CliNR(1|1)", "FourTwoTwoCode(1)"}) {
     for (const std::string backend : {"StabilizerState", "FrameFactoredStateVector"}) {
       SCOPED_TRACE(scheme + " " + backend);
-      Encoding encoding(scheme, backend);
+      Encoding encoding(scheme);
       Noise noise("AmplitudeDamping[CircuitLevel(0)]", {0.02, 0.02, 1});
       const CircuitLayout layout = {{{"H", {{0}}}}, {{"S", {{0}}}}};
       const PauliEigenstate a{{{0}, {'Z', true}}}, b{{{0}, {'X', true}}};
@@ -127,6 +145,7 @@ TEST(CliNRSharedProposals, PairedConfigurationsAndSeeds) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @struct TestEncodingClinrFaultSweepPoint
 /// @brief One point on a fault-count versus expectation sweep for CliNR integration plots.
 ///
 /// Stores aggregate statistics over Monte Carlo shots at a fixed injected fault count.
@@ -180,13 +199,14 @@ static CircuitLayout TestEncodingClinrBuildRegisterWideIdentityBody(std::size_t 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Run CliNR and require an accepted native result for the requested circuit.
+/// @brief Runs CliNR and requires an accepted native result for the requested circuit.
 ///
 /// @param enc The initialized encoding wrapper.
 /// @param noise The initialized noise model/localization state.
 /// @param circuitConfig The circuit configuration key expected in native results.
 /// @param simulatorIdentifier Simulator backend used for the shot.
 /// @return Accepted trials and rejected configurations from the run.
+/// @throws std::runtime_error If the run has no native-decoder result or no result for @p circuitConfig.
 ////////////////////////////////////////////////////////////
 static EncodingRunResult TestEncodingClinrRunSingleCliNRResult(
     Encoding& enc,
@@ -231,10 +251,7 @@ static double TestEncodingClinrRunSingleCliNRShot(
 ///
 /// @return Static list of CliNR encoding identifiers used by this file.
 ////////////////////////////////////////////////////////////
-const std::vector<std::string>& CliNREncodingSchemes() {
-  ////////////////////////////////////////////////////////////
-  /// @brief Concrete CliNR configurations used by the ideal-execution checks.
-  ////////////////////////////////////////////////////////////
+static const std::vector<std::string>& CliNREncodingSchemes() {
   static const std::vector<std::string> schemes = {"CliNR(1|1)", "CliNR(1|2)", "CliNR(1|3)"};
   return schemes;
 }
@@ -260,15 +277,6 @@ static bool TestEncodingClinrTestPaulisHaveOddOverlap(const PauliOperator& left,
     ++anticommutingPairs;
   }
   return anticommutingPairs % 2 == 1;
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Returns whether `gnuplot` appears on `PATH` for optional visualization tests.
-///
-/// @return True if `command -v gnuplot` succeeds.
-////////////////////////////////////////////////////////////
-static bool TestEncodingClinrGnuplotAvailableForTests() {
-  return std::system("command -v gnuplot >/dev/null 2>&1") == 0;
 }
 
 ////////////////////////////////////////////////////////////
@@ -324,49 +332,30 @@ static std::string TestEncodingClinrSanitizePathToken(const std::string& raw) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Delete all persisted CliNR stabilizer sets for one circuit name beneath GetEncodingsPath().
+/// @brief Deletes all persisted CliNR stabilizer sets for one circuit name beneath GetEncodingsPath().
 ///
 /// The cache uses the logical-circuit name string as its key. Tests
 /// that call `Random::GenerateRandomUniformCliffordCircuit` for a fixed name each run
 /// would otherwise read stale products from a previous run.
 ///
-/// @param encodingScheme The full encoding id; retained for call-site symmetry.
-/// @param circuitConfigName The `circuitLayouts` key (e.g. `RandomUniformClifford_Ideal`).
+/// @param circuitConfigName The `circuitLayouts` key (e.g. `RandomUniformClifford_Noisy`).
 ////////////////////////////////////////////////////////////
-static void TestEncodingClinrRemoveCliNRStabilizerCacheForEncodingAndCircuitName(
-    const std::string& encodingScheme,
-    const std::string& circuitConfigName) {
-  (void)encodingScheme;
-  const std::filesystem::path path = GetEncodingsPath() / "CliNR" / FilesystemPathSanitizer(circuitConfigName);
+static void TestEncodingClinrRemoveCliNRStabilizerCache(const std::string& circuitConfigName) {
+  const std::filesystem::path path = GetEncodingsPath() / "CliNR" / SanitizeFilenameToken(circuitConfigName);
   std::error_code ec;
   (void)std::filesystem::remove_all(path, ec);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Same as @ref TestEncodingClinrRemoveCliNRStabilizerCacheForEncodingAndCircuitName for each
-///        encoding in `encodingSchemes`.
+/// @brief Writes fault-sweep data and renders it as a Portable Network Graphics (PNG) image under `RESULTS_PATH`.
 ///
-/// @param encodingSchemes Identifiers controlling repeated calls; each call removes the same circuit directory.
-/// @param circuitConfigName Logical-circuit key used in each cache path.
-////////////////////////////////////////////////////////////
-static void TestEncodingClinrRemoveCliNRStabilizerCacheForSchemesAndCircuitName(
-    const std::vector<std::string>& encodingSchemes,
-    const std::string& circuitConfigName) {
-  for (const auto& scheme : encodingSchemes) {
-    TestEncodingClinrRemoveCliNRStabilizerCacheForEncodingAndCircuitName(scheme, circuitConfigName);
-  }
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Writes fault-sweep data and, when gnuplot is available, renders a PNG under `RESULTS_PATH`.
-///
-/// Emits tabular data under `Visualizations/TestSweeps/<testName>/<sanitizedEncoding>/` and invokes
-/// gnuplot for `FaultCount_vs_Expectation.png` when points are non-empty.
+/// Emits tabular data under `Visualizations/TestSweeps/<testName>/<sanitizedEncoding>/` and, when points are
+/// non-empty, renders `FaultCount_vs_Expectation.png` with gnuplot.
 ///
 /// @param testName Subdirectory name grouping related sweep plots.
 /// @param encodingScheme CliNR encoding identifier; sanitized for the output path.
 /// @param points Ordered sweep coordinates with statistics per fault count.
-/// @throws std::runtime_error If the data file cannot be opened for write.
+/// @throws std::runtime_error If the data file cannot be opened for write or gnuplot fails.
 ////////////////////////////////////////////////////////////
 static void TestEncodingClinrExportFaultSweepArtifacts(
     const std::string& testName,
@@ -390,7 +379,7 @@ static void TestEncodingClinrExportFaultSweepArtifacts(
   }
   stream.close();
 
-  if (!TestEncodingClinrGnuplotAvailableForTests() || points.empty()) {
+  if (points.empty()) {
     return;
   }
 
@@ -426,15 +415,16 @@ static void TestEncodingClinrExportFaultSweepArtifacts(
 }
 
 ////////////////////////////////////////////////////////////
+/// @class CliNREncodingStabilizerFileTest
 /// @brief Temporary directory for `CliNR` stabilizer file read/write tests.
 ////////////////////////////////////////////////////////////
 class CliNREncodingStabilizerFileTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Initialize the per-test fixtures and test environment.
+    /// @brief Initializes the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      testDir = std::filesystem::temp_directory_path() / "FaultSimCliNRStabilizerFileTest";
+      testDir = GetTestScratchPath() / "FaultSimCliNRStabilizerFileTest";
       std::filesystem::remove_all(testDir);
       std::filesystem::create_directories(testDir);
       priorResourcesPath = RESOURCES_PATH;
@@ -443,7 +433,7 @@ class CliNREncodingStabilizerFileTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Release per-test fixtures and restore the saved test environment.
+    /// @brief Releases per-test fixtures and restores the saved test environment.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
       std::filesystem::remove_all(testDir);
@@ -535,7 +525,7 @@ TEST_F(CliNREncodingStabilizerFileTest, StabilizerFileReadEmptyCountNoRecords) {
 TEST_F(CliNREncodingStabilizerFileTest, ClearCacheLoadsSavedRandomStabilizers) {
   const std::string encodingScheme = "CliNR(1|1)";
   const std::string circuitId = "CliNRClearCacheSavedStabilizer";
-  const std::filesystem::path stabilizerPath = GetEncodingsPath() / "CliNR" / FilesystemPathSanitizer(circuitId) /
+  const std::filesystem::path stabilizerPath = GetEncodingsPath() / "CliNR" / SanitizeFilenameToken(circuitId) /
       "NumSubcircuits_1" / "RandomStabilizerSet_1" / "Subcircuit_0.bin";
 
   const CircuitLayout circuitLayout = TestEncodingClinrBuildRegisterWideIdentityBody(1, 2);
@@ -546,12 +536,12 @@ TEST_F(CliNREncodingStabilizerFileTest, ClearCacheLoadsSavedRandomStabilizers) {
 
   const bool priorResetCache = RESET_CACHE;
   Noise noise("Depolarizing", {1e-3, 1e-3, 1});
-  Encoding initial(encodingScheme, "StabilizerState");
+  Encoding initial(encodingScheme);
   initial().Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
   const auto savedStabilizers = dynamic_cast<const CliNR&>(initial()).GetPostEntangledRandomStabilizers(0);
   ASSERT_TRUE(std::filesystem::exists(stabilizerPath));
   RESET_CACHE = true;
-  Encoding encoding(encodingScheme, "StabilizerState");
+  Encoding encoding(encodingScheme);
   encoding().Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
   RESET_CACHE = priorResetCache;
 
@@ -578,36 +568,49 @@ TEST_F(CliNREncodingStabilizerFileTest, CircuitBasisMismatchRejectsCachedChecks)
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Clear-data CliNR regenerates saved random stabilizers.
+/// @brief A valid cached set different from the identity-derived one loads unchanged without clear-data, and
+///        clear-data CliNR replaces it with the identity-derived set.
 ////////////////////////////////////////////////////////////
 TEST_F(CliNREncodingStabilizerFileTest, ClearDataCliNRRegeneratesSavedRandomStabilizers) {
   const auto priorTargets = CLEAR_DATA_TARGETS;
   const std::string encodingScheme = "CliNR(1|2)";
   const std::string circuitId = "CliNRClearDataSavedStabilizer";
-  const std::filesystem::path stabilizerPath = GetEncodingsPath() / "CliNR" / FilesystemPathSanitizer(circuitId) /
+  const std::filesystem::path stabilizerPath = GetEncodingsPath() / "CliNR" / SanitizeFilenameToken(circuitId) /
       "NumSubcircuits_1" / "RandomStabilizerSet_2" / "Subcircuit_0.bin";
 
-  PauliOperator savedStabilizer;
-  savedStabilizer.first = false;
-  savedStabilizer.second[QubitCoordinates{99, 99}] = 'Z';
-  const std::vector<PauliOperator> savedStabilizers = {savedStabilizer};
-  CliNR::WriteStabilizersToFile(stabilizerPath, savedStabilizers);
-
-  const CircuitLayout circuitLayout = TestEncodingClinrBuildRegisterWideIdentityBody(1, 2);
-  std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, circuitLayout}};
-  PauliEigenstate init;
-  init[{0}] = {'Z', true};
-  CircuitConfigurationMap initObs = {{init, {{PauliOperator{false, {}}, circuitId}}}};
+  const CircuitLayout circuitLayout = TestEncodingClinrBuildRegisterWideIdentityBody(4, 2);
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, circuitLayout}};
+  const CircuitConfigurationMap initObs = {{PauliEigenstate{}, {{PauliOperator{false, {}}, circuitId}}}};
+  Noise noise("Depolarizing", {1e-3, 1e-3, 1});
+  const auto LoadChecks = [&]() {
+    Encoding encoding(encodingScheme);
+    encoding().Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
+    return dynamic_cast<const CliNR&>(encoding()).GetPostEntangledRandomStabilizers(0);
+  };
 
   CLEAR_DATA_TARGETS.clear();
-  CLEAR_DATA_TARGETS.insert("CliNR");
-  Encoding encoding(encodingScheme, "StabilizerState");
-  Noise noise("Depolarizing", {1e-3, 1e-3, 1});
-  encoding().Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
-  CLEAR_DATA_TARGETS = priorTargets;
+  const std::vector<PauliOperator> derived = LoadChecks();
+  ASSERT_TRUE(std::filesystem::exists(stabilizerPath));
+  const std::vector<PauliOperator> records = CliNR::ReadStabilizersFromFile(stabilizerPath);
+  ASSERT_GT(records.size(), derived.size());
+  const std::vector<PauliOperator> generators(records.begin(), records.end() - derived.size());
+  std::vector<PauliOperator> replaced;
+  for (const auto& generator : generators) {
+    if (replaced.size() < derived.size() && std::find(derived.begin(), derived.end(), generator) == derived.end()) {
+      replaced.push_back(generator);
+    }
+  }
+  ASSERT_EQ(replaced.size(), derived.size());
+  CliNR::WriteStabilizersToFile(stabilizerPath, replaced, generators);
 
-  const auto& clinr = dynamic_cast<const CliNR&>(encoding());
-  EXPECT_NE(clinr.GetPostEntangledRandomStabilizers(0), savedStabilizers);
+  EXPECT_EQ(LoadChecks(), replaced);
+  EXPECT_EQ(CliNR::ReadStabilizersFromFile(stabilizerPath, generators), replaced);
+
+  CLEAR_DATA_TARGETS.insert("CliNR");
+  const std::vector<PauliOperator> cleared = LoadChecks();
+  CLEAR_DATA_TARGETS = priorTargets;
+  EXPECT_EQ(cleared, derived);
+  EXPECT_EQ(CliNR::ReadStabilizersFromFile(stabilizerPath, generators), derived);
 }
 
 ////////////////////////////////////////////////////////////
@@ -616,7 +619,7 @@ TEST_F(CliNREncodingStabilizerFileTest, ClearDataCliNRRegeneratesSavedRandomStab
 TEST_F(CliNREncodingStabilizerFileTest, WrongCachedStabilizerCountRegenerates) {
   const std::string encodingScheme = "CliNR(1|3)";
   const std::string circuitId = "CliNRWrongCachedStabilizerCount";
-  const std::filesystem::path stabilizerPath = GetEncodingsPath() / "CliNR" / FilesystemPathSanitizer(circuitId) /
+  const std::filesystem::path stabilizerPath = GetEncodingsPath() / "CliNR" / SanitizeFilenameToken(circuitId) /
       "NumSubcircuits_1" / "RandomStabilizerSet_3" / "Subcircuit_0.bin";
 
   const std::vector<PauliOperator> wrongCountStabilizers = {
@@ -627,28 +630,27 @@ TEST_F(CliNREncodingStabilizerFileTest, WrongCachedStabilizerCountRegenerates) {
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, circuitLayout}};
   const CircuitConfigurationMap initObs = {{PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
 
-  Encoding encoding(encodingScheme, "StabilizerState");
+  Encoding encoding(encodingScheme);
   Noise noise("Depolarizing", {1e-3, 1e-3, 1});
   encoding().Initialize(circuitLayouts, initObs, noise, false, false, "StabilizerState");
 
   const auto& clinr = dynamic_cast<const CliNR&>(encoding());
   EXPECT_EQ(clinr.GetPostEntangledRandomStabilizers(0).size(), 1);
   EXPECT_NE(clinr.GetPostEntangledRandomStabilizers(0), wrongCountStabilizers);
-  TestEncodingClinrRemoveCliNRStabilizerCacheForEncodingAndCircuitName(encodingScheme, circuitId);
+  TestEncodingClinrRemoveCliNRStabilizerCache(circuitId);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test CliNR construction and identifier parsing
+/// @brief Tests CliNR construction and identifier parsing
 ////////////////////////////////////////////////////////////
 TEST(CliNREncoding, ConstructionAndIdentifier) {
   // Integral floating-point text is accepted for a concrete subcircuit count.
   EXPECT_NO_THROW({ Encoding enc("CliNR(1.0|1)"); });
 
   std::string id = Encoding::ConstructEncodingIdentifier("CliNR(1.0)");
-  // It should be formatted as CliNR(<normalized double>)
   auto [type, args] = ParseParameterizedIdentifier(id);
   EXPECT_EQ(type, "CliNR");
-  // args string is normalized as "<overhead>|<stabilizer-set>"; check each part.
+  // The arguments are normalized as "<overhead>|1:<number of stabilizer sets>"; check each part.
   ASSERT_FALSE(args.empty());
   const auto [overheadToken, stabilizerSetToken] = SplitStringFirstDelimiter(args, '|');
   EXPECT_NO_THROW({ (void)ParseFloatingPoint(overheadToken, "CliNR normalized overhead"); });
@@ -659,7 +661,7 @@ TEST(CliNREncoding, ConstructionAndIdentifier) {
 /// @brief `Encoding("CliNR(...)")` only accepts a single stabilizer index; bare overhead
 ///        (implicit multi-index sweep) and explicit `|a:b` ranges are rejected at construction.
 ////////////////////////////////////////////////////////////
-TEST(CliNREncoding, ConstructorRejectsUnparameterizedOrRange) {
+TEST(CliNREncoding, ConstructorRejectsParentIdentifiers) {
   EXPECT_THROW(Encoding("CliNR(2.0)"), std::invalid_argument);
   EXPECT_THROW(Encoding("CliNR(2.0|1:5)"), std::invalid_argument);
   EXPECT_NO_THROW({
@@ -678,7 +680,7 @@ TEST(CliNREncoding, NormalizeArgumentFormatIdempotent) {
   const std::string one = CliNR::NormalizeArgumentFormat("2.0|1");
   const std::string two = CliNR::NormalizeArgumentFormat(one);
   EXPECT_EQ(one, two);
-  EXPECT_EQ(one.find('|'), one.rfind('|')) << "single k form should not introduce a range";
+  EXPECT_EQ(one.find('|'), one.rfind('|')) << "a concrete t|i identifier should not gain a range";
 }
 
 ////////////////////////////////////////////////////////////
@@ -696,7 +698,7 @@ TEST(CliNREncoding, AggregateDataUniformAverage) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify aggregate data throws when no common x grid.
+/// @brief Verifies aggregate data throws when no common x grid.
 ////////////////////////////////////////////////////////////
 TEST(CliNREncoding, AggregateDataThrowsWhenNoCommonXGrid) {
   std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
@@ -707,7 +709,7 @@ TEST(CliNREncoding, AggregateDataThrowsWhenNoCommonXGrid) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify aggregate data rejects incomplete stabilizer set group.
+/// @brief Verifies aggregate data rejects incomplete stabilizer set group.
 ////////////////////////////////////////////////////////////
 TEST(CliNREncoding, AggregateDataRejectsIncompleteStabilizerSetGroup) {
   const std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults = {
@@ -717,7 +719,7 @@ TEST(CliNREncoding, AggregateDataRejectsIncompleteStabilizerSetGroup) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify aggregate data requires intermediate subcircuit groups.
+/// @brief Verifies aggregate data requires intermediate subcircuit groups.
 ////////////////////////////////////////////////////////////
 TEST(CliNREncoding, AggregateDataRequiresIntermediateSubcircuitGroups) {
   const std::string circuitConfig = "Random(Brickwork|2|2|92001)";
@@ -732,7 +734,7 @@ TEST(CliNREncoding, AggregateDataRequiresIntermediateSubcircuitGroups) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief CliNR aggregation can derive component variances from CI-only tables.
+/// @brief CliNR aggregation can derive component variances from tables that hold only confidence intervals (CIs).
 ////////////////////////////////////////////////////////////
 TEST(CliNREncoding, AggregateDataReconstructsCIFromCIOnlyInputs) {
   std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
@@ -752,12 +754,13 @@ TEST(CliNREncoding, AggregateDataReconstructsCIFromCIOnlyInputs) {
   ASSERT_EQ(out.size(), 4u);
   ASSERT_EQ(out[0].size(), 1u);
   EXPECT_DOUBLE_EQ(out[1][0], expectedMean);
-  EXPECT_NEAR(out[2][0], expectedMean - expectedHalfCI, 1e-12);
-  EXPECT_NEAR(out[3][0], expectedMean + expectedHalfCI, 1e-12);
+  EXPECT_NEAR(out[2][0], expectedMean - expectedHalfCI, AGGREGATED_BOUND_TOLERANCE);
+  EXPECT_NEAR(out[3][0], expectedMean + expectedHalfCI, AGGREGATED_BOUND_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Parent aggregation selects the fitted/raw component group required at each physical point.
+/// @brief Parent aggregation takes each physical-metric value from the subcircuit count that the parent overhead
+/// requires there.
 ////////////////////////////////////////////////////////////
 TEST(CliNREncoding, AggregateDataSelectsNumSubcircuitsPerPhysicalMetricValue) {
   const std::string circuitConfig = "Random(Brickwork|2|2|92001)";
@@ -792,7 +795,7 @@ TEST(CliNREncoding, InitializeRequiresExactlyOneCircuitLayout) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test CliNR run path for multiple concrete stabilizer sets.
+/// @brief Tests CliNR run path for multiple concrete stabilizer sets.
 ////////////////////////////////////////////////////////////
 TEST(CliNREncoding, MultipleCliNRStabilizerSetsIdealCaseAlwaysUnityExpectation) {
   std::vector<std::size_t> qubitCounts = {5, 10, 15, 20};
@@ -801,9 +804,9 @@ TEST(CliNREncoding, MultipleCliNRStabilizerSetsIdealCaseAlwaysUnityExpectation) 
       SCOPED_TRACE("encodingScheme=" + encodingScheme);
 
       for (std::size_t shot = 0; shot < 10; ++shot) {
-        const std::string circuitConfig =
-            "Random(Uniform|" + std::to_string(qubitCount) + "|" + std::to_string(qubitCount * 2) + "|1)";
-        TestEncodingClinrRemoveCliNRStabilizerCacheForSchemesAndCircuitName(CliNREncodingSchemes(), circuitConfig);
+        const std::string circuitConfig = "Random(Uniform|" + std::to_string(qubitCount) + "|" +
+            std::to_string(qubitCount * 2) + "|1|" + std::to_string(shot) + ")";
+        TestEncodingClinrRemoveCliNRStabilizerCache(circuitConfig);
 
         std::tuple<double, double, std::size_t> noiseRange{1e-3, 1e-3, 1};
         Noise noise("Depolarizing", noiseRange);
@@ -811,7 +814,9 @@ TEST(CliNREncoding, MultipleCliNRStabilizerSetsIdealCaseAlwaysUnityExpectation) 
 
         Encoding enc(encodingScheme);
         const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-            {circuitConfig, Random::GenerateRandomUniformCliffordCircuit(qubitCount, qubitCount * 2, true)}};
+            {circuitConfig,
+             Random::GenerateRandomUniformCliffordCircuit(
+                 qubitCount, qubitCount * 2, true, DeriveSeed(circuitConfig))}};
         const CircuitConfigurationMap initObsConfigs = {{PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
 
         EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObsConfigs, noise, false, false); });
@@ -878,7 +883,7 @@ TEST(CliNREncoding, RejectionsPreserveAllObservableRecipients) {
 ////////////////////////////////////////////////////////////
 TEST(CliNREncoding, NoisyCaseNotAlwaysUnityExpectation) {
   const std::string circuitConfig = "RandomUniformClifford_Noisy";
-  TestEncodingClinrRemoveCliNRStabilizerCacheForSchemesAndCircuitName(CliNREncodingSchemes(), circuitConfig);
+  TestEncodingClinrRemoveCliNRStabilizerCache(circuitConfig);
   for (const auto& encodingScheme : CliNREncodingSchemes()) {
     SCOPED_TRACE("encodingScheme=" + encodingScheme);
     std::tuple<double, double, std::size_t> noiseRange{1e-2, 1e-2, 1};
@@ -888,7 +893,7 @@ TEST(CliNREncoding, NoisyCaseNotAlwaysUnityExpectation) {
 
     Encoding enc(encodingScheme);
     const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-        {circuitConfig, Random::GenerateRandomUniformCliffordCircuit(5, 12, true)}};
+        {circuitConfig, Random::GenerateRandomUniformCliffordCircuit(5, 12, true, DeriveSeed(circuitConfig))}};
     const CircuitConfigurationMap initObsConfigs = {{PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
 
     EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObsConfigs, noise, false, false); });
@@ -922,13 +927,13 @@ TEST(CliNREncoding, NoisyCaseNotAlwaysUnityExpectation) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Sweep fault count and ensure runs do not throw across the range.
+/// @brief Sweeps fault count and ensures runs do not throw across the range.
 ///
 /// Zero-fault shots are always accepted. A shot without an accepted trial must have used every allowed attempt.
 ////////////////////////////////////////////////////////////
 TEST(CliNREncoding, FaultCountSweepNoBreaks) {
   const std::string circuitConfig = "RandomUniformClifford_SweepNoBreaks";
-  TestEncodingClinrRemoveCliNRStabilizerCacheForSchemesAndCircuitName(CliNREncodingSchemes(), circuitConfig);
+  TestEncodingClinrRemoveCliNRStabilizerCache(circuitConfig);
   for (const auto& encodingScheme : CliNREncodingSchemes()) {
     SCOPED_TRACE("encodingScheme=" + encodingScheme);
     std::tuple<double, double, std::size_t> noiseRange{1e-3, 1e-3, 1};
@@ -936,7 +941,7 @@ TEST(CliNREncoding, FaultCountSweepNoBreaks) {
 
     Encoding enc(encodingScheme);
     const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
-        {circuitConfig, Random::GenerateRandomUniformCliffordCircuit(5, 12, true)}};
+        {circuitConfig, Random::GenerateRandomUniformCliffordCircuit(5, 12, true, DeriveSeed(circuitConfig))}};
     const CircuitConfigurationMap initObsConfigs = {{PauliEigenstate{}, {{PauliOperator{}, circuitConfig}}}};
 
     EXPECT_NO_THROW({ enc().Initialize(circuitLayouts, initObsConfigs, noise, false, false); });
@@ -971,14 +976,14 @@ TEST(CliNREncoding, FaultCountSweepNoBreaks) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Bound the final mean and linear slope across a sampled fault-count sweep.
+/// @brief Bounds the final mean and linear slope across a sampled fault-count sweep.
 ///
 /// The identity body is fixed; stabilizer selection and fault samples remain random.
 /// These bounds do not require monotonic decay between consecutive fault counts.
 ////////////////////////////////////////////////////////////
 TEST(CliNREncoding, FaultCountSweepBoundsFinalMeanAndFittedSlope) {
   const std::string circuitConfig = "FaultSweep_Gradual_RegisterIdentity";
-  TestEncodingClinrRemoveCliNRStabilizerCacheForSchemesAndCircuitName(CliNREncodingSchemes(), circuitConfig);
+  TestEncodingClinrRemoveCliNRStabilizerCache(circuitConfig);
   for (const auto& encodingScheme : CliNREncodingSchemes()) {
     SCOPED_TRACE("encodingScheme=" + encodingScheme);
     std::tuple<double, double, std::size_t> noiseRange{2e-3, 2e-3, 1};
@@ -1042,7 +1047,7 @@ TEST(CliNREncoding, FaultCountSweepBoundsFinalMeanAndFittedSlope) {
     ASSERT_FALSE(sweepPoints.empty());
     EXPECT_NO_THROW({
       TestEncodingClinrExportFaultSweepArtifacts(
-          "CliNREncoding_FaultCountSweepShowsGradualExpectationDecrease", encodingScheme, sweepPoints);
+          "CliNREncoding_FaultCountSweepBoundsFinalMeanAndFittedSlope", encodingScheme, sweepPoints);
     });
 
     std::vector<double> averageExpectations;
@@ -1053,7 +1058,7 @@ TEST(CliNREncoding, FaultCountSweepBoundsFinalMeanAndFittedSlope) {
 
     const double baseline = averageExpectations.front();
     const double finalValue = averageExpectations.back();
-    EXPECT_LE(finalValue, baseline + 0.05);
+    EXPECT_LE(finalValue, baseline + FAULT_SWEEP_FINAL_MEAN_SLACK);
 
     double sumX = 0.0;
     double sumY = 0.0;
@@ -1071,7 +1076,7 @@ TEST(CliNREncoding, FaultCountSweepBoundsFinalMeanAndFittedSlope) {
     const double denom = n * sumXX - sumX * sumX;
     ASSERT_GT(denom, 0.0);
     const double slope = (n * sumXY - sumX * sumY) / denom;
-    EXPECT_LE(slope, 0.01);
+    EXPECT_LE(slope, FAULT_SWEEP_MAXIMUM_SLOPE);
   }
 }
 
@@ -1081,7 +1086,7 @@ TEST(CliNREncoding, FaultCountSweepBoundsFinalMeanAndFittedSlope) {
 class CliNRSimulatorBackendTest : public ::testing::TestWithParam<std::string> {};
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify a three-qubit identity memory circuit across simulator backends.
+/// @brief Verifies a three-qubit identity memory circuit across simulator backends.
 ////////////////////////////////////////////////////////////
 TEST_P(CliNRSimulatorBackendTest, SmallMemoryCircuitAllBackends) {
   const std::string& simulatorIdentifier = GetParam();
@@ -1092,8 +1097,6 @@ TEST_P(CliNRSimulatorBackendTest, SmallMemoryCircuitAllBackends) {
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   CircuitConfigurationMap initObs;
-  std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
-  std::unordered_map<std::string, int> circuitInfo;
 
   circuitLayouts[circuitId] = TestEncodingClinrBuildRegisterWideIdentityBody(numQubits, 2);
   PauliEigenstate init;
@@ -1101,15 +1104,10 @@ TEST_P(CliNRSimulatorBackendTest, SmallMemoryCircuitAllBackends) {
     init[{static_cast<std::uint16_t>(q)}] = {'Z', true};
   }
   initObs[init] = {{PauliOperator{false, {}}, circuitId}};
-  logicalQubits[circuitId] = {};
-  for (std::size_t q = 0; q < numQubits; ++q) {
-    logicalQubits[circuitId].push_back({{static_cast<std::uint16_t>(q)}});
-  }
-  circuitInfo[circuitId] = numQubits;
 
-  TestEncodingClinrRemoveCliNRStabilizerCacheForEncodingAndCircuitName(encodingScheme, circuitId);
+  TestEncodingClinrRemoveCliNRStabilizerCache(circuitId);
 
-  Encoding encoding(encodingScheme, simulatorIdentifier);
+  Encoding encoding(encodingScheme);
   Noise noise(noiseScheme, {1e-3, 1e-3, 1});
   encoding().Initialize(circuitLayouts, initObs, noise, false, false, simulatorIdentifier);
   noise.localization().Initialize(encoding, noise);
@@ -1121,7 +1119,7 @@ TEST_P(CliNRSimulatorBackendTest, SmallMemoryCircuitAllBackends) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Register all selectable simulator backends for the CliNR contract.
+/// @brief Registers all selectable simulator backends for the CliNR contract.
 ////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(
     AllSimulatorBackends,
@@ -1129,7 +1127,7 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values("StabilizerState", "StateVector", "DensityMatrix", "FrameFactoredStateVector"));
 
 ////////////////////////////////////////////////////////////
-/// @brief Serialize sorted coordinate/axis terms while deliberately ignoring the global sign.
+/// @brief Serializes sorted coordinate/axis terms while deliberately ignoring the global sign.
 ///
 /// @param pauli Pauli operator to serialize.
 /// @return Unsigned canonical Pauli comparison string.
@@ -1159,7 +1157,7 @@ static std::string TestEncodingClinrSerializePauliOperator(const PauliOperator& 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Canonicalize stabilizer generators for order-independent comparison.
+/// @brief Canonicalizes stabilizer generators for order-independent comparison.
 ///
 /// @param state Simulator state to inspect or evolve.
 /// @return Multiset of generator strings; this fixture's serializer ignores global signs.
@@ -1173,7 +1171,7 @@ static std::multiset<std::string> TestEncodingClinrStabilizerGeneratorsMultiset(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Reset and entangle the resource qubits in blocks 1 and 2.
+/// @brief Resets and entangles the resource qubits in blocks 1 and 2.
 ///
 /// @param logicalQubit Logical coordinate.
 /// @return Bell-resource preparation for one logical coordinate.
@@ -1191,7 +1189,7 @@ static CircuitLayout TestEncodingClinrBuildOneLogicalBellPrep(const QubitCoordin
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Apply the Bell-basis transform and measure blocks 0 and 1.
+/// @brief Applies the Bell-basis transform and measures blocks 0 and 1.
 ///
 /// @param logicalQubit Logical coordinate.
 /// @return Teleportation measurement circuit without the correction.
@@ -1209,7 +1207,7 @@ static CircuitLayout TestEncodingClinrBuildOneLogicalTeleport(const QubitCoordin
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Apply propagated Z/X corrections for negative block-0/block-1 outcomes.
+/// @brief Applies propagated Z/X corrections for negative block-0/block-1 outcomes.
 ///
 /// @param propagatedPaulis Propagated Z and X correction operators, in that order.
 /// @param block0MeasurementOutcome Block-0 measurement eigenvalue (+1 or -1).
@@ -1238,7 +1236,7 @@ static CircuitLayout TestEncodingClinrBuildPropagatedCorrectionCircuit(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Compare unsigned stabilizer generators after propagated and sandwich corrections.
+/// @brief Compares unsigned stabilizer generators after propagated and sandwich corrections.
 ////////////////////////////////////////////////////////////
 TEST(CliNRPropagatedCorrection, PropagatedCircuitMatchesUnsignedPauliActionOfThreeStepSandwich) {
   const QubitCoordinates logicalQubit{{0}};
@@ -1367,7 +1365,7 @@ static std::size_t TestEncodingClinrCountCliNRSubcircuits(
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, circuitLayout}};
   const CircuitConfigurationMap initObsConfigs = {{PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
 
-  TestEncodingClinrRemoveCliNRStabilizerCacheForEncodingAndCircuitName(encodingScheme, circuitId);
+  TestEncodingClinrRemoveCliNRStabilizerCache(circuitId);
   encoding().Initialize(circuitLayouts, initObsConfigs, noise, false, false);
 
   const auto& clinr = dynamic_cast<const CliNR&>(encoding());
@@ -1397,6 +1395,8 @@ static CircuitLayout TestEncodingClinrBuildSequentialGateCountCircuit(std::size_
 /// @param state Simulator whose measurement register contains stabilizer-check outcomes.
 /// @param numStabilizers Number of trailing stabilizer measurements to read.
 /// @return Sign vector in stabilizer-index order.
+/// @throws std::runtime_error If the measurement register is empty, a check-qubit outcome is missing or ambiguous, or
+///         the number of signs differs from @p numStabilizers.
 ////////////////////////////////////////////////////////////
 static std::vector<std::int8_t> TestEncodingClinrExtractStabilizerCheckSigns(
     const Simulator& state,
@@ -1478,7 +1478,7 @@ static PauliOperator TestEncodingClinrBuildInjectedPauliOperator(const QubitCoor
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Computes the binary symplectic rank of Pauli operators over GF(2).
+/// @brief Computes the binary symplectic rank of Pauli operators over the two-element Galois field GF(2).
 ///
 /// Operator signs are intentionally ignored because stabilizer independence depends only on
 /// the binary X/Z support vectors.
@@ -1585,6 +1585,133 @@ TEST_F(CliNREncodingStabilizerFileTest, RandomizedBellBasesReachGeneratedSets) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Recomputes one subcircuit's random checks from its signed Bell basis and its generation identity.
+///
+/// Pairs each generator with block-1 X with the generator with block-1 Z on the same logical qubit, in coordinate
+/// order, picks one of the bases {XX, ZZ}, {-YY, ZZ} and {XX, -YY} with DrawIndex(), and samples the checks with
+/// PickRandomStabilizers(), all from one std::mt19937_64 engine seeded with DeriveSeed() of @p identity.
+///
+/// @param generators Post-entangled Bell generators, as stored before the checks in the cache file.
+/// @param checkCount Number of checks to draw.
+/// @param identity Generation identity text `CliNR(t|i)|j|c` for subcircuit index j and circuit identifier c.
+/// @return Expected checks in measurement order.
+////////////////////////////////////////////////////////////
+static std::vector<PauliOperator> TestEncodingClinrReferenceRandomStabilizers(
+    const std::vector<PauliOperator>& generators,
+    std::size_t checkCount,
+    const std::string& identity) {
+  constexpr std::size_t basisCount = 3;
+  std::map<QubitCoordinates, std::pair<PauliOperator, PauliOperator>> generatorPairs;
+  for (const auto& generator : generators) {
+    for (const auto& [qubit, pauli] : generator.second) {
+      if (qubit.empty() || qubit.back() != 1) {
+        continue;
+      }
+      QubitCoordinates logicalQubit = qubit;
+      logicalQubit.pop_back();
+      if (pauli == 'X') {
+        generatorPairs[logicalQubit].first = generator;
+      } else {
+        generatorPairs[logicalQubit].second = generator;
+      }
+    }
+  }
+  std::mt19937_64 engine(DeriveSeed(identity));
+  std::vector<PauliOperator> basis;
+  for (const auto& [logicalQubit, generatorPair] : generatorPairs) {
+    (void)logicalQubit;
+    const PauliOperator product = MultiplyPauliOperators(generatorPair.first, generatorPair.second);
+    const std::size_t choice = DrawIndex(engine, basisCount);
+    basis.push_back((choice == 1) ? product : generatorPair.first);
+    basis.push_back((choice == 2) ? product : generatorPair.second);
+  }
+  return PickRandomStabilizers(basis, checkCount, engine);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Random checks follow from the identity `CliNR(t|i)|j|c` (subcircuit index j, circuit identifier c) alone:
+///        they match an independent recomputation from that identity, are rebuilt unchanged after the cache is
+///        deleted, and the cache writes leave no temporary file beside the cache files.
+////////////////////////////////////////////////////////////
+TEST_F(CliNREncodingStabilizerFileTest, RandomStabilizersFollowFromTheirIdentity) {
+  const std::string encodingScheme = "CliNR(2|1)";
+  const std::string circuitId = "CliNRIdentityDerivedStabilizers";
+  const std::filesystem::path circuitCacheDirectory = GetEncodingsPath() / "CliNR" / SanitizeFilenameToken(circuitId);
+  const std::filesystem::path setDirectory = circuitCacheDirectory / "NumSubcircuits_2" / "RandomStabilizerSet_1";
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+      {circuitId, TestEncodingClinrBuildSequentialGateCountCircuit(4, 32)}};
+  const CircuitConfigurationMap initObsConfigs = {{PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
+  Noise noise("Depolarizing", {1e-4, 1e-4, 1});
+  const auto LoadChecks = [&]() {
+    Encoding encoding(encodingScheme);
+    encoding().Initialize(circuitLayouts, initObsConfigs, noise, false, false);
+    const auto& clinr = dynamic_cast<const CliNR&>(encoding());
+    return std::vector<std::vector<PauliOperator>>{
+        clinr.GetPostEntangledRandomStabilizers(0), clinr.GetPostEntangledRandomStabilizers(1)};
+  };
+
+  const auto generated = LoadChecks();
+  std::set<std::string> cacheFiles;
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(circuitCacheDirectory)) {
+    if (entry.is_regular_file()) {
+      cacheFiles.insert(std::filesystem::relative(entry.path(), setDirectory).string());
+    }
+  }
+  EXPECT_EQ(cacheFiles, (std::set<std::string>{"Subcircuit_0.bin", "Subcircuit_1.bin"}));
+  for (std::size_t subcircuitIndex = 0; subcircuitIndex < generated.size(); ++subcircuitIndex) {
+    SCOPED_TRACE(subcircuitIndex);
+    const auto& checks = generated[subcircuitIndex];
+    const auto records =
+        CliNR::ReadStabilizersFromFile(setDirectory / ("Subcircuit_" + std::to_string(subcircuitIndex) + ".bin"));
+    ASSERT_GT(records.size(), checks.size());
+    const std::vector<PauliOperator> generators(records.begin(), records.end() - checks.size());
+    EXPECT_EQ(
+        checks,
+        TestEncodingClinrReferenceRandomStabilizers(
+            generators, checks.size(), encodingScheme + "|" + std::to_string(subcircuitIndex) + "|" + circuitId));
+  }
+
+  std::filesystem::remove_all(circuitCacheDirectory);
+  EXPECT_EQ(LoadChecks(), generated);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A different stabilizer-set index gives a different set, and so does a different subcircuit index even
+///        when both subcircuits share the same signed Bell basis.
+////////////////////////////////////////////////////////////
+TEST_F(CliNREncodingStabilizerFileTest, RandomStabilizersDifferAcrossSetsAndSubcircuits) {
+  const std::string circuitId = "CliNRDistinctStabilizerIdentities";
+  const std::filesystem::path circuitCacheDirectory = GetEncodingsPath() / "CliNR" / SanitizeFilenameToken(circuitId);
+  const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {
+      {circuitId, TestEncodingClinrBuildSequentialGateCountCircuit(4, 32)}};
+  const CircuitConfigurationMap initObsConfigs = {{PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
+  Noise noise("Depolarizing", {1e-4, 1e-4, 1});
+  const auto LoadChecks = [&](const std::string& encodingScheme, std::size_t subcircuitIndex) {
+    Encoding encoding(encodingScheme);
+    encoding().Initialize(circuitLayouts, initObsConfigs, noise, false, false);
+    return dynamic_cast<const CliNR&>(encoding()).GetPostEntangledRandomStabilizers(subcircuitIndex);
+  };
+
+  EXPECT_NE(LoadChecks("CliNR(1|1)", 0), LoadChecks("CliNR(1|2)", 0));
+
+  const auto firstSubcircuit = LoadChecks("CliNR(2|1)", 0);
+  const auto secondSubcircuit = LoadChecks("CliNR(2|1)", 1);
+  const std::filesystem::path setDirectory = circuitCacheDirectory / "NumSubcircuits_2" / "RandomStabilizerSet_1";
+  const auto firstRecords = CliNR::ReadStabilizersFromFile(setDirectory / "Subcircuit_0.bin");
+  const auto secondRecords = CliNR::ReadStabilizersFromFile(setDirectory / "Subcircuit_1.bin");
+  ASSERT_GT(firstRecords.size(), firstSubcircuit.size());
+  ASSERT_EQ(secondRecords.size(), firstRecords.size());
+  // Each subcircuit applies H four times to every qubit, so both subcircuits propagate the Bell basis unchanged.
+  ASSERT_TRUE(
+      std::equal(
+          firstRecords.begin(),
+          firstRecords.end() - firstSubcircuit.size(),
+          secondRecords.begin(),
+          secondRecords.end() - secondSubcircuit.size()));
+  EXPECT_NE(firstSubcircuit, secondSubcircuit);
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Concrete CliNR identifiers use their explicit subcircuit count.
 ////////////////////////////////////////////////////////////
 TEST(CliNRSubcircuitSizing, ConcreteIdentifiersControlSubcircuitCount) {
@@ -1593,8 +1720,9 @@ TEST(CliNRSubcircuitSizing, ConcreteIdentifiersControlSubcircuitCount) {
   for (std::size_t qubitCount : {2u, 4u}) {
     const int circuitDepth = qubitCount;
     SCOPED_TRACE("qubitCount=" + std::to_string(qubitCount) + ", circuitDepth=" + std::to_string(circuitDepth));
-    const std::string circuitId = "CliNRSubcircuitMonotonicity_n" + std::to_string(qubitCount);
-    const CircuitLayout circuitLayout = Random::GenerateBrickworkCliffordCircuit(qubitCount, circuitDepth);
+    const std::string circuitId = "CliNRSubcircuitCount_n" + std::to_string(qubitCount);
+    const CircuitLayout circuitLayout =
+        Random::GenerateBrickworkCliffordCircuit(qubitCount, circuitDepth, DeriveSeed(circuitId));
 
     EXPECT_EQ(TestEncodingClinrCountCliNRSubcircuits(encodingSchemes[0], circuitId, circuitLayout), 1u);
     EXPECT_EQ(TestEncodingClinrCountCliNRSubcircuits(encodingSchemes[1], circuitId, circuitLayout), 2u);
@@ -1680,12 +1808,12 @@ TEST(CliNRSubcircuitSizing, ParameterGateCountExcludesInactiveQubits) {
   const std::unordered_map<std::string, CircuitLayout> circuitLayouts = {{circuitId, circuitLayout}};
   const CircuitConfigurationMap initObsConfigs = {{PauliEigenstate{}, {{PauliOperator{}, circuitId}}}};
 
-  TestEncodingClinrRemoveCliNRStabilizerCacheForEncodingAndCircuitName(encodingScheme, circuitId);
+  TestEncodingClinrRemoveCliNRStabilizerCache(circuitId);
   encoding().Initialize(circuitLayouts, initObsConfigs, noise, false, false);
 
   const auto& clinr = dynamic_cast<const CliNR&>(encoding());
   EXPECT_EQ(clinr.GetPostEntangledRandomStabilizers(0).size(), 2);
-  TestEncodingClinrRemoveCliNRStabilizerCacheForEncodingAndCircuitName(encodingScheme, circuitId);
+  TestEncodingClinrRemoveCliNRStabilizerCache(circuitId);
 }
 
 ////////////////////////////////////////////////////////////
@@ -1751,7 +1879,7 @@ TEST(CliNRSubcircuitSizing, ExactGateSplitAllowsEmptyTrailingChunks) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Depth splitting retains its existing whole-cycle partitioning behavior.
+/// @brief Depth splitting keeps whole cycles together.
 ////////////////////////////////////////////////////////////
 TEST(CliNRSubcircuitSizing, DepthSplitKeepsWholeCycles) {
   const CircuitLayout circuitLayout = {{{"H", {{{0}}, {{1}}, {{2}}}}}, {{"S", {{{0}}}}}, {{"H", {{{1}}}}}};
@@ -1769,7 +1897,7 @@ TEST(CliNRSubcircuitSizing, DepthSplitKeepsWholeCycles) {
 ////////////////////////////////////////////////////////////
 /// @brief Controlled-Pauli stabilizer checks flip outcomes iff injected Pauli anticommutes.
 ///
-/// Compare measured baseline signs with stored stabilizer signs, then test X/Y/Z injections
+/// Compares measured baseline signs with stored stabilizer signs, then tests X/Y/Z injections
 /// on each supported resource qubit against the corresponding anticommutation prediction.
 ////////////////////////////////////////////////////////////
 TEST(CliNRStabilizerCheck, SignFlipsIffInjectedPauliAnticommutes) {
@@ -1784,19 +1912,13 @@ TEST(CliNRStabilizerCheck, SignFlipsIffInjectedPauliAnticommutes) {
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   CircuitConfigurationMap initObs;
-  std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubitsByCircuit;
-  std::unordered_map<std::string, int> circuitInfo;
 
   circuitLayouts[circuitId] = bodyCircuit;
   initObs[PauliEigenstate{}] = {{PauliOperator{}, circuitId}};
-  for (std::size_t q = 0; q < numQubits; ++q) {
-    logicalQubitsByCircuit[circuitId].push_back({{static_cast<std::uint16_t>(q)}});
-  }
-  circuitInfo[circuitId] = numQubits;
 
-  TestEncodingClinrRemoveCliNRStabilizerCacheForEncodingAndCircuitName(encodingScheme, circuitId);
+  TestEncodingClinrRemoveCliNRStabilizerCache(circuitId);
 
-  Encoding encoding(encodingScheme, simulatorIdentifier);
+  Encoding encoding(encodingScheme);
   Noise noise(noiseScheme, {1e-3, 1e-3, 1});
   encoding().Initialize(circuitLayouts, initObs, noise, false, false, simulatorIdentifier);
   noise.localization().Initialize(encoding, noise);
@@ -1806,7 +1928,10 @@ TEST(CliNRStabilizerCheck, SignFlipsIffInjectedPauliAnticommutes) {
   const std::vector<std::size_t> subcircuitIndices = TestEncodingClinrCollectCliNRSubcircuitIndices(clinr);
   ASSERT_FALSE(subcircuitIndices.empty());
 
-  const std::vector<QubitCoordinates>& logicalQubits = logicalQubitsByCircuit.at(circuitId);
+  std::vector<QubitCoordinates> logicalQubits;
+  for (std::size_t q = 0; q < numQubits; ++q) {
+    logicalQubits.push_back({{static_cast<std::uint16_t>(q)}});
+  }
   const CircuitLayout bellPrepCircuit = CliNR::ConstructBellStatePreparationCircuit(logicalQubits);
   const int encodedQubitCount = 3 * numQubits + 1;
   const Simulator idealBlock0State = clinr.EncodeState(PauliEigenstate{}, noise, simulatorIdentifier);

@@ -4,7 +4,8 @@
 ///
 /// This file defines the runtime encoding facade. It normalizes encoding identifiers,
 /// owns the selected `EncodingBase` implementation, and delegates construction,
-/// component expansion, aggregation, initialization, and execution to registered encodings.
+/// component expansion, aggregation and model fitting to registered encodings; callers
+/// reach initialization and execution through `operator()`.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -37,7 +38,7 @@
 #include "SteaneCode.hpp"
 
 ////////////////////////////////////////////////////////////
-/// @brief Encoding submodule names accepted by dynamic encoding construction.
+/// @brief Encoding submodule names recognized as ClearData targets.
 ////////////////////////////////////////////////////////////
 inline const std::array<std::string, 6> ENCODING_SUBMODULES = {
     "FourTwoTwoCode",
@@ -57,6 +58,19 @@ inline const std::array<std::string, 6> ENCODING_SUBMODULES = {
 /// `operator()` (e.g. `encoding().Initialize(...)`), typically after circuit types have built consistent
 /// logical layouts and chosen logical-noise flags (see `CircuitBase::Setup`).
 /// It holds a unique pointer to an object derived from EncodingBase, representing the chosen encoding scheme.
+///
+/// A new encoding is registered in this file and Encoding.cpp:
+/// - its header include and its name in ENCODING_SUBMODULES;
+/// - a branch in the constructor and in ConstructEncodingIdentifier, which rejects unlisted types;
+/// - a branch in GetFidelityPredictor; simulation and collation throw "unsupported encoding" for an unlisted type;
+/// - for an encoding that rejects trials, a true result from CheckRejectionSupport and a branch in
+///   GetAcceptancePredictor, which otherwise returns one;
+/// - an entry in UsesBoundedStretchedModel when its predictor is the bounded stretched model, in
+///   UsesSignedAcceptanceProjection when its rejecting collation uses the signed accepted mass, and in
+///   GetLargeFaultFidelity when its large-fault fidelity is 0 rather than 1/2;
+/// - branches in GetComponentEncodingSchemes and AggregateData when a parent identifier expands into several runs.
+///
+/// The implementation lists the decoders it accepts as EncodingBase describes.
 ////////////////////////////////////////////////////////////
 class Encoding {
   public:
@@ -68,14 +82,16 @@ class Encoding {
     /// @param encodingScheme Concrete encoding identifier.
     /// @param request Constituent estimator observations and structural fit metadata.
     /// @return Owned predictor and cross-k paired uncertainty draws.
+    /// @throws std::invalid_argument If the encoding type is unknown or has no fidelity predictor.
     ////////////////////////////////////////////////////////////
     static FidelityPredictor GetFidelityPredictor(const std::string& encodingScheme, const FidelityFitRequest& request);
 
     ////////////////////////////////////////////////////////////
     /// @brief Whether the encoding's fidelity model is the bounded stretched model.
     ///
-    /// Such encodings receive unclipped NIS stratum means and projected P(k) fit weights; those without
-    /// rejection fit strata pooled across strengths. True for None, CliNR, RepetitionCode, SteaneCode and
+    /// Such encodings receive unclipped normalized-importance-sampling (NIS) stratum means and fit weights
+    /// projected from P(k), the probability of k sampled faults; those without rejection fit strata pooled
+    /// across strengths. True for None, Clifford Noise Reduction (CliNR), RepetitionCode, SteaneCode and
     /// RotatedSurfaceCode.
     ///
     /// @param encodingScheme Concrete encoding identifier.
@@ -86,8 +102,9 @@ class Encoding {
     ////////////////////////////////////////////////////////////
     /// @brief Whether rejecting collation projects with the signed accepted mass E[w*1_A | K=k].
     ///
-    /// True for CliNR. FourTwoTwo keeps the proposal law P(k)P(A|k), which predicts its logical
-    /// fidelity better with its protected model.
+    /// w is the trial weight, 1_A the acceptance indicator, K the sampled fault count, P(k) the fault-count
+    /// distribution and P(A|k) the acceptance probability at k. True for CliNR. FourTwoTwo uses the proposal law
+    /// P(k)P(A|k), which predicts its logical fidelity better with its protected model.
     ///
     /// @param encodingScheme Concrete encoding identifier.
     /// @return True when collation uses the signed accepted-mass projection.
@@ -97,26 +114,27 @@ class Encoding {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs an Encoding object with the specified encoding scheme.
     ///
-    /// This constructor initializes the Encoding object based on the provided
-    /// encoding scheme identifier.
+    /// Validates @p encodingScheme with ConstructEncodingIdentifier, then constructs the registered
+    /// encoding from the scheme's type and arguments.
     ///
     /// @param encodingScheme Registered encoding identifier and optional arguments.
-    /// @param simulatorIdentifier Registered quantum-simulator backend identifier.
-    /// @throws std::invalid_argument if the encoding scheme is not implemented.
+    /// @throws std::invalid_argument If the encoding type is unknown or its arguments are invalid.
     ////////////////////////////////////////////////////////////
-    Encoding(const std::string& encodingScheme, const std::string& simulatorIdentifier = "StabilizerState");
+    Encoding(const std::string& encodingScheme);
 
     ////////////////////////////////////////////////////////////
     /// @brief Filters requested decoders against an encoding's registered capabilities.
     ///
     /// Normalizes names for lookup while retaining the original spelling, order and multiplicity.
-    /// All registered MWPM modes use the encoding's MWPM family capability.
-    /// Does not initialize the encoding or construct decoders.
+    /// All registered minimum-weight perfect matching (MWPM) modes use the encoding's MWPM family capability.
+    /// Drops registered decoders the encoding does not list. Does not initialize the encoding or construct decoders.
     ///
     /// @param encoding Concrete encoding whose registered identifiers are checked.
     /// @param decoderNames Requested decoder names.
-    /// @param warnUnsupported Whether to report removed names and empty selections, including in quiet mode.
+    /// @param warnUnsupported Whether to report removed names and empty selections to standard error; the report
+    ///        prints only when Verbose() is set.
     /// @return Supported entries in their original order.
+    /// @throws std::invalid_argument If a name is not a registered decoder (Decoding::ConstructDecoderIdentifier()).
     ////////////////////////////////////////////////////////////
     static std::vector<std::string> FilterSupportedDecoders(
         const EncodingBase& encoding,
@@ -132,6 +150,7 @@ class Encoding {
     /// @param encodingScheme Name or configuration of the encoding scheme.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.
     /// @return Canonical encoding identifier.
+    /// @throws std::invalid_argument If the encoding type is unknown or its normalizer rejects the arguments.
     ////////////////////////////////////////////////////////////
     static std::string ConstructEncodingIdentifier(const std::string& encodingScheme, bool filesystemSafe = false);
 
@@ -177,7 +196,8 @@ class Encoding {
     /// Experiment::ModelData sets the onset scale kappa = lambda p / q^2, with q = E[K]/N at
     /// COHERENT_ONSET_REFERENCE_STRENGTH p.
     ///
-    /// The localization is matched on its type and level only, so multipliers and SPAM are ignored:
+    /// The localization is matched on its type and level only, so multipliers and state-preparation and
+    /// measurement (SPAM) settings are ignored:
     /// GateLevel(1|10) uses the GateLevel(1) constant.
     ///
     /// @param encodingScheme Encoding identifier.
@@ -194,8 +214,8 @@ class Encoding {
     ///
     /// Non-rejecting encodings return one. The predictor is fitted during collation;
     /// its uncertainty is not included in logical-fidelity confidence intervals.
-    /// CliNR uses its stretched-exponential model; FourTwoTwo uses shape-preserving
-    /// PCHIP interpolation with a constant extension beyond its last observation.
+    /// CliNR and FourTwoTwo use the shared stretched-exponential acceptance model
+    /// (FitStretchedAcceptance).
     ///
     /// @param encodingScheme Concrete encoding identifier; overhead sweeps must be resolved first.
     /// @param circuitConfig Concrete constituent circuit identifier.
@@ -220,11 +240,11 @@ class Encoding {
     /// @param parentEncodingScheme The parent (possibly composite) encoding string; used to select a policy.
     /// @param circuitConfig Concrete circuit whose component data is being aggregated.
     /// @param componentEncodingResults Map from each child encoding string to its data columns.
-    /// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column};
+    /// @param uncertaintyColumns Tuple of {variance column, lower confidence-interval (CI) column, upper-CI column};
     ///        use -1 for absent columns.
     /// @param confidenceLevel Confidence level used for CI/variance conversion.
     /// @return One combined matrix, or the only component matrix unchanged.
-    /// @throws std::invalid_argument If several components are supplied without a registered
+    /// @throws std::invalid_argument If zero or several components are supplied without a registered
     ///         aggregation policy.
     ////////////////////////////////////////////////////////////
     static std::vector<std::vector<double>> AggregateData(
@@ -235,16 +255,16 @@ class Encoding {
         double confidenceLevel = 95.0);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Extracts and formats sweep-factor information for encodings.
+    /// @brief Groups encodings by code family for a code-distance sweep.
     ///
-    /// This entry point is reserved for encoding sweep-factor extraction. The current
-    /// implementation does not provide a registered extraction policy and therefore
-    /// rejects every non-empty encoding list.
+    /// The distance is the largest entry of GetCodeDistances(), so a repetition code reports the
+    /// distance of the Pauli type it protects. Rotated surface codes form one family, repetition codes
+    /// group by check type and, when one is written, round count, and other codes are their own family.
     ///
-    /// @param encodingSchemes List of encoding scheme identifiers (e.g., names or configs).
-    /// @param encodingAttribute Encoding attribute to be swept (e.g., "Distance").
-    /// @return Pair of formatted attribute name and extracted encoding information when implemented.
-    /// @throws std::invalid_argument For every currently registered encoding type.
+    /// @param encodingSchemes Encoding identifiers to group.
+    /// @param encodingAttribute Swept attribute; only "Distance" is supported.
+    /// @return Pair of ("Code Distance", family -> encoding identifier -> distance).
+    /// @throws std::invalid_argument If the attribute is not "Distance" or an encoding has no code distance.
     ////////////////////////////////////////////////////////////
     static SweepFactorInfo GetRelevantEncodingInfo(
         const std::vector<std::string>& encodingSchemes,
@@ -313,7 +333,7 @@ class Encoding {
 
   private:
     ////////////////////////////////////////////////////////////
-    /// Unique pointer to the encoding implementation.
+    /// @brief Unique pointer to the encoding implementation.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<EncodingBase> encodingBase;
 };

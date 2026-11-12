@@ -4,7 +4,7 @@
 ///
 /// This file contains the implementation of the GateLevel class methods,
 /// which apply noise to explicit gates and identities, with optional encoded
-/// preparation/readout noise and no implicit waiting-idle locations.
+/// state preparation and measurement (SPAM) noise and no implicit waiting-idle locations.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -95,7 +95,6 @@ void GateLevel::Initialize(const Encoding& encoding, const Noise& noise) {
               if (physicalMetricMultiplier > 0.0) {
                 encodedLocalizedInfo.push_back({circuitLocation, channelIndex});
                 encodedLocalizedMultipliers.push_back(physicalMetricMultiplier);
-                encodedLocalizedFaultProbabilities.push_back(1.0);
               }
             }
           }

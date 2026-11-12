@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file test_steane_css_initialization.cpp
-/// @brief Verifies CSS-style Steane logical initialization (product prep + dual syndromes).
+/// @brief Verifies Calderbank-Shor-Steane (CSS)-style Steane logical initialization (product prep + dual syndromes).
 ///
 /// Checks product-state preparation followed by complementary CSS syndrome
 /// measurements. The resulting logical states are validated through stabilizers
@@ -24,12 +24,12 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// @brief Logical block identifier used by the Steane fixture.
+/// @brief Logical block identifier used by these tests.
 ////////////////////////////////////////////////////////////
 constexpr int STEANE_BLOCK_ID = 0;
 
 ////////////////////////////////////////////////////////////
-/// @brief Build an identity cycle on logical qubit {0}.
+/// @brief Builds an identity cycle on logical qubit {0}.
 ///
 /// @return One-cycle identity body.
 ////////////////////////////////////////////////////////////
@@ -38,7 +38,7 @@ static CircuitLayout TestSteaneCssInitializationBuildSingleQubitIdentityBody() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build a preparation reset followed by a one-qubit identity cycle.
+/// @brief Builds a preparation reset followed by a one-qubit identity cycle.
 ///
 /// @param prepLabel Signed Pauli preparation label.
 /// @return Two-cycle logical layout.
@@ -49,7 +49,7 @@ static CircuitLayout TestSteaneCssInitializationBuildLogicalCircuitWithResetAndI
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Construct the fixture's depolarizing noise with a zero physical parameter and zero faults.
+/// @brief Constructs a depolarizing noise object with a zero physical parameter and zero faults.
 ///
 /// @return Zero-strength noise object.
 ////////////////////////////////////////////////////////////
@@ -61,7 +61,7 @@ static Noise TestSteaneCssInitializationMakeNoiselessDepolarizing() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Convert a signed preparation label to the configured Steane block's initialization map.
+/// @brief Converts a signed preparation label to the configured Steane block's initialization map.
 ///
 /// @param prepLabel Signed Pauli preparation label.
 /// @return Preparation map; +Z uses the implicit empty representation.
@@ -78,7 +78,7 @@ static PauliEigenstate TestSteaneCssInitializationBuildLogicalPrepState(const st
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build a signed logical Pauli observable from its label.
+/// @brief Builds a signed logical Pauli observable from its label.
 ///
 /// @param pauliLabel Signed Pauli label.
 /// @return Observable acting on the configured Steane block.
@@ -90,12 +90,13 @@ static PauliOperator TestSteaneCssInitializationBuildPauliObservableFromLabel(co
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Require the encoding wrapper to hold a SteaneCode instance.
+/// @brief Requires the encoding wrapper to hold a SteaneCode instance.
 ///
-/// @param encoding Encoding wrapper used by the fixture.
-/// @return Reference to that instance; throws for another encoding type.
+/// @param encoding Encoding wrapper to inspect.
+/// @return Reference to that instance.
+/// @throws std::runtime_error If @p encoding does not hold a SteaneCode.
 ////////////////////////////////////////////////////////////
-SteaneCode& GetSteaneEncoding(Encoding& encoding) {
+static SteaneCode& GetSteaneEncoding(Encoding& encoding) {
   SteaneCode* steaneCode = dynamic_cast<SteaneCode*>(&encoding());
   if (steaneCode == nullptr) {
     throw std::runtime_error("GetSteaneEncoding: encoding is not SteaneCode");
@@ -104,10 +105,10 @@ SteaneCode& GetSteaneEncoding(Encoding& encoding) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Initialize the Steane memory fixture with configurable preparation noise.
+/// @brief Initializes a Steane memory encoding with configurable preparation noise.
 ///
-/// @param encoding Encoding wrapper used by the fixture.
-/// @param noise Noise object used by the fixture.
+/// @param encoding Encoding wrapper to initialize.
+/// @param noise Noise object whose localization and noise map are initialized.
 /// @param initializationState Logical preparation map.
 /// @param logicalBody Logical body layout.
 /// @param noisyLogicalInitialization Whether logical preparation is noisy.
@@ -131,7 +132,7 @@ static void TestSteaneCssInitializationInitializeSteaneMemoryEncoding(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check all six CSS syndrome eigenvalues.
+/// @brief Checks all six CSS syndrome eigenvalues.
 ///
 /// @param syndromeParitySigns Six CSS syndrome eigenvalues.
 /// @return True only when every sign is +1.
@@ -146,7 +147,7 @@ static bool TestSteaneCssInitializationAllSyndromeSignsPlusOne(const std::array<
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Prepare an ideal encoded Pauli eigenstate and sample its CSS checks.
+/// @brief Prepares an ideal encoded Pauli eigenstate and samples its CSS checks.
 ///
 /// @param prepLabel Signed Pauli preparation label.
 /// @return Six syndrome parity signs.
@@ -154,7 +155,7 @@ static bool TestSteaneCssInitializationAllSyndromeSignsPlusOne(const std::array<
 static std::array<std::int8_t, 6> TestSteaneCssInitializationSampleIdealCssInitializationSyndromes(
     const std::string& prepLabel) {
   const PauliEigenstate initializationState = TestSteaneCssInitializationBuildLogicalPrepState(prepLabel);
-  Encoding encoding("SteaneCode(1|1)", "StabilizerState");
+  Encoding encoding("SteaneCode(1|1)");
   Noise noise = TestSteaneCssInitializationMakeNoiselessDepolarizing();
   TestSteaneCssInitializationInitializeSteaneMemoryEncoding(
       encoding, noise, initializationState, TestSteaneCssInitializationBuildSingleQubitIdentityBody(), false);
@@ -162,7 +163,7 @@ static std::array<std::int8_t, 6> TestSteaneCssInitializationSampleIdealCssIniti
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Count target entries recorded under an operation label.
+/// @brief Counts target entries recorded under an operation label.
 ///
 /// @param layout Instruction layout to inspect or construct.
 /// @param operation Operation label to count.
@@ -182,7 +183,7 @@ static std::size_t TestSteaneCssInitializationCountOperationApplications(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check for a cycle that prepares all seven Steane data qubits.
+/// @brief Checks for a cycle that prepares all seven Steane data qubits.
 ///
 /// @param layout Instruction layout to inspect or construct.
 /// @param prepOperation Single-qubit reset operation to locate.
@@ -210,12 +211,13 @@ static bool TestSteaneCssInitializationLayoutContainsTransversalDataPrep(
 }
 
 ////////////////////////////////////////////////////////////
+/// @class SteaneCssInitializationTest
 /// @brief CSS preparation checks with redirected test resource paths.
 ////////////////////////////////////////////////////////////
 class SteaneCssInitializationTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Redirect shared test paths before this suite runs.
+    /// @brief Redirects shared test paths before this suite runs.
     ////////////////////////////////////////////////////////////
     static void SetUpTestSuite() {
       ApplyTestPathRedirects();
@@ -223,9 +225,9 @@ class SteaneCssInitializationTest : public ::testing::Test {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify ideal encode state all six Pauli labels trivial stabilizer syndromes.
+/// @brief Verifies ideal encode state all six Pauli labels trivial stabilizer syndromes.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneCssInitializationTest, IdealEncodeState_AllSixPauliLabels_TrivialStabilizerSyndromes) {
+TEST_F(SteaneCssInitializationTest, IdealEncodeStateAllSixPauliLabelsTrivialStabilizerSyndromes) {
   const std::vector<std::string> pauliLabels = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
   for (const std::string& prepLabel : pauliLabels) {
     SCOPED_TRACE("prep=" + prepLabel);
@@ -237,16 +239,16 @@ TEST_F(SteaneCssInitializationTest, IdealEncodeState_AllSixPauliLabels_TrivialSt
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify ideal run all six Pauli labels same basis fidelity one.
+/// @brief Verifies ideal run all six Pauli labels same basis fidelity one.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneCssInitializationTest, IdealRun_AllSixPauliLabels_SameBasisFidelityOne) {
+TEST_F(SteaneCssInitializationTest, IdealRunAllSixPauliLabelsSameBasisFidelityOne) {
   const std::vector<std::string> pauliLabels = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
   for (const std::string& prepLabel : pauliLabels) {
     SCOPED_TRACE("prep=" + prepLabel);
     const PauliEigenstate initializationState = TestSteaneCssInitializationBuildLogicalPrepState(prepLabel);
     const std::string circuitId = "Memory(" + prepLabel + ")";
 
-    Encoding encoding("SteaneCode(1|1)", "StabilizerState");
+    Encoding encoding("SteaneCode(1|1)");
     Noise noise = TestSteaneCssInitializationMakeNoiselessDepolarizing();
     encoding().Initialize(
         {{circuitId, TestSteaneCssInitializationBuildSingleQubitIdentityBody()}},
@@ -267,11 +269,11 @@ TEST_F(SteaneCssInitializationTest, IdealRun_AllSixPauliLabels_SameBasisFidelity
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check that explicit +Z initialization contains transversal RZ preparation and at least six MZ targets.
+/// @brief Checks that explicit +Z initialization contains transversal RZ preparation and at least six MZ targets.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusZ_HasProductPrepAndSyndromeMeasurements) {
+TEST_F(SteaneCssInitializationTest, NoisyResetCircuitPlusZHasProductPrepAndSyndromeMeasurements) {
   const PauliEigenstate initializationState = TestSteaneCssInitializationBuildLogicalPrepState("+Z");
-  Encoding encoding("SteaneCode(1|1)", "StabilizerState");
+  Encoding encoding("SteaneCode(1|1)");
   Noise noise = TestSteaneCssInitializationMakeNoiselessDepolarizing();
   TestSteaneCssInitializationInitializeSteaneMemoryEncoding(
       encoding,
@@ -292,12 +294,12 @@ TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusZ_HasProductPrepAndSyn
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check that explicit +X initialization contains transversal RX preparation and at least six MZ targets, but no
-/// transversal RZ.
+/// @brief Checks that explicit +X initialization contains transversal RX preparation and at least six MZ targets, but
+///        no transversal RZ.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusX_HasProductPrepAndSyndromeMeasurements) {
+TEST_F(SteaneCssInitializationTest, NoisyResetCircuitPlusXHasProductPrepAndSyndromeMeasurements) {
   const PauliEigenstate initializationState = TestSteaneCssInitializationBuildLogicalPrepState("+X");
-  Encoding encoding("SteaneCode(1|1)", "StabilizerState");
+  Encoding encoding("SteaneCode(1|1)");
   Noise noise = TestSteaneCssInitializationMakeNoiselessDepolarizing();
   TestSteaneCssInitializationInitializeSteaneMemoryEncoding(
       encoding,
@@ -313,11 +315,11 @@ TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusX_HasProductPrepAndSyn
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check that explicit +Y initialization contains transversal RX preparation and at least seven St targets.
+/// @brief Checks that explicit +Y initialization contains transversal RX preparation and at least seven St targets.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusY_ContainsXPrepAndStOperations) {
+TEST_F(SteaneCssInitializationTest, NoisyResetCircuitPlusYContainsXPrepAndStOperations) {
   const PauliEigenstate initializationState = TestSteaneCssInitializationBuildLogicalPrepState("+Y");
-  Encoding encoding("SteaneCode(1|1)", "StabilizerState");
+  Encoding encoding("SteaneCode(1|1)");
   Noise noise = TestSteaneCssInitializationMakeNoiselessDepolarizing();
   TestSteaneCssInitializationInitializeSteaneMemoryEncoding(
       encoding,
@@ -333,11 +335,11 @@ TEST_F(SteaneCssInitializationTest, NoisyResetCircuit_PlusY_ContainsXPrepAndStOp
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify minus z uses product one prep not transversal flip after zero.
+/// @brief Verifies minus Z uses a transversal |1> product preparation and no transversal |0> preparation.
 ////////////////////////////////////////////////////////////
-TEST_F(SteaneCssInitializationTest, MinusZ_UsesProductOnePrep_NotTransversalFlipAfterZero) {
+TEST_F(SteaneCssInitializationTest, MinusZUsesProductOnePrepWithoutTransversalZeroPrep) {
   const PauliEigenstate initializationState = TestSteaneCssInitializationBuildLogicalPrepState("-Z");
-  Encoding encoding("SteaneCode(1|1)", "StabilizerState");
+  Encoding encoding("SteaneCode(1|1)");
   Noise noise = TestSteaneCssInitializationMakeNoiselessDepolarizing();
   TestSteaneCssInitializationInitializeSteaneMemoryEncoding(
       encoding,

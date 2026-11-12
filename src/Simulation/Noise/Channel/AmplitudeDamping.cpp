@@ -2,6 +2,8 @@
 /// @file AmplitudeDamping.cpp
 /// @brief Implementation of the AmplitudeDamping class for amplitude damping noise model.
 ///
+/// CPTP denotes completely positive and trace-preserving.
+///
 /// This file contains the implementation of the AmplitudeDamping class methods,
 /// which implements an amplitude damping noise model as a derived
 /// class of ChannelBase.
@@ -16,6 +18,16 @@
 #include <charconv>
 #include <cmath>
 #include <sstream>
+
+////////////////////////////////////////////////////////////
+/// @brief Character capacity of the buffer that holds a formatted rate.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t RATE_FORMAT_BUFFER_SIZE = 64;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest Kraus count of the general two-qubit channel: one no-jump operator and five jump operators.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t GENERAL_TWO_QUBIT_MAXIMUM_KRAUS_COUNT = 6;
 
 AmplitudeDamping::AmplitudeDamping(
     const std::string& channelArgs,
@@ -37,16 +49,16 @@ std::vector<Eigen::MatrixXcd> AmplitudeDamping::GenerateKrausOperators(double da
   }
 
   if (numQubits == 2) {
-    if (argMode == AmplitudeDampingArgMode::tensorModifier) {
+    if (argMode == AmplitudeDampingArgMode::TENSOR_MODIFIER) {
       return BuildTensorTwoQubitAmplitudeDampingKraus(dampingStrength, tensorModifier);
     }
-    if (argMode == AmplitudeDampingArgMode::generalRates) {
+    if (argMode == AmplitudeDampingArgMode::GENERAL_RATES) {
       return BuildGeneralTwoQubitAmplitudeDampingKraus(dampingStrength, r01to00, r10to00, r11to10, r11to01, r11to00);
     }
     return ExtendChannel(BuildSingleQubitAmplitudeDampingKraus(dampingStrength), numQubits);
   }
 
-  if (argMode != AmplitudeDampingArgMode::none) {
+  if (argMode != AmplitudeDampingArgMode::NONE) {
     throw std::invalid_argument(
         "AmplitudeDamping::GenerateKrausOperators: parameterized two-qubit arguments "
         "are only supported for numQubits == 2.");
@@ -64,7 +76,7 @@ std::string AmplitudeDamping::ParseAndFormatChannelArgs(const std::string& encod
 
   if (normalizedArgs.empty()) {
     if (channel != nullptr) {
-      channel->argMode = AmplitudeDampingArgMode::none;
+      channel->argMode = AmplitudeDampingArgMode::NONE;
       channel->tensorModifier = 1.0;
       channel->r01to00 = 0.0;
       channel->r10to00 = 0.0;
@@ -107,7 +119,7 @@ std::string AmplitudeDamping::ParseAndFormatChannelArgs(const std::string& encod
     rate11to00 /= maxRate;
 
     if (channel != nullptr) {
-      channel->argMode = AmplitudeDampingArgMode::generalRates;
+      channel->argMode = AmplitudeDampingArgMode::GENERAL_RATES;
       channel->tensorModifier = 1.0;
       channel->r01to00 = rate01to00;
       channel->r10to00 = rate10to00;
@@ -122,7 +134,7 @@ std::string AmplitudeDamping::ParseAndFormatChannelArgs(const std::string& encod
 
   const double modifier = ParseNonNegativeFloatingPoint(normalizedArgs, "AmplitudeDamping tensor modifier");
   if (channel != nullptr) {
-    channel->argMode = AmplitudeDampingArgMode::tensorModifier;
+    channel->argMode = AmplitudeDampingArgMode::TENSOR_MODIFIER;
     channel->tensorModifier = modifier;
     channel->r01to00 = 0.0;
     channel->r10to00 = 0.0;
@@ -134,7 +146,7 @@ std::string AmplitudeDamping::ParseAndFormatChannelArgs(const std::string& encod
 }
 
 std::string AmplitudeDamping::FormatRate(double value) {
-  char buffer[64];
+  char buffer[RATE_FORMAT_BUFFER_SIZE];
   const auto result = std::to_chars(std::begin(buffer), std::end(buffer), value);
   if (result.ec != std::errc{}) {
     throw std::runtime_error("AmplitudeDamping::FormatRate: cannot format rate.");
@@ -192,7 +204,7 @@ std::vector<Eigen::MatrixXcd> AmplitudeDamping::BuildGeneralTwoQubitAmplitudeDam
   }
 
   std::vector<Eigen::MatrixXcd> krausOperators;
-  krausOperators.reserve(6);
+  krausOperators.reserve(GENERAL_TWO_QUBIT_MAXIMUM_KRAUS_COUNT);
 
   krausOperators.push_back(
       PROJ_00_2Q + std::sqrt(1.0 - probability01to00) * PROJ_01_2Q + std::sqrt(1.0 - probability10to00) * PROJ_10_2Q +

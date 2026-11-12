@@ -32,6 +32,16 @@ std::filesystem::path GetTestNoiseConfigDir() {
   return std::filesystem::path("Testing") / "Configs" / "Noise";
 }
 
+std::filesystem::path GetTestScratchPath() {
+  const std::filesystem::path scratch = std::filesystem::absolute(std::filesystem::path("Testing") / "Scratch");
+  std::filesystem::create_directories(scratch);
+  return scratch;
+}
+
+std::filesystem::path GetTestFixturesPath() {
+  return std::filesystem::path(FAULTSIM_TEST_FIXTURES_PATH);
+}
+
 void ApplyTestPathRedirects() {
   RESOURCES_PATH = GetTestResourcesPath();
   RESULTS_PATH = GetTestResultsPath();

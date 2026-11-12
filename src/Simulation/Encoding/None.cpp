@@ -27,8 +27,7 @@
 #include <set>
 #include <stdexcept>
 
-None::None(const std::string& encodingArgs, const std::string& simulatorIdentifier)
-    : EncodingBase("None", simulatorIdentifier) {
+None::None(const std::string& encodingArgs) : EncodingBase("None") {
   supportedDecoderIdentifiers = {NATIVE_DECODER_IDENTIFIER};
   (void)None::NormalizeArgumentFormat(encodingArgs);
 }

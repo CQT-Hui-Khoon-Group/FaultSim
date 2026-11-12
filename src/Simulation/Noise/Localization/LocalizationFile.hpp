@@ -30,7 +30,7 @@
 class LocalizationFile : public LocalizationBase {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Loads the JSON configuration named by the localization argument.
+    /// @brief Loads the JSON (JavaScript Object Notation) configuration named by the localization argument.
     ///
     /// The facade accepts `LocalizationFile(name.json)` and passes only `name.json` here.
     /// Relative filenames are resolved against NOISE_CONFIG_DIR; absolute paths remain absolute.
@@ -63,15 +63,21 @@ class LocalizationFile : public LocalizationBase {
     ///
     /// @param encoding The Encoding object representing the encoded circuit layout.
     /// @param noise The Noise object providing the instantiated channel registry.
+    /// @throws std::runtime_error If @p noise holds no channels or the encoded circuit is empty.
     ////////////////////////////////////////////////////////////
     void Initialize(const Encoding& encoding, const Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Determines whether a location is noisy.
+    /// @brief Reports whether a location receives noise under the file's rules.
+    ///
+    /// An encoded operation is noisy when the file declares a physical noise rule for its gate type. A logical
+    /// initialization or measurement follows the file's logical initialization or measurement switch; any other
+    /// logical operation is noisy when the file selects all logical gates or lists its type.
     ///
     /// @param circuitLocation The circuit location to test.
     /// @param operationLevel The operation level ("Logical" or "Encoded").
     /// @return True if the location is noisy under this file configuration.
+    /// @throws std::invalid_argument If @p operationLevel is neither "Logical" nor "Encoded".
     ////////////////////////////////////////////////////////////
     bool IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel = "Encoded")
         const override;
@@ -98,9 +104,29 @@ class LocalizationFile : public LocalizationBase {
     /// and a nonempty physicalNoise array with gateType, channel, and channelInfidelity fields.
     /// Physical weights must be finite and nonnegative. Multiple rules per gate require
     /// distinct unsigned 32-bit sequence values; lower values execute first.
-    /// These rules compile to one ordered ScaledComposition per gate type.
+    /// Several rules for a gate with any positive weight compile to one ordered ScaledComposition;
+    /// otherwise the gate uses its lowest-sequence rule's channel and weight directly.
     /// Optional useTwoQubitChannels defaults to USE_TWO_QUBIT_CHANNELS and
     /// relativePhysicalMetricValues defaults to true.
+    ///
+    /// A single rule for a gate may omit sequence, and gaps between sequence values are harmless; JSON order never
+    /// matters. With relativePhysicalMetricValues true, each channelInfidelity multiplies the swept reference
+    /// infidelity s; with false, it is absolute. For example, these rules apply amplitude damping and then
+    /// depolarizing noise at each controlled-NOT (CNOT) gate:
+    /// @code
+    /// "physicalNoise": [
+    ///   {"gateType": "CNOT", "sequence": 0, "channel": "AmplitudeDamping", "channelInfidelity": 0.5},
+    ///   {"gateType": "CNOT", "sequence": 1, "channel": "Depolarizing", "channelInfidelity": 1.0}
+    /// ]
+    /// @endcode
+    /// applies damping at 0.5*s and then depolarizing at s as one composed channel at each CNOT target. One fault is
+    /// a nonidentity term of the composite decomposition and can involve several constituent channels; no ideal gates
+    /// or cycles are added. With useTwoQubitChannels false, each CNOT operand receives one composed one-qubit channel.
+    ///
+    /// @throws std::invalid_argument If the file is not valid JSON, a required field is missing or has the wrong
+    ///         type, a gate type is unknown, a sequence is not a 32-bit unsigned integer, a weight is negative, or
+    ///         several rules for one gate omit or repeat a sequence value.
+    /// @throws std::runtime_error If the file cannot be opened.
     ////////////////////////////////////////////////////////////
     void ParseConfigurationFile();
 
@@ -113,6 +139,8 @@ class LocalizationFile : public LocalizationBase {
     /// @param allOperations Output flag for matching all operations.
     /// @param operations Output set of explicitly listed operations.
     /// @param fieldName Field name used in error messages.
+    /// @throws std::invalid_argument If @p selector is not "ALL", "NONE", a known logical gate name, or a nonempty
+    ///         array of known logical gate names.
     ////////////////////////////////////////////////////////////
     void ParseGateSelector(
         const nlohmann::json& selector,
@@ -126,6 +154,7 @@ class LocalizationFile : public LocalizationBase {
     /// @param selector The JSON selector value.
     /// @param fieldName Field name used in error messages.
     /// @return The parsed boolean value.
+    /// @throws std::invalid_argument If @p selector is not a boolean.
     ////////////////////////////////////////////////////////////
     bool ParseBooleanSelector(const nlohmann::json& selector, const std::string& fieldName) const;
 
@@ -201,32 +230,32 @@ class LocalizationFile : public LocalizationBase {
         const std::unordered_set<std::string>& operations) const;
 
     ////////////////////////////////////////////////////////////
-    /// Path to the backing localization file.
+    /// @brief Path to the backing localization file.
     ////////////////////////////////////////////////////////////
     std::filesystem::path configPath;
 
     ////////////////////////////////////////////////////////////
-    /// Selector for all logical gate operations.
+    /// @brief Selector for all logical gate operations.
     ////////////////////////////////////////////////////////////
     bool allLogicalGates = false;
 
     ////////////////////////////////////////////////////////////
-    /// Indicates whether logical initialization operations are noisy.
+    /// @brief Indicates whether logical initialization operations are noisy.
     ////////////////////////////////////////////////////////////
     bool noisyLogicalInitialization = false;
 
     ////////////////////////////////////////////////////////////
-    /// Indicates whether logical measurement operations are noisy.
+    /// @brief Indicates whether logical measurement operations are noisy.
     ////////////////////////////////////////////////////////////
     bool noisyLogicalMeasurement = false;
 
     ////////////////////////////////////////////////////////////
-    /// Explicit logical-gate operation types.
+    /// @brief Explicit logical-gate operation types.
     ////////////////////////////////////////////////////////////
     std::unordered_set<std::string> logicalGateOperations;
 
     ////////////////////////////////////////////////////////////
-    /// Mapping from gate type to its compiled channel and reference multiplier/value.
+    /// @brief Mapping from gate type to its compiled channel and reference multiplier/value.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::pair<std::string, double>> physicalNoiseRules;
 };

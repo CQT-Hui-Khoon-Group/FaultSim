@@ -9,7 +9,8 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Experiment/Experiment.hpp>
+#include "Experiment.hpp"
+
 #include <Simulation/Experiment/ExperimentHelpers.hpp>
 #include <Simulation/Utility/Process.hpp>
 #include <Simulation/Utility/Utility.hpp>
@@ -17,8 +18,10 @@
 
 #include <alglib/optimization.h>
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <execution>
 #include <filesystem>
@@ -32,6 +35,35 @@
 #include <random>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
+#include <syncstream>
+
+////////////////////////////////////////////////////////////
+/// @brief Milliseconds Run() waits after a failed encoding run, multiplied by the number of failures so far.
+////////////////////////////////////////////////////////////
+static constexpr int RUN_RETRY_BACKOFF_MILLISECONDS = 100;
+
+////////////////////////////////////////////////////////////
+/// @brief Weak-noise strengths whose fault distributions give the structural fault-probability scaling exponent.
+////////////////////////////////////////////////////////////
+static constexpr std::array<double, 3> WEAK_NOISE_SCALING_STRENGTHS = {1e-7, 1e-6, 1e-5};
+
+////////////////////////////////////////////////////////////
+/// @brief Multiples of the reference strength whose fault distributions give the fault-probability scaling exponent
+///        during collation; the reference itself (1) must succeed, and a neighbor that fails is left out.
+////////////////////////////////////////////////////////////
+static constexpr std::array<double, 3> COLLATION_SCALING_STRENGTH_MULTIPLIERS = {0.5, 1.0, 2.0};
+
+////////////////////////////////////////////////////////////
+/// @brief Ratio of the lower to the upper strength of the pair that estimates one point's fault-probability scaling
+///        exponent.
+////////////////////////////////////////////////////////////
+static constexpr double SCALING_EXPONENT_PROBE_RATIO = 0.1;
+
+////////////////////////////////////////////////////////////
+/// @brief Tolerance within which two strengths' localized sampling distributions count as equal.
+////////////////////////////////////////////////////////////
+static constexpr double DISTRIBUTION_EQUALITY_TOLERANCE = 1e-12;
 
 Experiment::Experiment(
     const std::string& circuitName,
@@ -139,24 +171,28 @@ void Experiment::Run(std::size_t batchSize, bool parallel, std::size_t maxWorker
             if (!parallel) {
               LOGGING = Logging::VERBOSE;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(100 * retryCount));
-            std::cerr << "Error while running experiment: " << e.what() << " (Attempt " << retryCount << " of "
-                      << maxRetries << ")" << std::endl;
+            std::this_thread::sleep_for(std::chrono::milliseconds(RUN_RETRY_BACKOFF_MILLISECONDS * retryCount));
+            if (Verbose()) {
+              std::osyncstream(std::cerr) << "Warning: error while running experiment: " << e.what() << " (Attempt "
+                                          << retryCount << " of " << maxRetries << ")\n";
+            }
             if (retryCount == maxRetries) {
               throw std::runtime_error("Max retries reached while running an experiment.");
             }
           }
         }
       } catch (const std::exception& e) {
-        std::cerr << "\nError during execution: " << e.what() << ". Skipping this run." << std::endl;
+        std::osyncstream(std::cerr) << "\nError during execution: " << e.what() << ". Skipping this run.\n";
       }
     }
     return threadResults;
   };
 
   if (parallel) {
+    // par, not par_unseq: workers sleep between retries, catch exceptions and print, which unsequenced execution does
+    // not permit.
     std::transform(
-        std::execution::par_unseq,
+        std::execution::par,
         workerIndices.begin(),
         workerIndices.end(),
         partialResults.begin(),
@@ -228,18 +264,77 @@ void Experiment::Export() {
                      circuit().noise.GetDecompositionApproximationTolerance(),
                      circuit().noise.GetNoiseCacheIdentifier())) /
           ToScientificString(noiseParameter);
+      const std::filesystem::path experimentFolder = exportPath.parent_path();
+      const std::filesystem::path replaySetupDirectory = experimentFolder / "ReplaySetup";
+      const std::filesystem::path dataFilePath =
+          exportPath / TrialStorageFile(GetSimulatorIdentifier(), faultCount, "data.bin.zst");
+      if (!experimentFolderWriteLocks.contains(experimentFolder)) {
+        auto writeLock = AcquireExperimentFolderWriteLock(experimentFolder);
+        if (!circuit().encoding().ReplaySetupMatches(replaySetupDirectory, circuitConfig)) {
+          ClearStoredExperimentRecords(experimentFolder);
+        }
+        // Loading ran without the lock, so another run may have committed batches here since then.
+        for (auto& [trialFile, loaded] : loadedStrata) {
+          if (loaded.experimentFolder != experimentFolder) {
+            continue;
+          }
+          auto current = LoadStoredStratum(
+              loaded.stratumDirectory, GetSimulatorIdentifier(), loaded.faultCount, storesRejectedConfigurations);
+          if (current == loaded.stored) {
+            continue;
+          }
+          if (trialFile == dataFilePath) {
+            // The loaded totals are the first record of the context; records of this run's batches follow and stay.
+            auto& contextStatistics = batchStatistics[decoder][circuitConfig];
+            if (loaded.stored.CountsRecords() && !contextStatistics.empty()) {
+              contextStatistics.erase(contextStatistics.begin());
+            }
+            if (current.CountsRecords()) {
+              contextStatistics.insert(contextStatistics.begin(), current.stats);
+            }
+          }
+          loaded.stored = std::move(current);
+        }
+        experimentFolderWriteLocks.emplace(experimentFolder, std::move(writeLock));
+      }
       if (ShouldInvalidateDataCache("Data", "")) {
         ClearCachePath(exportPath);
       }
       std::filesystem::create_directories(exportPath);
-      circuit().encoding().SaveReplaySetup(exportPath.parent_path() / "ReplaySetup");
+      if (!savedReplaySetupDirectories.contains(replaySetupDirectory) ||
+          !std::filesystem::exists(replaySetupDirectory / "setup.json")) {
+        circuit().encoding().SaveReplaySetup(replaySetupDirectory, circuitConfig);
+        savedReplaySetupDirectories.insert(replaySetupDirectory);
+      }
 
-      std::filesystem::path dataFilePath =
-          exportPath / TrialStorageFile(GetSimulatorIdentifier(), faultCount, "data.bin.zst");
       const std::filesystem::path rejectedDataFilePath =
           exportPath / TrialStorageFile(GetSimulatorIdentifier(), faultCount, "rejected_configurations.bin.zst");
       const auto proposalPath =
           exportPath / TrialStorageFile(GetSimulatorIdentifier(), faultCount, "proposal_groups.jsonl");
+      const auto loaded = loadedStrata.find(dataFilePath);
+      const bool loadedDamaged = (loaded != loadedStrata.end() && loaded->second.stored.damaged);
+      if (!repairedTrialFiles.contains(dataFilePath) || loadedDamaged) {
+        StoredStratum stored;
+        if (loaded != loadedStrata.end()) {
+          stored = loaded->second.stored;
+        } else {
+          // Loading did not cover this stratum, so its stored totals are taken here, under the write lock.
+          stored = LoadStoredStratum(exportPath, GetSimulatorIdentifier(), faultCount, storesRejectedConfigurations);
+          if (stored.CountsRecords()) {
+            auto& contextStatistics = batchStatistics[decoder][circuitConfig];
+            contextStatistics.insert(contextStatistics.begin(), stored.stats);
+          }
+        }
+        if (stored.damaged ||
+            !TrimStoredStratum(exportPath, GetSimulatorIdentifier(), faultCount, stored.committedLengths)) {
+          RemoveStoredStratum(exportPath, GetSimulatorIdentifier(), faultCount);
+          batchStatistics[decoder][circuitConfig].clear();
+        }
+        repairedTrialFiles.insert(dataFilePath);
+      }
+      if (loaded != loadedStrata.end()) {
+        loadedStrata.erase(loaded);
+      }
       const bool proposalFileExisted = std::filesystem::exists(proposalPath);
       const std::uintmax_t originalProposalSize = (proposalFileExisted ? std::filesystem::file_size(proposalPath) : 0);
       const bool dataFileExisted = std::filesystem::exists(dataFilePath);
@@ -299,6 +394,10 @@ void Experiment::Export() {
             }
           }
         }
+        fout.close();
+        if (storesRejectedConfigurations) {
+          rejectedOut.close();
+        }
         if (!fout || (storesRejectedConfigurations && !rejectedOut)) {
           throw std::runtime_error("Experiment::Export: failed while appending trial data.");
         }
@@ -338,13 +437,9 @@ void Experiment::Export() {
         }
         throw;
       }
-      fout.close();
-      rejectedOut.close();
 
-      if (fout) {
-        AppendDiagramRecordIndex(dataFilePath, false, originalDataSize, originalDataTime, batchTrialData.size());
-      }
-      if (storesRejectedConfigurations && rejectedOut) {
+      AppendDiagramRecordIndex(dataFilePath, false, originalDataSize, originalDataTime, batchTrialData.size());
+      if (storesRejectedConfigurations) {
         AppendDiagramRecordIndex(
             rejectedDataFilePath, true, originalRejectedDataSize, originalRejectedTime, rejectedRecords);
       }
@@ -445,14 +540,15 @@ std::pair<bool, ProgressStats> Experiment::Converged(
     const bool varianceIncreasing = (variance > previousVariance);
     const bool persistentlyNoiseLimited =
         (ClassifyFaultStratum(
-             mean, variance, 1.0, false, confidenceLevel, faultCountEstimate ? convergenceThreshold : 0.0) == 3 &&
+             mean, variance, 1.0, false, confidenceLevel, faultCountEstimate ? convergenceThreshold : 0.0) ==
+             FaultStratumClassification::HIGH_VARIANCE &&
          ClassifyFaultStratum(
              previousMean,
              previousVariance,
              1.0,
              false,
              confidenceLevel,
-             faultCountEstimate ? convergenceThreshold : 0.0) == 3);
+             faultCountEstimate ? convergenceThreshold : 0.0) == FaultStratumClassification::HIGH_VARIANCE);
     if (varianceIncreasing && ((preferBatchFallbackOnly && previousHighVariance) || persistentlyNoiseLimited)) {
       return stalledStatus;
     }
@@ -478,7 +574,7 @@ std::pair<bool, ProgressStats> Experiment::Converged(
   bool evaluatedStratum = false;
   const bool tracksAcceptance = Encoding::CheckRejectionSupport(encodingScheme);
   std::vector<std::pair<std::string, std::string>> acceptanceOnlyStrata;
-  for (const auto& decoder : circuit().decoding.GetDecoderIdentifiers(true)) {
+  for (const auto& decoder : circuit().decoding.GetDecoderIdentifiers()) {
     if (!batchStatistics.contains(decoder)) {
       continue;
     }
@@ -757,10 +853,7 @@ std::set<std::size_t> Experiment::GetRelevantFaultCounts(double noiseParameter, 
     const std::size_t rangeMin =
         (circuit().CheckQuickSimulation() ? std::max(minFaultCount, GetMinimumSampledFaultCount()) : minFaultCount);
     const std::size_t rangeMax = std::min(maxFaultCount, numFaultLocations);
-    if (rangeMin > rangeMax) {
-      throw std::invalid_argument(
-          "Experiment::GetRelevantFaultCounts: MinFaultCount must be <= MaxFaultCount and within fault locations.");
-    }
+    RequireNonEmptyFaultCountRange(rangeMin, rangeMax, numFaultLocations);
     for (std::size_t faultCount = rangeMin; faultCount <= rangeMax; ++faultCount) {
       faultCounts.insert(faultCount);
     }
@@ -813,6 +906,7 @@ std::set<std::size_t> Experiment::GetRelevantFaultCounts(double noiseParameter, 
         (useFaultCountRange ? std::max(std::max(std::size_t{1}, minFaultCount), GetMinimumSampledFaultCount())
                             : GetMinimumSampledFaultCount());
     if (useFaultCountRange) {
+      RequireNonEmptyFaultCountRange(std::max(std::size_t{1}, minFaultCount), kHigh, numFaultLocations);
       kLow = std::clamp(kLow, std::max(std::size_t{1}, minFaultCount), kHigh);
     } else {
       kLow = std::clamp(kLow, std::size_t{1}, kHigh);
@@ -824,6 +918,20 @@ std::set<std::size_t> Experiment::GetRelevantFaultCounts(double noiseParameter, 
   }
 
   return faultCounts;
+}
+
+void Experiment::RequireNonEmptyFaultCountRange(
+    const std::size_t lowestFaultCount,
+    const std::size_t highestFaultCount,
+    const std::size_t faultLocationCount) const {
+  if (lowestFaultCount <= highestFaultCount) {
+    return;
+  }
+  throw std::invalid_argument(
+      "Experiment: MinFaultCount = " + std::to_string(minFaultCount) +
+      " and MaxFaultCount = " + std::to_string(maxFaultCount) + " leave no fault count to sample (from " +
+      std::to_string(lowestFaultCount) + " to " + std::to_string(highestFaultCount) + ") in a circuit with " +
+      std::to_string(faultLocationCount) + " fault locations.");
 }
 
 std::vector<double> Experiment::GetCoveredTargets(double noiseParameter) const {
@@ -948,19 +1056,17 @@ std::set<std::size_t> Experiment::GetFaultCountsWithDataOnDisk(
     return faultCounts;
   }
   const std::size_t numFaultLocations = GetFaultLocationCount();
-  constexpr const char kDataBinSuffix[] = "_data.bin.zst";
-  constexpr std::size_t kDataBinSuffixLength = 13;
+  constexpr std::string_view dataBinSuffix = "_data.bin.zst";
 
   for (const auto& entry : std::filesystem::directory_iterator(channelDir)) {
     if (!entry.is_regular_file()) {
       continue;
     }
     const std::string filename = entry.path().filename().string();
-    if (filename.size() <= kDataBinSuffixLength ||
-        filename.compare(filename.size() - kDataBinSuffixLength, kDataBinSuffixLength, kDataBinSuffix) != 0) {
+    if (filename.size() <= dataBinSuffix.size() || !filename.ends_with(dataBinSuffix)) {
       continue;
     }
-    const std::string prefix = filename.substr(0, filename.size() - kDataBinSuffixLength);
+    const std::string prefix = filename.substr(0, filename.size() - dataBinSuffix.size());
     if (prefix.empty()) {
       continue;
     }
@@ -1000,7 +1106,7 @@ std::set<std::size_t> Experiment::GetFaultCountsWithDataOnDisk(
 
 double Experiment::GetWeakNoiseFaultProbabilityScalingExponent() const {
   std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distributions;
-  for (const double strength : {1e-7, 1e-6, 1e-5}) {
+  for (const double strength : WEAK_NOISE_SCALING_STRENGTHS) {
     distributions.emplace_back(strength, GetFaultDistribution(strength));
   }
   return GetFaultProbabilityScalingExponent(distributions);
@@ -1011,7 +1117,7 @@ double Experiment::GetCollationFaultProbabilityScalingExponent(double referenceN
     return GetWeakNoiseFaultProbabilityScalingExponent();
   }
   std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distributions;
-  for (const double multiplier : {0.5, 1.0, 2.0}) {
+  for (const double multiplier : COLLATION_SCALING_STRENGTH_MULTIPLIERS) {
     const double strength = referenceNoiseParameter * multiplier;
     try {
       distributions.emplace_back(strength, GetFaultDistribution(strength));
@@ -1039,8 +1145,7 @@ ModelDataResult Experiment::ModelData(
     const std::optional<double> meanFaultProbability,
     const std::map<std::size_t, std::pair<double, std::optional<double>>>& stratumSamples,
     std::map<std::int64_t, std::vector<double>>* logicalDraws,
-    std::set<std::int64_t>* measuredStrataPoints,
-    std::optional<std::size_t>* guaranteeFailsAt) const {
+    std::set<std::int64_t>* measuredStrataPoints) const {
   FidelityFitRequest request;
   request.faultData = faultData;
   request.faultCountFitWeights = std::move(faultCountFitWeights);
@@ -1082,7 +1187,8 @@ ModelDataResult Experiment::ModelData(
     }
     if (*request.meanFaultProbability > 0.0 && !(request.faultScalingExponent > 0.0)) {
       request.faultScalingExponent = GetFaultProbabilityScalingExponent(
-          {{parameter * 0.1, GetFaultDistribution(parameter * 0.1)}, {parameter, GetFaultDistribution(parameter)}});
+          {{parameter * SCALING_EXPONENT_PROBE_RATIO, GetFaultDistribution(parameter * SCALING_EXPONENT_PROBE_RATIO)},
+           {parameter, GetFaultDistribution(parameter)}});
     }
   }
   if (!std::isfinite(request.faultScalingExponent) || request.faultScalingExponent < 0.0) {
@@ -1129,10 +1235,6 @@ ModelDataResult Experiment::ModelData(
     request.faultCountFitWeights.assign(projectedMass.begin(), projectedMass.end());
   }
   const auto predictor = Encoding::GetFidelityPredictor(encodingScheme, request);
-  if (guaranteeFailsAt && predictor.guaranteeFailsAt &&
-      (!*guaranteeFailsAt || *predictor.guaranteeFailsAt < **guaranteeFailsAt)) {
-    *guaranteeFailsAt = predictor.guaranteeFailsAt;
-  }
   if (measuredStrataPoints && predictor.measuredStrataFallback) {
     for (const auto& [physicalMetricValue, distribution] : projectedFaultDistributions) {
       measuredStrataPoints->insert(QuantizeDouble(physicalMetricValue));
@@ -1220,19 +1322,15 @@ ModelDataResult Experiment::ModelData(
     for (std::size_t sampleIndex = 0; sampleIndex < logicalSampleCount; ++sampleIndex) {
       for (const auto& [faultCount, faultProbability] : faultDistribution) {
         double sampledFidelity;
-        if (fitSamplesAvailable) {
-          if (faultCountsAreContiguous && faultCount < faultCounts.size()) {
-            sampledFidelity = fitSamplesByFaultIndex[faultCount][sampleIndex];
-          } else {
-            const auto faultIndexIt = faultIndexByCount.find(faultCount);
-            if (faultIndexIt == faultIndexByCount.end()) {
-              sampledFidelity = predictor.sample(faultCount, sampleIndex);
-            } else {
-              sampledFidelity = fitSamplesByFaultIndex[faultIndexIt->second][sampleIndex];
-            }
-          }
+        if (faultCountsAreContiguous && faultCount < faultCounts.size()) {
+          sampledFidelity = fitSamplesByFaultIndex[faultCount][sampleIndex];
         } else {
-          sampledFidelity = EvaluateNominalFit(faultCount);
+          const auto faultIndexIt = faultIndexByCount.find(faultCount);
+          if (faultIndexIt == faultIndexByCount.end()) {
+            sampledFidelity = predictor.sample(faultCount, sampleIndex);
+          } else {
+            sampledFidelity = fitSamplesByFaultIndex[faultIndexIt->second][sampleIndex];
+          }
         }
         logicalEstimateSamples[sampleIndex] += faultProbability * sampledFidelity;
       }
@@ -1515,15 +1613,16 @@ std::set<std::size_t> Experiment::AdaptiveSamples(double confidenceLevel, double
                 break;
               }
             }
-            std::osyncstream(std::cerr) << "AdaptiveSamples: observed strata=" << observed << " for " << circuitConfig
-                                        << " / " << decoderName
-                                        << "; configured stratum range exhausted before the four-point minimum.\n";
+            if (Verbose()) {
+              std::osyncstream(std::cerr)
+                  << "Note: AdaptiveSamples: observed strata=" << observed << " for " << circuitConfig << " / "
+                  << decoderName << "; configured stratum range exhausted before the four-point minimum.\n";
+            }
           }
           curveState.stopped = true;
         };
 
         // Only the two highest interior observations can confirm an unresolved tail.
-        // All nonconstant exits still pass through the observed-stratum minimum.
         std::size_t unresolvedInterior = 0;
         for (auto observation = faultData.rbegin(); observation != faultData.rend(); ++observation) {
           const auto& [k, stats] = *observation;
@@ -1537,7 +1636,7 @@ std::set<std::size_t> Experiment::AdaptiveSamples(double confidenceLevel, double
                   referenceIdeal,
                   false,
                   confidenceLevel,
-                  convergenceThreshold) != 3) {
+                  convergenceThreshold) != FaultStratumClassification::HIGH_VARIANCE) {
             break;
           }
           if (++unresolvedInterior == 2) {
@@ -1546,8 +1645,8 @@ std::set<std::size_t> Experiment::AdaptiveSamples(double confidenceLevel, double
         }
         if (unresolvedInterior == 2) {
           TryStopCurve();
-          if (curveState.stopped) {
-            std::osyncstream(std::cout) << "AdaptiveSamples: noise-limited stop for " << circuitConfig << " / "
+          if (curveState.stopped && Verbose()) {
+            std::osyncstream(std::cerr) << "Note: AdaptiveSamples: noise-limited stop for " << circuitConfig << " / "
                                         << decoderName
                                         << "; minimum observed strata checked; precision not established.\n";
           }
@@ -1697,12 +1796,11 @@ std::set<std::size_t> Experiment::AdaptiveSamples(double confidenceLevel, double
   return newFaultCounts;
 }
 
-std::string Experiment::BuildImportCacheIdentity(
+std::map<std::size_t, std::string> Experiment::BuildImportCacheIdentities(
     double referenceNoiseParameter,
-    const std::vector<double>& targetNoiseParameters,
-    const std::set<std::size_t>& relevantFaultCounts,
+    double targetNoiseParameter,
     const std::string& decoderIdentifier,
-    const std::string& sourceState) const {
+    const std::map<std::size_t, std::string>& sourceStates) const {
   const auto experimentPath = GetExperimentPaths().at(decoderIdentifier);
   const auto sourceRoot = std::filesystem::weakly_canonical(DATA_PATH);
   nlohmann::json identity = {
@@ -1711,21 +1809,19 @@ std::string Experiment::BuildImportCacheIdentity(
       {"decoder", decoderIdentifier},
       {"referenceBits", std::bit_cast<std::uint64_t>(referenceNoiseParameter)},
       {"referenceLane", QuantizeDouble(referenceNoiseParameter)},
-      {"strata", relevantFaultCounts},
       {"tracksAcceptance", Encoding::CheckRejectionSupport(encodingScheme)}};
-  std::set<std::uint64_t> targetBits;
-  for (double target : targetNoiseParameters) {
-    targetBits.insert(std::bit_cast<std::uint64_t>(target));
-  }
+  const auto targetBits = std::bit_cast<std::uint64_t>(targetNoiseParameter);
   identity["targets"] = nlohmann::json::array();
-  for (const auto bits : targetBits) {
-    identity["targets"].push_back({bits, QuantizeDouble(std::bit_cast<double>(bits))});
+  identity["targets"].push_back({targetBits, QuantizeDouble(std::bit_cast<double>(targetBits))});
+  identity["localization"] = circuit().noise.localization().GetImportContextIdentity(
+      circuit().noise, {targetNoiseParameter, referenceNoiseParameter});
+  std::map<std::size_t, std::string> identities;
+  for (const auto& [faultCount, sourceState] : sourceStates) {
+    identity["strata"] = std::set<std::size_t>{faultCount};
+    identity["sourceState"] = sourceState;
+    identities[faultCount] = identity.dump();
   }
-  auto parameters = targetNoiseParameters;
-  parameters.push_back(referenceNoiseParameter);
-  identity["localization"] = circuit().noise.localization().GetImportContextIdentity(circuit().noise, parameters);
-  identity["sourceState"] = sourceState;
-  return identity.dump();
+  return identities;
 }
 
 std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Import(
@@ -1749,12 +1845,11 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
   }
   const std::set<double> uniqueTargets(targetNoiseParameters.begin(), targetNoiseParameters.end());
   std::set<double> alwaysAcceptTargetNoiseParameters;
-  constexpr double distributionEqualityTolerance = 1e-12;
   for (const auto targetNoiseParameter : uniqueTargets) {
     if (circuit().noise.localization().CheckLocalizedSamplingDistributionEquality(
-            circuit().noise, referanceNoiseParameter, targetNoiseParameter, distributionEqualityTolerance) &&
+            circuit().noise, referanceNoiseParameter, targetNoiseParameter, DISTRIBUTION_EQUALITY_TOLERANCE) &&
         circuit().noise.localization().CheckLocalizedNormalizedWeightEquality(
-            circuit().noise, referanceNoiseParameter, targetNoiseParameter, distributionEqualityTolerance)) {
+            circuit().noise, referanceNoiseParameter, targetNoiseParameter, DISTRIBUTION_EQUALITY_TOLERANCE)) {
       alwaysAcceptTargetNoiseParameters.insert(targetNoiseParameter);
     }
   }
@@ -1768,49 +1863,29 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
   const bool hasRejectTargets = (!rejectTargets.empty());
   const std::filesystem::path referenceDataDirectory =
       DATA_PATH / experimentPaths.at(normalizedDecoderIdentifier) / ToScientificString(referanceNoiseParameter);
-  const std::filesystem::path cumulativeTimestampReference = referenceDataDirectory /
-      TrialStorageFile(GetSimulatorIdentifier(), *relevantFaultCounts.begin(), "cumulative_stats.bin");
-  const std::filesystem::path rawTimestampReference =
-      referenceDataDirectory / TrialStorageFile(GetSimulatorIdentifier(), *relevantFaultCounts.begin(), "data.bin.zst");
-  const std::filesystem::path rejectedTimestampReference = referenceDataDirectory /
-      TrialStorageFile(GetSimulatorIdentifier(), *relevantFaultCounts.begin(), "rejected_configurations.bin.zst");
-  std::filesystem::path timestampReferenceDataFile =
-      ((!hasRejectTargets && std::filesystem::exists(cumulativeTimestampReference)) ? cumulativeTimestampReference
-                                                                                    : rawTimestampReference);
-  if (tracksConfigurationAcceptance) {
-    if (!std::filesystem::exists(rejectedTimestampReference)) {
-      throw std::runtime_error(
-          "Experiment::Import: missing rejected-configuration data: " + rejectedTimestampReference.string());
-    }
-    if (std::filesystem::last_write_time(rejectedTimestampReference) >
-        std::filesystem::last_write_time(timestampReferenceDataFile)) {
-      timestampReferenceDataFile = rejectedTimestampReference;
-    }
-  }
-  const std::filesystem::path timeStampFile = RESULTS_PATH / "CollatedData" /
-      experimentPaths.at(normalizedDecoderIdentifier) /
-      (ToScientificString(referanceNoiseParameter) + "_timestamp.bin");
   const std::filesystem::path collatedFaultDataFile = RESULTS_PATH / "CollatedData" /
       experimentPaths.at(normalizedDecoderIdentifier) / (ToScientificString(referanceNoiseParameter) + "_data.bin");
 
   const std::filesystem::path sourceStateFile = collatedFaultDataFile.string() + ".sources";
   std::map<std::size_t, std::string> sourceStates;
-  std::map<std::pair<std::int64_t, std::size_t>, std::pair<std::string, std::filesystem::path>> cacheEntries;
+  for (const auto faultCount : relevantFaultCounts) {
+    sourceStates[faultCount] = GetTrialDataSourceState(referenceDataDirectory, GetSimulatorIdentifier(), faultCount);
+  }
+  std::map<std::pair<std::int64_t, std::size_t>, std::pair<std::string, std::filesystem::path>> pendingCacheEntries;
   // Independent target/stratum entries preserve incremental reuse as grids and source files change.
   // Each entry retains the exact request, effective localization and source-content checks.
   bool changed = false;
-  for (const auto faultCount : relevantFaultCounts) {
-    sourceStates[faultCount] = GetTrialDataSourceState(referenceDataDirectory, GetSimulatorIdentifier(), faultCount);
-    for (const double target : uniqueTargets) {
-      const auto lane = QuantizeDouble(target);
-      const auto identity = BuildImportCacheIdentity(
-          referanceNoiseParameter, {target}, {faultCount}, normalizedDecoderIdentifier, sourceStates.at(faultCount));
+  for (const double target : uniqueTargets) {
+    const auto lane = QuantizeDouble(target);
+    for (auto& [faultCount, identity] :
+         BuildImportCacheIdentities(referanceNoiseParameter, target, normalizedDecoderIdentifier, sourceStates)) {
       std::istringstream identityStream(identity);
       const auto directory = collatedFaultDataFile.parent_path() / "ImportCache" /
           std::to_string(CalculateImportCacheChecksum(identityStream));
-      cacheEntries[{lane, faultCount}] = {identity, directory};
       if (auto cached = ReadMatchingImportCache(directory, identity, {lane}, {faultCount})) {
         allResults[lane][faultCount] = cached->at(lane).at(faultCount);
+      } else {
+        pendingCacheEntries[{lane, faultCount}] = {std::move(identity), directory};
       }
     }
   }
@@ -1830,6 +1905,8 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
     localization.WarmSamplingDistributionsForNoiseParameters(noise, noiseParametersForWarmup);
   }
 
+  std::set<std::size_t> readFaultCounts;
+  std::set<std::size_t> damagedFaultCounts;
   ProgressBar progressBar(relevantFaultCounts.size());
   for (const auto faultCount : relevantFaultCounts) {
     std::vector<double> rejectTargets;
@@ -1849,57 +1926,63 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
       continue;
     }
     changed = true;
+    readFaultCounts.insert(faultCount);
     const bool hasRejectTargets = !rejectTargets.empty();
     const std::size_t rejectCount = rejectTargets.size();
     if (showProgress) {
       progressBar.StartTask(ToScientificString(referanceNoiseParameter) + " | " + std::to_string(faultCount));
     }
 
-    const std::filesystem::path faultCountDataFile = DATA_PATH / experimentPaths.at(normalizedDecoderIdentifier) /
-        ToScientificString(referanceNoiseParameter) /
-        TrialStorageFile(GetSimulatorIdentifier(), faultCount, "data.bin.zst");
-    const std::filesystem::path rejectedConfigurationDataFile = DATA_PATH /
-        experimentPaths.at(normalizedDecoderIdentifier) / ToScientificString(referanceNoiseParameter) /
+    const std::filesystem::path faultCountDataFile =
+        referenceDataDirectory / TrialStorageFile(GetSimulatorIdentifier(), faultCount, "data.bin.zst");
+    const std::filesystem::path rejectedConfigurationDataFile = referenceDataDirectory /
         TrialStorageFile(GetSimulatorIdentifier(), faultCount, "rejected_configurations.bin.zst");
+    const std::filesystem::path cumulativeStatsFile =
+        referenceDataDirectory / TrialStorageFile(GetSimulatorIdentifier(), faultCount, "cumulative_stats.bin");
+    // Records past the committed lengths belong to an uncommitted batch and are never read. Stored records that cannot
+    // be read or decoded count as no data in this call and are not cached; a committed frame that fails to decode
+    // also discards the statistics file, so the next load finds the damage and the next export restarts the stratum.
+    bool storedRecordsDamaged = false;
+    StoredTrialLengths committedLengths;
+    std::optional<ExperimentStats> storedStats;
+    try {
+      if (std::filesystem::exists(cumulativeStatsFile)) {
+        storedStats = ReadExperimentStatsFromFile(cumulativeStatsFile, &committedLengths);
+      }
+    } catch (const std::runtime_error&) {
+      // An unreadable statistics file commits nothing beyond the complete records, measured below.
+    }
+    if (!storedStats) {
+      try {
+        committedLengths = GetCompleteStoredTrialLengths(referenceDataDirectory, GetSimulatorIdentifier(), faultCount);
+      } catch (const std::runtime_error&) {
+        storedRecordsDamaged = true;
+      }
+    }
     ExperimentStats alwaysAcceptStats;
     bool loadedAlwaysAcceptStats = false;
-    if (!pendingAlwaysAcceptTargets.empty()) {
-      const std::filesystem::path cumulativeStatsFile = DATA_PATH / experimentPaths.at(normalizedDecoderIdentifier) /
-          ToScientificString(referanceNoiseParameter) /
-          TrialStorageFile(GetSimulatorIdentifier(), faultCount, "cumulative_stats.bin");
-      if (std::filesystem::exists(cumulativeStatsFile)) {
-        alwaysAcceptStats = ReadExperimentStatsFromFile(cumulativeStatsFile);
-        loadedAlwaysAcceptStats =
-            (!tracksConfigurationAcceptance || !(alwaysAcceptStats.totalNumTrials > 0.0) ||
-             (alwaysAcceptStats.totalConfigurationAttempts > 0.0));
-        if (!loadedAlwaysAcceptStats) {
-          alwaysAcceptStats = ExperimentStats{};
-        }
+    if (!pendingAlwaysAcceptTargets.empty() && storedStats) {
+      alwaysAcceptStats = *storedStats;
+      loadedAlwaysAcceptStats =
+          (!tracksConfigurationAcceptance || !(alwaysAcceptStats.totalNumTrials > 0.0) ||
+           (alwaysAcceptStats.totalConfigurationAttempts > 0.0));
+      if (!loadedAlwaysAcceptStats) {
+        alwaysAcceptStats = ExperimentStats{};
       }
     }
 
     const bool needsRawTrialData =
         (hasRejectTargets || (!pendingAlwaysAcceptTargets.empty() && !loadedAlwaysAcceptStats));
-    std::ifstream fin;
-    if (needsRawTrialData) {
-      fin.open(faultCountDataFile, std::ios::binary);
-      if (!fin.is_open()) {
-        throw std::runtime_error("Experiment::Import: failed to open data file: " + faultCountDataFile.string());
-      }
-    }
-
     std::vector<double> referenceEventLogProbabilities;
     std::vector<double> targetEventLogProbabilitiesFlat;
-    std::vector<double> trialWeight;
     std::vector<double> targetTrialWeightsFlat;
     std::vector<double> trialExpectation;
     std::vector<std::uint8_t> configurationAccepted;
     std::vector<TrialData> trialBatch;
     trialBatch.reserve(readBatchSize);
 
-    std::vector<TrialData> compressedTrialBatch;
-    while (needsRawTrialData && ReadCompressedTrialDataBatch(fin, compressedTrialBatch)) {
-      for (auto& trialData : compressedTrialBatch) {
+    const auto ConsumeTrials = [&](std::vector<TrialData>& storedTrials) {
+      for (auto& trialData : storedTrials) {
         if (!pendingAlwaysAcceptTargets.empty() && !loadedAlwaysAcceptStats) {
           AccumulateExperimentStats(
               alwaysAcceptStats,
@@ -1913,13 +1996,11 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
           if (trialBatch.size() >= readBatchSize) {
             AppendImportTrialBatch(
                 trialBatch,
-                hasRejectTargets,
                 rejectCount,
                 rejectTargets,
                 referanceNoiseParameter,
                 localization,
                 noise,
-                trialWeight,
                 trialExpectation,
                 configurationAccepted,
                 referenceEventLogProbabilities,
@@ -1928,64 +2009,70 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
           }
         }
       }
-    }
-    if (hasRejectTargets) {
-      AppendImportTrialBatch(
-          trialBatch,
-          hasRejectTargets,
-          rejectCount,
-          rejectTargets,
-          referanceNoiseParameter,
-          localization,
-          noise,
-          trialWeight,
-          trialExpectation,
-          configurationAccepted,
-          referenceEventLogProbabilities,
-          targetEventLogProbabilitiesFlat,
-          targetTrialWeightsFlat);
-    }
-    if (fin.is_open()) {
-      fin.close();
-    }
-
-    if (tracksConfigurationAcceptance &&
-        (hasRejectTargets || (!pendingAlwaysAcceptTargets.empty() && !loadedAlwaysAcceptStats))) {
-      std::ifstream rejectedIn(rejectedConfigurationDataFile, std::ios::binary);
-      if (!rejectedIn.is_open()) {
-        throw std::runtime_error(
-            "Experiment::Import: failed to open rejected-configuration file: " +
-            rejectedConfigurationDataFile.string());
+    };
+    const auto ConsumeRejectedConfigurations = [&](std::vector<RejectedTrialData>& configurations) {
+      if (!pendingAlwaysAcceptTargets.empty() && !loadedAlwaysAcceptStats) {
+        alwaysAcceptStats.totalConfigurationAttempts += configurations.size();
       }
-      std::vector<RejectedTrialData> configurations;
-      while (ReadCompressedRejectedConfigurationBatch(rejectedIn, configurations)) {
-        if (!pendingAlwaysAcceptTargets.empty() && !loadedAlwaysAcceptStats) {
-          alwaysAcceptStats.totalConfigurationAttempts += configurations.size();
-        }
+      if (hasRejectTargets) {
+        AppendImportRejectedConfigurationBatch(
+            configurations,
+            rejectCount,
+            rejectTargets,
+            referanceNoiseParameter,
+            localization,
+            noise,
+            trialExpectation,
+            configurationAccepted,
+            referenceEventLogProbabilities,
+            targetEventLogProbabilitiesFlat,
+            targetTrialWeightsFlat);
+      }
+    };
+    if (needsRawTrialData && !storedRecordsDamaged) {
+      try {
+        ReadCommittedFrames<TrialData>(faultCountDataFile, committedLengths.trialBytes, ConsumeTrials);
         if (hasRejectTargets) {
-          AppendImportRejectedConfigurationBatch(
-              configurations,
+          AppendImportTrialBatch(
+              trialBatch,
               rejectCount,
               rejectTargets,
               referanceNoiseParameter,
               localization,
               noise,
-              trialWeight,
               trialExpectation,
               configurationAccepted,
               referenceEventLogProbabilities,
               targetEventLogProbabilitiesFlat,
               targetTrialWeightsFlat);
         }
+        if (tracksConfigurationAcceptance) {
+          ReadCommittedFrames<RejectedTrialData>(
+              rejectedConfigurationDataFile, committedLengths.rejectedBytes, ConsumeRejectedConfigurations);
+        }
+      } catch (const std::runtime_error&) {
+        storedRecordsDamaged = true;
+        DiscardDamagedStratumStatistics(cumulativeStatsFile);
       }
     }
 
-    for (const auto targetNoiseParameter : pendingAlwaysAcceptTargets) {
-      allResults[QuantizeDouble(targetNoiseParameter)][faultCount] = alwaysAcceptStats;
+    if (storedRecordsDamaged) {
+      damagedFaultCounts.insert(faultCount);
+      for (const double target : pendingAlwaysAcceptTargets) {
+        allResults[QuantizeDouble(target)][faultCount] =
+            (loadedAlwaysAcceptStats ? alwaysAcceptStats : ExperimentStats{});
+      }
+      for (const double target : rejectTargets) {
+        allResults[QuantizeDouble(target)][faultCount] = ExperimentStats{};
+      }
+    } else {
+      for (const auto targetNoiseParameter : pendingAlwaysAcceptTargets) {
+        allResults[QuantizeDouble(targetNoiseParameter)][faultCount] = alwaysAcceptStats;
+      }
     }
 
-    if (hasRejectTargets) {
-      const std::size_t rowCount = trialWeight.size();
+    if (hasRejectTargets && !storedRecordsDamaged) {
+      const std::size_t rowCount = trialExpectation.size();
       std::vector<double> logImportRejectionCutoffs(rejectCount);
       for (std::size_t j = 0; j < rejectCount; ++j) {
         logImportRejectionCutoffs[j] =
@@ -2011,42 +2098,30 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Experiment::Impor
     }
   }
 
-  for (const auto faultCount : relevantFaultCounts) {
-    if (sourceStates.at(faultCount) !=
-        GetTrialDataSourceState(referenceDataDirectory, GetSimulatorIdentifier(), faultCount)) {
+  for (const auto faultCount : readFaultCounts) {
+    if (!damagedFaultCounts.contains(faultCount) &&
+        sourceStates.at(faultCount) !=
+            GetTrialDataSourceState(referenceDataDirectory, GetSimulatorIdentifier(), faultCount)) {
       throw std::runtime_error("Experiment::Import: source inputs changed during import.");
     }
   }
-  for (const double target : uniqueTargets) {
-    const auto lane = QuantizeDouble(target);
-    for (const auto faultCount : relevantFaultCounts) {
-      const auto& [identity, directory] = cacheEntries.at({lane, faultCount});
-      if (identity !=
-          BuildImportCacheIdentity(
-              referanceNoiseParameter,
-              {target},
-              {faultCount},
-              normalizedDecoderIdentifier,
-              sourceStates.at(faultCount))) {
-        throw std::runtime_error("Experiment::Import: source inputs changed during import.");
-      }
+  for (const auto& [key, entry] : pendingCacheEntries) {
+    const auto& [lane, faultCount] = key;
+    const auto& [identity, directory] = entry;
+    if (!damagedFaultCounts.contains(faultCount)) {
       WriteImportCache(directory, identity, {{lane, {{faultCount, allResults.at(lane).at(faultCount)}}}});
     }
   }
   if (changed || !std::filesystem::exists(collatedFaultDataFile)) {
     WriteStratifiedRejectionResults(collatedFaultDataFile, allResults);
-    const std::filesystem::path temporaryStateFile = sourceStateFile.string() + ".tmp";
-    std::ofstream sourceOut(temporaryStateFile);
-    for (const auto& [faultCount, state] : sourceStates) {
-      sourceOut << faultCount << ' ' << std::quoted(state) << '\n';
-    }
-    sourceOut.close();
-    if (!sourceOut) {
-      throw std::runtime_error("Experiment::Import: failed to write source metadata.");
-    }
-    std::filesystem::rename(temporaryStateFile, sourceStateFile);
+    WriteFileAtomically(sourceStateFile, [&](std::ostream& sourceOut) {
+      for (const auto& [faultCount, state] : sourceStates) {
+        if (!damagedFaultCounts.contains(faultCount)) {
+          sourceOut << faultCount << ' ' << std::quoted(state) << '\n';
+        }
+      }
+    });
   }
-  WriteFileTimestamp(timestampReferenceDataFile, timeStampFile);
   decltype(allResults) requestedResults;
   for (const double target : uniqueTargets) {
     const auto lane = QuantizeDouble(target);
@@ -2067,7 +2142,7 @@ std::unordered_map<std::string, std::filesystem::path> Experiment::GetExperiment
   experimentPath /= "NoisePlacement";
   experimentPath /= circuit().noise.GetNoisePlacementIdentifier();
   experimentPath /= Simulator::ConstructSimulatorIdentifier(GetSimulatorIdentifier(), true);
-  for (const auto& decoderName : circuit().decoding.GetDecoderIdentifiers(true)) {
+  for (const auto& decoderName : circuit().decoding.GetDecoderIdentifiers()) {
     experimentPaths[decoderName] = experimentPath;
     experimentPaths[decoderName] /= Decoding::ConstructDecoderIdentifier(decoderName, true);
   }
@@ -2089,8 +2164,8 @@ std::filesystem::path Experiment::GetExperimentPath(
   experimentPath /=
       (loadedNoiseIdentity.empty()
            ? Noise::ConstructNoiseCacheIdentifier(noiseScheme, decompositionApproximationTolerance, true)
-           : FilesystemPathSanitizer(loadedNoiseIdentity));
-  experimentPath /= FilesystemPathSanitizer(physicalMetric);
+           : SanitizeFilenameToken(loadedNoiseIdentity));
+  experimentPath /= SanitizeFilenameToken(physicalMetric);
   experimentPath /= "NoisePlacement";
   experimentPath /= Noise::ConstructNoisePlacementIdentifier(noisePlacement);
   experimentPath /= Simulator::ConstructSimulatorIdentifier(simulatorIdentifier, true);
@@ -2183,18 +2258,19 @@ void Experiment::UpdateNoiseParameter(double noiseParameter, std::size_t faultCo
     adaptiveCurveStates.clear();
     stratumAcceptanceCounts.clear();
     acceptanceOnlyFaultCounts.clear();
-    std::size_t locationCount = GetFaultLocationCount();
-    if (locationCount == 0) {
-      locationCount = 1;
-    }
+    const std::size_t faultLocationCount = GetFaultLocationCount();
+    const std::size_t locationCount = std::max<std::size_t>(faultLocationCount, 1);
     adaptiveHighK = locationCount;
     adaptiveLowK = GetMinimumSampledFaultCount();
     if (useFaultCountRange) {
       adaptiveHighK = std::min(maxFaultCount, locationCount);
-      adaptiveLowK = std::max(std::max(std::size_t{1}, minFaultCount), adaptiveLowK);
-    }
-    if (useFaultCountRange) {
-      adaptiveLowK = std::clamp(adaptiveLowK, std::max(std::size_t{1}, minFaultCount), adaptiveHighK);
+      const std::size_t lowestFaultCount = std::max(std::size_t{1}, minFaultCount);
+      if (interpolateFaultCounts && faultLocationCount > 0) {
+        RequireNonEmptyFaultCountRange(lowestFaultCount, adaptiveHighK, faultLocationCount);
+      }
+      // Outside interpolate mode, or without fault locations, the window can be empty, where std::clamp is undefined;
+      // the search state is unused there.
+      adaptiveLowK = std::min(std::max(adaptiveLowK, lowestFaultCount), adaptiveHighK);
     } else {
       adaptiveLowK = std::clamp(adaptiveLowK, std::size_t{1}, adaptiveHighK);
     }
@@ -2244,17 +2320,18 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
 
   const auto [noiseParameter, faultCount] = circuit().noise.localization().GetNoiseParameter();
   const auto& circuitIdeals = circuit().GetIdealCircuitObservableExpectation();
-  const auto decoderIdentifiers = circuit().decoding.GetDecoderIdentifiers(false);
+  const auto decoderIdentifiers = circuit().decoding.GetDecoderIdentifiers();
   const auto activePaths = GetExperimentPaths();
   if (circuitIdeals.empty() || decoderIdentifiers.empty()) {
     return;
   }
 
+  const bool tracksConfigurationAcceptance = Encoding::CheckRejectionSupport(encodingScheme);
   std::unordered_map<std::string, std::unordered_map<std::string, std::vector<ExperimentStats>>> loadedStatistics;
   for (const auto& decoder : decoderIdentifiers) {
     for (const auto& [circuitConfig, idealExpectation] : circuitIdeals) {
       (void)(idealExpectation);
-      const std::filesystem::path statsFilePath = DATA_PATH /
+      const std::filesystem::path stratumDirectory = DATA_PATH /
           ((circuitConfig == circuit().GetCircuitIdentifier())
                ? activePaths.at(Decoding::ConstructDecoderIdentifier(decoder))
                : GetExperimentPath(
@@ -2267,27 +2344,15 @@ void Experiment::LoadCumulativeStatsForActiveStratum() {
                      GetNoisePlacement(),
                      circuit().noise.GetDecompositionApproximationTolerance(),
                      circuit().noise.GetNoiseCacheIdentifier())) /
-          ToScientificString(noiseParameter) /
-          TrialStorageFile(GetSimulatorIdentifier(), faultCount, "cumulative_stats.bin");
-
-      if (!std::filesystem::exists(statsFilePath)) {
-        batchStatistics.clear();
-        return;
+          ToScientificString(noiseParameter);
+      const std::filesystem::path dataFilePath =
+          stratumDirectory / TrialStorageFile(GetSimulatorIdentifier(), faultCount, "data.bin.zst");
+      const auto stored =
+          LoadStoredStratum(stratumDirectory, GetSimulatorIdentifier(), faultCount, tracksConfigurationAcceptance);
+      loadedStrata[dataFilePath] = {stratumDirectory.parent_path(), stratumDirectory, faultCount, stored};
+      if (stored.CountsRecords()) {
+        loadedStatistics[decoder][circuitConfig].push_back(stored.stats);
       }
-
-      ExperimentStats stats;
-      try {
-        stats = ReadExperimentStatsFromFile(statsFilePath);
-      } catch (const std::exception&) {
-        batchStatistics.clear();
-        return;
-      }
-
-      if (stats.totalNumTrials <= 0.0) {
-        batchStatistics.clear();
-        return;
-      }
-      loadedStatistics[decoder][circuitConfig].push_back(stats);
     }
   }
 
@@ -2313,15 +2378,13 @@ std::vector<double> Experiment::GetNoiseParameters(const std::string& decoderNam
             continue;
           }
           const auto name = entry.path().filename().string();
-          std::size_t consumed = 0;
           double reference;
           try {
-            reference = std::stod(name, &consumed);
-          } catch (const std::exception&) {
+            reference = ParseFloatingPoint(name, "Experiment::GetNoiseParameters reference folder");
+          } catch (const std::invalid_argument&) {
             continue;
           }
-          if (consumed == name.size() && std::isfinite(reference) && reference >= 0.0 &&
-              !GetFaultCountsWithDataOnDisk(reference, decoder).empty()) {
+          if (reference >= 0.0 && !GetFaultCountsWithDataOnDisk(reference, decoder).empty()) {
             availableReferences->push_back(reference);
           }
         }
@@ -2373,11 +2436,10 @@ bool Experiment::HasSharedConditionalFaultDistribution(const std::vector<double>
   if (noiseParameters.size() < 2) {
     return true;
   }
-  constexpr double distributionEqualityTolerance = 1e-12;
   const double referenceNoiseParameter = noiseParameters.front();
   for (std::size_t index = 1; index < noiseParameters.size(); ++index) {
     if (!circuit().noise.localization().CheckLocalizedSamplingDistributionEquality(
-            circuit().noise, referenceNoiseParameter, noiseParameters[index], distributionEqualityTolerance)) {
+            circuit().noise, referenceNoiseParameter, noiseParameters[index], DISTRIBUTION_EQUALITY_TOLERANCE)) {
       return false;
     }
   }
@@ -2407,7 +2469,7 @@ void Experiment::StageActiveStratumFromBatchStatistics(
   const bool useNIS = (std::find(estimators.begin(), estimators.end(), "NIS") != estimators.end());
   const bool useRIS = (std::find(estimators.begin(), estimators.end(), "RIS") != estimators.end());
 
-  for (const auto& decoder : circuit().decoding.GetDecoderIdentifiers(true)) {
+  for (const auto& decoder : circuit().decoding.GetDecoderIdentifiers()) {
     if (!batchStatistics.contains(decoder)) {
       continue;
     }

@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file test_outcome_analysis.cpp
-/// @brief Exact branch, reset, feedback, replay, and fractional-estimator regression tests.
+/// @brief Exact branch, reset, feedback, replay, and fractional-estimator tests.
 ///
 /// Checks affine measurement dependencies and rank-based probabilities against
 /// explicit branch behavior. Reset, feedback, postselection and seeded replay
@@ -9,6 +9,7 @@
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
+
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/CliNR.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
@@ -25,6 +26,21 @@
 #include <iostream>
 #include <random>
 #include <test_paths.hpp>
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values whose computation accumulates rounding over many floating-point operations.
+////////////////////////////////////////////////////////////
+constexpr double ACCUMULATED_ROUNDING_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Permitted deviation of a sampled Bell-pair readout mean from one half.
+////////////////////////////////////////////////////////////
+constexpr double SAMPLED_MEAN_TOLERANCE = 0.04;
 
 ////////////////////////////////////////////////////////////
 /// @brief Evaluates a small affine expression on one exhaustive bit assignment.
@@ -46,12 +62,13 @@ static bool TestOutcomeAnalysisEvaluate(const AffineBit& expression, std::uint64
 /// @param qubits Number of simulator qubits.
 /// @param program Program returning acceptance and observable events for each branch.
 /// @return Acceptance probability and accepted positive-outcome probability.
+/// @throws std::runtime_error If a branch needs more than 14 random measurement decisions.
 ////////////////////////////////////////////////////////////
 static std::pair<double, double> TestOutcomeAnalysisEnumerate(
     std::size_t qubits,
     const std::function<std::pair<bool, bool>(StabilizerState&)>& program) {
-  std::function<std::pair<double, double>(std::vector<std::int8_t>)> visit;
-  visit = [&](std::vector<std::int8_t> prefix) -> std::pair<double, double> {
+  std::function<std::pair<double, double>(std::vector<std::int8_t>)> Visit;
+  Visit = [&](std::vector<std::int8_t> prefix) -> std::pair<double, double> {
     if (prefix.size() > 14) {
       throw std::runtime_error("Exhaustive test exceeded its branch bound.");
     }
@@ -63,15 +80,15 @@ static std::pair<double, double> TestOutcomeAnalysisEnumerate(
     for (const auto& m : measurements) {
       if (m.branchDecisionIndex && *m.branchDecisionIndex >= prefix.size()) {
         prefix.push_back(1);
-        const auto plus = visit(prefix);
+        const auto plus = Visit(prefix);
         prefix.back() = -1;
-        const auto minus = visit(prefix);
+        const auto minus = Visit(prefix);
         return {(plus.first + minus.first) * 0.5, (plus.second + minus.second) * 0.5};
       }
     }
     return {accepted ? 1.0 : 0.0, (accepted && survived) ? 1.0 : 0.0};
   };
-  return visit({});
+  return Visit({});
 }
 
 ////////////////////////////////////////////////////////////
@@ -133,7 +150,7 @@ TEST(OutcomeAnalysisTest, ConstraintsMatchExhaustiveAssignments) {
 /// @brief Joint sampled readout uses signs consistently with its collapse branches.
 ////////////////////////////////////////////////////////////
 TEST(OutcomeAnalysisTest, SampledFidelityCorrelations) {
-  Encoding encoding("None", "StabilizerState");
+  Encoding encoding("None");
   const std::vector<QubitCoordinates> qubits = {{0}, {1}};
   EXPECT_DOUBLE_EQ(encoding().ComputeSampleFidelity({}, qubits, {{{0}, 2}, {{1}, 1}}), 1);
   EXPECT_DOUBLE_EQ(encoding().ComputeSampleFidelity({}, qubits, {{{0}, -2}, {{1}, -1}}), 0);
@@ -198,7 +215,7 @@ TEST(OutcomeAnalysisTest, SymbolicTerminalPauliSigns) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Reset branches preserve remote state mixtures and repeated-target semantics in every basis.
+/// @brief Reset branches, including a repeated reset, preserve remote state mixtures in every basis.
 ////////////////////////////////////////////////////////////
 TEST(OutcomeAnalysisTest, ResetKickbackMatchesDensityMatrix) {
   for (const auto& reset : {"RZ", "RX", "RY", "R_Z", "R_X", "R_Y"}) {
@@ -215,7 +232,8 @@ TEST(OutcomeAnalysisTest, ResetKickbackMatchesDensityMatrix) {
       for (char a : std::string("IXYZ")) {
         for (char b : std::string("IXYZ")) {
           const PauliOperator p{false, {{{0}, a}, {{1}, b}}};
-          EXPECT_NEAR(state.ConditionalPauliExpectation(p), density().PeekPauliExpectation(p), 1e-10)
+          EXPECT_NEAR(
+              state.ConditionalPauliExpectation(p), density().PeekPauliExpectation(p), ACCUMULATED_ROUNDING_TOLERANCE)
               << reset << a << b;
         }
       }
@@ -231,7 +249,7 @@ TEST(OutcomeAnalysisTest, CliffordAliasesAndPreparedPaths) {
                                            "W",  "HX",  "HY",  "HZ",  "VX", "VY",  "VZ",  "WX",    "WY",     "WZ",
                                            "HW", "HWX", "HWY", "HWZ", "HV", "HVX", "HVY", "HVZ"};
   const std::vector<std::string> paired = {"CX", "CNOT", "CY", "CZ", "XCY", "SWAP"};
-  auto check = [&](const std::string& gate, std::vector<QubitCoordinates> targets) {
+  auto Check = [&](const std::string& gate, std::vector<QubitCoordinates> targets) {
     const CircuitLayout preparation = {{{"H", {{0}}}}, {{"CX", {{0}, {1}}}}, {{"MZ", {{0}}}}};
     const CircuitLayout body = {{{gate, targets}}, {{"H", {{1}}}}, {{"S", {{0}}}}};
     for (bool prepared : {false, true}) {
@@ -257,16 +275,17 @@ TEST(OutcomeAnalysisTest, CliffordAliasesAndPreparedPaths) {
             independent().Evolve(body);
             expected += independent().PeekPauliExpectation(p) * 0.5;
           }
-          EXPECT_NEAR(state.ConditionalPauliExpectation(p), expected, 1e-10) << gate << a << b << prepared;
+          EXPECT_NEAR(state.ConditionalPauliExpectation(p), expected, ACCUMULATED_ROUNDING_TOLERANCE)
+              << gate << a << b << prepared;
         }
       }
     }
   };
   for (const auto& gate : single) {
-    check(gate, {{0}, {1}});
+    Check(gate, {{0}, {1}});
   }
   for (const auto& gate : paired) {
-    check(gate, {{0}, {1}});
+    Check(gate, {{0}, {1}});
   }
 }
 
@@ -274,7 +293,7 @@ TEST(OutcomeAnalysisTest, CliffordAliasesAndPreparedPaths) {
 /// @brief Positive and negative reference branches both track prescribed feed-forward.
 ////////////////////////////////////////////////////////////
 TEST(OutcomeAnalysisTest, FeedbackAndLaterChecksMatchEnumeration) {
-  auto program = [](StabilizerState& state) {
+  auto Program = [](StabilizerState& state) {
     state.RegisterQubits({{0}, {1}, {2}});
     state.H({0});
     state.CNOT({0, 1});
@@ -297,14 +316,14 @@ TEST(OutcomeAnalysisTest, FeedbackAndLaterChecksMatchEnumeration) {
     const auto final = state.MZ({1}).front();
     return std::pair{check > 0, final > 0};
   };
-  const auto [acceptance, joint] = TestOutcomeAnalysisEnumerate(3, program);
+  const auto [acceptance, joint] = TestOutcomeAnalysisEnumerate(3, Program);
   EXPECT_DOUBLE_EQ(acceptance, 1.0);
   EXPECT_DOUBLE_EQ(joint, 0.5);
   for (std::uint64_t seed = 0; seed < 20; ++seed) {
     StabilizerState state(3);
     state.ReseedMeasurementRNG(seed);
     state.EnableOutcomeAnalysis();
-    program(state);
+    Program(state);
     const auto& a = state.GetOutcomeAnalysis()->acceptance;
     EXPECT_DOUBLE_EQ(a.ProbabilityGiven(BinaryConstraints{}), acceptance);
     EXPECT_DOUBLE_EQ(TestOutcomeAnalysisPositiveReadout(state, {{1}}), joint / acceptance);
@@ -312,7 +331,7 @@ TEST(OutcomeAnalysisTest, FeedbackAndLaterChecksMatchEnumeration) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Fractional contributions preserve all weighted moments and one-trial accounting.
+/// @brief A fractional, negatively weighted contribution adds the expected weighted moments and one-trial accounting.
 ////////////////////////////////////////////////////////////
 TEST(OutcomeAnalysisTest, FractionalStatistics) {
   ExperimentStats stats;
@@ -326,12 +345,11 @@ TEST(OutcomeAnalysisTest, FractionalStatistics) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Full CliNR acceptance and survival match explicit small-branch enumeration.
+/// @brief Full Clifford Noise Reduction (CliNR) acceptance and survival match explicit small-branch enumeration.
 ///
 /// The oracle executes exported circuits with independently constructed feed-forward.
 ////////////////////////////////////////////////////////////
 TEST(OutcomeAnalysisTest, CliNRMatchesExhaustiveFaultHistories) {
-  ApplyTestPathRedirects();
   for (const auto& [rounds, width] : {std::pair{1, 1}, std::pair{2, 1}, std::pair{1, 2}}) {
     SCOPED_TRACE(std::to_string(rounds) + "/" + std::to_string(width));
     std::vector<QubitCoordinates> logical;
@@ -343,7 +361,7 @@ TEST(OutcomeAnalysisTest, CliNRMatchesExhaustiveFaultHistories) {
       layout.insert(layout.begin() + 3, {{"CX", logical}});
     }
     Noise noise("Depolarizing[GateLevel(1)]", {0.02, 0.02, 1});
-    Encoding encoding("CliNR(" + std::to_string(rounds) + "|93711)", "StabilizerState");
+    Encoding encoding("CliNR(" + std::to_string(rounds) + "|93711)");
     const std::string name = "SymbolicCliNR_n" + std::to_string(width);
     encoding().Initialize(
         {{name, layout}}, {{PauliEigenstate{}, {{PauliOperator{}, name}}}}, noise, true, true, "StabilizerState");
@@ -361,7 +379,8 @@ TEST(OutcomeAnalysisTest, CliNRMatchesExhaustiveFaultHistories) {
     const auto& labels = GetSerializedFaultOperationLabelTable();
     const auto reset = std::find(labels.begin(), labels.end(), "RZ");
     ASSERT_NE(reset, labels.end());
-    // Add a fixed nonunitary fault independently of the channel's sampled Pauli family.
+    // Add two configurations, each with one fixed reset (RZ) fault at a single-qubit location, independent of the
+    // channel's sampled Pauli family.
     const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
     for (std::size_t i = 0; i < schedule.size(); ++i) {
       const auto& location = schedule[i].first;
@@ -398,7 +417,7 @@ TEST(OutcomeAnalysisTest, CliNRMatchesExhaustiveFaultHistories) {
     ASSERT_TRUE(addedPair);
     for (std::size_t configurationIndex = 0; configurationIndex < configurations.size(); ++configurationIndex) {
       const auto& faults = configurations[configurationIndex];
-      auto oracle = [&](StabilizerState& state) {
+      auto Oracle = [&](StabilizerState& state) {
         std::set<QubitCoordinates> coordinates;
         for (const auto& batch : batches) {
           for (const auto& circuit : batch) {
@@ -475,7 +494,7 @@ TEST(OutcomeAnalysisTest, CliNRMatchesExhaustiveFaultHistories) {
         state.SetExecutionRecord(nullptr);
         return std::pair{true, survived};
       };
-      const auto [pA, pAS] = TestOutcomeAnalysisEnumerate(encoding().GetEncodedQubitCount(), oracle);
+      const auto [pA, pAS] = TestOutcomeAnalysisEnumerate(encoding().GetEncodedQubitCount(), Oracle);
       int accepted = 0;
       for (std::uint64_t seed = 0; seed < 32; ++seed) {
         clinr.SetOutcomeAnalysisEnabled(true);
@@ -543,9 +562,9 @@ TEST(OutcomeAnalysisTest, ReportsCostAndVariance) {
     const double variance = squares / shots - (sum / shots) * (sum / shots);
     std::cout << "Outcome analysis=" << analysis << " seconds=" << seconds << " mean=" << sum / shots
               << " variance=" << variance << '\n';
-    EXPECT_NEAR(sum / shots, 0.5, 0.04);
+    EXPECT_NEAR(sum / shots, 0.5, SAMPLED_MEAN_TOLERANCE);
     if (analysis) {
-      EXPECT_NEAR(variance, 0, 1e-12);
+      EXPECT_NEAR(variance, 0, ROUNDING_TOLERANCE);
     } else {
       EXPECT_GT(variance, 0.24);
     }
@@ -553,10 +572,10 @@ TEST(OutcomeAnalysisTest, ReportsCostAndVariance) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Ideal/copied and noisy/shared readouts replay with both policies and all backends.
+/// @brief Ideal/copied and noisy/shared readouts replay with both policies on the StabilizerState, StateVector and
+/// DensityMatrix backends.
 ////////////////////////////////////////////////////////////
 TEST(OutcomeAnalysisTest, CliNRReadoutPoliciesReplay) {
-  ApplyTestPathRedirects();
   for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
     for (bool noisy : {false, true}) {
       for (bool analysis : {false, true}) {
@@ -568,7 +587,7 @@ TEST(OutcomeAnalysisTest, CliNRReadoutPoliciesReplay) {
         }
         const PauliEigenstate initial = {{{0}, {'Z', false}}};
         Noise noise("Unitary(X)[GateLevel]", {0.001, 0.001, 1});
-        Encoding encoding("CliNR(2|93712)", backend);
+        Encoding encoding("CliNR(2|93712)");
         encoding().Initialize(
             {{"SymbolicReadouts_n1", layout}},
             {{initial,

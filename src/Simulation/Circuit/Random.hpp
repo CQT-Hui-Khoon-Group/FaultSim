@@ -42,22 +42,23 @@ std::filesystem::path GetRandomCircuitDir();
 /// @brief Represents a random Clifford circuit for simulation.
 ///
 /// Generates cached random Clifford circuits using a selected generator. Layered generators
-/// accept a circuit depth, the uniform generator optionally restricts CNOT placement, and the
+/// accept a circuit depth, the uniform generator optionally restricts controlled-NOT (CNOT) placement, and the
 /// unitary generator expands sampled canonical layers directly into H/S/CX gates. The declared
 /// register width is preserved through encoding, including wires absent from the stored layout.
-/// Simulation benchmarks the prepared state using the inverse circuit and Z-basis readout.
+/// When logical readout is noisy, the inverse circuit and a Z-basis readout are appended to the body, and a noisy
+/// logical initialization prepends a +Z reset; otherwise the body is stored unchanged.
 ////////////////////////////////////////////////////////////
 class Random : public CircuitBase {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Construct a random-clifford-circuit instance from a compact spec.
+    /// @brief Constructs a random-clifford-circuit instance from a compact spec.
     ///
     /// The constructor parses the arguments of @p circuitIdentifier, loads the requested
     /// cached circuits, and generates and saves any missing bodies. Three generator tags are recognised:
     ///
     ///   - Uniform: "Uniform|N|D|nn|ids" produces a length-D circuit on
-    ///     N qubits, uniformly sampling Clifford gates each cycle; if
-    ///     nn==1, CNOT partners are limited to nearest neighbours.
+    ///     N qubits, uniformly sampling Clifford gates each cycle; nn is 0 or 1, and
+    ///     nn==1 limits CNOT partners to nearest neighbours.
     ///
     ///   - Brickwork: "Brickwork|N|D|ids" alternates layers of single-qubit
     ///     Clifford gates with brick-pattern CNOTs for D cycles.
@@ -65,17 +66,16 @@ class Random : public CircuitBase {
     ///   - Unitary: "Unitary|N|ids" samples an N-qubit Clifford and expands it natively
     ///     into H/S/CX gates using optimization level 1 on a cache miss.
     ///
-    ///   ids can either be a single integer or a range of integers given as start:end (inclusive).
-    ///   For example, "Uniform|5|32|1|17" produces circuit 17 with 32 cycles on 5 qubits, uniformly sampling Clifford
-    ///   gates each cycle with nearest-neighbor CNOT placement;
-    ///   and "Brickwork|5|32|17:20" produces/loads 4 circuits with ids 17, 18, 19, and 20; each of which is a length-32
-    ///   circuit on 5 qubits,
-    ///   with brick-pattern CNOTs for 32 cycles.
+    ///   ids is one integer or an inclusive range start:end. For example, "Uniform|5|32|1|17" is circuit 17:
+    ///   32 cycles on 5 qubits with nearest-neighbor CNOTs; "Brickwork|5|32|17:20" is the four 32-cycle,
+    ///   5-qubit brickwork circuits with ids 17 to 20.
     ///
-    /// Circuit IDs select persistent cache entries under GetRandomCircuitDir(); they are
-    /// not RNG seeds. Existing layouts are reused unless explicit cache invalidation is requested.
-    /// All components in one constructed instance must declare the same width. Logical SPAM
-    /// queries and encoding initialization cover every declared wire, including untouched wires.
+    /// The normalized identifier, circuit identifier (ID) included, determines each circuit: GetRandomCircuit() seeds
+    /// its generator with DeriveSeed() of the component identifier, so the same identifier gives the same circuit on
+    /// every machine and different IDs give different circuits. Generated bodies are cached under
+    /// GetRandomCircuitDir() and reused unless explicit cache invalidation is requested.
+    /// All components in one constructed instance must declare the same width. Logical state preparation and
+    /// measurement (SPAM) queries and encoding initialization cover every declared wire, including untouched wires.
     ///
     /// @param circuitIdentifier The identifier of the circuit being constructed.
     /// @param noiseScheme The noise to be applied in the simulation.
@@ -87,12 +87,11 @@ class Random : public CircuitBase {
     /// @param quickSimulation Whether to use noise, decoding, and encoding properties to
     ///        speed up the simulation without loss of accuracy.
     /// @param noisePlacement Placement used for ordinary noisy operations.
-    /// @param decompositionApproximationTolerance Relative PTM allowance for
+    /// @param decompositionApproximationTolerance Relative Pauli transfer matrix (PTM) allowance for
     ///        stabilizer-channel quasi-distribution approximation.
-    ///
-    /// @throws std::invalid_argument If the generator tag or field count is invalid, the qubit
-    ///        count or a layered-generator depth is zero, or a numeric field is malformed.
-    ///        Also thrown for mixed register widths or multiple components with noisy logical SPAM.
+    /// @throws std::invalid_argument If the generator tag or field count is invalid, the qubit count or a
+    ///         layered-generator depth is zero, a numeric field is malformed, the components declare different
+    ///         register widths, or several components have noisy logical SPAM.
     ////////////////////////////////////////////////////////////
     Random(
         const std::string& circuitIdentifier,
@@ -103,7 +102,7 @@ class Random : public CircuitBase {
         const std::vector<std::string>& decoderNames,
         const std::string& simulatorIdentifier,
         const bool quickSimulation,
-        NoisePlacement noisePlacement = NoisePlacement::after,
+        NoisePlacement noisePlacement = NoisePlacement::AFTER,
         double decompositionApproximationTolerance = 0.0);
 
     ////////////////////////////////////////////////////////////
@@ -111,6 +110,8 @@ class Random : public CircuitBase {
     ///
     /// @param randomConfig The Random circuit configuration string.
     /// @return The normalized circuit configuration string.
+    /// @throws std::invalid_argument If the generator tag is unknown, its field count is wrong, or the qubit-count
+    ///         or circuit-ID field is malformed.
     ////////////////////////////////////////////////////////////
     static std::string NormalizeArgumentFormat(const std::string& randomConfig);
 
@@ -119,6 +120,8 @@ class Random : public CircuitBase {
     ///
     /// @param randomConfig The Random circuit configuration string.
     /// @return A vector of Random circuit configurations.
+    /// @throws std::invalid_argument If the generator tag is unknown, its field count is wrong, or the qubit-count
+    ///         or circuit-ID field is malformed.
     ////////////////////////////////////////////////////////////
     static std::vector<std::string> GetComponentCircuitConfigurations(const std::string& randomConfig);
 
@@ -148,10 +151,10 @@ class Random : public CircuitBase {
     static bool HasSPAMErrors(const std::string& randomArgs, Noise& noise);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Merge hint for Random composites: current implementation always returns false.
+    /// @brief Merge hint for Random composites; always returns false.
     ///
     /// @param randomConfig Argument string inside `Random(...)`.
-    /// @param noise Unused by the current implementation; kept for a uniform API with other circuit types.
+    /// @param noise Unused; present for a uniform application programming interface (API) with other circuit types.
     /// @return Always `false` so multi-component Random configs are split when SPAM checks pass.
     ////////////////////////////////////////////////////////////
     static bool ComponentsShareCircuitBody(const std::string& randomConfig, Noise& noise);
@@ -160,15 +163,16 @@ class Random : public CircuitBase {
     /// @brief Extracts a sweep-factor attribute value from a Random circuit configuration string.
     ///
     /// Given a Random circuit argument string (e.g., "Uniform|5|32|1|17") and an attribute name
-    /// (e.g., "QubitCount" or "Depth"), this function parses the argument string, extracts the
+    /// ("QubitCount" or "Depth"), this function parses the argument string, extracts the
     /// requested attribute value, and reconstructs a configuration string with that attribute removed.
-    /// QubitCount also removes CircuitID from the grouping key. If the attribute
-    /// is absent, the loaded circuit depth is returned and the arguments remain intact.
+    /// QubitCount also removes CircuitID from the grouping key. A Unitary configuration has no
+    /// depth field, so Depth returns the loaded circuit depth and leaves the arguments intact.
     /// Loading may generate a missing cached circuit.
     ///
     /// @param randomConfig The Random circuit configuration string.
-    /// @param attributeName The name of the attribute to extract.
+    /// @param attributeName The name of the attribute to extract: "QubitCount" or "Depth".
     /// @return A pair containing the argument string without the attribute and the attribute value.
+    /// @throws std::invalid_argument If @p attributeName is neither "QubitCount" nor "Depth".
     ////////////////////////////////////////////////////////////
     static std::pair<std::string, std::uint64_t> ExtractAttribute(
         const std::string& randomConfig,
@@ -177,18 +181,13 @@ class Random : public CircuitBase {
     ////////////////////////////////////////////////////////////
     /// @brief Aggregates Random component result matrices into one result series.
     ///
-    /// This function combines component result matrices corresponding to different
-    /// Random circuit configurations, producing a single series. Inputs may be raw collated data
-    /// or fitted data; this function does not itself perform interpolation or fitting.
-    /// All supplied components receive equal weight; there is no aggregation-mode argument.
-    /// If only one component is present, it is returned as-is.
-    ///
-    /// Assumes all component result matrices are aligned and have identical shape.
+    /// All supplied components receive equal weight after restriction to their exactly shared x-values; a single
+    /// component is returned as-is. Inputs may be raw collated data or fitted data.
     ///
     /// @param randomConfig Unused; retained for the common circuit aggregation interface.
     /// @param componentResults A map from circuit config strings to matrices
     ///                         (columns begin with x and mean; uncertainty columns are explicit).
-    /// @param uncertaintyColumns Tuple of {variance column, lower-CI column, upper-CI column};
+    /// @param uncertaintyColumns Tuple of {variance column, lower confidence-interval (CI) column, upper-CI column};
     ///        use -1 for absent columns. Includes propagated estimator uncertainty and
     ///        finite-ensemble uncertainty as implemented by UniformAverageKeyedDataVectors.
     /// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct CIs.
@@ -201,28 +200,27 @@ class Random : public CircuitBase {
         double confidenceLevel = 95.0);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Generate a random n-qubit Clifford circuit decomposed into H, S, and CX,
+    /// @brief Generates a random n-qubit Clifford circuit decomposed into H, S, and CX,
     ///        scheduled into disjoint clock cycles.
     ///
-    /// Samples retained Bravyi-Maslov layers and constructs H/S/CX directly in C++.
-    /// No Python runtime or tableau-to-circuit resynthesis is involved.
+    /// Samples Bravyi-Maslov canonical layers and expands them directly into H/S/CX gates.
     ///
     /// @param numQubits Register width, including untouched qubits.
     /// @param optimizationLevel 0 preserves the sequence; 1 cancels dependency-adjacent HH
-    ///        and identical oriented CX/CX pairs. These native levels implement a limited set of transformations.
-    /// @param seed Optional reproducible native seed; omission uses fresh randomness.
+    ///        and identical oriented CX/CX pairs.
+    /// @param seed Seed of the std::mt19937_64 engine; the same seed gives the same circuit.
     /// @return Dependency-respecting H/S/CX cycles; identity may return an empty layout.
-    /// @throws std::invalid_argument For unsupported widths or optimization levels.
-    /// @throws std::length_error For unrepresentable packed matrix storage sizes.
+    /// @throws std::invalid_argument If the width is unsupported or @p optimizationLevel is not 0 or 1.
+    /// @throws std::length_error If the packed matrix storage size is not representable.
     /// @see GenerateCliffordUnitaryCircuit
     ////////////////////////////////////////////////////////////
     static CircuitLayout GenerateRandomCliffordUnitaryCircuit(
         std::uint64_t numQubits,
-        unsigned int optimizationLevel = 1,
-        std::optional<std::uint64_t> seed = std::nullopt);
+        unsigned int optimizationLevel,
+        std::uint64_t seed);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Generate a fixed-depth circuit by sampling local Clifford gates and CX pairs.
+    /// @brief Generates a fixed-depth circuit by sampling local Clifford gates and CX pairs.
     ///
     /// Sampling is nonuniform over the full n-qubit Clifford group.
     /// Each cycle visits qubits in shuffled order. Each unoccupied qubit chooses
@@ -234,19 +232,24 @@ class Random : public CircuitBase {
     ///   - Control / target assignment is 50-50.
     ///   - No qubit participates in more than one gate in the same cycle.
     ///
+    /// All choices use the portable draws DrawIndex() on std::mt19937_64 and the sorted gate list from
+    /// SortedSingleQubitCliffordGates(), so a seed gives the same circuit with every standard library.
+    ///
     /// @param numQubits              number of qubits
     /// @param circuitDepth           number of instruction cycles to generate
-    /// @param enforceNearestNeighbor Restrict CX partners to adjacent indices modulo numQubits.
-    ///
+    /// @param enforceNearestNeighbor Whether to restrict CX partners to adjacent indices modulo numQubits.
+    /// @param seed Engine seed; configured circuits pass DeriveSeed() of their identifier.
     /// @return CircuitLayout with cycles 0 ... circuitDepth-1.
+    /// @throws std::invalid_argument If @p numQubits or @p circuitDepth is zero.
     ////////////////////////////////////////////////////////////
     static CircuitLayout GenerateRandomUniformCliffordCircuit(
         std::uint64_t numQubits,
         std::uint64_t circuitDepth,
-        bool enforceNearestNeighbor);
+        bool enforceNearestNeighbor,
+        std::uint64_t seed);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Brick-work Clifford circuit: (SQ layer -> CX layer) repeated.
+    /// @brief Brick-work Clifford circuit: (single-qubit layer -> CX layer) repeated.
     ///
     /// Pattern:
     ///   - Even CX layers act on pairs (0,1), (2,3), ...
@@ -254,14 +257,19 @@ class Random : public CircuitBase {
     ///     This includes the (n-1,0) pair for even n. Even CX layers omit an unpaired
     ///     final qubit when n is odd.
     /// Between every CX layer a layer of random single-qubit Clifford gates is
-    /// applied (one gate per qubit, chosen uniformly).
+    /// applied (one gate per qubit, chosen uniformly with DrawIndex() from
+    /// SortedSingleQubitCliffordGates(), so a seed gives the same circuit with every standard library).
     ///
     /// @param numQubits number of qubits
     /// @param circuitDepth number of circuit cycles
-    ///
+    /// @param seed Engine seed; configured circuits pass DeriveSeed() of their identifier.
     /// @return CircuitLayout with numQubits qubits and circuitDepth cycles.
+    /// @throws std::invalid_argument If @p numQubits or @p circuitDepth is zero.
     ////////////////////////////////////////////////////////////
-    static CircuitLayout GenerateBrickworkCliffordCircuit(std::uint64_t numQubits, std::uint64_t circuitDepth);
+    static CircuitLayout GenerateBrickworkCliffordCircuit(
+        std::uint64_t numQubits,
+        std::uint64_t circuitDepth,
+        std::uint64_t seed);
 
     ////////////////////////////////////////////////////////////
     /// @brief Parses a random circuit configuration string into a vector of (attribute, value) pairs.
@@ -270,7 +278,7 @@ class Random : public CircuitBase {
     ///
     /// @param randomConfig Generator tag and parameters separated by '|' (e.g. "Uniform|5|32|1|17").
     /// @return Vector of (attribute name, value as string) pairs.
-    /// @throws std::invalid_argument if the config string is malformed.
+    /// @throws std::invalid_argument If the config string is malformed.
     ////////////////////////////////////////////////////////////
     static std::vector<std::pair<std::string, std::string>> ParseAttributes(const std::string& randomConfig);
 
@@ -278,18 +286,23 @@ class Random : public CircuitBase {
     /// @brief Generates (or loads) a random Clifford circuit layout from an attribute vector.
     ///
     /// Supports Uniform, Brickwork, and Unitary types. Attributes are read in ParseAttributes
-    /// order without name lookup; their values form the binary cache filename.
-    /// Existing bodies are loaded unless explicit cache invalidation is requested. A missing
-    /// Unitary body is generated at native optimization level 1 with fresh randomness.
-    /// CircuitID selects the cache entry and is not a seed; the declared width comes from
-    /// QubitCount independently of the cached layout's support. Thus an empty identity body is valid.
+    /// order without name lookup. Their parsed values form the canonical identifier
+    /// `Random(<type>|...|<CircuitID>)`, with the nearest-neighbor flag written as 1 or 0, and the binary
+    /// cache filename. A missing body is generated from a std::mt19937_64 engine seeded with DeriveSeed() of the
+    /// canonical identifier (Unitary at optimization level 1), so the identifier, CircuitID included, determines
+    /// the circuit. The body is then written atomically; concurrent writers of one identifier write identical
+    /// bytes. Existing bodies are loaded unless explicit cache invalidation is requested, and a cache file that
+    /// fails to load is deleted and regenerated silently. The declared width comes from QubitCount independently
+    /// of the cached layout's support. Thus an empty identity body is valid.
     ///
     /// @param attributes Non-empty vector from ParseAttributes for one concrete configuration,
     ///        with ranges expanded to scalar values.
     /// @return Tuple of (CircuitLayout, declared numQubits, depth). Unitary depth is the
     ///         layout's cycle count; layered generators return their requested depth.
-    /// @throws std::invalid_argument For an unsupported generator, incorrect field count,
-    ///         or malformed qubit/depth fields. Generator parameter checks run on cache misses.
+    /// @throws std::invalid_argument If the generator is unsupported, the field count is incorrect, a qubit, depth or
+    ///         CircuitID field is malformed, or a Uniform nearest-neighbor flag is not 0 or 1. Generator parameter
+    ///         checks run on cache misses.
+    /// @throws std::runtime_error If a generated body cannot be written.
     ////////////////////////////////////////////////////////////
     static std::tuple<CircuitLayout, std::uint64_t, std::uint64_t> GetRandomCircuit(
         const std::vector<std::pair<std::string, std::string>>& attributes);
@@ -305,6 +318,16 @@ class Random : public CircuitBase {
 
   private:
     ////////////////////////////////////////////////////////////
+    /// @brief Lists the single-qubit Clifford gate labels in sorted order.
+    ///
+    /// SQ_CLIFFORD_OPERATIONS is an unordered set whose iteration order depends on the standard library, so the
+    /// generators index this sorted copy instead.
+    ///
+    /// @return Sorted labels of SQ_CLIFFORD_OPERATIONS.
+    ////////////////////////////////////////////////////////////
+    static std::vector<std::string> SortedSingleQubitCliffordGates();
+
+    ////////////////////////////////////////////////////////////
     /// @brief Expands an integer field that may be a single value or a range.
     ///
     /// Supports:
@@ -316,6 +339,8 @@ class Random : public CircuitBase {
     /// @param fieldName Friendly field name for error messages.
     /// @param allowStep Whether "start:end:step" is allowed.
     /// @return Expanded list of non-negative integer values.
+    /// @throws std::invalid_argument If a value is malformed, a range has other than two or three parts, a step is
+    ///         given while @p allowStep is false, or the step is zero or the start exceeds the end.
     ////////////////////////////////////////////////////////////
     static std::vector<std::uint64_t> ExpandIntegerField(
         const std::string& field,

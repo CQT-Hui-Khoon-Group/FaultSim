@@ -14,15 +14,14 @@
 #include <Simulation/Utility/Numeric.hpp>
 #include <Simulation/Utility/Operations.hpp>
 
-#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 
-bool IsFiniteApproximationTolerance(double value) {
-  constexpr std::uint64_t exponentMask = 0x7ff0000000000000ULL;
-  return (std::bit_cast<std::uint64_t>(value) & exponentMask) != exponentMask;
-}
+////////////////////////////////////////////////////////////
+/// @brief Largest off-diagonal Kraus-entry magnitude FaultMapIsDiagonal() treats as zero.
+////////////////////////////////////////////////////////////
+static constexpr double DIAGONAL_KRAUS_OFF_DIAGONAL_TOLERANCE = 1e-12;
 
 Noise::Noise(
     const std::string& noiseScheme,
@@ -33,7 +32,7 @@ Noise::Noise(
     : noiseRange(noiseRange),
       noisePlacement(noisePlacement),
       decompositionApproximationTolerance(decompositionApproximationTolerance) {
-  if (!IsFiniteApproximationTolerance(decompositionApproximationTolerance) ||
+  if (!IsFiniteDistributionDouble(decompositionApproximationTolerance) ||
       decompositionApproximationTolerance < 0.0 || decompositionApproximationTolerance > 1.0) {
     throw std::invalid_argument("Noise: decomposition approximation tolerance must be finite and in [0, 1].");
   }
@@ -68,7 +67,6 @@ Noise::Noise(
     noiseIdentifier = channelScheme + "[" + localizationScheme + "]";
 
     localization = Localization(localizationScheme);
-    channelLabels = {channelScheme};
     channels.emplace_back(channelScheme, noiseRange, this->physicalMetric);
     channelLabelToIndex[channelScheme] = 0;
   }
@@ -88,7 +86,7 @@ std::string Noise::GetNoiseIdentifier(bool filesystemSafe) const {
   if (!filesystemSafe) {
     return noiseIdentifier;
   }
-  return FilesystemPathSanitizer(noiseIdentifier);
+  return SanitizeFilenameToken(noiseIdentifier);
 }
 
 double Noise::GetDecompositionApproximationTolerance() const {
@@ -96,19 +94,19 @@ double Noise::GetDecompositionApproximationTolerance() const {
 }
 
 std::string Noise::GetNoiseCacheIdentifier(const bool filesystemSafe) const {
-  return filesystemSafe ? FilesystemPathSanitizer(loadedNoiseCacheIdentifier) : loadedNoiseCacheIdentifier;
+  return filesystemSafe ? SanitizeFilenameToken(loadedNoiseCacheIdentifier) : loadedNoiseCacheIdentifier;
 }
 
 std::string Noise::ConstructNoiseCacheIdentifier(
     const std::string& noiseScheme,
     const double approximationTolerance,
     const bool filesystemSafe) {
-  if (!IsFiniteApproximationTolerance(approximationTolerance) || approximationTolerance < 0.0 ||
+  if (!IsFiniteDistributionDouble(approximationTolerance) || approximationTolerance < 0.0 ||
       approximationTolerance > 1.0) {
     throw std::invalid_argument(
         "Noise::ConstructNoiseCacheIdentifier: approximation tolerance must be finite and in [0, 1].");
   }
-  std::string identifier = ConstructNoiseIdentifier(noiseScheme, false);
+  std::string identifier = ConstructNoiseIdentifier(noiseScheme);
   const auto configPath = NOISE_CONFIG_DIR / noiseScheme;
   if (std::filesystem::is_regular_file(configPath)) {
     identifier += "__" + LocalizationFile(noiseScheme).GetConfigurationFingerprint();
@@ -116,35 +114,25 @@ std::string Noise::ConstructNoiseCacheIdentifier(
   if (approximationTolerance != 0.0) {
     identifier += "__DecompositionApproximationTolerance_" + std::to_string(QuantizeDouble(approximationTolerance));
   }
-  return filesystemSafe ? FilesystemPathSanitizer(identifier) : identifier;
+  return filesystemSafe ? SanitizeFilenameToken(identifier) : identifier;
 }
 
 std::string Noise::GetPhysicalMetric(bool filesystemSafe) const {
   if (!filesystemSafe) {
     return physicalMetric;
   }
-  return FilesystemPathSanitizer(physicalMetric);
+  return SanitizeFilenameToken(physicalMetric);
 }
 
-std::string Noise::ConstructNoiseIdentifier(const std::string& noiseScheme, bool filesystemSafe) {
-  std::string noiseIdentifier;
-
-  std::filesystem::path configPath = NOISE_CONFIG_DIR / noiseScheme;
+std::string Noise::ConstructNoiseIdentifier(const std::string& noiseScheme) {
+  const std::filesystem::path configPath = NOISE_CONFIG_DIR / noiseScheme;
   if (std::filesystem::exists(configPath)) {
-    noiseIdentifier = noiseScheme;
-  } else {
-    auto [channelName, localizationName] = ParseParameterizedIdentifier(noiseScheme, "[]");
-
-    channelName = Channel::ConstructChannelIdentifier(channelName, filesystemSafe);
-    localizationName = Localization::ConstructLocalizationIdentifier(localizationName, filesystemSafe);
-
-    noiseIdentifier = channelName + "[" + localizationName + "]";
+    return noiseScheme;
   }
-
-  if (filesystemSafe) {
-    noiseIdentifier = FilesystemPathSanitizer(noiseIdentifier);
-  }
-  return noiseIdentifier;
+  auto [channelName, localizationName] = ParseParameterizedIdentifier(noiseScheme, "[]");
+  channelName = Channel::ConstructChannelIdentifier(channelName);
+  localizationName = Localization::ConstructLocalizationIdentifier(localizationName);
+  return channelName + "[" + localizationName + "]";
 }
 
 NoisePlacement Noise::GetConfiguredNoisePlacement() const {
@@ -153,10 +141,10 @@ NoisePlacement Noise::GetConfiguredNoisePlacement() const {
 
 NoisePlacement Noise::ResolveNoisePlacement(const std::string& operationType) const {
   if (SINGLE_QUBIT_MEASUREMENT_PRIMITIVE_TO_BASIS.contains(operationType)) {
-    return NoisePlacement::before;
+    return NoisePlacement::BEFORE;
   }
   if (SINGLE_QUBIT_RESET_PRIMITIVE_TO_PAULI_EIGENSTATE.contains(operationType)) {
-    return NoisePlacement::after;
+    return NoisePlacement::AFTER;
   }
   return noisePlacement;
 }
@@ -178,10 +166,8 @@ void Noise::ParseNoiseSchemeFile(const std::filesystem::path& configPath) {
         "Noise::ParseNoiseSchemeFile: no physical channels were declared in " + configPath.string());
   }
 
-  channelLabels.clear();
   channels.clear();
   channelLabelToIndex.clear();
-  channelLabels.reserve(requiredChannelIdentifiers.size());
   channels.reserve(requiredChannelIdentifiers.size());
   for (const auto& channelIdentifier : requiredChannelIdentifiers) {
     if (channelLabelToIndex.contains(channelIdentifier)) {
@@ -190,13 +176,12 @@ void Noise::ParseNoiseSchemeFile(const std::filesystem::path& configPath) {
     const std::uint8_t channelIndex =
         CheckedIntegerCast<std::uint8_t>(channels.size(), "Noise::ParseNoiseSchemeFile physical channel index");
     channelLabelToIndex[channelIdentifier] = channelIndex;
-    channelLabels.push_back(channelIdentifier);
     try {
       channels.emplace_back(channelIdentifier, noiseRange, physicalMetric);
-    } catch (const std::exception&) {
+    } catch (const std::exception& e) {
       throw std::invalid_argument(
           "Noise::ParseNoiseSchemeFile: invalid channel '" + channelIdentifier + "' referenced by " +
-          configPath.string() + ".");
+          configPath.string() + ": " + e.what());
     }
   }
 }
@@ -245,7 +230,7 @@ bool Noise::FaultMapIsDiagonal(double channelInfidelity) const {
         for (const auto& kraus : channel().GetKrausOperators(channelInfidelity, qubits)) {
           for (Eigen::Index row = 0; row < kraus.rows(); ++row) {
             for (Eigen::Index column = 0; column < kraus.cols(); ++column) {
-              if (row != column && std::abs(kraus(row, column)) > 1e-12) {
+              if (row != column && std::abs(kraus(row, column)) > DIAGONAL_KRAUS_OFF_DIAGONAL_TOLERANCE) {
                 return false;
               }
             }

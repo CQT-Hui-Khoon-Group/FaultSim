@@ -10,22 +10,40 @@
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Circuit/Memory.hpp>
+#include <Simulation/Collation/Collation.hpp>
+#include <Simulation/Experiment/Experiment.hpp>
 #include <Simulation/Visualization/VisualizationHelpers.hpp>
 
 #include <algorithm>
 #include <bit>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <future>
 #include <gtest/gtest.h>
 #include <iterator>
-#include <sstream>
+#include <set>
 #include <test_paths.hpp>
 #include <unordered_set>
 #include <visualization_test_theme.hpp>
 
 ////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for results that equal their expected value up to floating-point rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest hue difference, in degrees, between colors that count as one hue after 8-bit red-green-blue
+///        (RGB) rounding.
+////////////////////////////////////////////////////////////
+constexpr double HUE_TOLERANCE_DEGREES = 1.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest difference, in 8-bit RGB units, after a lossy color-space round trip.
+////////////////////////////////////////////////////////////
+constexpr int RGB_ROUND_TRIP_TOLERANCE = 1;
+
+////////////////////////////////////////////////////////////
+/// @class VisualizationTest
 /// @brief Test fixture for Visualization tests
 ///
 /// Provides an isolated temporary directory for generated scripts and plot outputs.
@@ -33,15 +51,15 @@
 class VisualizationTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Initialize the per-test fixtures and test environment.
+    /// @brief Initializes the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      testDir = std::filesystem::temp_directory_path() / "FaultSimVisualizationTest";
+      testDir = GetTestScratchPath() / "FaultSimVisualizationTest";
       std::filesystem::create_directories(testDir);
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Remove the temporary directory and generated artifacts.
+    /// @brief Removes the temporary directory and generated artifacts.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
       std::filesystem::remove_all(testDir);
@@ -79,7 +97,7 @@ TEST_F(VisualizationTest, ConcurrentPublicationDoesNotSharePartialFiles) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Assert equal column/row sizes and compare every numeric cell within tolerance.
+/// @brief Asserts equal column/row sizes and compares every numeric cell within tolerance.
 ///
 /// @param actual Observed column-major series.
 /// @param expected Expected column-major series.
@@ -88,7 +106,7 @@ TEST_F(VisualizationTest, ConcurrentPublicationDoesNotSharePartialFiles) {
 static void ExpectSeriesNear(
     const std::vector<std::vector<double>>& actual,
     const std::vector<std::vector<double>>& expected,
-    double tolerance = 1e-12) {
+    double tolerance = ROUNDING_TOLERANCE) {
   ASSERT_EQ(actual.size(), expected.size());
   for (std::size_t column = 0; column < expected.size(); ++column) {
     ASSERT_EQ(actual[column].size(), expected[column].size());
@@ -99,7 +117,8 @@ static void ExpectSeriesNear(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks strict locale-independent parsing of numeric plot data.
+/// @brief Plot data parse with signs, exponents and non-finite words in any locale, and malformed or out-of-range
+///        numbers and ragged rows throw.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, ReadDataUsesStrictLocaleIndependentNumbers) {
   const auto file = testDir / "numbers.txt";
@@ -173,7 +192,8 @@ TEST_F(VisualizationTest, WriteDataPreservesPrecisionAcrossBufferFlushes) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief PLOT_EXTENSIONS constant
+/// @brief The plot-extension map sends png, pdf and svg to the pngcairo, pdfcairo and svg terminals and holds no
+///        other extension.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, PlotExtensions) {
   EXPECT_EQ(PLOT_EXTENSIONS.at("png"), "pngcairo");
@@ -184,7 +204,7 @@ TEST_F(VisualizationTest, PlotExtensions) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief COLORS constant
+/// @brief The series palette holds its nine colors in their fixed order.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, Colors) {
   EXPECT_EQ(COLORS.size(), 9);
@@ -200,7 +220,7 @@ TEST_F(VisualizationTest, Colors) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief DASH_TYPES constant
+/// @brief The dash-type list holds the six GNUplot dash types 1 to 6 in order.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, DashTypes) {
   EXPECT_EQ(DASH_TYPES.size(), 6);
@@ -210,14 +230,8 @@ TEST_F(VisualizationTest, DashTypes) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief BINS constant
-////////////////////////////////////////////////////////////
-TEST_F(VisualizationTest, Bins) {
-  EXPECT_EQ(BINS, 50);
-}
-
-////////////////////////////////////////////////////////////
-/// @brief PlotCommandConfig struct
+/// @brief A default plot configuration selects Portable Network Graphics (PNG) at 3240x1440 in Arial with logarithmic
+///        axes, no second axis and no data files, and leaves its axis ranges unset.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, PlotCommandConfigDefaultValues) {
   PlotCommandConfig config;
@@ -246,11 +260,14 @@ TEST_F(VisualizationTest, PlotCommandConfigDefaultValues) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief PlotCommandConfig custom values
+/// @brief Custom terminal, font, size, labels, subtitle, number formats, tics, minor tics, ranges, key font, second
+///        axis, bar fill pattern and linear reference each appear in the generated plot script, and disabled log
+///        scales emit no logscale command.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, PlotCommandConfigCustomValues) {
   PlotCommandConfig config;
   config.darkMode = TEST_PLOT_DARK_MODE;
+  config.imageFilename = "custom.pdf";
   config.plotExtension = "pdf";
   config.plotFont = "Times,24";
   config.plotSize = "1920,1080";
@@ -275,62 +292,62 @@ TEST_F(VisualizationTest, PlotCommandConfigCustomValues) {
   config.y2Label = "Probability";
   config.y2LogScale = true;
   config.barFillPattern = 3;
+  config.dataFileInfo.push_back({"bars.txt", "1:2", "Bars", "#FF0000", -1});
+  config.dataSeriesStyles[0] = "boxes";
 
-  EXPECT_EQ(config.plotExtension, "pdf");
-  EXPECT_EQ(config.plotFont, "Times,24");
-  EXPECT_EQ(config.plotSize, "1920,1080");
-  EXPECT_EQ(config.dependentVariable, "Error Rate");
-  EXPECT_EQ(config.independentVariable, "Noise Level");
-  EXPECT_EQ(config.subtitle, "Test Configuration");
-  EXPECT_EQ(config.yLabelFormat, "%2.2f");
-  EXPECT_EQ(config.xLabelFormat, "%3.1e");
-  EXPECT_EQ(config.xTics, "0,0.5,1");
-  EXPECT_EQ(config.yTics, "0,0.1,0.2");
-  EXPECT_EQ(config.xMinorTics, "0.1");
-  EXPECT_EQ(config.yMinorTics, "0.05");
-  EXPECT_FALSE(config.yLogScale);
-  EXPECT_FALSE(config.xLogScale);
-  EXPECT_TRUE(config.displayLinearReference);
-  EXPECT_DOUBLE_EQ(config.xMin, 0.0);
-  EXPECT_DOUBLE_EQ(config.xMax, 1.0);
-  EXPECT_DOUBLE_EQ(config.yMin, 0.0);
-  EXPECT_DOUBLE_EQ(config.yMax, 0.5);
-  EXPECT_EQ(config.keyFont, "Times,16");
-  EXPECT_TRUE(config.enableY2Axis);
-  EXPECT_EQ(config.y2Label, "Probability");
-  EXPECT_TRUE(config.y2LogScale);
-  EXPECT_EQ(config.barFillPattern, 3);
+  const std::string command = BuildGnuplotCommand(config);
+  for (const char* expected :
+       {"set terminal pdfcairo enhanced font 'Times,24' size 1920,1080 ",
+        "set output 'custom.pdf'\n",
+        "Test Configuration",
+        "set xlabel 'Noise Level'\n",
+        "set ylabel 'Error Rate'\n",
+        "set format y '%2.2f'\n",
+        "set format x '%3.1e'\n",
+        "set xtics 0,0.5,1\n",
+        "set ytics 0,0.1,0.2\n",
+        "set mxtics 0.1\n",
+        "set mytics 0.05\n",
+        "set y2label 'Probability'\n",
+        "set logscale y2\n",
+        "set xrange [0:1]\n",
+        "set yrange [0:0.5]\n",
+        " font 'Times,16' box ",
+        "'bars.txt' using 1:2 with boxes fs ",
+        "pattern 3 border ",
+        "x with lines lw 2 lc rgb '"}) {
+    EXPECT_NE(command.find(expected), std::string::npos) << expected << "\n" << command;
+  }
+  EXPECT_EQ(command.find("set logscale x\n"), std::string::npos) << command;
+  EXPECT_EQ(command.find("set logscale y\n"), std::string::npos) << command;
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief PlotCommandConfig data-file entries
+/// @brief Each data-file entry becomes one plot clause, in entry order, with its file, columns, color, dash type and
+///        title; an entry without a dash type gets none.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, PlotCommandConfigDataFileInfo) {
   PlotCommandConfig config;
   config.darkMode = TEST_PLOT_DARK_MODE;
+  config.imageFilename = "series.png";
 
   config.dataFileInfo.push_back({"data1.txt", "1:2", "Series 1", "#FF0000", -1});
   config.dataFileInfo.push_back({"data2.txt", "1:3", "Series 2", "#0000FF", 2});
 
-  EXPECT_EQ(config.dataFileInfo.size(), 2);
-
-  auto& info1 = config.dataFileInfo[0];
-  EXPECT_EQ(std::get<0>(info1), "data1.txt");
-  EXPECT_EQ(std::get<1>(info1), "1:2");
-  EXPECT_EQ(std::get<2>(info1), "Series 1");
-  EXPECT_EQ(std::get<3>(info1), "#FF0000");
-  EXPECT_EQ(std::get<4>(info1), -1);
-
-  auto& info2 = config.dataFileInfo[1];
-  EXPECT_EQ(std::get<0>(info2), "data2.txt");
-  EXPECT_EQ(std::get<1>(info2), "1:3");
-  EXPECT_EQ(std::get<2>(info2), "Series 2");
-  EXPECT_EQ(std::get<3>(info2), "#0000FF");
-  EXPECT_EQ(std::get<4>(info2), 2);
+  const std::string command = BuildGnuplotCommand(config);
+  const std::string first = "'data1.txt' using 1:2 with lines lw 2 lc rgb '" +
+      ThemePlotColor("#FF0000", TEST_PLOT_DARK_MODE) + "' title 'Series 1'";
+  const std::string second = "'data2.txt' using 1:3 with lines lw 2 lc rgb '" +
+      ThemePlotColor("#0000FF", TEST_PLOT_DARK_MODE) + "' dt 2 title 'Series 2'";
+  const auto firstPosition = command.find(first);
+  const auto secondPosition = command.find(second);
+  ASSERT_NE(firstPosition, std::string::npos) << command;
+  ASSERT_NE(secondPosition, std::string::npos) << command;
+  EXPECT_LT(firstPosition, secondPosition);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief HEXtoRGB function
+/// @brief Hexadecimal primary colors convert to their RGB components.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, HEXtoRGBBasic) {
   auto rgb = HEXtoRGB("#FF0000");
@@ -350,7 +367,7 @@ TEST_F(VisualizationTest, HEXtoRGBBasic) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief HEXtoRGB mixed color values
+/// @brief Hexadecimal mixed colors convert to their RGB components.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, HEXtoRGBMixed) {
   auto rgb = HEXtoRGB("#FFAA00");
@@ -365,7 +382,7 @@ TEST_F(VisualizationTest, HEXtoRGBMixed) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief HEXtoRGB edge cases
+/// @brief Hexadecimal black and white convert to all-zero and all-255 RGB components.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, HEXtoRGBEdgeCases) {
   auto rgb = HEXtoRGB("#000000");
@@ -380,7 +397,7 @@ TEST_F(VisualizationTest, HEXtoRGBEdgeCases) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief RGBtoHEX function
+/// @brief RGB primary colors convert to upper-case hexadecimal strings.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHEXBasic) {
   std::tuple<int, int, int> rgb{255, 0, 0};
@@ -397,7 +414,7 @@ TEST_F(VisualizationTest, RGBtoHEXBasic) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief RGBtoHEX mixed color values
+/// @brief RGB mixed colors convert to upper-case hexadecimal strings.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHEXMixed) {
   std::tuple<int, int, int> rgb{255, 170, 0};
@@ -410,7 +427,7 @@ TEST_F(VisualizationTest, RGBtoHEXMixed) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief RGBtoHEX edge cases
+/// @brief RGB black and white convert to \#000000 and \#FFFFFF.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHEXEdgeCases) {
   std::tuple<int, int, int> rgb{0, 0, 0};
@@ -423,7 +440,7 @@ TEST_F(VisualizationTest, RGBtoHEXEdgeCases) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief RGBtoHSV function
+/// @brief RGB primary colors convert to hue-saturation-value (HSV) triples with hues 0, 120 and 240 degrees.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHSVBasic) {
   auto hsv = RGBtoHSV({255, 0, 0});
@@ -443,7 +460,7 @@ TEST_F(VisualizationTest, RGBtoHSVBasic) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief RGBtoHSV mixed color values
+/// @brief RGB yellow and magenta convert to HSV hues of 60 and 300 degrees at full saturation and value.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHSVMixed) {
   auto hsv = RGBtoHSV({255, 255, 0});
@@ -458,7 +475,7 @@ TEST_F(VisualizationTest, RGBtoHSVMixed) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief RGBtoHSV edge cases
+/// @brief RGB black and white convert to zero hue and saturation, with values 0 and 1.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, RGBtoHSVEdgeCases) {
   auto hsv = RGBtoHSV({0, 0, 0});
@@ -473,7 +490,7 @@ TEST_F(VisualizationTest, RGBtoHSVEdgeCases) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief HSVtoRGB function
+/// @brief HSV hues of 0, 120 and 240 degrees at full saturation and value convert to the RGB primary colors.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, HSVtoRGBBasic) {
   auto rgb = HSVtoRGB({0.0, 1.0, 1.0});
@@ -493,7 +510,7 @@ TEST_F(VisualizationTest, HSVtoRGBBasic) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief HSVtoRGB mixed color values
+/// @brief HSV hues of 60 and 300 degrees convert to RGB yellow and magenta.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, HSVtoRGBMixed) {
   auto rgb = HSVtoRGB({60.0, 1.0, 1.0});
@@ -508,7 +525,7 @@ TEST_F(VisualizationTest, HSVtoRGBMixed) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief HSVtoRGB edge cases
+/// @brief HSV values 0 and 1 at zero saturation convert to RGB black and white.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, HSVtoRGBEdgeCases) {
   auto rgb = HSVtoRGB({0.0, 0.0, 0.0});
@@ -523,7 +540,7 @@ TEST_F(VisualizationTest, HSVtoRGBEdgeCases) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief GetColorShades function
+/// @brief Five shades of a color are \#RRGGBB strings with the base color in the middle.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, GetColorShades) {
   std::string baseColor = "#FF0000";
@@ -560,42 +577,42 @@ TEST_F(VisualizationTest, MetricStylesSeparateVisualDimensions) {
       }
     }
   }
-  const auto get =
+  const auto GetStyle =
       [&](const std::string& encoding, const std::string& decoder, const std::string& estimator, bool dark) {
         return styles.Get("Memory(AVG)", "Depolarizing", encoding, "StabilizerState", decoder, estimator, dark);
       };
   for (bool dark : {false, true}) {
-    const auto d3 = get("RotatedSurfaceCode(3)", "MWPM", "NIS", dark);
-    const auto d5 = get("RotatedSurfaceCode(5)", "MWPM", "NIS", dark);
-    const auto d7 = get("RotatedSurfaceCode(7)", "MWPM", "NIS", dark);
+    const auto d3 = GetStyle("RotatedSurfaceCode(3)", "MWPM", "NIS", dark);
+    const auto d5 = GetStyle("RotatedSurfaceCode(5)", "MWPM", "NIS", dark);
+    const auto d7 = GetStyle("RotatedSurfaceCode(7)", "MWPM", "NIS", dark);
     EXPECT_NE(d3.color, d5.color);
     EXPECT_NE(d5.color, d7.color);
     const auto [h3, s3, v3] = RGBtoHSV(HEXtoRGB(d3.color));
     const auto [h5, s5, v5] = RGBtoHSV(HEXtoRGB(d5.color));
     const auto [h7, s7, v7] = RGBtoHSV(HEXtoRGB(d7.color));
-    EXPECT_NEAR(h3, h5, 1.0);
-    EXPECT_NEAR(h3, h7, 1.0);
+    EXPECT_NEAR(h3, h5, HUE_TOLERANCE_DEGREES);
+    EXPECT_NEAR(h3, h7, HUE_TOLERANCE_DEGREES);
     EXPECT_GT(v3, v5);
     EXPECT_GT(v5, v7);
     EXPECT_EQ(d3.dashType, d7.dashType);
     EXPECT_EQ(d3.pointType, d7.pointType);
-    const auto native = get("RotatedSurfaceCode(3)", "Native", "NIS", dark);
+    const auto native = GetStyle("RotatedSurfaceCode(3)", "Native", "NIS", dark);
     EXPECT_EQ(native.color, d3.color);
     EXPECT_NE(native.dashType, d3.dashType);
-    const auto general = get("RotatedSurfaceCode(3)", "MWPM(UniformGeneral)", "NIS", dark);
-    const auto pauli = get("RotatedSurfaceCode(3)", "MWPM(UniformPauli)", "NIS", dark);
+    const auto general = GetStyle("RotatedSurfaceCode(3)", "MWPM(UniformGeneral)", "NIS", dark);
+    const auto pauli = GetStyle("RotatedSurfaceCode(3)", "MWPM(UniformPauli)", "NIS", dark);
     EXPECT_NE(general.dashType, d3.dashType);
     EXPECT_NE(pauli.dashType, d3.dashType);
     EXPECT_NE(general.dashType, pauli.dashType);
-    const auto is = get("RotatedSurfaceCode(3)", "MWPM", "IS", dark);
-    const auto ris = get("RotatedSurfaceCode(3)", "MWPM", "RIS", dark);
+    const auto is = GetStyle("RotatedSurfaceCode(3)", "MWPM", "IS", dark);
+    const auto ris = GetStyle("RotatedSurfaceCode(3)", "MWPM", "RIS", dark);
     EXPECT_EQ(is.color, d3.color);
     EXPECT_NE(is.dashType, d3.dashType);
     EXPECT_NE(ris.dashType, is.dashType);
     EXPECT_EQ(is.pointType, d3.pointType);
     EXPECT_EQ(ris.pointType, d3.pointType);
   }
-  const auto original = get("RotatedSurfaceCode(3)", "MWPM", "NIS", true).color;
+  const auto original = GetStyle("RotatedSurfaceCode(3)", "MWPM", "NIS", true).color;
   EXPECT_EQ(
       original,
       styles.Get("Memory(+Z)", "Depolarizing", "RotatedSurfaceCode(3)", "StabilizerState", "MWPM", "NIS", true).color);
@@ -607,7 +624,7 @@ TEST_F(VisualizationTest, MetricStylesSeparateVisualDimensions) {
       original,
       styles.Get("Memory(AVG)", "Depolarizing", "RotatedSurfaceCode(3)", "DensityMatrix", "MWPM", "", true).color);
   EXPECT_EQ(
-      get("RotatedSurfaceCode(3)", "MWPM", "NIS", true).dashType,
+      GetStyle("RotatedSurfaceCode(3)", "MWPM", "NIS", true).dashType,
       styles.Get("Memory(AVG)", "Depolarizing", "RotatedSurfaceCode(3)", "DensityMatrix", "MWPM", "", true).dashType);
   const auto stateVector =
       styles.Get("Memory(AVG)", "Depolarizing", "RotatedSurfaceCode(3)", "StateVector", "MWPM", "", true);
@@ -615,12 +632,15 @@ TEST_F(VisualizationTest, MetricStylesSeparateVisualDimensions) {
   EXPECT_NE(
       stateVector.color,
       styles.Get("Memory(AVG)", "Depolarizing", "RotatedSurfaceCode(3)", "DensityMatrix", "MWPM", "", true).color);
-  EXPECT_EQ(stateVector.dashType, get("RotatedSurfaceCode(3)", "MWPM", "NIS", true).dashType);
-  EXPECT_EQ(get("SteaneCode(1|3)", "Native", "NIS", true).color, get("SteaneCode(2|3)", "Native", "NIS", true).color);
-  EXPECT_NE(
-      get("SteaneCode(1|3)", "Native", "NIS", true).pointType, get("SteaneCode(2|3)", "Native", "NIS", true).pointType);
+  EXPECT_EQ(stateVector.dashType, GetStyle("RotatedSurfaceCode(3)", "MWPM", "NIS", true).dashType);
   EXPECT_EQ(
-      get("RotatedSurfaceCode(3)", "MWPM", "NIS", true).pointType - 1,
+      GetStyle("SteaneCode(1|3)", "Native", "NIS", true).color,
+      GetStyle("SteaneCode(2|3)", "Native", "NIS", true).color);
+  EXPECT_NE(
+      GetStyle("SteaneCode(1|3)", "Native", "NIS", true).pointType,
+      GetStyle("SteaneCode(2|3)", "Native", "NIS", true).pointType);
+  EXPECT_EQ(
+      GetStyle("RotatedSurfaceCode(3)", "MWPM", "NIS", true).pointType - 1,
       styles.Get("Memory(AVG)", "Depolarizing", "RotatedSurfaceCode(3)", "DensityMatrix", "MWPM", "", true).pointType);
 }
 
@@ -754,7 +774,7 @@ TEST_F(VisualizationTest, MetricMarkerOverridesRender) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief GetColorShades single shade
+/// @brief One shade of a color is the color itself.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, GetColorShadesSingle) {
   std::string baseColor = "#00FF00";
@@ -765,7 +785,7 @@ TEST_F(VisualizationTest, GetColorShadesSingle) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief GetColorShades multiple shades
+/// @brief Ten shades of a color are distinct, with the base color at index 4.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, GetColorShadesMany) {
   std::string baseColor = "#0000FF";
@@ -781,7 +801,7 @@ TEST_F(VisualizationTest, GetColorShadesMany) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief MakeMonoSubtitle function
+/// @brief A subtitle with no shared field is empty.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, MakeMonoSubtitleNone) {
   std::string subtitle = MakeMonoSubtitle(false, "Circuit1", false, "Decoder1", false, "Noise1", false, "Encoding1");
@@ -789,7 +809,7 @@ TEST_F(VisualizationTest, MakeMonoSubtitleNone) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief MakeMonoSubtitle single field
+/// @brief A subtitle with only a shared circuit names that circuit.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, MakeMonoSubtitleSingle) {
   std::string subtitle = MakeMonoSubtitle(true, "Circuit1", false, "Decoder1", false, "Noise1", false, "Encoding1");
@@ -797,7 +817,7 @@ TEST_F(VisualizationTest, MakeMonoSubtitleSingle) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief MakeMonoSubtitle multiple fields
+/// @brief A subtitle with every field shared lists encoding, decoder, noise and circuit in that order.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, MakeMonoSubtitleMultiple) {
   std::string subtitle = MakeMonoSubtitle(true, "Circuit1", true, "Decoder1", true, "Noise1", true, "Encoding1");
@@ -806,7 +826,7 @@ TEST_F(VisualizationTest, MakeMonoSubtitleMultiple) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief MakeMonoSubtitle partial fields
+/// @brief A subtitle with a shared decoder and encoding lists only those two fields, encoding first.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, MakeMonoSubtitlePartial) {
   std::string subtitle = MakeMonoSubtitle(false, "Circuit1", true, "Decoder1", false, "Noise1", true, "Encoding1");
@@ -814,22 +834,20 @@ TEST_F(VisualizationTest, MakeMonoSubtitlePartial) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief GetTimestamp function
+/// @brief GetTimestamp returns 26 characters with hyphens where MM-DD-YYYY-HH-MM-SS-XXXXXX separates its fields.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, TimestampHasCalendarAndMicrosecondFormat) {
-  std::string timestamp1 = GetTimestamp();
-  std::string timestamp2 = GetTimestamp();
+  std::string timestamp = GetTimestamp();
 
-  // Check the first timestamp's format; uniqueness is not asserted.
   // Format should be: MM-DD-YYYY-HH-MM-SS-XXXXXX (where XXXXXX is microseconds)
-  EXPECT_EQ(timestamp1.length(), 26);  // 2-2-4-2-2-2-6 + 6 hyphens = 26
+  EXPECT_EQ(timestamp.length(), 26);  // 2-2-4-2-2-2-6 + 6 hyphens = 26
 
-  EXPECT_EQ(timestamp1[2], '-');
-  EXPECT_EQ(timestamp1[5], '-');
-  EXPECT_EQ(timestamp1[10], '-');
-  EXPECT_EQ(timestamp1[13], '-');
-  EXPECT_EQ(timestamp1[16], '-');
-  EXPECT_EQ(timestamp1[19], '-');
+  EXPECT_EQ(timestamp[2], '-');
+  EXPECT_EQ(timestamp[5], '-');
+  EXPECT_EQ(timestamp[10], '-');
+  EXPECT_EQ(timestamp[13], '-');
+  EXPECT_EQ(timestamp[16], '-');
+  EXPECT_EQ(timestamp[19], '-');
 }
 
 ////////////////////////////////////////////////////////////
@@ -863,16 +881,16 @@ TEST_F(VisualizationTest, HeadingWrapAdaptsToAvailableWidth) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Probability coverage must not hide low-k ideal strata or invent fidelity data.
+/// @brief Automatic and a:b ranges both widen to the coverage target, and a negligible k = 0 stratum is left out.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, FaultCountRangeUsesFullMassOutsideRequestedInterval) {
   const std::vector<std::vector<double>> p{{0, 1, 2, 3, 4, 5}, {0.09, 0.10, 0.25, 0.25, 0.20, 0.11}};
-  const auto range = ComputeSignificantFaultCountRange(p, {{0, 0}, {1, 0}}, {{0, 1}, {1, 1}}, 0.99);
+  const auto range = ComputeSignificantFaultCountRange(p, 0.99);
   EXPECT_DOUBLE_EQ(range.first, -0.5);
   EXPECT_DOUBLE_EQ(range.second, 5.5);
-  EXPECT_EQ(ComputeSignificantFaultCountRange(p, {}, {}, 0.99, "2:4"), range);
+  EXPECT_EQ(ComputeSignificantFaultCountRange(p, 0.99, "2:4"), range);
   const std::vector<std::vector<double>> rareZero{{0, 1, 2, 3}, {1e-8, 0.2, 0.5, 0.29999999}};
-  EXPECT_DOUBLE_EQ(ComputeSignificantFaultCountRange(rareZero, {}, {}, 0.99).first, 0.5);
+  EXPECT_DOUBLE_EQ(ComputeSignificantFaultCountRange(rareZero, 0.99).first, 0.5);
 }
 
 ////////////////////////////////////////////////////////////
@@ -900,7 +918,7 @@ TEST_F(VisualizationTest, SingletonRangesAndExplicitErrorBars) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Basic plot configuration retains its title and series.
+/// @brief A basic plot configuration emits terminal, output, axis-label and plot commands.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandBasic) {
   PlotCommandConfig config;
@@ -916,6 +934,26 @@ TEST_F(VisualizationTest, BuildGnuplotCommandBasic) {
   EXPECT_TRUE(command.find("set xlabel") != std::string::npos);
   EXPECT_TRUE(command.find("set ylabel") != std::string::npos);
   EXPECT_TRUE(command.find("plot") != std::string::npos);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A series without a style override throws for one column, four columns without error-bar uncertainty and
+///        five columns, while four columns with error-bar uncertainty and an explicit yerrorbars override build.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, BuildGnuplotCommandRejectsUnsupportedColumnCounts) {
+  PlotCommandConfig config;
+  config.darkMode = TEST_PLOT_DARK_MODE;
+  config.imageFilename = "test.png";
+  for (const char* columns : {"2", "1:2:3:4", "1:2:3:4:5"}) {
+    config.dataFileInfo = {{"data.txt", columns, "Series", "#FF0000", -1}};
+    EXPECT_THROW(BuildGnuplotCommand(config), std::invalid_argument) << columns;
+  }
+  config.dataFileInfo = {{"data.txt", "1:2:3:4", "Series", "#FF0000", -1}};
+  config.useErrorBarsForUncertainty = true;
+  EXPECT_NE(BuildGnuplotCommand(config).find("'data.txt' using 1:2:3:4 with yerrorbars"), std::string::npos);
+  config.useErrorBarsForUncertainty = false;
+  config.dataSeriesStyles[0] = "yerrorbars";
+  EXPECT_NE(BuildGnuplotCommand(config).find("'data.txt' using 1:2:3:4 with yerrorbars"), std::string::npos);
 }
 
 ////////////////////////////////////////////////////////////
@@ -942,7 +980,7 @@ TEST_F(VisualizationTest, DenseLegendPreservesPlotArea) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify build gnuplot command log scales.
+/// @brief Linear axes emit no logscale command, and logarithmic x and y axes emit one each.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandLogScales) {
   PlotCommandConfig linearBoth;
@@ -966,7 +1004,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandLogScales) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify build gnuplot command uses decade labels for multi decade log x axis.
+/// @brief A logarithmic x axis spanning several decades labels each decade and leaves the minor tics unlabeled.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandUsesDecadeLabelsForMultiDecadeLogXAxis) {
   PlotCommandConfig config;
@@ -993,7 +1031,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandUsesDecadeLabelsForMultiDecadeLogXA
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify build gnuplot command labels only range ends for single decade log x axis.
+/// @brief A logarithmic x axis within one decade labels only its two range ends.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandLabelsOnlyRangeEndsForSingleDecadeLogXAxis) {
   PlotCommandConfig config;
@@ -1019,7 +1057,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandLabelsOnlyRangeEndsForSingleDecadeL
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify build gnuplot command applies generated log tics to y axis.
+/// @brief A logarithmic y axis gets generated decade labels and unlabeled minor tics.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandAppliesGeneratedLogTicsToYAxis) {
   PlotCommandConfig config;
@@ -1043,7 +1081,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandAppliesGeneratedLogTicsToYAxis) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify build gnuplot command applies generated log tics to y2 axis.
+/// @brief A logarithmic second y axis gets generated decade labels and unlabeled minor tics.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandAppliesGeneratedLogTicsToY2Axis) {
   PlotCommandConfig config;
@@ -1068,7 +1106,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandAppliesGeneratedLogTicsToY2Axis) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify build gnuplot command preserves explicit ticks on log axis.
+/// @brief Explicit x tics on a logarithmic axis replace the generated decade labels.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandPreservesExplicitTicksOnLogAxis) {
   PlotCommandConfig config;
@@ -1116,7 +1154,8 @@ TEST_F(VisualizationTest, TinyProbabilityTicksRemainDistinctAndReadable) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify build rejection ranges gnuplot command uses generated log ticks.
+/// @brief The rejection-range plot labels only the ends of a one-decade logarithmic axis and draws reference points
+///        without an acceptance-bound label.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildRejectionRangesGnuplotCommandUsesGeneratedLogTicks) {
   const std::string command = BuildRejectionRangesGnuplotCommand(
@@ -1141,13 +1180,10 @@ TEST_F(VisualizationTest, BuildRejectionRangesGnuplotCommandUsesGeneratedLogTick
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify generated logarithmic ticks render to a nonempty file with the PNG signature.
+/// @brief A plot with generated logarithmic tics renders to a nonempty file with the Portable Network Graphics
+///        (PNG) signature.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandGeneratedLogTicsRenderWithGnuplot) {
-  if (std::system("command -v gnuplot >/dev/null 2>&1") != 0) {
-    GTEST_SKIP() << "gnuplot not found on PATH";
-  }
-
   const std::filesystem::path dataFile = testDir / "log_tics_data.txt";
   const std::filesystem::path imageFile = testDir / "log_tics_smoke.png";
   std::ofstream data(dataFile);
@@ -1181,7 +1217,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandGeneratedLogTicsRenderWithGnuplot) 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief BuildGnuplotCommand with box plots
+/// @brief Requesting boxes draws a two-column series as boxes.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandWithBoxes) {
   PlotCommandConfig config;
@@ -1196,7 +1232,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandWithBoxes) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief BuildGnuplotCommand with multiple series
+/// @brief Every series data file appears in the plot command.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandMultipleSeries) {
   PlotCommandConfig config;
@@ -1213,7 +1249,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandMultipleSeries) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify build gnuplot command preserves same color with different dash types.
+/// @brief Two series of one color keep their own dash types and simulator labels.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandPreservesSameColorWithDifferentDashTypes) {
   PlotCommandConfig config;
@@ -1235,7 +1271,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandPreservesSameColorWithDifferentDash
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify build gnuplot command linear reference is unlabeled and follows the neutral theme.
+/// @brief The linear reference is an untitled dashed line in the theme's neutral color.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandLinearReferenceIsUnlabeledNeutralDashed) {
   PlotCommandConfig config;
@@ -1253,7 +1289,7 @@ TEST_F(VisualizationTest, BuildGnuplotCommandLinearReferenceIsUnlabeledNeutralDa
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify build gnuplot command dual axis bars and error bars.
+/// @brief Bars on the second y axis use the fill pattern, and error-bar and line series stay on the first axis.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildGnuplotCommandDualAxisBarsAndErrorBars) {
   PlotCommandConfig config;
@@ -1288,7 +1324,8 @@ TEST_F(VisualizationTest, BuildGnuplotCommandDualAxisBarsAndErrorBars) {
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, ExecuteGnuplotCommand) {
   // Test with a simple gnuplot command that should not fail.
-  // Use a file terminal to avoid dumping ASCII plot text to test stdout.
+  // Use a file terminal to avoid dumping American Standard Code for Information Interchange (ASCII) plot text to
+  // test stdout.
   std::filesystem::path outFile = testDir / "gnuplot_smoke.png";
   std::string command = "set terminal pngcairo background rgb 'black'\n" + TestGnuplotTheme() + "set output '" +
       outFile.string() +
@@ -1339,7 +1376,7 @@ TEST_F(VisualizationTest, SharedGnuplotSessionsPreserveStandaloneOutputs) {
     const std::string suffix = "unset output\n";
     ASSERT_TRUE(command.starts_with(prefix));
     ASSERT_TRUE(command.ends_with(suffix));
-    // Reproduce the previous one-process-per-plot path without session guards.
+    // Run the same plot as a standalone process without session guards, for comparison.
     ASSERT_NO_THROW(
         ExecuteGnuplotCommand(command.substr(prefix.size(), command.size() - prefix.size() - suffix.size())));
     std::ifstream image(cfg.imageFilename, std::ios::binary);
@@ -1408,7 +1445,6 @@ TEST_F(VisualizationTest, RenderQueueReportsFailuresAfterJoining) {
 /// @brief Fault-count preparation closes data files without rendering; queued scripts produce both plots.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, FaultCountPreparationDefersRendering) {
-  ApplyTestPathRedirects();
   const auto configPath = testDir / "prepare.ini";
   {
     std::ofstream config(configPath);
@@ -1441,15 +1477,13 @@ TEST_F(VisualizationTest, FaultCountPreparationDefersRendering) {
       "expectation",
       "variance",
       probabilities,
-      {},
       exact,
       noFit,
       {"Memory(+Z)"},
       "NIS",
       1e-3,
       0.99,
-      "0:2",
-      1e-12);
+      "0:2");
   ASSERT_EQ(commands.size(), 2u);
   EXPECT_NE(commands[0].find("fc rgb '#FF0000'"), std::string::npos);
   EXPECT_NE(commands[0].find("lc rgb '#FF0000'"), std::string::npos);
@@ -1520,16 +1554,16 @@ TEST_F(VisualizationTest, PlotRangeAndScratchPreservePixels) {
     std::get<0>(term) = trimmed.string();
   }
   ExecuteGnuplotCommands({BuildGnuplotCommand(cfg)});
-  const auto read = [](const auto& path) {
+  const auto ReadContents = [](const auto& path) {
     std::ifstream input(path, std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(input), {});
   };
-  EXPECT_EQ(read(testDir / "original.png"), read(testDir / "cropped.png"));
+  EXPECT_EQ(ReadContents(testDir / "original.png"), ReadContents(testDir / "cropped.png"));
   EXPECT_FALSE(std::filesystem::exists(testDir / "cropped.png.part"));
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief color conversion round-trip
+/// @brief An RGB color survives an RGB to hexadecimal to RGB round trip exactly.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, ColorConversionRoundTrip) {
   std::tuple<int, int, int> original{123, 45, 67};
@@ -1542,7 +1576,8 @@ TEST_F(VisualizationTest, ColorConversionRoundTrip) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief HSV Conversion Round Trip
+/// @brief A red-green-blue (RGB) color survives an RGB to hue-saturation-value (HSV) to RGB round trip within one
+///        unit per channel.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, HSVConversionRoundTrip) {
   // Test RGB -> HSV -> RGB round trip (with some tolerance for rounding)
@@ -1550,13 +1585,13 @@ TEST_F(VisualizationTest, HSVConversionRoundTrip) {
   auto hsv = RGBtoHSV(original);
   auto converted = HSVtoRGB(hsv);
 
-  EXPECT_NEAR(std::get<0>(converted), std::get<0>(original), 1);
-  EXPECT_NEAR(std::get<1>(converted), std::get<1>(original), 1);
-  EXPECT_NEAR(std::get<2>(converted), std::get<2>(original), 1);
+  EXPECT_NEAR(std::get<0>(converted), std::get<0>(original), RGB_ROUND_TRIP_TOLERANCE);
+  EXPECT_NEAR(std::get<1>(converted), std::get<1>(original), RGB_ROUND_TRIP_TOLERANCE);
+  EXPECT_NEAR(std::get<2>(converted), std::get<2>(original), RGB_ROUND_TRIP_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief edge cases for color functions
+/// @brief Black and white convert to zero saturation, with HSV values 0 and 1.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, ColorEdgeCases) {
   auto hsv = RGBtoHSV({0, 0, 0});
@@ -1569,22 +1604,22 @@ TEST_F(VisualizationTest, ColorEdgeCases) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify compute significant fault count range zero variance exclusion.
+/// @brief Automatic fault-count ranges keep every stratum needed to reach the coverage target.
 ////////////////////////////////////////////////////////////
-TEST_F(VisualizationTest, AutomaticFaultCountRangeRetainsZeroVarianceStrata) {
+TEST_F(VisualizationTest, AutomaticFaultCountRangeKeepsEveryStratumNeededForCoverage) {
   const std::vector<std::vector<double>> probabilitySeries = {{0.0, 1.0, 2.0, 3.0}, {0.4, 0.3, 0.2, 0.1}};
-  const std::unordered_map<std::size_t, double> varianceByFaultCount = {{0, 0.0}, {1, 0.0}};
 
-  const auto range = ComputeSignificantFaultCountRange(probabilitySeries, varianceByFaultCount, {}, 0.99, "");
+  const auto range = ComputeSignificantFaultCountRange(probabilitySeries, 0.99, "");
 
   EXPECT_DOUBLE_EQ(range.first, -0.5);
   EXPECT_DOUBLE_EQ(range.second, 3.5);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify can aggregate fault count across components requires matching grids.
+/// @brief Components aggregate only when their fault-count grids, fault-count probabilities P(k) and, for rejecting
+///        components, acceptance probabilities P(A|k) agree.
 ////////////////////////////////////////////////////////////
-TEST_F(VisualizationTest, CanAggregateFaultCountAcrossComponentsRequiresMatchingGrids) {
+TEST_F(VisualizationTest, CanAggregateFaultCountAcrossComponentsRequiresMatchingGridsAndLaws) {
   FaultCountData a;
   a.exact = {{0, 1, 2}, {1, 0.8, 0.5}, {0, 0.01, 0.01}, {1, 0.7, 0.4}, {1, 0.9, 0.6}, {100, 100, 100}};
   a.fit = {{0, 1, 2}, {1, 0.8, 0.5}, {0, 0.01, 0.01}, {1, 0.7, 0.4}, {1, 0.9, 0.6}};
@@ -1608,7 +1643,8 @@ TEST_F(VisualizationTest, CanAggregateFaultCountAcrossComponentsRequiresMatching
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify aggregate composite fault count maps keeps memory worst fault count output in fidelity space.
+/// @brief The worst-case memory aggregate stays a fidelity in [0, 1] with ordered bounds, and its component series are
+///        left unchanged.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, AggregateCompositeFaultCountMapsKeepsMemoryWorstFaultCountOutputInFidelitySpace) {
   std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> exactByEstimator;
@@ -1625,9 +1661,9 @@ TEST_F(VisualizationTest, AggregateCompositeFaultCountMapsKeepsMemoryWorstFaultC
           "Memory(" + Memory::NormalizeArgumentFormat(inputState + "|" + projectionState) + ")";
       const bool zDiagonal =
           ((inputStateIndex == 4 && projectionStateIndex == 4) || (inputStateIndex == 5 && projectionStateIndex == 5));
-      const std::vector<double> fidelity = {zDiagonal ? 0.0 : 1.0};
-      const std::vector<double> lowerCI = {zDiagonal ? 0.0 : 0.99};
-      const std::vector<double> upperCI = {zDiagonal ? 0.01 : 1.0};
+      const std::vector<double> fidelity = {(zDiagonal ? 0.0 : 1.0)};
+      const std::vector<double> lowerCI = {(zDiagonal ? 0.0 : 0.99)};
+      const std::vector<double> upperCI = {(zDiagonal ? 0.01 : 1.0)};
       const double variance = ((inputStateIndex == projectionStateIndex) ? 0.01 : 0.001);
       fitByEstimator["NIS"][componentConfig] = {{0.0}, fidelity, {variance}, lowerCI, upperCI};
       if (referenceComponentConfig.empty()) {
@@ -1646,8 +1682,8 @@ TEST_F(VisualizationTest, AggregateCompositeFaultCountMapsKeepsMemoryWorstFaultC
   ASSERT_EQ(aggregated[0].size(), 1u);
   for (std::size_t index = 0; index < aggregated[0].size(); ++index) {
     EXPECT_DOUBLE_EQ(aggregated[0][index], 0.0);
-    EXPECT_LE(aggregated[3][index], aggregated[1][index] + 1e-12);
-    EXPECT_GE(aggregated[4][index], aggregated[1][index] - 1e-12);
+    EXPECT_LE(aggregated[3][index], aggregated[1][index] + ROUNDING_TOLERANCE);
+    EXPECT_GE(aggregated[4][index], aggregated[1][index] - ROUNDING_TOLERANCE);
     EXPECT_GE(aggregated[1][index], 0.0);
     EXPECT_LE(aggregated[1][index], 1.0);
   }
@@ -1655,7 +1691,8 @@ TEST_F(VisualizationTest, AggregateCompositeFaultCountMapsKeepsMemoryWorstFaultC
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify aggregate composite fault count maps does not complement non worst memory.
+/// @brief The average-memory aggregate is the mean of its component fidelities, not their complement, and the
+///        components are left unchanged.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, AggregateCompositeFaultCountMapsDoesNotComplementNonWorstMemory) {
   std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>> exactByEstimator;
@@ -1669,14 +1706,15 @@ TEST_F(VisualizationTest, AggregateCompositeFaultCountMapsDoesNotComplementNonWo
   const auto& aggregated = exactByEstimator.at("NIS").at("Memory(AVG)");
   ASSERT_GE(aggregated.size(), 5u);
   ASSERT_EQ(aggregated[1].size(), 2u);
-  EXPECT_NEAR(aggregated[1][0], 0.85, 1e-12);
-  EXPECT_NEAR(aggregated[1][1], 0.65, 1e-12);
-  EXPECT_NEAR(exactByEstimator.at("NIS").at("Memory(+X)")[1][0], 0.90, 1e-12);
-  EXPECT_NEAR(exactByEstimator.at("NIS").at("Memory(-X)")[1][0], 0.80, 1e-12);
+  EXPECT_NEAR(aggregated[1][0], 0.85, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(aggregated[1][1], 0.65, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(exactByEstimator.at("NIS").at("Memory(+X)")[1][0], 0.90, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(exactByEstimator.at("NIS").at("Memory(-X)")[1][0], 0.80, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify build fault count trial count labels aggregates overlapping components.
+/// @brief Trial-count labels average the counts of components that share a fault count and keep only fault counts
+///        inside the x range.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, TrialCountLabelsAverageOverlappingComponentCounts) {
   const std::vector<std::vector<double>> componentA = {
@@ -1702,7 +1740,7 @@ TEST_F(VisualizationTest, TrialCountLabelsAverageOverlappingComponentCounts) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify build fault count trial count labels skips zero trial strata.
+/// @brief Trial-count labels leave out fault counts with no trials.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, BuildFaultCountTrialCountLabelsSkipsZeroTrialStrata) {
   const std::vector<std::vector<double>> collated = {
@@ -1718,7 +1756,8 @@ TEST_F(VisualizationTest, BuildFaultCountTrialCountLabelsSkipsZeroTrialStrata) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify sort and filter probability series for fault count bars.
+/// @brief Probability series sort by fault count with their probabilities, and filtering keeps the fault counts inside
+///        the x range.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, SortAndFilterProbabilitySeriesForFaultCountBars) {
   const std::vector<std::vector<double>> unsortedSeries = {{1.0, 2.0, 0.0, 3.0}, {0.2, 0.3, 0.4, 0.1}};
@@ -1744,46 +1783,36 @@ TEST_F(VisualizationTest, SortAndFilterProbabilitySeriesForFaultCountBars) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify compute significant fault count range fixed top k and threshold.
+/// @brief The significant fault-count range follows the coverage target, an a:b range, a top-k count or a
+///        probability threshold, and rejects reversed, nonpositive, fractional, malformed and too-large selections.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, ComputeSignificantFaultCountRangeFixedTopKAndThreshold) {
   const std::vector<std::vector<double>> probabilitySeries = {{0.0, 1.0, 2.0, 3.0, 4.0}, {0.5, 0.2, 0.15, 0.1, 0.05}};
-  const std::unordered_map<std::size_t, double> varianceByFaultCount = {{0, 0.0}, {1, 0.0}};
 
-  const auto autoRange = ComputeSignificantFaultCountRange(probabilitySeries, varianceByFaultCount, {}, 0.99, "");
+  const auto autoRange = ComputeSignificantFaultCountRange(probabilitySeries, 0.99, "");
   EXPECT_DOUBLE_EQ(autoRange.first, -0.5);
   EXPECT_DOUBLE_EQ(autoRange.second, 4.5);
 
-  const auto fixedRange = ComputeSignificantFaultCountRange(probabilitySeries, varianceByFaultCount, {}, 0.99, "2:5");
+  const auto fixedRange = ComputeSignificantFaultCountRange(probabilitySeries, 0.99, "2:5");
   EXPECT_DOUBLE_EQ(fixedRange.first, -0.5);
   EXPECT_DOUBLE_EQ(fixedRange.second, 5.5);
 
-  const auto topKRange = ComputeSignificantFaultCountRange(probabilitySeries, varianceByFaultCount, {}, 0.99, "2");
+  const auto topKRange = ComputeSignificantFaultCountRange(probabilitySeries, 0.99, "2");
   EXPECT_DOUBLE_EQ(topKRange.first, -0.5);
   EXPECT_DOUBLE_EQ(topKRange.second, 1.5);
 
   const std::vector<std::vector<double>> thresholdProbabilitySeries = {
       {0.0, 1.0, 2.0, 3.0, 4.0}, {0.6, 1e-3, 1e-5, 2e-4, 1e-4}};
-  const auto thresholdRange = ComputeSignificantFaultCountRange(thresholdProbabilitySeries, {}, {}, 0.99, "1e-4");
+  const auto thresholdRange = ComputeSignificantFaultCountRange(thresholdProbabilitySeries, 0.99, "1e-4");
   EXPECT_DOUBLE_EQ(thresholdRange.first, -0.5);
   EXPECT_DOUBLE_EQ(thresholdRange.second, 3.5);
 
-  EXPECT_THROW(
-      ComputeSignificantFaultCountRange(probabilitySeries, varianceByFaultCount, {}, 0.99, "8:2"),
-      std::invalid_argument);
-  EXPECT_THROW(
-      ComputeSignificantFaultCountRange(probabilitySeries, varianceByFaultCount, {}, 0.99, "0"), std::invalid_argument);
-  EXPECT_THROW(
-      ComputeSignificantFaultCountRange(probabilitySeries, varianceByFaultCount, {}, 0.99, "-1"),
-      std::invalid_argument);
-  EXPECT_THROW(
-      ComputeSignificantFaultCountRange(probabilitySeries, varianceByFaultCount, {}, 0.99, "2.0"),
-      std::invalid_argument);
-  EXPECT_THROW(
-      ComputeSignificantFaultCountRange(probabilitySeries, varianceByFaultCount, {}, 0.99, "not-number"),
-      std::invalid_argument);
-  EXPECT_THROW(
-      ComputeSignificantFaultCountRange(thresholdProbabilitySeries, {}, {}, 0.99, "0.9"), std::invalid_argument);
+  EXPECT_THROW(ComputeSignificantFaultCountRange(probabilitySeries, 0.99, "8:2"), std::invalid_argument);
+  EXPECT_THROW(ComputeSignificantFaultCountRange(probabilitySeries, 0.99, "0"), std::invalid_argument);
+  EXPECT_THROW(ComputeSignificantFaultCountRange(probabilitySeries, 0.99, "-1"), std::invalid_argument);
+  EXPECT_THROW(ComputeSignificantFaultCountRange(probabilitySeries, 0.99, "2.0"), std::invalid_argument);
+  EXPECT_THROW(ComputeSignificantFaultCountRange(probabilitySeries, 0.99, "not-number"), std::invalid_argument);
+  EXPECT_THROW(ComputeSignificantFaultCountRange(thresholdProbabilitySeries, 0.99, "0.9"), std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
@@ -1801,10 +1830,10 @@ TEST_F(VisualizationTest, ThemeColorsPreserveChromaticSeries) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Themes preserve input data and plot styles across repeated PNG, SVG, and PDF exports.
+/// @brief Themes preserve input data and plot styles across repeated PNG, Scalable Vector Graphics (SVG), and
+///        Portable Document Format (PDF) exports.
 ////////////////////////////////////////////////////////////
 TEST_F(VisualizationTest, DarkAndLightPlotsRenderWithoutThemeLeakage) {
-  ApplyTestPathRedirects();
   const auto directory = std::filesystem::absolute(GetTestResultsPath() / "DarkMode");
   std::filesystem::create_directories(directory);
   const auto dataFile = directory / "curve.txt";
@@ -1873,4 +1902,214 @@ TEST_F(VisualizationTest, RejectionRangeThemesPreserveIntervals) {
   const auto begin = light.find("plot ");
   const auto end = light.find("'' u 1:2");
   EXPECT_EQ(light.substr(begin, end - begin), dark.substr(dark.find("plot "), end - begin));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief GNUplot single-quoted literals double every apostrophe, keep backslashes, and reject line breaks.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, GnuplotSingleQuotedDoublesApostrophes) {
+  EXPECT_EQ(GnuplotSingleQuoted("plain"), "'plain'");
+  EXPECT_EQ(GnuplotSingleQuoted(""), "''");
+  EXPECT_EQ(GnuplotSingleQuoted("Mark's 'data'\\n"), "'Mark''s ''data''\\n'");
+  EXPECT_THROW(GnuplotSingleQuoted("two\nlines"), std::invalid_argument);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Plot scripts quote output and data paths containing an apostrophe, and the staged renderer writes the
+///        figure at that path.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, GnuplotScriptsQuotePathsWithApostrophes) {
+  const auto directory = testDir / "Mark's plots";
+  std::filesystem::create_directories(directory);
+  const auto dataPath = directory / "it's data.txt";
+  {
+    std::ofstream data(dataPath);
+    data << "1 0.2 0.1 0.3\n2 0.4 0.3 0.5\n";
+  }
+  PlotCommandConfig cfg;
+  cfg.plotSize = "640,480";
+  cfg.plotFont = "Arial,12";
+  cfg.keyFont = "Arial,10";
+  cfg.darkMode = TEST_PLOT_DARK_MODE;
+  cfg.imageFilename = (directory / "it's plot.png").string();
+  cfg.dataFileInfo = {{dataPath.string(), "1:2", "Mark's curve", "#FF0000", 1}};
+  const auto command = BuildGnuplotCommand(cfg);
+  const auto quotedDirectory = GnuplotSingleQuoted(directory.string());
+  const auto directoryText = quotedDirectory.substr(1, quotedDirectory.size() - 2);
+  EXPECT_NE(command.find("set output '" + directoryText + "/it''s plot.png'\n"), std::string::npos) << command;
+  EXPECT_NE(command.find("'" + directoryText + "/it''s data.txt' using 1:2"), std::string::npos) << command;
+  EXPECT_NE(command.find("title 'Mark''s curve'"), std::string::npos) << command;
+  const auto rejection = BuildRejectionRangesGnuplotCommand(
+      cfg.imageFilename,
+      dataPath.string(),
+      "Ranges",
+      {{1, "Mark's scheme"}},
+      "png",
+      "Channel Infidelity",
+      1e-3,
+      1e-2,
+      TEST_PLOT_DARK_MODE);
+  EXPECT_NE(rejection.find("set output '" + directoryText + "/it''s plot.png'\n"), std::string::npos) << rejection;
+  EXPECT_NE(rejection.find("plot '" + directoryText + "/it''s data.txt' u 1:2"), std::string::npos) << rejection;
+  EXPECT_NE(rejection.find("'Mark''s scheme' 1"), std::string::npos) << rejection;
+  ASSERT_NO_THROW(ExecuteGnuplotCommands({command}));
+  ASSERT_TRUE(std::filesystem::exists(cfg.imageFilename));
+  EXPECT_GT(std::filesystem::file_size(cfg.imageFilename), 100u);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A collated folder is current only when its saved settings equal the current ones; a stale folder prints
+///        nothing at the informational level and one note per folder in verbose mode. Missing and unreadable data
+///        files read as absent.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, CollatedFolderIsCurrentRequiresMatchingSettings) {
+  const auto folder = testDir / "collated";
+  std::filesystem::create_directories(folder);
+  std::set<std::filesystem::path> warned;
+  LOGGING = Logging::INFO;
+  testing::internal::CaptureStderr();
+  const bool missing = CollatedFolderIsCurrent(folder, "current", warned);
+  const std::string informational = testing::internal::GetCapturedStderr();
+  warned.clear();
+  LOGGING = Logging::VERBOSE;
+  testing::internal::CaptureStderr();
+  WriteCollationSettings(folder, "other");
+  const bool differing = CollatedFolderIsCurrent(folder, "current", warned);
+  const bool repeated = CollatedFolderIsCurrent(folder, "current", warned);
+  const std::string verbose = testing::internal::GetCapturedStderr();
+  WriteCollationSettings(folder, "current");
+  const bool matching = CollatedFolderIsCurrent(folder, "current", warned);
+  EXPECT_FALSE(missing);
+  EXPECT_FALSE(differing);
+  EXPECT_FALSE(repeated);
+  EXPECT_TRUE(matching);
+  EXPECT_TRUE(informational.empty()) << informational;
+  EXPECT_EQ(warned.size(), 1u);
+  EXPECT_TRUE(warned.contains(folder));
+  const auto first = verbose.find(folder.string());
+  ASSERT_NE(first, std::string::npos) << verbose;
+  EXPECT_EQ(verbose.find(folder.string(), first + 1), std::string::npos) << verbose;
+  EXPECT_FALSE(ReadCollatedDataIfReadable(folder / "absent.txt").has_value());
+  {
+    std::ofstream damaged(folder / "damaged.txt");
+    damaged << "0.1 not-a-number\n";
+  }
+  EXPECT_FALSE(ReadCollatedDataIfReadable(folder / "damaged.txt").has_value());
+  WriteData(folder / "valid.txt", {{1e-3}, {0.1}});
+  const auto valid = ReadCollatedDataIfReadable(folder / "valid.txt");
+  ASSERT_TRUE(valid.has_value());
+  EXPECT_EQ(valid->size(), 2u);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A fit file with a not-a-number (NaN) row reads back with ReadCollatedDataIfReadable();
+///        InterpolateCollatedColumns() returns a matching row unchanged, interpolates past the NaN row, returns NaN
+///        statistics at the NaN row and for a bracket touching it, and throws for a target outside the data and for
+///        too few columns.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, InterpolateCollatedColumnsPassesNaNRowsThrough) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const auto file = testDir / "nan_fit.txt";
+  WriteData(
+      file,
+      {{1e-3, 2e-3, 3e-3, 4e-3},
+       {nan, 0.2, 0.3, 0.5},
+       {nan, 1e-4, 2e-4, 4e-4},
+       {nan, 0.1, 0.2, 0.4},
+       {nan, 0.3, 0.4, 0.6}});
+  const auto columns = ReadCollatedDataIfReadable(file);
+  ASSERT_TRUE(columns.has_value());
+
+  const EstimatorStats matched = InterpolateCollatedColumns(*columns, 2e-3);
+  EXPECT_DOUBLE_EQ(matched.mean, 0.2);
+  EXPECT_DOUBLE_EQ(matched.variance, 1e-4);
+  EXPECT_DOUBLE_EQ(matched.lowerCI, 0.1);
+  EXPECT_DOUBLE_EQ(matched.upperCI, 0.3);
+
+  const EstimatorStats interpolated = InterpolateCollatedColumns(*columns, 3.5e-3);
+  EXPECT_NEAR(interpolated.mean, 0.4, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(interpolated.variance, 3e-4, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(interpolated.lowerCI, 0.3, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(interpolated.upperCI, 0.5, ROUNDING_TOLERANCE);
+
+  EXPECT_TRUE(std::isnan(InterpolateCollatedColumns(*columns, 1e-3).mean));
+  EXPECT_TRUE(std::isnan(InterpolateCollatedColumns(*columns, 1.5e-3).mean));
+  EXPECT_THROW(InterpolateCollatedColumns(*columns, 5e-3), std::runtime_error);
+  EXPECT_THROW(InterpolateCollatedColumns({{1e-3}, {0.1}}, 1e-3), std::invalid_argument);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief The channel-infidelity view skips a collated folder whose saved settings differ from the configuration and
+///        a fit file that cannot be read, renders no plot for either, prints nothing at the informational level, and
+///        in verbose mode counts them as "from other collation settings" and "missing" in its skip summary.
+////////////////////////////////////////////////////////////
+TEST_F(VisualizationTest, ChannelInfidelitySkipsFolderWithOtherCollationSettings) {
+  const auto config = testDir / "stale.ini";
+  {
+    std::ofstream out(config);
+    out << "[CodeInit]\nCircuitLayouts = Memory(+Z)\nEncodings = None\n"
+        << "Noises = Depolarizing\nDecoders = Native\nSimulators = StabilizerState\n"
+        << "LogicalMetric = Infidelity\nPhysicalMetric = ChannelInfidelity(WRST)\n"
+        << "[CodeSim]\nBatchSize = 10\nConvergenceThreshold = 0.1\n"
+        << "MinPhysicalMetric = 1e-3\nMaxPhysicalMetric = 1e-2\nResolution = 2\n"
+        << "[DataProcessing]\nEstimator = NIS\nConfidenceLevel = 99\nPlotExtension = png\n"
+        << "Simulate = False\nCollate = False\nVisualize = True\nSweepFactors = ChannelInfidelity(WRST)\n"
+        << "ResultsDirectory = " << GetTestResultsPath().string() << '\n'
+        << "DataDirectory = " << GetTestDataPath().string() << '\n'
+        << "LogsDirectory = " << (testDir / "Logs").string() << '\n';
+  }
+  const std::string filename = config.string();
+  const char* argv[] = {"FaultSim", filename.c_str()};
+  Configurator cfg(2, const_cast<char**>(argv));
+  ApplyTestPathRedirects();
+  LOGGING = Logging::INFO;
+  const auto experimentPath = Experiment::GetExperimentPath(
+      cfg.circuitConfigs.front(),
+      cfg.encodings.front(),
+      cfg.noises.front(),
+      cfg.physicalMetric,
+      "StabilizerState",
+      cfg.decoders.front(),
+      cfg.noisePlacement,
+      cfg.decompositionApproximationTolerance);
+  const auto folder = RESULTS_PATH / "CollatedData" / experimentPath;
+  std::filesystem::remove_all(folder);
+  std::filesystem::create_directories(folder);
+  const std::vector<std::vector<double>> fit = {{1e-3, 1e-2}, {0.1, 0.2}, {1e-4, 1e-4}, {0.09, 0.19}, {0.11, 0.21}};
+  WriteData(folder / "NIS_Fit_Data.txt", fit);
+  WriteData(folder / "NIS_Collated_Data.txt", fit);
+  WriteCollationSettings(folder, ConfiguredCollationSettings(cfg, "StabilizerState") + " stale");
+  const auto plots = RESULTS_PATH / "Visualizations" / "ChannelInfidelity" /
+      SanitizeFilenameToken("ChannelInfidelity(WRST)") / experimentPath;
+  std::filesystem::remove_all(plots);
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Runs the view at a logging level and returns what it printed to standard error.
+  ////////////////////////////////////////////////////////////
+  const auto Visualize = [&](Logging level) {
+    LOGGING = level;
+    testing::internal::CaptureStderr();
+    testing::internal::CaptureStdout();
+    EXPECT_NO_THROW(VisualizeChannelInfidelitySweepCurves(cfg, "ChannelInfidelity(WRST)"));
+    (void)testing::internal::GetCapturedStdout();
+    return testing::internal::GetCapturedStderr();
+  };
+  const std::string staleQuiet = Visualize(Logging::INFO);
+  const std::string staleVerbose = Visualize(Logging::VERBOSE);
+  WriteCollationSettings(folder, ConfiguredCollationSettings(cfg, "StabilizerState"));
+  {
+    std::ofstream damaged(folder / "NIS_Fit_Data.txt", std::ios::trunc);
+    damaged << "0.001 0.1 damaged\n";
+  }
+  const std::string damagedQuiet = Visualize(Logging::INFO);
+  const std::string damagedVerbose = Visualize(Logging::VERBOSE);
+  EXPECT_TRUE(staleQuiet.empty()) << staleQuiet;
+  EXPECT_NE(staleVerbose.find("skipping collated outputs in " + folder.string()), std::string::npos) << staleVerbose;
+  EXPECT_NE(staleVerbose.find("(0 missing, 0 malformed, 1 from other collation settings)"), std::string::npos)
+      << staleVerbose;
+  EXPECT_TRUE(damagedQuiet.empty()) << damagedQuiet;
+  EXPECT_NE(damagedVerbose.find("(1 missing, 0 malformed, 0 from other collation settings)"), std::string::npos)
+      << damagedVerbose;
+  EXPECT_FALSE(std::filesystem::exists(plots) && !std::filesystem::is_empty(plots));
+  std::filesystem::remove_all(folder);
 }

@@ -1,10 +1,10 @@
 ////////////////////////////////////////////////////////////
 /// @file test_densitymatrix_performance.cpp
-/// @brief Performance benchmark for the QuEST density-matrix simulator (collated data only).
+/// @brief Performance benchmark for the Quantum Exact Simulation Toolkit (QuEST) density-matrix simulator (collated
+///        data only).
 ///
 /// Times density-matrix circuit execution across register sizes and writes
-/// collated runtime statistics. Shared performance-plot helpers consume those
-/// tables; this benchmark does not render a separate simulator-specific plot.
+/// collated runtime statistics; it renders no plot.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -17,8 +17,6 @@
 
 #include <chrono>
 #include <cmath>
-#include <cstdint>
-#include <execution>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -28,6 +26,7 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
+/// @struct TestDensitymatrixPerformanceMeanAndCI
 /// @brief Runtime sample mean, sample variance, and a normal confidence interval for the mean.
 ////////////////////////////////////////////////////////////
 struct TestDensitymatrixPerformanceMeanAndCI {
@@ -53,7 +52,7 @@ struct TestDensitymatrixPerformanceMeanAndCI {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Compute a sample mean, unbiased sample variance, and normal interval for the mean.
+/// @brief Computes a sample mean, unbiased sample variance, and normal interval for the mean.
 ///
 /// @param samples Timing or scalar observations.
 /// @param zScore Normal quantile used to form the mean's interval.
@@ -80,11 +79,9 @@ static TestDensitymatrixPerformanceMeanAndCI TestDensitymatrixPerformanceCompute
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Measure random Clifford circuit execution time across qubit counts.
+/// @brief Measures random Clifford circuit execution time across qubit counts.
 ////////////////////////////////////////////////////////////
 TEST(DensityMatrixPerformance, BenchmarkRandomCliffordCircuits) {
-  ApplyTestPathRedirects();
-
   // Stop at the qubit limit or once the mean runtime reaches 0.01 s.
   constexpr double targetRuntimeLowSeconds = 0.01;
   constexpr std::size_t maxQubitCount = 10;
@@ -143,5 +140,5 @@ TEST(DensityMatrixPerformance, BenchmarkRandomCliffordCircuits) {
       break;
     }
   }
-  EXPECT_TRUE(wroteAnyData) << "Native generation benchmark must produce data.";
+  EXPECT_TRUE(wroteAnyData) << "Density-matrix benchmark must produce data.";
 }

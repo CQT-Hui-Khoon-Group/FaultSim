@@ -15,6 +15,7 @@
 
 #include <Simulation/Utility/Types.hpp>
 
+#include <cstddef>
 #include <random>
 #include <vector>
 
@@ -28,23 +29,26 @@
 /// @param pauli1 The first Pauli operator.
 /// @param pauli2 The second Pauli operator.
 /// @return The resulting Pauli operator.
+/// @throws std::runtime_error If a qubit both operators act on holds a pair of characters that is not a Pauli product.
 ////////////////////////////////////////////////////////////
 PauliOperator MultiplyPauliOperators(const PauliOperator& pauli1, const PauliOperator& pauli2);
 
 ////////////////////////////////////////////////////////////
 /// @brief Uniformly samples stabilizers from a pool without replacement.
 ///
-/// Samples pool indices, allowing repeated operator values; independence is unchecked.
+/// Samples pool indices, allowing repeated operator values; independence is unchecked. Runs the first @p count
+/// steps of a forward Fisher-Yates shuffle of the pool indices, each step drawing with DrawIndex(), so the same
+/// engine state gives the same selection, in the same order, with every standard library.
 ///
 /// @param stabilizers Pool of Pauli operators to draw from.
 /// @param count Number of stabilizers to pick.
-/// @param rng Random engine for reproducible draws.
-/// @return Selected stabilizers.
+/// @param engine Engine to draw from; advanced by @p count DrawIndex() calls.
+/// @return Selected stabilizers, in draw order.
 /// @throws std::invalid_argument If count exceeds the pool size.
 ////////////////////////////////////////////////////////////
 std::vector<PauliOperator> PickRandomStabilizers(
     const std::vector<PauliOperator>& stabilizers,
     std::size_t count,
-    std::mt19937& rng);
+    std::mt19937_64& engine);
 
 #endif  // PAULI_HPP

@@ -2,6 +2,8 @@
 /// @file Depolarizing.cpp
 /// @brief Implementation of the Depolarizing class for customizable depolarizing noise model.
 ///
+/// WRST denotes the worst-case channel infidelity.
+///
 /// This file contains the implementation of the Depolarizing class methods,
 /// which implements a customizable depolarizing noise model as a derived
 /// class of ChannelBase.
@@ -16,6 +18,11 @@
 #include <array>
 #include <cmath>
 #include <limits>
+
+////////////////////////////////////////////////////////////
+/// @brief Rounding allowance above the largest reachable balanced WRST infidelity.
+////////////////////////////////////////////////////////////
+static constexpr double REACHABLE_INFIDELITY_TOLERANCE = 1e-12;
 
 Depolarizing::Depolarizing(const std::string& channelArgs, const std::tuple<double, double, std::size_t>& noiseRange)
     : ChannelBase(ConstructParameterizedIdentifier("Depolarizing", NormalizeArgumentFormat(channelArgs)), noiseRange) {
@@ -86,14 +93,11 @@ std::string Depolarizing::NormalizeArgumentFormat(const std::string& channelArgs
 
 std::vector<Eigen::MatrixXcd> Depolarizing::GenerateKrausOperators(double channelStrength, std::size_t numQubits)
     const {
-  double probIdentity = 1.0 - channelStrength;  // Probability of no error
+  double probIdentity = 1.0 - channelStrength;
 
-  // Check if all Pauli ratios are equal (1:1:1 case)
   bool allRatiosEqual = (pauliRatios.at("X") == pauliRatios.at("Y") && pauliRatios.at("X") == pauliRatios.at("Z"));
 
   if (allRatiosEqual) {
-    // For single and multi-qubit channels with equal ratios, use the standard depolarizing channel
-    // which equally weights all non-identity Pauli operators
     const auto pauliBasis = GetOrderedPauliBasis(numQubits);
     std::vector<Eigen::MatrixXcd> krausOperators;
     krausOperators.reserve(pauliBasis.size());
@@ -101,14 +105,11 @@ std::vector<Eigen::MatrixXcd> Depolarizing::GenerateKrausOperators(double channe
       if (pauliLabel == "I") {
         krausOperators.push_back(std::sqrt(probIdentity) * pauliOperator);
       } else {
-        // Equal weight for all non-identity Pauli operators
         krausOperators.push_back(std::sqrt(channelStrength / (pauliBasis.size() - 1)) * pauliOperator);
       }
     }
     return krausOperators;
   } else {
-    // For single-qubit channels or unequal ratios, use the channel extension approach
-    // Calculate individual probabilities for X, Y, Z based on the ratios
     double totalWeight = pauliRatios.at("X") + pauliRatios.at("Y") + pauliRatios.at("Z");
     double probX = channelStrength * (pauliRatios.at("X") / totalWeight);
     double probY = channelStrength * (pauliRatios.at("Y") / totalWeight);
@@ -137,21 +138,19 @@ std::unordered_map<std::string, double> Depolarizing::GetQuasiDistribution(
     return ChannelBase::GetQuasiDistribution(channelInfidelity, numQubits, approximationTolerance);
   }
   const std::int64_t infidelityLane = QuantizeDouble(channelInfidelity);
-  if (HasCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane)) {
+  if (HasCachedIndex(CacheIndex::QUASI_DISTRIBUTION, numQubits, infidelityLane)) {
     try {
       return LoadQuasiDistributionFromFile(channelInfidelity, numQubits);
     } catch (const std::runtime_error&) {
-      SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, false);
+      SetCachedIndex(CacheIndex::QUASI_DISTRIBUTION, numQubits, infidelityLane, false);
     }
   }
 
   std::unordered_map<std::string, double> distribution;
 
-  // Check if all Pauli ratios are equal (1:1:1 case)
   bool allRatiosEqual = (pauliRatios.at("X") == pauliRatios.at("Y") && pauliRatios.at("X") == pauliRatios.at("Z"));
 
   if (allRatiosEqual) {
-    // For multi-qubit channels with equal ratios, use the standard depolarizing distribution
     double channelStrength = GetStrength(channelInfidelity, numQubits);
     distribution["I"] = (1.0 - channelStrength);
 
@@ -162,11 +161,9 @@ std::unordered_map<std::string, double> Depolarizing::GetQuasiDistribution(
       }
     }
   } else {
-    // For single-qubit channels or unequal ratios, use the channel extension approach
     double channelStrength = GetStrength(channelInfidelity, numQubits);
 
     if (numQubits == 1) {
-      // Single-qubit case with potentially unequal ratios
       distribution["I"] = (1.0 - channelStrength);
       double totalWeight = pauliRatios.at("X") + pauliRatios.at("Y") + pauliRatios.at("Z");
       double probX = channelStrength * (pauliRatios.at("X") / totalWeight);
@@ -204,7 +201,7 @@ std::unordered_map<std::string, double> Depolarizing::GetQuasiDistribution(
   }
 
   SaveQuasiDistributionToFile(channelInfidelity, numQubits, distribution);
-  SetCachedIndex(CacheIndex::QuasiDistribution, numQubits, infidelityLane, true);
+  SetCachedIndex(CacheIndex::QUASI_DISTRIBUTION, numQubits, infidelityLane, true);
 
   return distribution;
 }
@@ -227,7 +224,7 @@ double Depolarizing::ComputeChannelStrengthAtTargetInfidelity(double targetInfid
 
   const double dimension = std::pow(2.0, numQubits);
   const double maximumInfidelity = dimension / (dimension + 1.0);
-  if (targetInfidelity < 0.0 || targetInfidelity > maximumInfidelity + 1e-12) {
+  if (targetInfidelity < 0.0 || targetInfidelity > maximumInfidelity + REACHABLE_INFIDELITY_TOLERANCE) {
     throw std::runtime_error(
         "Depolarizing::ComputeChannelStrengthAtTargetInfidelity: target infidelity is outside the reachable range.");
   }

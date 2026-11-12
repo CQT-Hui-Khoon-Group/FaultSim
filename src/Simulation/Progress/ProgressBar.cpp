@@ -54,8 +54,10 @@ void ProgressBar::StartTask(const std::string& taskTag) {
 
 void ProgressBar::AddTasks(std::size_t numAdditionalTasks) {
   totalTasks += numAdditionalTasks;
-  std::cout << "\033[F\033[K";
-  std::cout.flush();
+  if (!Quiet()) {
+    std::cout << "\033[F\033[K";
+    std::cout.flush();
+  }
 }
 
 void ProgressBar::StartBatch(const ProgressStats& statistics) {

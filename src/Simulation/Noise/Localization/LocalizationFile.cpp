@@ -3,7 +3,7 @@
 /// @brief Implementation of the LocalizationFile class for file-driven noise localization.
 ///
 /// This file contains the implementation of the LocalizationFile class methods,
-/// which parse structured noise files and apply logical and physical noisy-gate
+/// which parse JavaScript Object Notation (JSON) noise files and apply logical and physical noisy-gate
 /// rules to encoded circuit locations.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -14,6 +14,7 @@
 
 #include <Simulation/Noise/Channel/Channel.hpp>
 #include <Simulation/Noise/Noise.hpp>
+#include <Simulation/Utility/Numeric.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -202,12 +203,8 @@ std::string LocalizationFile::GetConfigurationFingerprint() const {
     model["rules"][gate] = rules;
   }
   // The compiled channel identifier includes ordered children and exact multipliers.
-  std::uint64_t hash = 14695981039346656037ULL;
-  for (const unsigned char byte : model.dump()) {
-    hash = (hash ^ byte) * 1099511628211ULL;
-  }
   std::ostringstream out;
-  out << std::hex << hash;
+  out << std::hex << HashFnv1a64(model.dump());
   return out.str();
 }
 
@@ -229,7 +226,7 @@ void LocalizationFile::ParseConfigurationFile() {
         "LocalizationFile::ParseConfigurationFile: invalid JSON in " + configPath.string() + ".");
   }
 
-  if (configJson.contains("useTwoQubitChannels ") && !configJson.at(" useTwoQubitChannels ").is_boolean()) {
+  if (configJson.contains("useTwoQubitChannels") && !configJson.at("useTwoQubitChannels").is_boolean()) {
     throw std::invalid_argument("LocalizationFile::ParseConfigurationFile: useTwoQubitChannels must be a boolean.");
   }
   if (configJson.contains("relativePhysicalMetricValues") &&

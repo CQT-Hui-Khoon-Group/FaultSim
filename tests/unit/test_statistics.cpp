@@ -2,27 +2,46 @@
 /// @file test_statistics.cpp
 /// @brief Tests for means, importance-sampling estimators, and acceptance helpers.
 ///
-/// Covers IS/RIS moments and fallback behavior, relative confidence widths,
-/// isotonic acceptance prediction (including gaps, block boundaries, and tail extension),
-/// conditional fault-count normalization, and interval-conditioned normal sampling
-/// with moment checks and extreme-tail coverage.
+/// Covers importance-sampling (IS) and regression importance-sampling (RIS) moments and fallback behavior,
+/// relative confidence widths, isotonic acceptance prediction (including gaps, block boundaries, and tail
+/// extension), conditional fault-count normalization, and interval-conditioned normal sampling with moment
+/// checks and extreme-tail coverage.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Numerics/Statistics.hpp>
+#include <Simulation/Utility/Numeric.hpp>
 
+#include <array>
 #include <cmath>
 #include <gtest/gtest.h>
 #include <iostream>
+#include <limits>
+#include <random>
 #include <vector>
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values whose computation accumulates rounding over many floating-point operations.
+////////////////////////////////////////////////////////////
+constexpr double ACCUMULATED_ROUNDING_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Permitted deviation of truncated-normal sample moments over 40,000 draws from their exact values.
+////////////////////////////////////////////////////////////
+constexpr double SAMPLED_MOMENT_TOLERANCE = 0.01;
 
 ////////////////////////////////////////////////////////////
 /// @brief Truncated-normal draws preserve bounded-normal moments and extreme-tail support.
 ////////////////////////////////////////////////////////////
 TEST(TruncatedNormalTest, MomentsAndExtremeIntervals) {
-  std::mt19937 rng(8243);
+  std::mt19937_64 rng(8243);
   double sum = 0.0;
   double square = 0.0;
   constexpr std::size_t count = 40000;
@@ -33,8 +52,8 @@ TEST(TruncatedNormalTest, MomentsAndExtremeIntervals) {
     sum += x;
     square += x * x;
   }
-  EXPECT_NEAR(sum / count, 0.0, 0.01);
-  EXPECT_NEAR(square / count, 0.2911250948, 0.01);
+  EXPECT_NEAR(sum / count, 0.0, SAMPLED_MOMENT_TOLERANCE);
+  EXPECT_NEAR(square / count, 0.2911250948, SAMPLED_MOMENT_TOLERANCE);
   for (const auto& bounds : {std::pair{30.0, 31.0}, std::pair{-41.0, -40.0}, std::pair{8.0, 8.00000001}}) {
     for (int i = 0; i < 100; ++i) {
       const double x = SampleTruncatedNormal(0.0, 1.0, bounds.first, bounds.second, rng);
@@ -47,6 +66,53 @@ TEST(TruncatedNormalTest, MomentsAndExtremeIntervals) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief Truncated-normal draws stay inside their bounds and equal, bit for bit, the draws recorded here, which were
+///        computed independently from the same draw order, for the normal, exponential-tail (both signs) and
+///        narrow-interval branches.
+////////////////////////////////////////////////////////////
+TEST(TruncatedNormalTest, MatchesRecordedDrawsExactly) {
+  ////////////////////////////////////////////////////////////
+  /// @struct ReferenceInterval
+  /// @brief One interval and its first four recorded draws.
+  ////////////////////////////////////////////////////////////
+  struct ReferenceInterval {
+      ////////////////////////////////////////////////////////////
+      /// @brief Lower bound of the standard normal's interval.
+      ////////////////////////////////////////////////////////////
+      double lower;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief Upper bound of the standard normal's interval.
+      ////////////////////////////////////////////////////////////
+      double upper;
+
+      ////////////////////////////////////////////////////////////
+      /// @brief First draws from an engine seeded with DeriveSeed("truncated normal").
+      ////////////////////////////////////////////////////////////
+      std::array<double, 4> draws;
+  };
+  const std::array<ReferenceInterval, 5> references = {{
+      {-1.0, 1.0, {0x1.4a97a582482d5p-1, -0x1.1a38fc93befddp-1, -0x1.dbef2f78fc958p-1, -0x1.df2ffff675287p-2}},
+      {30.0, 31.0, {0x1.e0e43988a3474p+4, 0x1.e007fa66d8b6bp+4, 0x1.e0d2f90d0d15ep+4, 0x1.e01a702063b8fp+4}},
+      {-41.0, -40.0, {-0x1.4055a0335819bp+5, -0x1.4002fe45a7b53p+5, -0x1.404f273761c40p+5, -0x1.4009eb473f8f8p+5}},
+      {8.0, 8.00000001, {0x1.000000045c8c9p+3, 0x1.000000004e17ep+3, 0x1.0000000439c7cp+3, 0x1.00000000f2322p+3}},
+      {0.5,
+       std::numeric_limits<double>::infinity(),
+       {0x1.ce7b53d0c0584p+0, 0x1.b5329db5cb939p+0, 0x1.4d7e783368418p-1, 0x1.47bc6e5596ed4p+0}},
+  }};
+  for (const auto& reference : references) {
+    std::mt19937_64 rng(DeriveSeed("truncated normal"));
+    for (const double expected : reference.draws) {
+      const double value = SampleTruncatedNormal(0.0, 1.0, reference.lower, reference.upper, rng);
+      EXPECT_GE(value, reference.lower);
+      EXPECT_LE(value, reference.upper);
+      EXPECT_EQ(value, expected) << reference.lower << " " << reference.upper;
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @class StatisticsTest
 /// @brief Test fixture for Statistics tests
 ///
 /// Provides a small fixed dataset for mean computations.
@@ -54,7 +120,7 @@ TEST(TruncatedNormalTest, MomentsAndExtremeIntervals) {
 class StatisticsTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Initialize the fixed dataset used by the mean tests.
+    /// @brief Initializes the fixed dataset used by the mean tests.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
       testData = {1.0, 2.0, 3.0, 4.0, 5.0};
@@ -71,7 +137,7 @@ class StatisticsTest : public ::testing::Test {
 ////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, BasicMeanCalculation) {
   double mean = Mean(testData);
-  EXPECT_NEAR(mean, 3.0, 1e-10);
+  EXPECT_NEAR(mean, 3.0, ACCUMULATED_ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -80,7 +146,7 @@ TEST_F(StatisticsTest, BasicMeanCalculation) {
 TEST_F(StatisticsTest, WeightedMeanCalculation) {
   std::vector<double> weights = {1.0, 2.0, 3.0, 4.0, 5.0};
   double weightedMean = Mean(testData, weights);
-  EXPECT_NEAR(weightedMean, 55.0 / 15.0, 1e-12);
+  EXPECT_NEAR(weightedMean, 55.0 / 15.0, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -115,7 +181,7 @@ TEST_F(StatisticsTest, MedianOddEvenAndEmpty) {
 TEST_F(StatisticsTest, MeanWithNegativeValues) {
   std::vector<double> negativeData = {-1.0, -2.0, -3.0, -4.0, -5.0};
   double mean = Mean(negativeData);
-  EXPECT_NEAR(mean, -3.0, 1e-10);
+  EXPECT_NEAR(mean, -3.0, ACCUMULATED_ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -124,21 +190,21 @@ TEST_F(StatisticsTest, MeanWithNegativeValues) {
 TEST_F(StatisticsTest, MeanWithMixedValues) {
   std::vector<double> mixedData = {-2.0, -1.0, 0.0, 1.0, 2.0};
   double mean = Mean(mixedData);
-  EXPECT_NEAR(mean, 0.0, 1e-10);
+  EXPECT_NEAR(mean, 0.0, ACCUMULATED_ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify that symmetric relative width equals the half-width divided by the mean.
+/// @brief Verifies that symmetric relative width equals the half-width divided by the mean.
 ////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, RelativeConfidenceIntervalWidthSymmetric) {
   const double mean = 0.5;
   const double halfCI = 0.05;
   const double rel = RelativeConfidenceIntervalWidth(mean, mean - halfCI, mean + halfCI);
-  EXPECT_NEAR(rel, 0.1, 1e-12);
+  EXPECT_NEAR(rel, 0.1, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify that a near-zero mean produces a large relative confidence width.
+/// @brief Verifies that a near-zero mean produces a large relative confidence width.
 ////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, RelativeConfidenceIntervalWidthNearZeroMean) {
   const double mean = 1e-15;
@@ -147,7 +213,7 @@ TEST_F(StatisticsTest, RelativeConfidenceIntervalWidthNearZeroMean) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify that a negative mean uses its magnitude when scaling confidence width.
+/// @brief Verifies that a negative mean uses its magnitude when scaling confidence width.
 ////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, RelativeConfidenceIntervalWidthNegativeMeanSmallCi) {
   const double mean = -0.024;
@@ -156,20 +222,20 @@ TEST_F(StatisticsTest, RelativeConfidenceIntervalWidthNegativeMeanSmallCi) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify IS complement uses logical loss moments directly.
+/// @brief Verifies IS complement uses logical loss moments directly.
 ////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, ISComplementUsesLogicalLossMomentsDirectly) {
   const auto [mean, variance, lowerCI, upperCI] =
       ComputeISComplementEstimators(2.0, 1.0, 3.0, 0.25, 2.25, 2.0625, 3.0, 95.0);
 
-  EXPECT_NEAR(mean, 0.5, 1e-12);
-  EXPECT_NEAR(variance, 1.0 / 6.0, 1e-12);
+  EXPECT_NEAR(mean, 0.5, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(variance, 1.0 / 6.0, ROUNDING_TOLERANCE);
   EXPECT_LT(lowerCI, mean);
   EXPECT_GT(upperCI, mean);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify minimum variance IS selects direct fidelity.
+/// @brief Verifies minimum variance IS selects direct fidelity.
 ////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, MinimumVarianceISSelectsDirectFidelity) {
   const auto [mean, variance, lowerCI, upperCI] =
@@ -182,7 +248,7 @@ TEST_F(StatisticsTest, MinimumVarianceISSelectsDirectFidelity) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify minimum variance IS selects complementary infidelity.
+/// @brief Verifies minimum variance IS selects complementary infidelity.
 ////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, MinimumVarianceISSelectsComplementaryInfidelity) {
   const auto [mean, variance, lowerCI, upperCI] =
@@ -195,7 +261,7 @@ TEST_F(StatisticsTest, MinimumVarianceISSelectsComplementaryInfidelity) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify minimum variance IS reverses complement confidence bounds.
+/// @brief Verifies minimum variance IS reverses complement confidence bounds.
 ////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, MinimumVarianceISReversesComplementConfidenceBounds) {
   const auto complement = ComputeISComplementEstimators(2.0, 1.0, 3.0, 0.25, 2.25, 2.0625, 3.0, 95.0);
@@ -208,7 +274,7 @@ TEST_F(StatisticsTest, MinimumVarianceISReversesComplementConfidenceBounds) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify minimum variance IS tie retains direct fidelity.
+/// @brief Verifies minimum variance IS tie retains direct fidelity.
 ////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, MinimumVarianceISTieRetainsDirectFidelity) {
   const auto [mean, variance, lowerCI, upperCI] =
@@ -221,7 +287,7 @@ TEST_F(StatisticsTest, MinimumVarianceISTieRetainsDirectFidelity) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify regression IS matches same sample control variate moments.
+/// @brief Verifies regression IS matches same sample control variate moments.
 ////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, RegressionISMatchesSameSampleControlVariateMoments) {
   const auto [mean, variance, lowerCI, upperCI] =
@@ -229,15 +295,15 @@ TEST_F(StatisticsTest, RegressionISMatchesSameSampleControlVariateMoments) {
 
   constexpr double expectedBeta = 8.0 / 7.0;
   const double expectedMean = 2.5 / 3.0 - expectedBeta * (3.5 / 3.0 - 1.0);
-  EXPECT_NEAR(mean, expectedMean, 1e-12);
-  EXPECT_NEAR(variance, 1.0 / 3150.0, 1e-12);
+  EXPECT_NEAR(mean, expectedMean, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(variance, 1.0 / 3150.0, ROUNDING_TOLERANCE);
   const double halfWidth = 1.959963984540054 * std::sqrt(1.0 / 3150.0);
-  EXPECT_NEAR(lowerCI, expectedMean - halfWidth, 1e-10);
-  EXPECT_NEAR(upperCI, expectedMean + halfWidth, 1e-10);
+  EXPECT_NEAR(lowerCI, expectedMean - halfWidth, ACCUMULATED_ROUNDING_TOLERANCE);
+  EXPECT_NEAR(upperCI, expectedMean + halfWidth, ACCUMULATED_ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify regression IS falls back when weights are constant.
+/// @brief Verifies regression IS falls back when weights are constant.
 ////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, RegressionISFallsBackWhenWeightsAreConstant) {
   const auto regression = ComputeRegressionISEstimators(1.0, 4.0, 8.0, 2.0, 4.0, 4.0, 2.0, 95.0);
@@ -247,7 +313,7 @@ TEST_F(StatisticsTest, RegressionISFallsBackWhenWeightsAreConstant) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify regression IS falls back with one sample.
+/// @brief Verifies regression IS falls back with one sample.
 ////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, RegressionISFallsBackWithOneSample) {
   const auto regression = ComputeRegressionISEstimators(1.0, 2.0, 4.0, 1.5, 3.0, 2.25, 1.0, 95.0);
@@ -257,18 +323,18 @@ TEST_F(StatisticsTest, RegressionISFallsBackWithOneSample) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify isotonic acceptance preserves monotone input and bounds tail predictions.
+/// @brief Verifies isotonic acceptance preserves monotone input and bounds tail predictions.
 ////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, FitBinomialIsotonicPreservesMonotoneAcceptanceAndBoundsTail) {
   const auto predictor = FitBinomialIsotonic({{0, 10.0}, {1, 8.0}, {2, 4.0}}, {{0, 10.0}, {1, 10.0}, {2, 10.0}});
-  EXPECT_NEAR(predictor(0), 1.0, 1e-12);
-  EXPECT_NEAR(predictor(1), 0.8, 1e-12);
+  EXPECT_NEAR(predictor(0), 1.0, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(predictor(1), 0.8, ROUNDING_TOLERANCE);
   EXPECT_GE(predictor(1), predictor(2));
   EXPECT_GE(predictor(2), predictor(5));
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify build conditional fault distribution renormalizes.
+/// @brief Verifies build conditional fault distribution renormalizes.
 ////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, BuildConditionalFaultDistributionRenormalizes) {
   const std::vector<std::pair<std::size_t, double>> faultDistribution = {{0, 0.5}, {1, 0.5}};
@@ -279,8 +345,8 @@ TEST_F(StatisticsTest, BuildConditionalFaultDistributionRenormalizes) {
     (void)(faultCount);
     massSum += probability;
   }
-  EXPECT_NEAR(massSum, 1.0, 1e-12);
-  EXPECT_NEAR(conditional.front().second, 2.0 / 3.0, 1e-12);
+  EXPECT_NEAR(massSum, 1.0, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(conditional.front().second, 2.0 / 3.0, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -303,14 +369,15 @@ TEST_F(StatisticsTest, IsotonicAcceptanceLookupMatchesAllStepIntervals) {
 TEST_F(StatisticsTest, IsotonicAcceptancePoolsUnequalWeightsAndPinsZero) {
   const auto predictor = FitBinomialIsotonic({{3, 1}, {2, 8}, {0, 0}, {1, 1}}, {{2, 10}, {0, 10}, {3, 10}, {1, 2}});
   EXPECT_DOUBLE_EQ(predictor(0), 1);
-  EXPECT_NEAR(predictor(1), 9.0 / 12.0, 1e-12);
-  EXPECT_NEAR(predictor(2), 9.0 / 12.0, 1e-12);
-  EXPECT_NEAR(predictor(3), 0.1, 1e-12);
-  EXPECT_NEAR(predictor(100), 0.1, 1e-12);
+  EXPECT_NEAR(predictor(1), 9.0 / 12.0, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(predictor(2), 9.0 / 12.0, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(predictor(3), 0.1, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(predictor(100), 0.1, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief NIS moments reproduce a direct residual calculation and are invariant to uniform weight scaling.
+/// @brief Normalized importance-sampling (NIS) moments reproduce a direct residual calculation and are invariant to
+/// uniform weight scaling.
 ////////////////////////////////////////////////////////////
 TEST_F(StatisticsTest, NISMatchesRawResidualVarianceAndWeightScaling) {
   const std::vector<double> values = {-0.4, 0.2, 0.9};
@@ -338,11 +405,11 @@ TEST_F(StatisticsTest, NISMatchesRawResidualVarianceAndWeightScaling) {
     }
     const auto [mean, variance, lower, upper] =
         ComputeNISEstimators(weightSum, weightExpectSum, sqrWeightExpectSum, sqrWeightSqrExpectSum, sqrWeightSum, 95);
-    EXPECT_NEAR(mean, expectedMean, 1e-12);
-    EXPECT_NEAR(variance, expectedVariance, 1e-12);
+    EXPECT_NEAR(mean, expectedMean, ROUNDING_TOLERANCE);
+    EXPECT_NEAR(variance, expectedVariance, ROUNDING_TOLERANCE);
     const double halfWidth = 1.959963984540054 * std::sqrt(expectedVariance);
-    EXPECT_NEAR(lower, expectedMean - halfWidth, 1e-10);
-    EXPECT_NEAR(upper, expectedMean + halfWidth, 1e-10);
+    EXPECT_NEAR(lower, expectedMean - halfWidth, ACCUMULATED_ROUNDING_TOLERANCE);
+    EXPECT_NEAR(upper, expectedMean + halfWidth, ACCUMULATED_ROUNDING_TOLERANCE);
   }
   EXPECT_THROW(ComputeNISEstimators(0, 0, 0, 0, 0, 95), std::runtime_error);
 }
@@ -350,7 +417,7 @@ TEST_F(StatisticsTest, NISMatchesRawResidualVarianceAndWeightScaling) {
 ////////////////////////////////////////////////////////////
 /// @brief Checks binomial point masses at probabilities zero and one.
 ////////////////////////////////////////////////////////////
-TEST(BinomialEndpoint, BinomialEndpointsRemainFinite) {
+TEST(BinomialEndpoint, BinomialEndpointsArePointMasses) {
   for (double p : {0.0, 0.25, 1.0}) {
     EXPECT_EQ(BinomialPMF(0, p), std::vector<double>{1.0});
   }
@@ -369,7 +436,7 @@ TEST(BinomialEndpoint, BinomialEndpointsRemainFinite) {
 TEST(BinomialEndpoint, BinomialNearEndpointsNormalizes) {
   for (double p : {1e-12, 0.3, 1.0 - 1e-12}) {
     const auto pmf = BinomialPMF(30, p);
-    EXPECT_NEAR(std::accumulate(pmf.begin(), pmf.end(), 0.0), 1.0, 1e-12);
+    EXPECT_NEAR(std::accumulate(pmf.begin(), pmf.end(), 0.0), 1.0, ROUNDING_TOLERANCE);
     for (double value : pmf) {
       EXPECT_TRUE(std::isfinite(value));
     }

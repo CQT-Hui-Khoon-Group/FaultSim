@@ -34,7 +34,7 @@ std::uint64_t PauliFrame::GetQubitID(const QubitCoordinates& qubit) {
     qubitCoordinateToID[qubit] = id;
     qubitIDToCoordinate[id] = qubit;
     if (id >= numQubits) {
-      AddQubits((numQubits * 0.1) + 1);
+      AddQubits(id + 1 - numQubits);
     }
     return id;
   }
@@ -364,9 +364,6 @@ void PauliFrame::HVZ(const std::vector<std::uint64_t>& qubitIDs) {
 
 void PauliFrame::CNOT(const std::vector<std::uint64_t>& qubitIDs) {
   ValidateOperationPairs(qubitIDs);
-  if (qubitIDs.size() % 2 != 0) {
-    throw std::invalid_argument("PauliFrame::CNOT: controlTargets must be pairs");
-  }
   for (std::size_t i = 0; i < qubitIDs.size(); i += 2) {
     std::uint64_t controlID = qubitIDs[i];
     std::uint64_t targetID = qubitIDs[i + 1];
@@ -385,9 +382,6 @@ void PauliFrame::CZ(const std::vector<std::uint64_t>& qubitIDs) {
   if (ApplySequentiallyIfOverlapping(qubitIDs, 2, [this](const auto& occurrence) { CZ(occurrence); })) {
     return;
   }
-  if (qubitIDs.size() % 2 != 0) {
-    throw std::invalid_argument("PauliFrame::CZ: controlTargets must be pairs");
-  }
   std::vector<std::uint64_t> targetIDs;
   targetIDs.reserve(qubitIDs.size() / 2);
   for (std::size_t i = 0; i < qubitIDs.size(); i += 2) {
@@ -402,9 +396,6 @@ void PauliFrame::CY(const std::vector<std::uint64_t>& qubitIDs) {
   if (ApplySequentiallyIfOverlapping(qubitIDs, 2, [this](const auto& occurrence) { CY(occurrence); })) {
     return;
   }
-  if (qubitIDs.size() % 2 != 0) {
-    throw std::invalid_argument("PauliFrame::CY: controlTargets must be pairs");
-  }
   std::vector<std::uint64_t> targetIDs;
   targetIDs.reserve(qubitIDs.size() / 2);
   for (std::size_t i = 0; i < qubitIDs.size(); i += 2) {
@@ -418,9 +409,6 @@ void PauliFrame::CY(const std::vector<std::uint64_t>& qubitIDs) {
 void PauliFrame::XCY(const std::vector<std::uint64_t>& qubitIDs) {
   if (ApplySequentiallyIfOverlapping(qubitIDs, 2, [this](const auto& occurrence) { XCY(occurrence); })) {
     return;
-  }
-  if (qubitIDs.size() % 2 != 0) {
-    throw std::invalid_argument("PauliFrame::XCY: controlTargets must be pairs");
   }
   std::vector<std::uint64_t> controlIDs;
   std::vector<std::uint64_t> targetIDs;
@@ -439,9 +427,6 @@ void PauliFrame::XCY(const std::vector<std::uint64_t>& qubitIDs) {
 
 void PauliFrame::SWAP(const std::vector<std::uint64_t>& qubitIDs) {
   ValidateOperationPairs(qubitIDs);
-  if (qubitIDs.size() % 2 != 0) {
-    throw std::invalid_argument("PauliFrame::SWAP: requires pairs");
-  }
   for (std::size_t i = 0; i < qubitIDs.size(); i += 2) {
     std::uint64_t qubitID0 = qubitIDs[i];
     std::uint64_t qubitID1 = qubitIDs[i + 1];
@@ -458,13 +443,6 @@ void PauliFrame::SWAP(const std::vector<std::uint64_t>& qubitIDs) {
   }
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Streams the stored Pauli frame as one Pauli label per qubit.
-///
-/// @param os Output stream receiving the frame text.
-/// @param frame Pauli frame to print.
-/// @return Reference to @p os after writing.
-////////////////////////////////////////////////////////////
 std::ostream& operator<<(std::ostream& os, const PauliFrame& frame) {
   os << "PauliFrame for " << frame.numQubits << " qubits:\n";
   for (uint64_t q = 0; q < frame.numQubits; ++q) {

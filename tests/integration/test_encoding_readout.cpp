@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
-/// @file test_encoding_readout_regressions.cpp
-/// @brief Decoder-specific readout, physical inverse, and logical-parity regressions.
+/// @file test_encoding_readout.cpp
+/// @brief Decoder-specific readout, physical inverse, and logical-parity tests.
 ///
 /// Checks logical readout, inverse circuit handling and decoder-specific
 /// corrections across encodings. Cases distinguish fidelity projectors from
@@ -11,6 +11,7 @@
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
+
 #include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
@@ -23,13 +24,23 @@
 #include <Simulation/Visualization/CircuitTrace.hpp>
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <test_paths.hpp>
 
 ////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values whose computation accumulates rounding over many floating-point operations.
+////////////////////////////////////////////////////////////
+constexpr double ACCUMULATED_ROUNDING_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @struct ReadoutContextCase
 /// @brief One preparation/readout pair in a shared encoded circuit.
 ////////////////////////////////////////////////////////////
 struct ReadoutContextCase {
@@ -55,7 +66,7 @@ struct ReadoutContextCase {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Initialize identical logical bodies with independently specified readout contexts.
+/// @brief Initializes identical logical bodies with independently specified readout contexts.
 ///
 /// @param encoding Encoding instance receiving the contexts.
 /// @param noise Channel and localization configuration for initialization.
@@ -79,7 +90,7 @@ static void ConfigureReadoutContexts(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Install the contexts and a zero-strength localized channel schedule.
+/// @brief Installs the contexts and a zero-strength localized channel schedule.
 ///
 /// @param encoding Dynamic encoding facade receiving the contexts.
 /// @param noise Channel and schedule initialized with zero physical strength.
@@ -100,10 +111,10 @@ static void InitializeReadoutContexts(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Select the production-supported decoder used for cross-encoding controls.
+/// @brief Selects the production-supported decoder used for cross-encoding controls.
 ///
 /// @param scheme Encoding identifier under test.
-/// @return MWPM for Surface and Native for the remaining controls.
+/// @return Minimum-weight perfect matching (MWPM) for Surface and Native for the remaining controls.
 ////////////////////////////////////////////////////////////
 static std::vector<std::string> ReadoutControlDecoders(const std::string& scheme) {
   return {scheme.starts_with("RotatedSurfaceCode") ? "MWPM" : "NATIVE"};
@@ -138,7 +149,7 @@ static std::vector<ReadoutContextCase> CrossPauliCases() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check the accepted projector probability for each requested decoder.
+/// @brief Checks the accepted projector probability for each requested decoder.
 ///
 /// @param trace Recorded simulation result for one context.
 /// @param expected Exact reference projector probability.
@@ -151,14 +162,14 @@ static void CheckReadoutProbability(
   ASSERT_TRUE(trace.accepted);
   for (const auto& decoder : decoders) {
     ASSERT_TRUE(trace.expectations.contains(decoder)) << decoder;
-    EXPECT_NEAR(trace.expectations.at(decoder), expected, 1e-10) << decoder;
+    EXPECT_NEAR(trace.expectations.at(decoder), expected, ACCUMULATED_ROUNDING_TOLERANCE) << decoder;
   }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Fidelity and explicit-observable contexts retain their own axes and signs.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, ContextLocalFidelityReadout) {
+TEST(EncodingReadout, ContextLocalFidelityReadout) {
   for (const std::string backend : {"StabilizerState", "FrameFactoredStateVector"}) {
     for (const std::string scheme :
          {"RepetitionCode(X|3)",
@@ -181,7 +192,7 @@ TEST(EncodingReadoutRegression, ContextLocalFidelityReadout) {
           std::reverse(cases.begin(), cases.end());
         }
         Noise noise("Depolarizing[CodeCapacity]", {.001, .001, 1});
-        Encoding encoding(scheme, backend);
+        Encoding encoding(scheme);
         InitializeReadoutContexts(encoding, noise, backend, cases);
         Decoding decoding({"NATIVE"});
         // Revisit contexts after other axes have been evaluated.
@@ -201,7 +212,7 @@ TEST(EncodingReadoutRegression, ContextLocalFidelityReadout) {
           }
           SCOPED_TRACE(test.id + " standalone");
           Noise separateNoise("Depolarizing[CodeCapacity]", {.001, .001, 1});
-          Encoding separate(scheme, backend);
+          Encoding separate(scheme);
           InitializeReadoutContexts(separate, separateNoise, backend, {test});
           CheckReadoutProbability(
               separate().TraceFaultConfiguration(test.id, {}, separateNoise, decoding, backend, 42), 1., {"NATIVE"});
@@ -214,7 +225,7 @@ TEST(EncodingReadoutRegression, ContextLocalFidelityReadout) {
 ////////////////////////////////////////////////////////////
 /// @brief Cross-axis Memory components agree with standalone runs and exact projector probabilities.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, CrossPauliMemoryComponents) {
+TEST(EncodingReadout, CrossPauliMemoryComponents) {
   for (const std::string backend : {"StabilizerState", "FrameFactoredStateVector"}) {
     for (const std::string scheme :
          {"None",
@@ -265,13 +276,14 @@ TEST(EncodingReadoutRegression, CrossPauliMemoryComponents) {
             const auto control = separate().encoding().TraceFaultConfiguration(
                 id, {}, separate().noise, separate().decoding, backend, 42);
             CheckReadoutProbability(control, test.probability, decoders);
-            EXPECT_NEAR(probabilities.at(test.id), control.expectations.at(decoders.front()), 1e-10);
+            EXPECT_NEAR(
+                probabilities.at(test.id), control.expectations.at(decoders.front()), ACCUMULATED_ROUNDING_TOLERANCE);
           }
         }
         for (const auto& test : cases) {
           auto complement = test.id;
           complement[3] = ((complement[3] == '+') ? '-' : '+');
-          EXPECT_NEAR(probabilities.at(test.id) + probabilities.at(complement), 1., 1e-10);
+          EXPECT_NEAR(probabilities.at(test.id) + probabilities.at(complement), 1., ACCUMULATED_ROUNDING_TOLERANCE);
         }
       }
     }
@@ -281,7 +293,7 @@ TEST(EncodingReadoutRegression, CrossPauliMemoryComponents) {
 ////////////////////////////////////////////////////////////
 /// @brief Matching and Native retain cross-Pauli signs under shared ideal memory contexts.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, CrossPauliMatchingContexts) {
+TEST(EncodingReadout, CrossPauliMatchingContexts) {
   for (const std::string backend : {"StabilizerState", "FrameFactoredStateVector"}) {
     for (const std::string scheme :
          {"RepetitionCode(X|3)", "RepetitionCode(Z|5)", "SteaneCode(1|1)", "RotatedSurfaceCode(3)"}) {
@@ -314,7 +326,7 @@ TEST(EncodingReadoutRegression, CrossPauliMatchingContexts) {
 ////////////////////////////////////////////////////////////
 /// @brief A logical S gate transports every signed Pauli input to its exact output axis.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, CrossPauliLogicalPhaseGate) {
+TEST(EncodingReadout, CrossPauliLogicalPhaseGate) {
   for (const std::string backend : {"StabilizerState", "FrameFactoredStateVector"}) {
     for (const std::string scheme :
          {"None",
@@ -334,8 +346,9 @@ TEST(EncodingReadoutRegression, CrossPauliLogicalPhaseGate) {
         const double expected = ((projection == output) ? double((test.id[3] == '+') == outputPlus) : .5);
         SCOPED_TRACE(test.id);
         Noise noise("Depolarizing[CodeCapacity]", {.001, .001, 1});
-        Encoding encoding(scheme, backend);
-        // CliNR's circuit-layout contract requires each component to be initialized separately.
+        Encoding encoding(scheme);
+        // The circuit-layout contract of Clifford Noise Reduction (CliNR) requires each component to be initialized
+        // separately.
         InitializeReadoutContexts(encoding, noise, backend, {test}, {{{"S", {{0, 0}}}}});
         const auto decoders = ReadoutControlDecoders(scheme);
         Decoding decoding(decoders);
@@ -349,7 +362,7 @@ TEST(EncodingReadoutRegression, CrossPauliLogicalPhaseGate) {
 ////////////////////////////////////////////////////////////
 /// @brief Sampled destructive readout preserves cross-axis probabilities and projector signs.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, CrossPauliSampledReadout) {
+TEST(EncodingReadout, CrossPauliSampledReadout) {
   constexpr std::size_t samples = 256;
   // Hoeffding plus a union bound over at most 80 tested probabilities gives
   // a fixed suite-level false-alarm bound of 1e-6.
@@ -368,7 +381,7 @@ TEST(EncodingReadoutRegression, CrossPauliSampledReadout) {
         }
         SCOPED_TRACE(backend + scheme + test.id);
         Noise noise("Depolarizing[CodeCapacity]", {.001, .001, 1});
-        Encoding encoding(scheme, backend);
+        Encoding encoding(scheme);
         const std::string measurement = std::string("M") + test.id[4];
         encoding().Initialize(
             {{test.id, {{{"I", {{0, 0}}}}, {{measurement, {{0, 0}}}}}}},
@@ -399,7 +412,7 @@ TEST(EncodingReadoutRegression, CrossPauliSampledReadout) {
 ////////////////////////////////////////////////////////////
 /// @brief Product observables and fidelity contexts preserve each logical block's axis.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, MixedBlockContextReadout) {
+TEST(EncodingReadout, MixedBlockContextReadout) {
   const CircuitLayout body{{{"I", {{0, 0}, {1, 0}}}}};
   std::vector<ReadoutContextCase> cases;
   for (const auto& axes : {std::pair{'X', 'Y'}, std::pair{'Y', 'Z'}, std::pair{'Z', 'X'}}) {
@@ -427,7 +440,7 @@ TEST(EncodingReadoutRegression, MixedBlockContextReadout) {
           std::reverse(cases.begin(), cases.end());
         }
         Noise noise("Depolarizing[CodeCapacity]", {.001, .001, 1});
-        Encoding encoding(scheme, backend);
+        Encoding encoding(scheme);
         InitializeReadoutContexts(encoding, noise, backend, cases, body);
         const auto decoders = ReadoutControlDecoders(scheme);
         Decoding decoding(decoders);
@@ -443,7 +456,11 @@ TEST(EncodingReadoutRegression, MixedBlockContextReadout) {
   }
 }
 
-/// @brief Expose preparation/body/readout stages without bypassing decoder interpretation.
+////////////////////////////////////////////////////////////
+/// @class ReadoutProbe
+/// @brief Exposes preparation/body/readout stages without bypassing decoder interpretation.
+///
+/// @tparam Code Encoding class whose stages are exposed.
 ////////////////////////////////////////////////////////////
 template <class Code>
 class ReadoutProbe : public Code {
@@ -465,7 +482,7 @@ class ReadoutProbe : public Code {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Copy the cached encoded preparation.
+    /// @brief Copies the cached encoded preparation.
     ///
     /// @param init Logical input eigenstate.
     /// @return Prepared initial simulator state.
@@ -475,7 +492,7 @@ class ReadoutProbe : public Code {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Execute the ideal encoded body.
+    /// @brief Executes the ideal encoded body.
     ///
     /// @param state Simulator state used for the operation.
     ////////////////////////////////////////////////////////////
@@ -486,7 +503,7 @@ class ReadoutProbe : public Code {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Execute the body and its exact postselection with zero-strength channels.
+    /// @brief Executes the body and its exact postselection with zero-strength channels.
     ///
     /// @param state Prepared simulator state, optionally containing an injected Pauli fault.
     /// @param init Preparation identifying the cached encoded body.
@@ -498,7 +515,7 @@ class ReadoutProbe : public Code {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Execute the prepared ideal readout.
+    /// @brief Executes the prepared ideal readout.
     ///
     /// @param state Simulator state used for the operation.
     /// @param init Logical input eigenstate.
@@ -511,7 +528,7 @@ class ReadoutProbe : public Code {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Inspect the physical readout layout.
+    /// @brief Inspects the physical readout layout.
     ///
     /// @param init Logical input eigenstate.
     /// @param obs Logical observable defining the readout.
@@ -522,7 +539,7 @@ class ReadoutProbe : public Code {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Extract measured detector events.
+    /// @brief Extracts measured detector events.
     ///
     /// @param state Simulator state used for the operation.
     /// @return Detector events extracted from the supplied state.
@@ -532,7 +549,7 @@ class ReadoutProbe : public Code {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Execute a localized fixed-fault body.
+    /// @brief Executes a localized fixed-fault body.
     ///
     /// @param state Simulator state used for the operation.
     /// @param faults Sampled fault configuration to replay.
@@ -548,8 +565,7 @@ class ReadoutProbe : public Code {
 ////////////////////////////////////////////////////////////
 /// @brief Active support selects error sectors independently of calibration catalogues and probe eigenstates.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, AsymmetricStructuralNoiseSupport) {
-  ApplyTestPathRedirects();
+TEST(EncodingReadout, AsymmetricStructuralNoiseSupport) {
   for (const auto& channel :
        {"Depolarizing(Z)",
         "Depolarizing",
@@ -560,7 +576,7 @@ TEST(EncodingReadoutRegression, AsymmetricStructuralNoiseSupport) {
         "ScaledComposition(1|Depolarizing(Z)|1|Depolarizing(X))"}) {
     SCOPED_TRACE(channel);
     Noise noise(std::string(channel) + "[GateLevel]", {1e-4, 1e-3, 2});
-    Encoding wrapper("None", "StabilizerState");
+    Encoding wrapper("None");
     const CircuitLayout layout = {{{"I", {{0}}}}};
     const PauliEigenstate init{{{0}, {'Z', true}}};
     wrapper().Initialize(
@@ -590,36 +606,9 @@ TEST(EncodingReadoutRegression, AsymmetricStructuralNoiseSupport) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Every zero-, one-, and two-Z fault has a unique syndrome in the five-wire phase repetition fixture.
-///
-/// Checks X_i X_(i+1) stabilizers without relying on one logical preparation/readout.
-/// The five-Z logical operator has distance five; a single X is an undetected
-/// logical operator, so adding any X support must retain the weak-sector limit.
-////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, AsymmetricRepetitionFaultCombinationClosure) {
-  std::map<unsigned, unsigned> correctionBySyndrome;
-  for (unsigned errors = 0; errors < 32; ++errors) {
-    if (std::popcount(errors) > 2) {
-      continue;
-    }
-    const unsigned syndrome = (errors ^ (errors >> 1U)) & 15U;
-    EXPECT_TRUE(correctionBySyndrome.emplace(syndrome, errors).second);
-  }
-  EXPECT_EQ(correctionBySyndrome.size(), 16U);
-  for (unsigned first = 0; first < 5; ++first) {
-    for (unsigned second = 0; second < 5; ++second) {
-      const unsigned errors = (1U << first) ^ (1U << second);
-      const unsigned syndrome = (errors ^ (errors >> 1U)) & 15U;
-      EXPECT_EQ(correctionBySyndrome.at(syndrome), errors);
-    }
-  }
-}
-
-////////////////////////////////////////////////////////////
 /// @brief Fault-outcome serialization preserves explicit synthetic-event provenance.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SyntheticFaultCurrentLayoutRoundTrip) {
-  ApplyTestPathRedirects();
+TEST(EncodingReadout, SyntheticFaultFlagRoundTripsAndRejectsInvalidFlag) {
   const auto path = GetTestResultsPath() / "synthetic-fault-roundtrip.bin";
   FaultEvent physical{"Z", {0, "I", {{0}}}, {{1.0, {}, {}}}};
   FaultEvent synthetic = physical;
@@ -644,12 +633,11 @@ TEST(EncodingReadoutRegression, SyntheticFaultCurrentLayoutRoundTrip) {
 ////////////////////////////////////////////////////////////
 /// @brief Steane figures retain round histories, the actual MWPM path, and native analytical recovery.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SteaneDecoderFiguresReflectSelectedRecovery) {
-  ApplyTestPathRedirects();
+TEST(EncodingReadout, SteaneDecoderFiguresReflectSelectedRecovery) {
   for (bool fidelity : {false, true}) {
     SCOPED_TRACE(fidelity);
     Noise noise("Depolarizing[CodeCapacity]", {0.001, 0.001, 1});
-    Encoding encoding("SteaneCode(1|3)", "StabilizerState");
+    Encoding encoding("SteaneCode(1|3)");
     const PauliEigenstate init{{{0}, {'Z', true}}};
     const PauliOperator obs = (fidelity ? PauliOperator{false, {}} : PauliOperator{false, {{{0}, 'Z'}}});
     const std::string id = (fidelity ? "FigureFidelity" : "FigureObservable");
@@ -715,14 +703,15 @@ TEST(EncodingReadoutRegression, SteaneDecoderFiguresReflectSelectedRecovery) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Select a real first-cycle data-fault location from the localization schedule.
+/// @brief Selects a real first-cycle data-fault location from the localization schedule.
 ///
 /// @param noise Configured noise model and localized channel schedule.
 /// @param qubit Physical data-qubit index.
 /// @param letter Requested Pauli fault letter.
 /// @return Single data fault at a matching localized noise site.
+/// @throws std::runtime_error If no first-cycle localized site acts on @p qubit alone.
 ////////////////////////////////////////////////////////////
-static SampledFaultConfiguration TestEncodingReadoutRegressionsDataFault(
+static SampledFaultConfiguration TestEncodingReadoutDataFault(
     const Noise& noise,
     std::uint16_t qubit,
     char letter) {
@@ -741,7 +730,7 @@ static SampledFaultConfiguration TestEncodingReadoutRegressionsDataFault(
 ////////////////////////////////////////////////////////////
 /// @brief Shared fidelity contexts retain protected recovery and error-detection decisions.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, ContextLocalFaultRecovery) {
+TEST(EncodingReadout, ContextLocalFaultRecovery) {
   // StabilizerState replays the supplied fault list; frame-factored injection
   // is exercised explicitly in ContextLocalFrameFaultRecovery below.
   for (const std::string backend : {"StabilizerState"}) {
@@ -767,10 +756,10 @@ TEST(EncodingReadoutRegression, ContextLocalFaultRecovery) {
       }
       cases.push_back({"fidelity-default", {}, {false, {}}, 1.});
       Noise noise(noiseName, {.001, .001, 1});
-      Encoding encoding(scheme, backend);
+      Encoding encoding(scheme);
       InitializeReadoutContexts(encoding, noise, backend, cases);
       Decoding decoding(decoders);
-      const auto faults = TestEncodingReadoutRegressionsDataFault(noise, 0, fault);
+      const auto faults = TestEncodingReadoutDataFault(noise, 0, fault);
       for (const auto& test : cases) {
         SCOPED_TRACE(test.id);
         const auto trace = encoding().TraceFaultConfiguration(test.id, faults, noise, decoding, backend, 42);
@@ -780,9 +769,9 @@ TEST(EncodingReadoutRegression, ContextLocalFaultRecovery) {
         } else {
           CheckReadoutProbability(trace, test.probability, decoders);
           Noise separateNoise(noiseName, {.001, .001, 1});
-          Encoding separate(scheme, backend);
+          Encoding separate(scheme);
           InitializeReadoutContexts(separate, separateNoise, backend, {test});
-          const auto separateFaults = TestEncodingReadoutRegressionsDataFault(separateNoise, 0, fault);
+          const auto separateFaults = TestEncodingReadoutDataFault(separateNoise, 0, fault);
           Decoding separateDecoding(decoders);
           CheckReadoutProbability(
               separate().TraceFaultConfiguration(test.id, separateFaults, separateNoise, separateDecoding, backend, 42),
@@ -797,9 +786,9 @@ TEST(EncodingReadoutRegression, ContextLocalFaultRecovery) {
 ////////////////////////////////////////////////////////////
 /// @brief Explicit frame-backend Pauli insertion checks protected recovery and detection.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, ContextLocalFrameFaultRecovery) {
+TEST(EncodingReadout, ContextLocalFrameFaultRecovery) {
   const std::string backend = "FrameFactoredStateVector";
-  const auto run = [&](auto& code, const std::string& scheme, char fault, bool detects) {
+  const auto CheckRecovery = [&](auto& code, const std::string& scheme, char fault, bool detects) {
     SCOPED_TRACE(scheme);
     auto cases = CrossPauliCases();
     for (char axis : {'X', 'Y', 'Z'}) {
@@ -810,7 +799,7 @@ TEST(EncodingReadoutRegression, ContextLocalFrameFaultRecovery) {
     }
     cases.push_back({"fidelity-default", {}, {false, {}}, 1.});
     Noise noise(std::string("Depolarizing(") + fault + ")[CodeCapacity]", {.001, .001, 1});
-    Encoding wrapper(scheme, backend);
+    Encoding wrapper(scheme);
     InitializeReadoutContexts(wrapper, noise, backend, cases);
     ConfigureReadoutContexts(code, noise, backend, cases);
     for (const auto& test : cases) {
@@ -824,7 +813,8 @@ TEST(EncodingReadoutRegression, ContextLocalFrameFaultRecovery) {
       auto state = code.Initial(test.initialization);
       state.ReseedMeasurementRNG(42);
       state().Evolve(CircuitLayout{{{std::string(1, fault), {{0, 0}}}}});
-      EXPECT_NEAR(code.AcceptedBody(state, test.initialization, noise), detects ? 0. : 1., 1e-10);
+      EXPECT_NEAR(
+          code.AcceptedBody(state, test.initialization, noise), detects ? 0. : 1., ACCUMULATED_ROUNDING_TOLERANCE);
       if (detects) {
         continue;
       }
@@ -840,7 +830,7 @@ TEST(EncodingReadoutRegression, ContextLocalFrameFaultRecovery) {
         const auto values = code.DecodeObservableExpectations(decoding, state, test.initialization, test.observable);
         for (const auto& decoder : {"NATIVE", "MWPM"}) {
           const double probability = (1. + (test.observable.first ? -1. : 1.) * values.at(decoder)) / 2.;
-          EXPECT_NEAR(probability, test.probability, 1e-10) << decoder;
+          EXPECT_NEAR(probability, test.probability, ACCUMULATED_ROUNDING_TOLERANCE) << decoder;
         }
       }
     }
@@ -848,20 +838,21 @@ TEST(EncodingReadoutRegression, ContextLocalFrameFaultRecovery) {
   for (char checks : {'X', 'Z'}) {
     for (int distance : {3, 5}) {
       const std::string args = std::string(1, checks) + "|" + std::to_string(distance);
-      ReadoutProbe<RepetitionCode> code(args, backend);
-      run(code, "RepetitionCode(" + args + ")", (checks == 'X') ? 'Z' : 'X', false);
+      ReadoutProbe<RepetitionCode> code(args);
+      CheckRecovery(code, "RepetitionCode(" + args + ")", (checks == 'X') ? 'Z' : 'X', false);
     }
   }
   for (int rounds : {1, 2}) {
     const auto args = std::to_string(rounds);
-    ReadoutProbe<FourTwoTwoCode> code(args, backend);
-    run(code, "FourTwoTwoCode(" + args + ")", 'X', true);
+    ReadoutProbe<FourTwoTwoCode> code(args);
+    CheckRecovery(code, "FourTwoTwoCode(" + args + ")", 'X', true);
   }
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Exhaustive data-Pauli patterns agree between native sampled and analytical recovery.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SteaneNativeAllDataPaulisAgreeWithAnalyticalRecovery) {
+TEST(EncodingReadout, SteaneNativeAllDataPaulisAgreeWithAnalyticalRecovery) {
   for (char axis : {'X', 'Y', 'Z'}) {
     Noise noise("Depolarizing[CodeCapacity]", {1e-5, 1e-3, 3});
     const PauliEigenstate init{{{0}, {axis, true}}};
@@ -886,7 +877,7 @@ TEST(EncodingReadoutRegression, SteaneNativeAllDataPaulisAgreeWithAnalyticalReco
       SCOPED_TRACE(std::string(1, axis) + std::to_string(pattern));
       auto measured = sampled.Initial(init);
       auto exact = analytical.Initial(init);
-      const auto inject = [&](Simulator& state) {
+      const auto Inject = [&](Simulator& state) {
         const auto coordinates = state().GetRegisteredQubits();
         for (std::uint16_t q = 0; q < 7; ++q) {
           const auto id = static_cast<std::uint64_t>(
@@ -899,8 +890,8 @@ TEST(EncodingReadoutRegression, SteaneNativeAllDataPaulisAgreeWithAnalyticalReco
           }
         }
       };
-      inject(measured);
-      inject(exact);
+      Inject(measured);
+      Inject(exact);
       sampled.Body(measured);
       analytical.Body(exact);
       const double expected =
@@ -917,10 +908,10 @@ TEST(EncodingReadoutRegression, SteaneNativeAllDataPaulisAgreeWithAnalyticalReco
 /// @brief All preparation axes retain ideal survival fidelity without new readout qubits or padded idles.
 ///
 /// Nontrivial surgery bodies use propagated logical Pauli readout, while idle
-/// memory keeps its own readout. Verify actual registered support rather
+/// memory keeps its own readout. Verifies actual registered support rather
 /// than assuming both paths use the same coordinate representation.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SurfaceFidelityAxesPreservePhysicalRegister) {
+TEST(EncodingReadout, SurfaceFidelityAxesPreservePhysicalRegister) {
   for (char axis : {'X', 'Y', 'Z'}) {
     for (bool plus : {false, true}) {
       for (const std::string gate : {"I", "H", "X"}) {
@@ -957,9 +948,9 @@ TEST(EncodingReadoutRegression, SurfaceFidelityAxesPreservePhysicalRegister) {
           }
           code.Readout(state, init, fid);
           EXPECT_EQ(state().GetRegisteredQubits(), coordinates);
-          Decoding decoding({"NATIVE"});
+          Decoding decoding({"MWPM"});
           const auto registers = code.DecodeLogicalRegisters(decoding, state, fid, init);
-          EXPECT_DOUBLE_EQ(code.ComputeSampleFidelity(init, {{0}}, registers.at("NATIVE")), 1.0);
+          EXPECT_DOUBLE_EQ(code.ComputeSampleFidelity(init, {{0}}, registers.at("MWPM")), 1.0);
         }
       }
     }
@@ -969,7 +960,7 @@ TEST(EncodingReadoutRegression, SurfaceFidelityAxesPreservePhysicalRegister) {
 ////////////////////////////////////////////////////////////
 /// @brief Propagated two-block Pauli readout preserves survival fidelity for mixed preparation axes.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SurfaceTwoBlockSignedFidelityReadout) {
+TEST(EncodingReadout, SurfaceTwoBlockSignedFidelityReadout) {
   Noise noise("Depolarizing[CodeCapacity]", {1e-5, 1e-3, 3});
   const PauliEigenstate init{{{0}, {'Y', true}}, {{1}, {'X', false}}};
   const PauliOperator fid{false, {}};
@@ -988,16 +979,16 @@ TEST(EncodingReadoutRegression, SurfaceTwoBlockSignedFidelityReadout) {
     const auto count = state().GetNumQubits();
     code.Readout(state, init, fid);
     EXPECT_EQ(state().GetNumQubits(), count);
-    Decoding decoding({"NATIVE"});
+    Decoding decoding({"MWPM"});
     const auto regs = code.DecodeLogicalRegisters(decoding, state, fid, init);
-    EXPECT_DOUBLE_EQ(code.ComputeSampleFidelity(init, {{0}, {1}}, regs.at("NATIVE")), 1.0);
+    EXPECT_DOUBLE_EQ(code.ComputeSampleFidelity(init, {{0}, {1}}, regs.at("MWPM")), 1.0);
   }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Native code-capacity recovery corrects all 21 single data Paulis for all six preparations.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SteaneNativeProductionSinglePaulis) {
+TEST(EncodingReadout, SteaneNativeProductionSinglePaulis) {
   ApplyTestPathRedirects();
   for (char axis : {'X', 'Y', 'Z'}) {
     for (bool plus : {false, true}) {
@@ -1010,7 +1001,7 @@ TEST(EncodingReadoutRegression, SteaneNativeProductionSinglePaulis) {
         } else {
           obs.first = false;
         }
-        Encoding encoding("SteaneCode(1|1)", "StabilizerState");
+        Encoding encoding("SteaneCode(1|1)");
         encoding().Initialize(
             {{"native-readout", {{{"I", {{0}}}}}}},
             {{init, {{obs, "native-readout"}}}},
@@ -1027,7 +1018,7 @@ TEST(EncodingReadoutRegression, SteaneNativeProductionSinglePaulis) {
             for (std::uint64_t seed = 0; seed < 4; ++seed) {
               const auto trace = encoding().TraceFaultConfiguration(
                   "native-readout",
-                  TestEncodingReadoutRegressionsDataFault(noise, q, pauli),
+                  TestEncodingReadoutDataFault(noise, q, pauli),
                   noise,
                   decoding,
                   "StabilizerState",
@@ -1045,7 +1036,7 @@ TEST(EncodingReadoutRegression, SteaneNativeProductionSinglePaulis) {
 /// @brief Actual Steane fault extraction and correlated matching preserve single-fault readout parity, with or without
 /// diagnostics.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SteaneMwpmSinglePaulisAndDiagnostics) {
+TEST(EncodingReadout, SteaneMwpmSinglePaulisAndDiagnostics) {
   ApplyTestPathRedirects();
   for (char axis : {'X', 'Y', 'Z'}) {
     for (bool plus : {false, true}) {
@@ -1057,7 +1048,7 @@ TEST(EncodingReadoutRegression, SteaneMwpmSinglePaulisAndDiagnostics) {
         if (!fidelity) {
           obs.second[{0}] = axis;
         }
-        Encoding wrapper("SteaneCode(1|1)", "StabilizerState");
+        Encoding wrapper("SteaneCode(1|1)");
         wrapper().Initialize(
             {{"matching-readout", {{{"I", {{0}}}}}}},
             {{init, {{obs, "matching-readout"}}}},
@@ -1078,7 +1069,7 @@ TEST(EncodingReadoutRegression, SteaneMwpmSinglePaulisAndDiagnostics) {
         std::vector<SampledFaultConfiguration> faults;
         for (std::uint16_t q = 0; q < 7; ++q) {
           for (char pauli : {'X', 'Y', 'Z'}) {
-            faults.push_back(TestEncodingReadoutRegressionsDataFault(noise, q, pauli));
+            faults.push_back(TestEncodingReadoutDataFault(noise, q, pauli));
             const auto index = faults.back().at(0).second.first.front();
             events.push_back(
                 {std::string(1, pauli),
@@ -1098,7 +1089,7 @@ TEST(EncodingReadoutRegression, SteaneMwpmSinglePaulisAndDiagnostics) {
             code.FaultBody(state, faults[fault], noise);
             const auto observedDefects = code.Defects(state);
             if (!fidelity) {
-              const auto canonical = [](const auto& detectors) {
+              const auto Canonical = [](const auto& detectors) {
                 std::set<std::string> parity;
                 for (const auto& detector : detectors) {
                   const auto key = FaultOutcomeDetectorKey(detector);
@@ -1108,10 +1099,10 @@ TEST(EncodingReadoutRegression, SteaneMwpmSinglePaulisAndDiagnostics) {
                 }
                 return parity;
               };
-              const auto outcomeMatches = [&](const FaultOutcome& outcome) {
-                return canonical(outcome.detectors) == canonical(observedDefects);
+              const auto OutcomeMatches = [&](const FaultOutcome& outcome) {
+                return Canonical(outcome.detectors) == Canonical(observedDefects);
               };
-              EXPECT_TRUE(std::any_of(events[fault].outcomes.begin(), events[fault].outcomes.end(), outcomeMatches));
+              EXPECT_TRUE(std::any_of(events[fault].outcomes.begin(), events[fault].outcomes.end(), OutcomeMatches));
             }
             if (fidelity) {
               code.Readout(state, init, obs);
@@ -1135,7 +1126,7 @@ TEST(EncodingReadoutRegression, SteaneMwpmSinglePaulisAndDiagnostics) {
           Decoding uninformative({"MWPM", "NATIVE"});
           uninformative.Initialize(unlabeledEvents, noise);
           auto state = code.Initial(init);
-          code.FaultBody(state, TestEncodingReadoutRegressionsDataFault(noise, 0, (axis == 'X') ? 'Z' : 'X'), noise);
+          code.FaultBody(state, TestEncodingReadoutDataFault(noise, 0, (axis == 'X') ? 'Z' : 'X'), noise);
           const auto values = code.DecodeObservableExpectations(uninformative, state, init, obs);
           EXPECT_DOUBLE_EQ(values.at("NATIVE"), plus ? 1.0 : -1.0);
           EXPECT_DOUBLE_EQ(values.at("MWPM"), plus ? 1.0 : -1.0);
@@ -1148,8 +1139,7 @@ TEST(EncodingReadoutRegression, SteaneMwpmSinglePaulisAndDiagnostics) {
 ////////////////////////////////////////////////////////////
 /// @brief Late data/ancilla faults are calibrated after recovery, even with no body detector.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SteaneMwpmLateGateFaultUsesRecoveredCalibration) {
-  ApplyTestPathRedirects();
+TEST(EncodingReadout, SteaneMwpmLateGateFaultUsesRecoveredCalibration) {
   for (const std::string rounds : {"1|1", "1|3"}) {
     for (const char axis : {'X', 'Y', 'Z'}) {
       for (const bool plus : {false, true}) {
@@ -1157,7 +1147,7 @@ TEST(EncodingReadoutRegression, SteaneMwpmLateGateFaultUsesRecoveredCalibration)
         Noise noise("Depolarizing[GateLevel(1)]", {1e-5, 1e-3, 3});
         const PauliEigenstate init{{{0}, {axis, plus}}};
         const PauliOperator obs{false, {{{0}, axis}}};
-        Encoding wrapper("SteaneCode(" + rounds + ")", "StabilizerState");
+        Encoding wrapper("SteaneCode(" + rounds + ")");
         wrapper().Initialize(
             {{"late-fault", {{{"I", {{0}}}}}}},
             {{init, {{obs, "late-fault"}}}},
@@ -1184,7 +1174,7 @@ TEST(EncodingReadoutRegression, SteaneMwpmLateGateFaultUsesRecoveredCalibration)
         ASSERT_TRUE(lateSite.has_value());
         const auto& location = schedule[*lateSite].first;
         if (rounds == "1|1") {
-          EXPECT_EQ(location.cycleIndex, 13U);  // Saved GateLevel(1) counterexample.
+          EXPECT_EQ(location.cycleIndex, 13U);  // GateLevel(1) places the last (5,0)-(10,0) gate in cycle 13.
         }
         std::vector<SampledFaultConfiguration> faults;
         std::vector<FaultEvent> events;
@@ -1207,7 +1197,7 @@ TEST(EncodingReadoutRegression, SteaneMwpmLateGateFaultUsesRecoveredCalibration)
               }
               EXPECT_TRUE(outcome.observables.empty());
             }
-            EXPECT_NEAR(mass, 1.0, 1e-12);
+            EXPECT_NEAR(mass, 1.0, ROUNDING_TOLERANCE);
             faults.push_back(fault);
             events.push_back({label, location, outcomes});
           }
@@ -1228,8 +1218,7 @@ TEST(EncodingReadoutRegression, SteaneMwpmLateGateFaultUsesRecoveredCalibration)
         }
 
         // A Clifford fault is a coherent superposition of correctable Paulis:
-        // calibration must enumerate terminal syndrome branches. Rounding a fractional
-        // raw logical expectation would misclassify the residual error.
+        // calibration must enumerate terminal syndrome branches.
         SampledFaultConfiguration clifford;
         clifford[location.cycleIndex].second = {{*lateSite}, {GetSerializedFaultOperationLabelIndexMap().at("H|I")}};
         const auto cliffordOutcomes = code.ComputeFaultConfigurationOutcomes(clifford, noise, init, obs);
@@ -1240,7 +1229,7 @@ TEST(EncodingReadoutRegression, SteaneMwpmLateGateFaultUsesRecoveredCalibration)
           cliffordMass += outcome.probability;
           EXPECT_TRUE(outcome.observables.empty());
         }
-        EXPECT_NEAR(cliffordMass, 1.0, 1e-12);
+        EXPECT_NEAR(cliffordMass, 1.0, ROUNDING_TOLERANCE);
         auto cliffordState = code.Initial(init);
         code.FaultBody(cliffordState, clifford, noise);
         EXPECT_DOUBLE_EQ(
@@ -1263,11 +1252,12 @@ TEST(EncodingReadoutRegression, SteaneMwpmLateGateFaultUsesRecoveredCalibration)
 ////////////////////////////////////////////////////////////
 /// @brief Cleared fault tables rebuild with recovered logical labels.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SteaneClearedCalibrationRebuildsRecoveredLabels) {
+TEST(EncodingReadout, SteaneClearedCalibrationRebuildsRecoveredLabels) {
   ApplyTestPathRedirects();
 
   ////////////////////////////////////////////////////////////
-  /// @brief Restores the caller's cache-reset flag after the regression fixture.
+  /// @struct RestoreResetFlag
+  /// @brief Restores the caller's cache-reset flag after the fixture.
   ////////////////////////////////////////////////////////////
   struct RestoreResetFlag {
       ////////////////////////////////////////////////////////////
@@ -1286,7 +1276,7 @@ TEST(EncodingReadoutRegression, SteaneClearedCalibrationRebuildsRecoveredLabels)
   Noise noise("Depolarizing[CodeCapacity]", {1e-5, 1e-3, 3});
   const PauliEigenstate init{{{0}, {'Z', true}}};
   const PauliOperator obs{false, {{{0}, 'Z'}}};
-  Encoding wrapper("SteaneCode(1|1)", "StabilizerState");
+  Encoding wrapper("SteaneCode(1|1)");
   wrapper().Initialize(
       {{"cache-policy", {{{"I", {{0}}}}}}}, {{init, {{obs, "cache-policy"}}}}, noise, false, false, "StabilizerState");
   noise.localization().Initialize(wrapper, noise);
@@ -1318,8 +1308,7 @@ TEST(EncodingReadoutRegression, SteaneClearedCalibrationRebuildsRecoveredLabels)
 ////////////////////////////////////////////////////////////
 /// @brief Dense and frame-factored coherent readouts agree without converting expectations to bits.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SteaneMwpmRecoveredCoherentExpectationMatchesDense) {
-  ApplyTestPathRedirects();
+TEST(EncodingReadout, SteaneMwpmRecoveredCoherentExpectationMatchesDense) {
   const PauliEigenstate init{{{0}, {'X', true}}};
   const PauliOperator obs{false, {{{0}, 'X'}}};
   for (const std::string rounds : {"1|1", "1|3"}) {
@@ -1327,7 +1316,7 @@ TEST(EncodingReadoutRegression, SteaneMwpmRecoveredCoherentExpectationMatchesDen
     for (const std::string backend : {"StateVector", "FrameFactoredStateVector"}) {
       SCOPED_TRACE(rounds + backend);
       Noise noise("Unitary(Z)[CodeCapacity]", {0.03, 0.03, 1});
-      Encoding wrapper("SteaneCode(" + rounds + ")", backend);
+      Encoding wrapper("SteaneCode(" + rounds + ")");
       wrapper().Initialize(
           {{"coherent-recovery", {{{"I", {{0}}}}}}},
           {{init, {{obs, "coherent-recovery"}}}},
@@ -1338,7 +1327,7 @@ TEST(EncodingReadoutRegression, SteaneMwpmRecoveredCoherentExpectationMatchesDen
       noise.localization().Initialize(wrapper, noise);
       noise.localization().UpdateNoiseParameter(0.03, 0);
       noise.localization().ConstructNoiseMap(wrapper, noise);
-      ReadoutProbe<SteaneCode> code(rounds, backend);
+      ReadoutProbe<SteaneCode> code(rounds);
       code.Initialize(
           {{"coherent-recovery", {{{"I", {{0}}}}}}},
           {{init, {{obs, "coherent-recovery"}}}},
@@ -1355,19 +1344,19 @@ TEST(EncodingReadoutRegression, SteaneMwpmRecoveredCoherentExpectationMatchesDen
       Decoding decoding({"MWPM", "NATIVE"});
       decoding.Initialize(code.ComputeFaultOutcomes(noise, init, obs), noise);
       const auto values = code.DecodeObservableExpectations(decoding, state, init, obs);
-      EXPECT_NEAR(values.at("MWPM"), values.at("NATIVE"), 1e-12);
+      EXPECT_NEAR(values.at("MWPM"), values.at("NATIVE"), ROUNDING_TOLERANCE);
       EXPECT_GT(values.at("MWPM"), 0.0);
       EXPECT_LT(values.at("MWPM"), 1.0 - 1e-8);
       expectations.push_back(values.at("MWPM"));
     }
-    EXPECT_NEAR(expectations[0], expectations[1], 1e-10);
+    EXPECT_NEAR(expectations[0], expectations[1], ACCUMULATED_ROUNDING_TOLERANCE);
   }
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Matching still corrects a calibrated residual; it is not an alias for native recovery.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SteaneMwpmAppliesResidualParityAfterTerminalRecovery) {
+TEST(EncodingReadout, SteaneMwpmAppliesResidualParityAfterTerminalRecovery) {
   ApplyTestPathRedirects();
   for (const char axis : {'X', 'Y', 'Z'}) {
     SCOPED_TRACE(axis);
@@ -1375,15 +1364,15 @@ TEST(EncodingReadoutRegression, SteaneMwpmAppliesResidualParityAfterTerminalReco
     const PauliEigenstate init{{{0}, {axis, true}}};
     const PauliOperator obs{false, {{{0}, axis}}};
     Noise noise("Depolarizing[CodeCapacity]", {1e-5, 1e-3, 3});
-    Encoding wrapper("SteaneCode(1|1)", "StabilizerState");
+    Encoding wrapper("SteaneCode(1|1)");
     wrapper().Initialize(
         {{"residual", {{{"I", {{0}}}}}}}, {{init, {{obs, "residual"}}}}, noise, false, false, "StabilizerState");
     noise.localization().Initialize(wrapper, noise);
     ReadoutProbe<SteaneCode> code("1|1");
     code.Initialize(
         {{"residual", {{{"I", {{0}}}}}}}, {{init, {{obs, "residual"}}}}, noise, false, false, "StabilizerState");
-    auto faults = TestEncodingReadoutRegressionsDataFault(noise, 0, error);
-    const auto second = TestEncodingReadoutRegressionsDataFault(noise, 1, error);
+    auto faults = TestEncodingReadoutDataFault(noise, 0, error);
+    const auto second = TestEncodingReadoutDataFault(noise, 1, error);
     faults[0].second.first.push_back(second.at(0).second.first.front());
     faults[0].second.second.push_back(second.at(0).second.second.front());
     const auto outcomes = code.ComputeFaultConfigurationOutcomes(faults, noise, init, obs);
@@ -1413,14 +1402,14 @@ TEST(EncodingReadoutRegression, SteaneMwpmAppliesResidualParityAfterTerminalReco
 ////////////////////////////////////////////////////////////
 /// @brief Matching calibration uses the post-H readout axis and sign, including the Y sign reversal.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SteaneMwpmLogicalGateReadoutContext) {
+TEST(EncodingReadout, SteaneMwpmLogicalGateReadoutContext) {
   for (char preparedAxis : {'X', 'Y', 'Z'}) {
     Noise noise("Depolarizing[CodeCapacity]", {1e-5, 1e-3, 3});
     const PauliEigenstate init{{{0}, {preparedAxis, true}}};
     const char readoutAxis = ((preparedAxis == 'X') ? 'Z' : (preparedAxis == 'Z') ? 'X' : 'Y');
     const PauliOperator obs{false, {{{0}, readoutAxis}}};
     const CircuitLayout body{{{"H", {{0}}}}};
-    Encoding wrapper("SteaneCode(1|1)", "StabilizerState");
+    Encoding wrapper("SteaneCode(1|1)");
     wrapper().Initialize(
         {{"matching-H", body}}, {{init, {{obs, "matching-H"}}}}, noise, false, false, "StabilizerState");
     noise.localization().Initialize(wrapper, noise);
@@ -1429,7 +1418,7 @@ TEST(EncodingReadoutRegression, SteaneMwpmLogicalGateReadoutContext) {
     std::vector<FaultEvent> events;
     for (std::uint16_t q = 0; q < 7; ++q) {
       for (char p : {'X', 'Y', 'Z'}) {
-        const auto faults = TestEncodingReadoutRegressionsDataFault(noise, q, p);
+        const auto faults = TestEncodingReadoutDataFault(noise, q, p);
         const auto site = faults.at(0).second.first.front();
         events.push_back(
             {std::string(1, p),
@@ -1443,7 +1432,7 @@ TEST(EncodingReadoutRegression, SteaneMwpmLogicalGateReadoutContext) {
       for (char p : {'X', 'Y', 'Z'}) {
         SCOPED_TRACE(std::string(1, preparedAxis) + std::to_string(q) + p);
         auto state = code.Initial(init);
-        code.FaultBody(state, TestEncodingReadoutRegressionsDataFault(noise, q, p), noise);
+        code.FaultBody(state, TestEncodingReadoutDataFault(noise, q, p), noise);
         EXPECT_DOUBLE_EQ(
             code.DecodeObservableExpectations(decoding, state, init, obs).at("MWPM"),
             (preparedAxis == 'Y') ? -1.0 : 1.0);
@@ -1455,13 +1444,13 @@ TEST(EncodingReadoutRegression, SteaneMwpmLogicalGateReadoutContext) {
 ////////////////////////////////////////////////////////////
 /// @brief Repeated syndrome rounds and noisy readout retain decoder parity under data and measurement faults.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SteaneRepeatedRoundsNoisyReadout) {
+TEST(EncodingReadout, SteaneRepeatedRoundsNoisyReadout) {
   for (char axis : {'X', 'Y', 'Z'}) {
     Noise noise("Depolarizing[CircuitLevel]", {1e-5, 1e-3, 3});
     const PauliEigenstate init{{{0}, {axis, true}}};
     const PauliOperator obs{false, {{{0}, axis}}};
     const CircuitLayout body{{{"I", {{0}}}}, {{SINGLE_QUBIT_BASIS_TO_MEASUREMENT_PRIMITIVE.at(axis), {{0}}}}};
-    Encoding wrapper("SteaneCode(1|3)", "StabilizerState");
+    Encoding wrapper("SteaneCode(1|3)");
     wrapper().Initialize(
         {{"repeated-readout", body}}, {{init, {{obs, "repeated-readout"}}}}, noise, false, true, "StabilizerState");
     noise.localization().Initialize(wrapper, noise);
@@ -1471,7 +1460,7 @@ TEST(EncodingReadoutRegression, SteaneRepeatedRoundsNoisyReadout) {
     std::vector<SampledFaultConfiguration> faults;
     for (std::uint16_t q = 0; q < 7; ++q) {
       for (char p : {'X', 'Y', 'Z'}) {
-        faults.push_back(TestEncodingReadoutRegressionsDataFault(noise, q, p));
+        faults.push_back(TestEncodingReadoutDataFault(noise, q, p));
       }
     }
     const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
@@ -1481,7 +1470,7 @@ TEST(EncodingReadoutRegression, SteaneRepeatedRoundsNoisyReadout) {
         SampledFaultConfiguration fault;
         auto& slots = fault[location.cycleIndex];
         auto& slot =
-            ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) ? slots.first
+            ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::BEFORE) ? slots.first
                                                                                                       : slots.second);
         slot = {{site}, {GetSerializedFaultOperationLabelIndexMap().at("X")}};
         faults.push_back(std::move(fault));
@@ -1510,10 +1499,10 @@ TEST(EncodingReadoutRegression, SteaneRepeatedRoundsNoisyReadout) {
 /// @brief Conflicting single-fault logical labels fall back to weighted matching, independent of input order and
 /// diagnostics.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, AmbiguousHyperedgeUsesMatching) {
+TEST(EncodingReadout, AmbiguousHyperedgeUsesMatching) {
   const std::vector<Detector> defects{Detector{{{0, 0}, {0}}}, Detector{{{1, 0}, {0}}}, Detector{{{2, 0}, {0}}}};
   Noise noise("Depolarizing[GateLevel]", {0.001, 0.01, 2});
-  Encoding encoding("None", "StabilizerState");
+  Encoding encoding("None");
   const PauliEigenstate init{{{0}, {'Z', true}}};
   const PauliOperator obs{false, {{{0}, 'Z'}}};
   encoding().Initialize(
@@ -1541,11 +1530,11 @@ TEST(EncodingReadoutRegression, AmbiguousHyperedgeUsesMatching) {
 ////////////////////////////////////////////////////////////
 /// @brief Noisy preparation is executed once, with identical calibration and runtime detector identities.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SteaneNoisyPreparationCalibrationMatchesExecution) {
+TEST(EncodingReadout, SteaneNoisyPreparationCalibrationMatchesExecution) {
   Noise noise("Depolarizing[CodeCapacity]", {1e-5, 1e-3, 3});
   const PauliEigenstate init{{{0}, {'Z', true}}};
   const PauliOperator obs{false, {{{0}, 'Z'}}};
-  const auto setup = [&](auto& code) {
+  const auto InitializeCode = [&](auto& code) {
     code.Initialize(
         {{"noisy-init", {{{"RZ", {{0}}}}, {{"I", {{0}}}}}}},
         {{init, {{obs, "noisy-init"}}}},
@@ -1554,12 +1543,12 @@ TEST(EncodingReadoutRegression, SteaneNoisyPreparationCalibrationMatchesExecutio
         false,
         "StabilizerState");
   };
-  Encoding wrapper("SteaneCode(1|1)", "StabilizerState");
-  setup(wrapper());
+  Encoding wrapper("SteaneCode(1|1)");
+  InitializeCode(wrapper());
   noise.localization().Initialize(wrapper, noise);
   ReadoutProbe<SteaneCode> code("1|1");
-  setup(code);
-  const auto parity = [](const auto& detectors) {
+  InitializeCode(code);
+  const auto Parity = [](const auto& detectors) {
     std::set<std::string> keys;
     for (const auto& detector : detectors) {
       const auto key = FaultOutcomeDetectorKey(detector);
@@ -1572,15 +1561,15 @@ TEST(EncodingReadoutRegression, SteaneNoisyPreparationCalibrationMatchesExecutio
   for (std::uint16_t q = 0; q < 7; ++q) {
     for (char p : {'X', 'Y', 'Z'}) {
       SCOPED_TRACE(std::to_string(q) + p);
-      const auto fault = TestEncodingReadoutRegressionsDataFault(noise, q, p);
+      const auto fault = TestEncodingReadoutDataFault(noise, q, p);
       const auto outcomes = code.ComputeFaultConfigurationOutcomes(fault, noise, init, obs);
       for (std::uint64_t seed = 0; seed < 4; ++seed) {
         Simulator state("StabilizerState", 11);
         state.ReseedMeasurementRNG(seed);
         code.FaultBody(state, fault, noise);
-        const auto defects = parity(code.Defects(state));
+        const auto defects = Parity(code.Defects(state));
         EXPECT_TRUE(std::any_of(outcomes.begin(), outcomes.end(), [&](const auto& outcome) {
-          return parity(outcome.detectors) == defects;
+          return Parity(outcome.detectors) == defects;
         }));
       }
     }
@@ -1590,13 +1579,13 @@ TEST(EncodingReadoutRegression, SteaneNoisyPreparationCalibrationMatchesExecutio
 ////////////////////////////////////////////////////////////
 /// @brief Native physical recovery is conjugated through the fidelity inverse after a logical H.
 ////////////////////////////////////////////////////////////
-TEST(EncodingReadoutRegression, SteaneNativeFidelityTransportsCorrectionThroughInverse) {
+TEST(EncodingReadout, SteaneNativeFidelityTransportsCorrectionThroughInverse) {
   for (char axis : {'X', 'Y', 'Z'}) {
     for (bool plus : {false, true}) {
       Noise noise("Depolarizing[CodeCapacity]", {1e-5, 1e-3, 3});
       const PauliEigenstate init{{{0}, {axis, plus}}};
       const PauliOperator fidelity{false, {}};
-      Encoding encoding("SteaneCode(1|1)", "StabilizerState");
+      Encoding encoding("SteaneCode(1|1)");
       encoding().Initialize(
           {{"native-H", {{{"H", {{0}}}}, {{"I", {{0}}}}}}},
           {{init, {{fidelity, "native-H"}}}},
@@ -1610,7 +1599,7 @@ TEST(EncodingReadoutRegression, SteaneNativeFidelityTransportsCorrectionThroughI
         for (char p : {'X', 'Y', 'Z'}) {
           SCOPED_TRACE(std::string(1, axis) + (plus ? "+" : "-") + std::to_string(q) + p);
           const auto trace = encoding().TraceFaultConfiguration(
-              "native-H", TestEncodingReadoutRegressionsDataFault(noise, q, p), noise, decoding, "StabilizerState", 42);
+              "native-H", TestEncodingReadoutDataFault(noise, q, p), noise, decoding, "StabilizerState", 42);
           EXPECT_DOUBLE_EQ(trace.expectations.at("NATIVE"), 1.0);
         }
       }
@@ -1618,8 +1607,10 @@ TEST(EncodingReadoutRegression, SteaneNativeFidelityTransportsCorrectionThroughI
   }
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Protected faults retain every memory eigenstate under both repetition decoders.
-TEST(EncodingReadoutRegression, RepetitionProtectedDataFaults) {
+////////////////////////////////////////////////////////////
+TEST(EncodingReadout, RepetitionProtectedDataFaults) {
   for (int distance : {3, 5}) {
     for (char checks : {'X', 'Z'}) {
       for (char axis : {'X', 'Y', 'Z'}) {
@@ -1633,12 +1624,12 @@ TEST(EncodingReadoutRegression, RepetitionProtectedDataFaults) {
           auto& noise = circuit().noise;
           noise.localization().UpdateNoiseParameter(.001, 0);
           for (std::uint16_t q = 0; q < distance; ++q) {
-            const auto first = TestEncodingReadoutRegressionsDataFault(noise, q, (checks == 'X') ? 'Z' : 'X');
+            const auto first = TestEncodingReadoutDataFault(noise, q, (checks == 'X') ? 'Z' : 'X');
             std::vector<SampledFaultConfiguration> configurations{first};
             if (distance == 5) {
               for (std::uint16_t r = q + 1; r < distance; ++r) {
                 auto pair = first;
-                const auto second = TestEncodingReadoutRegressionsDataFault(noise, r, (checks == 'X') ? 'Z' : 'X');
+                const auto second = TestEncodingReadoutDataFault(noise, r, (checks == 'X') ? 'Z' : 'X');
                 for (const auto& [cycle, slots] : second) {
                   pair[cycle].second.first.insert(
                       pair[cycle].second.first.end(), slots.second.first.begin(), slots.second.first.end());
@@ -1661,8 +1652,10 @@ TEST(EncodingReadoutRegression, RepetitionProtectedDataFaults) {
   }
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Aggregate memory initializes its deferred matching readout contexts.
-TEST(EncodingReadoutRegression, RepetitionAggregateMemoryContexts) {
+////////////////////////////////////////////////////////////
+TEST(EncodingReadout, RepetitionAggregateMemoryContexts) {
   for (char checks : {'X', 'Z'}) {
     for (const std::string id : {"Memory(AVG)", "Memory(WRST)"}) {
       Circuit circuit(
@@ -1678,8 +1671,10 @@ TEST(EncodingReadoutRegression, RepetitionAggregateMemoryContexts) {
   }
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Terminal protected faults are corrected before undoing a logical phase gate.
-TEST(EncodingReadoutRegression, RepetitionFidelityInverseAndTerminalRecovery) {
+////////////////////////////////////////////////////////////
+TEST(EncodingReadout, RepetitionFidelityInverseAndTerminalRecovery) {
   for (char checks : {'X', 'Z'}) {
     for (char axis : {'X', 'Y', 'Z'}) {
       for (const std::string gate : {"I", "S", "St"}) {
@@ -1721,8 +1716,10 @@ TEST(EncodingReadoutRegression, RepetitionFidelityInverseAndTerminalRecovery) {
   }
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Exact terminal recovery agrees across dense/frame backends and retains unprotected logical faults.
-TEST(EncodingReadoutRegression, RepetitionRecoveredExpectationBackends) {
+////////////////////////////////////////////////////////////
+TEST(EncodingReadout, RepetitionRecoveredExpectationBackends) {
   for (char checks : {'X', 'Z'}) {
     std::vector<double> expectations;
     const char axis = 'Z';
@@ -1732,7 +1729,7 @@ TEST(EncodingReadoutRegression, RepetitionRecoveredExpectationBackends) {
       const std::string args = std::string(1, checks) + "|3";
       SCOPED_TRACE(args + backend);
       Noise noise(std::string("Unitary(") + ((checks == 'X') ? 'Z' : 'X') + ")[CodeCapacity]", {.03, .03, 1});
-      Encoding wrapper("RepetitionCode(" + args + ")", backend);
+      Encoding wrapper("RepetitionCode(" + args + ")");
       wrapper().Initialize(
           {{"coherent-repetition", {{{"I", {{0}}}}}}},
           {{init, {{obs, "coherent-repetition"}}}},
@@ -1743,7 +1740,7 @@ TEST(EncodingReadoutRegression, RepetitionRecoveredExpectationBackends) {
       noise.localization().Initialize(wrapper, noise);
       noise.localization().UpdateNoiseParameter(.03, 0);
       noise.localization().ConstructNoiseMap(wrapper, noise);
-      ReadoutProbe<RepetitionCode> code(args, backend);
+      ReadoutProbe<RepetitionCode> code(args);
       code.Initialize(
           {{"coherent-repetition", {{{"I", {{0}}}}}}},
           {{init, {{obs, "coherent-repetition"}}}},
@@ -1758,7 +1755,7 @@ TEST(EncodingReadoutRegression, RepetitionRecoveredExpectationBackends) {
       Decoding decoding({"NATIVE", "MWPM"});
       decoding.Initialize(code.ComputeFaultOutcomes(noise, init, obs), noise);
       const auto values = code.DecodeObservableExpectations(decoding, state, init, obs);
-      EXPECT_NEAR(values.at("NATIVE"), values.at("MWPM"), 1e-12);
+      EXPECT_NEAR(values.at("NATIVE"), values.at("MWPM"), ROUNDING_TOLERANCE);
       EXPECT_GT(values.at("NATIVE"), 0.0);
       EXPECT_LT(values.at("NATIVE"), 1.0 - 1e-8);
       expectations.push_back(values.at("NATIVE"));
@@ -1772,14 +1769,16 @@ TEST(EncodingReadoutRegression, RepetitionRecoveredExpectationBackends) {
       EXPECT_NEAR(
           code.DecodeObservableExpectations(native, unprotected, unprotectedInit, unprotectedObs).at("NATIVE"),
           -1.0,
-          1e-12);
+          ROUNDING_TOLERANCE);
     }
-    EXPECT_NEAR(expectations[0], expectations[1], 1e-10);
+    EXPECT_NEAR(expectations[0], expectations[1], ACCUMULATED_ROUNDING_TOLERANCE);
   }
 }
 
-/// @brief Matching residuals use logical coordinates and an anticommuting label for every readout axis.
-TEST(EncodingReadoutRegression, RepetitionMatchingResidualParity) {
+////////////////////////////////////////////////////////////
+/// @brief Matching residuals use logical coordinates and an anticommuting label for Y and Z readout.
+////////////////////////////////////////////////////////////
+TEST(EncodingReadout, RepetitionMatchingResidualParity) {
   for (char checks : {'X', 'Z'}) {
     for (char axis : {'Y', 'Z'}) {
       Noise noise("Depolarizing[CodeCapacity]", {.001, .001, 1});
@@ -1792,8 +1791,8 @@ TEST(EncodingReadoutRegression, RepetitionMatchingResidualParity) {
       noise.localization().Initialize(wrapper, noise);
       ReadoutProbe<RepetitionCode> code(args);
       code.Initialize({{"residual", body}}, {{init, {{obs, "residual"}}}}, noise, false, false, "StabilizerState");
-      auto faults = TestEncodingReadoutRegressionsDataFault(noise, 0, (checks == 'X') ? 'Z' : 'X');
-      const auto second = TestEncodingReadoutRegressionsDataFault(noise, 1, (checks == 'X') ? 'Z' : 'X');
+      auto faults = TestEncodingReadoutDataFault(noise, 0, (checks == 'X') ? 'Z' : 'X');
+      const auto second = TestEncodingReadoutDataFault(noise, 1, (checks == 'X') ? 'Z' : 'X');
       faults[0].second.first.push_back(second.at(0).second.first.front());
       faults[0].second.second.push_back(second.at(0).second.second.front());
       const auto outcomes = code.ComputeFaultConfigurationOutcomes(faults, noise, init, obs);
@@ -1818,8 +1817,10 @@ TEST(EncodingReadoutRegression, RepetitionMatchingResidualParity) {
   }
 }
 
+////////////////////////////////////////////////////////////
 /// @brief Mixed Pauli faults can share a repetition syndrome while having opposite logical effects.
-TEST(EncodingReadoutRegression, RepetitionMixedNoiseSyndromeAmbiguity) {
+////////////////////////////////////////////////////////////
+TEST(EncodingReadout, RepetitionMixedNoiseSyndromeAmbiguity) {
   for (char checks : {'X', 'Z'}) {
     Noise noise("Depolarizing[CodeCapacity]", {.001, .001, 1});
     const PauliEigenstate init{{{0, 0}, {'Y', true}}};
@@ -1830,9 +1831,9 @@ TEST(EncodingReadoutRegression, RepetitionMixedNoiseSyndromeAmbiguity) {
     noise.localization().Initialize(encoding, noise);
     auto& code = dynamic_cast<RepetitionCode&>(encoding());
     const auto protectedOutcomes = code.ComputeFaultConfigurationOutcomes(
-        TestEncodingReadoutRegressionsDataFault(noise, 0, (checks == 'X') ? 'Z' : 'X'), noise, init, obs);
+        TestEncodingReadoutDataFault(noise, 0, (checks == 'X') ? 'Z' : 'X'), noise, init, obs);
     const auto mixedOutcomes = code.ComputeFaultConfigurationOutcomes(
-        TestEncodingReadoutRegressionsDataFault(noise, 0, 'Y'), noise, init, obs);
+        TestEncodingReadoutDataFault(noise, 0, 'Y'), noise, init, obs);
     ASSERT_EQ(protectedOutcomes.size(), 1U);
     ASSERT_EQ(mixedOutcomes.size(), 1U);
     EXPECT_EQ(protectedOutcomes.front().detectors, mixedOutcomes.front().detectors);
@@ -1841,8 +1842,10 @@ TEST(EncodingReadoutRegression, RepetitionMixedNoiseSyndromeAmbiguity) {
   }
 }
 
+////////////////////////////////////////////////////////////
 /// @brief All distance-three Pauli patterns match an independent majority/parity oracle.
-TEST(EncodingReadoutRegression, RepetitionTerminalRecoveryPauliOracle) {
+////////////////////////////////////////////////////////////
+TEST(EncodingReadout, RepetitionTerminalRecoveryPauliOracle) {
   for (char checks : {'X', 'Z'}) {
     for (char axis : {'X', 'Y', 'Z'}) {
       for (const std::string backend : {"StabilizerState", "FrameFactoredStateVector"}) {
@@ -1851,8 +1854,8 @@ TEST(EncodingReadoutRegression, RepetitionTerminalRecoveryPauliOracle) {
         const PauliOperator obs{false, {{{0}, axis}}}, fid{false, {}};
         const CircuitLayout body{{{"I", {{0}}}}};
         const std::string args = std::string(1, checks) + "|3";
-        ReadoutProbe<RepetitionCode> analytical(args, backend);
-        ReadoutProbe<RepetitionCode> sampled(args, backend);
+        ReadoutProbe<RepetitionCode> analytical(args);
+        ReadoutProbe<RepetitionCode> sampled(args);
         analytical.Initialize({{"oracle", body}}, {{init, {{obs, "oracle"}}}}, noise, false, false, backend);
         sampled.Initialize({{"oracle", body}}, {{init, {{fid, "oracle"}}}}, noise, false, false, backend);
         auto prepared = analytical.Initial(init);
@@ -1873,7 +1876,10 @@ TEST(EncodingReadoutRegression, RepetitionTerminalRecoveryPauliOracle) {
           }
           const bool flip = ((axis != 'X') && protectedCount > 1) ^ ((axis != 'Z') && (unprotectedCount % 2));
           const double expected = (flip ? -1.0 : 1.0);
-          EXPECT_NEAR(analytical.DecodeObservableExpectations(native, state, init, obs).at("NATIVE"), expected, 1e-12);
+          EXPECT_NEAR(
+              analytical.DecodeObservableExpectations(native, state, init, obs).at("NATIVE"),
+              expected,
+              ROUNDING_TOLERANCE);
           sampled.Readout(state, init, fid);
           EXPECT_EQ(sampled.DecodeLogicalRegisters(native, state, fid, init).at("NATIVE").at({0}), expected);
         }

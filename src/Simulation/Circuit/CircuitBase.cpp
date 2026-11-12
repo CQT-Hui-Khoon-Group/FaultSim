@@ -33,15 +33,14 @@ CircuitBase::CircuitBase(
     const std::string& physicalMetric,
     const std::string& encodingScheme,
     const std::vector<std::string>& decoderNames,
-    const std::string& simulatorIdentifier,
     const bool quickSimulation,
     const NoisePlacement noisePlacement,
     const double decompositionApproximationTolerance)
     : circuitIdentifier(circuitConfig),
-      filesystemCircuitIdentifier(FilesystemPathSanitizer(circuitConfig)),
+      filesystemCircuitIdentifier(SanitizeFilenameToken(circuitConfig)),
       quickSimulation(quickSimulation),
       noise(noiseScheme, noiseRange, physicalMetric, noisePlacement, decompositionApproximationTolerance),
-      encoding(encodingScheme, simulatorIdentifier),
+      encoding(encodingScheme),
       decoding(decoderNames) {
 }
 
@@ -74,10 +73,11 @@ void CircuitBase::Setup(
           ToScientificString(minimum) + ").");
     }
     const double reachable = noise.localization().GetMaximumReachableStrength(noise, targets[kept - 1], targets[kept]);
-    if (!Quiet()) {
-      std::cout << noise.GetNoiseIdentifier() << ": channel infidelity above " << ToScientificString(reachable)
-                << " is unreachable; using " << kept << " of " << resolution << " target points ("
-                << ToScientificString(minimum) << " to " << ToScientificString(targets[kept - 1]) << ").\n";
+    if (Verbose()) {
+      std::cerr << "Note: " << noise.GetNoiseIdentifier() << ": channel infidelity above "
+                << ToScientificString(reachable) << " is unreachable; using " << kept << " of " << resolution
+                << " target points (" << ToScientificString(minimum) << " to " << ToScientificString(targets[kept - 1])
+                << ").\n";
     }
     noise.SetChannelInfidelityRange({minimum, targets[kept - 1], kept});
   }

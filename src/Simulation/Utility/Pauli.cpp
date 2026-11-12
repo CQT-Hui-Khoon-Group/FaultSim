@@ -10,10 +10,15 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Utility/Pauli.hpp>
+#include "Pauli.hpp"
+
+#include <Simulation/Utility/Numeric.hpp>
 
 #include <algorithm>
+#include <map>
+#include <numeric>
 #include <stdexcept>
+#include <utility>
 
 PauliOperator MultiplyPauliOperators(const PauliOperator& pauli1, const PauliOperator& pauli2) {
   auto MultiplySinglePauli = [](char a, char b) -> std::pair<char, int> {
@@ -76,7 +81,7 @@ PauliOperator MultiplyPauliOperators(const PauliOperator& pauli1, const PauliOpe
 std::vector<PauliOperator> PickRandomStabilizers(
     const std::vector<PauliOperator>& stabilizers,
     std::size_t count,
-    std::mt19937& rng) {
+    std::mt19937_64& engine) {
   if (count == 0) {
     return {};
   }
@@ -85,11 +90,12 @@ std::vector<PauliOperator> PickRandomStabilizers(
   }
   std::vector<std::size_t> indices(stabilizers.size());
   std::iota(indices.begin(), indices.end(), std::size_t{0});
-  std::shuffle(indices.begin(), indices.end(), rng);
   std::vector<PauliOperator> pickedStabilizers;
   pickedStabilizers.reserve(count);
-  for (std::size_t i = 0; i < count; ++i) {
-    pickedStabilizers.push_back(stabilizers[indices[i]]);
+  // Portable Fisher-Yates steps; std::shuffle's algorithm differs between standard libraries.
+  for (std::size_t position = 0; position < count; ++position) {
+    std::swap(indices[position], indices[position + DrawIndex(engine, indices.size() - position)]);
+    pickedStabilizers.push_back(stabilizers[indices[position]]);
   }
   return pickedStabilizers;
 }

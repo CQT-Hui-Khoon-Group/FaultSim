@@ -35,7 +35,8 @@ using ComponentCovariances = std::map<double, std::map<std::pair<std::string, st
 ////////////////////////////////////////////////////////////
 /// @brief Resampled draws of component estimates, keyed by physical parameter and component.
 ///
-/// Draws of one component share an index order; different components are combined draw by draw.
+/// Each component's draws come from its own resampling. Memory::AggregateData() combines separately simulated
+/// components draw by draw in their stored order and pairs jointly simulated components' draws by rank.
 ////////////////////////////////////////////////////////////
 using ComponentDraws = std::map<double, std::map<std::string, std::vector<double>>>;
 
@@ -54,14 +55,14 @@ using SweepFactorInfo =
 ////////////////////////////////////////////////////////////
 enum class NoisePlacement {
   ////////////////////////////////////////////////////////////
-  /// Apply noise immediately before an ordinary ideal operation.
+  /// @brief Noise is applied immediately before an ordinary ideal operation.
   ////////////////////////////////////////////////////////////
-  before,
+  BEFORE,
 
   ////////////////////////////////////////////////////////////
-  /// Apply noise immediately after an ordinary ideal operation.
+  /// @brief Noise is applied immediately after an ordinary ideal operation.
   ////////////////////////////////////////////////////////////
-  after
+  AFTER
 };
 
 ////////////////////////////////////////////////////////////
@@ -138,6 +139,7 @@ using PauliEigenstate = std::map<QubitCoordinates, std::pair<char, bool>>;
 using PauliOperator = std::pair<bool, std::map<QubitCoordinates, char>>;
 
 ////////////////////////////////////////////////////////////
+/// @struct ProjectHash< PauliEigenstate >
 /// @brief Hash specialization for PauliEigenstate.
 ///
 /// Combines the ordered coordinate, Pauli axis, and sign entries so Pauli
@@ -155,6 +157,7 @@ struct ProjectHash<PauliEigenstate> {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct ProjectHash< PauliOperator >
 /// @brief Hash specialization for PauliOperator.
 ///
 /// Includes the operator sign and every stored coordinate/axis pair in a
@@ -268,6 +271,7 @@ struct CircuitLocation {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct std::hash< CircuitLocation >
 /// @brief Hash specialization for CircuitLocation.
 ///
 /// Combines the cycle index, operation label, and coordinate list so locations
@@ -288,25 +292,25 @@ struct std::hash<CircuitLocation> {
 /// @enum DetectorFamily
 /// @brief Stabilizer-check family associated with a detector.
 ///
-/// Matching decoders use the family to keep CSS detector subgraphs disjoint while retaining
-/// their common parent @c FaultOutcome for correlated inference. Non-CSS encodings may use
-/// @c Generic.
+/// Matching decoders use the family to keep Calderbank-Shor-Steane (CSS) detector subgraphs disjoint while
+/// retaining their common parent @c FaultOutcome for correlated inference. Non-CSS encodings may use
+/// @c GENERIC.
 ////////////////////////////////////////////////////////////
 enum class DetectorFamily : std::uint8_t {
   ////////////////////////////////////////////////////////////
-  /// Detector without a code-specific CSS family.
+  /// @brief Detector without a code-specific CSS family.
   ////////////////////////////////////////////////////////////
-  Generic,
+  GENERIC,
 
   ////////////////////////////////////////////////////////////
-  /// Detector formed from an X-type stabilizer check; it detects Z-type data errors.
+  /// @brief Detector formed from an X-type stabilizer check; it detects Z-type data errors.
   ////////////////////////////////////////////////////////////
-  XCheck,
+  X_CHECK,
 
   ////////////////////////////////////////////////////////////
-  /// Detector formed from a Z-type stabilizer check; it detects X-type data errors.
+  /// @brief Detector formed from a Z-type stabilizer check; it detects X-type data errors.
   ////////////////////////////////////////////////////////////
-  ZCheck
+  Z_CHECK
 };
 
 ////////////////////////////////////////////////////////////
@@ -343,7 +347,7 @@ struct Detector {
     ////////////////////////////////////////////////////////////
     /// @brief Stabilizer-check family that owns this detector.
     ////////////////////////////////////////////////////////////
-    DetectorFamily family = DetectorFamily::Generic;
+    DetectorFamily family = DetectorFamily::GENERIC;
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs an empty generic detector.
@@ -353,8 +357,8 @@ struct Detector {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a generic detector from map-compatible component entries.
     ///
-    /// This constructor preserves the initializer-list syntax supported by the former detector
-    /// map alias. Set @c family explicitly when constructing a CSS detector.
+    /// Accepts the same initializer-list syntax as a coordinate-to-cycle map.
+    /// Set @c family explicitly when constructing a CSS detector.
     ///
     /// @param entries Qubit coordinates and associated measurement-cycle indices.
     ////////////////////////////////////////////////////////////
@@ -523,7 +527,7 @@ struct FaultEvent {
     /// @brief Whether this event exists only to complete decoder topology.
     ///
     /// Synthetic events participate in decoding, but do not establish physical
-    /// noise support. Stored directly in the current fault-outcome cache layout.
+    /// noise support. The flag is saved in the fault-outcome cache.
     ////////////////////////////////////////////////////////////
     bool synthetic = false;
 };
@@ -639,7 +643,7 @@ struct TrialData {
     double configurationAcceptanceProbability = 1.0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Sampled fault configurations; production records contain one, empty for direct backends.
+    /// @brief Sampled fault configurations; encodings record one, which is empty for direct backends.
     ////////////////////////////////////////////////////////////
     std::vector<SampledFaultConfiguration> trialFaultConfiguration;
 
@@ -770,6 +774,7 @@ struct FaultEdgeData {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct ProjectHash< StabilizerGate >
 /// @brief Hash specialization for stabilizer gate tuples.
 ///
 /// Combines the cycle, operation label, and two coordinate vectors used to key
@@ -787,6 +792,7 @@ struct ProjectHash<StabilizerGate> {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct ProjectHash< Stabilizer >
 /// @brief Hash specialization for Stabilizer.
 ///
 /// Hashes the ancillary-qubit list, data-qubit list, and candidate measurement

@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file DensityMatrix.hpp
-/// @brief Density-matrix quantum simulator backed by QuEST.
+/// @brief Density-matrix quantum simulator backed by the Quantum Exact Simulation Toolkit (QuEST).
 ///
 /// Implements mixed-state evolution, measurement and observables using QuEST
 /// density registers. Kraus channels act directly on the state, while the common
@@ -31,9 +31,9 @@ class Noise;
 /// @class DensityMatrix
 /// @brief @f$n@f$-qubit density-matrix simulator using QuEST.
 ///
-/// Supports the stabilizer-aligned gate set via @c SimulatorBase virtual gates and full CPTP
-/// noise via Kraus maps from @c ChannelBase. Construction calls @c initQuESTEnv when needed; the register
-/// is destroyed in the destructor without finalizing the global QuEST environment.
+/// Supports the stabilizer-aligned gate set via @c SimulatorBase virtual gates and full completely positive
+/// trace-preserving (CPTP) noise via Kraus maps from @c ChannelBase. Construction calls @c initQuESTEnv when needed;
+/// the register is destroyed in the destructor without finalizing the global QuEST environment.
 ////////////////////////////////////////////////////////////
 class DensityMatrix : public SimulatorBase {
   public:
@@ -46,7 +46,7 @@ class DensityMatrix : public SimulatorBase {
     DensityMatrix(uint64_t numQubits = 1, std::mt19937 rng = std::mt19937(std::random_device{}()));
 
     ////////////////////////////////////////////////////////////
-    /// @brief Copy constructor (clones the QuEST register, bookkeeping, and RNG state).
+    /// @brief Copy constructor (clones the QuEST register, bookkeeping, and random number generator (RNG) state).
     ///
     /// Call @c ReseedMeasurementRNG when the copy represents a statistically independent trial.
     ///
@@ -130,7 +130,7 @@ class DensityMatrix : public SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Applies Hadamard to simulator qubit indices.
     ///
-    /// @param qubits Backend qubit IDs to operate on.
+    /// @param qubits Backend qubit identifiers (IDs) to operate on.
     ////////////////////////////////////////////////////////////
     void H(const std::vector<std::uint64_t>& qubits) override;
 
@@ -142,7 +142,7 @@ class DensityMatrix : public SimulatorBase {
     void S(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Applies CNOT to simulator control-target pairs.
+    /// @brief Applies controlled-NOT (CNOT) to simulator control-target pairs.
     ///
     /// @param controlTargets Flattened backend control-target qubit pairs.
     ////////////////////////////////////////////////////////////
@@ -243,7 +243,7 @@ class DensityMatrix : public SimulatorBase {
     /// register. Destroys @p qureg and replaces it with a density register of @p newNumQubits qubits.
     ///
     /// @param qureg Density register to enlarge (updated in place).
-    /// @param newNumQubits Target qubit count (must exceed the current count).
+    /// @param newNumQubits Target qubit count; no change unless it exceeds the current count.
     ////////////////////////////////////////////////////////////
     static void EmbedDensityMatrixIntoLargerQureg(Qureg& qureg, std::uint64_t newNumQubits);
 

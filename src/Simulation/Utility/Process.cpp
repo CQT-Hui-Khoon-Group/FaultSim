@@ -17,16 +17,15 @@
 #include <chrono>
 #include <condition_variable>
 #include <exception>
+#include <fcntl.h>
 #include <mutex>
 #include <oneapi/tbb/info.h>
-#include <system_error>
-#include <thread>
-
-#include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <system_error>
+#include <thread>
 #include <unistd.h>
 
 ////////////////////////////////////////////////////////////
@@ -34,12 +33,16 @@
 ////////////////////////////////////////////////////////////
 extern char** environ;
 
-std::string GnuplotCommand() {
-  std::string quoted = "'";
-  for (const char c : std::string(FAULTSIM_GNUPLOT)) {
-    quoted += ((c == '\'') ? "'\\''" : std::string(1, c));
+std::string ShellPath(const std::filesystem::path& path) {
+  std::string result = "'";
+  for (const char c : path.string()) {
+    result += ((c == '\'') ? "'\\''" : std::string(1, c));
   }
-  return quoted + "'";
+  return result + "'";
+}
+
+std::string GnuplotCommand() {
+  return ShellPath(FAULTSIM_GNUPLOT);
 }
 
 std::size_t UsableCoreCount() {
@@ -64,8 +67,7 @@ int RunShellCommand(
     }
     fcntl(sockets[0], F_SETFD, FD_CLOEXEC);
     fcntl(sockets[1], F_SETFD, FD_CLOEXEC);
-    // Best effort: the OS may cap these values. Streaming correctness does not
-    // depend on the buffer size, and encoder settings remain unchanged.
+    // Best effort: the operating system may cap these values; streaming correctness does not depend on the buffer size.
     const int bufferSize = 1024 * 1024;
     setsockopt(sockets[0], SOL_SOCKET, SO_SNDBUF, &bufferSize, sizeof(bufferSize));
     setsockopt(sockets[1], SOL_SOCKET, SO_RCVBUF, &bufferSize, sizeof(bufferSize));

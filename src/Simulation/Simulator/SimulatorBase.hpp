@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file SimulatorBase.hpp
-/// @brief Shared simulator API and Clifford gate composition logic.
+/// @brief Shared simulator application programming interface (API) and Clifford gate composition logic.
 ///
 /// Defines common gate dispatch, measurement bookkeeping and execution tracing
 /// for all backends. Composite operations expand through the same ordered execution
@@ -23,12 +23,18 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <typeindex>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+////////////////////////////////////////////////////////////
+/// @brief Roundoff allowed when sampled channel branch probabilities exceed one or fail to sum to one.
+////////////////////////////////////////////////////////////
+inline constexpr double SIMULATOR_KRAUS_PROBABILITY_TOLERANCE = 1e-10;
 
 class Noise;
 class ChannelBase;
@@ -63,7 +69,7 @@ class SimulatorBase {
         std::vector<std::uint64_t> targets;
 
         ////////////////////////////////////////////////////////////
-        /// @brief Canonical WRST channel strength after physical-metric conversion.
+        /// @brief Canonical worst-case (WRST) channel strength after physical-metric conversion.
         ////////////////////////////////////////////////////////////
         double infidelity;
     };
@@ -84,7 +90,7 @@ class SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Gate function resolved during circuit preparation.
     ///
-    /// Accepts ordered numeric target IDs and acts on the executing simulator.
+    /// Accepts ordered numeric target identifiers (IDs) and acts on the executing simulator.
     ////////////////////////////////////////////////////////////
     using PreparedGateFunction = void (SimulatorBase::*)(const std::vector<std::uint64_t>&);
 
@@ -254,7 +260,7 @@ class SimulatorBase {
     ///
     /// Created by PrepareCircuit and shared across compatible simulators. Owns all
     /// instruction storage independently of the source layouts and preparation simulator;
-    /// contains no quantum state, RNG, or sampled faults.
+    /// contains no quantum state, random number generator (RNG), or sampled faults.
     ////////////////////////////////////////////////////////////
     class PreparedCircuit {
       public:
@@ -415,7 +421,7 @@ class SimulatorBase {
     /// Supplying a seed creates a reproducible backend-local stream; omitting it uses
     /// fresh entropy from @c std::random_device.
     ///
-    /// StateVector uses this stream for both measurements and Kraus trajectories.
+    /// StateVector and FrameFactoredStateVector also draw Kraus trajectories from this stream.
     ///
     /// @param seed Optional explicit 64-bit seed.
     ////////////////////////////////////////////////////////////
@@ -457,6 +463,8 @@ class SimulatorBase {
     /// If the sequence is exhausted, later random measurements retain their sampled outcomes.
     ///
     /// @param measurementEigenvalues Ordered requested eigenvalues for random measurements.
+    /// @throws std::logic_error If a conditioned-measurement or postselection session is already active.
+    /// @throws std::invalid_argument If an entry of @p measurementEigenvalues is neither +1 nor -1.
     ////////////////////////////////////////////////////////////
     void BeginConditionedMeasurements(std::vector<std::int8_t> measurementEigenvalues = {});
 
@@ -467,6 +475,7 @@ class SimulatorBase {
     /// deterministic measurements. Calling this method without an active session is an error.
     ///
     /// @return Measurement results accumulated since @c BeginConditionedMeasurements.
+    /// @throws std::logic_error If no conditioned-measurement session is active.
     ////////////////////////////////////////////////////////////
     std::vector<MeasurementResult> EndConditionedMeasurements();
 
@@ -476,7 +485,10 @@ class SimulatorBase {
     /// Unselected measurements and reset branches remain stochastic. An impossible selected
     /// outcome makes the session probability zero without forcing an invalid collapse.
     /// Sessions cannot overlap with other postselection or conditioned-measurement sessions.
+    ///
     /// @param requiredEigenvalues Check coordinates mapped to required +1 or -1 outcomes.
+    /// @throws std::logic_error If a conditioned-measurement or postselection session is already active.
+    /// @throws std::invalid_argument If a required eigenvalue is neither +1 nor -1.
     ////////////////////////////////////////////////////////////
     void BeginPostselectedMeasurements(const QubitOutcomes& requiredEigenvalues);
 
@@ -485,7 +497,9 @@ class SimulatorBase {
     ///
     /// A positive result accompanies a state conditioned on the selected outcomes. A zero
     /// result means that state must be discarded. Ending a session also clears its controls.
+    ///
     /// @return Acceptance probability for the selected checks along this trajectory.
+    /// @throws std::logic_error If no postselection session is active.
     ////////////////////////////////////////////////////////////
     double EndPostselectedMeasurements();
 
@@ -540,6 +554,7 @@ class SimulatorBase {
     /// @param operation Internal operation name to dispatch.
     /// @param qubits Backend qubit IDs used by the operation.
     /// @param measurementRegister Receives measurement outcomes keyed by backend qubit ID.
+    /// @throws std::invalid_argument If a qubit ID is outside the register or @p operation is not a known gate name.
     ////////////////////////////////////////////////////////////
     virtual void ApplyOperation(
         const std::string& operation,
@@ -556,6 +571,7 @@ class SimulatorBase {
     /// @param numQubits Number of qubits per template instance.
     /// @param qubits Backend qubit IDs (flattened groups).
     /// @param localMeasurementRegister Per-cycle measurement outcomes for this application.
+    /// @throws std::invalid_argument If @p numQubits is zero or the size of @p qubits is not a multiple of it.
     ////////////////////////////////////////////////////////////
     void ApplyTemplatedOperation(
         const CircuitLayout& templateCircuit,
@@ -578,7 +594,7 @@ class SimulatorBase {
     virtual void S(const std::vector<std::uint64_t>& qubits) = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Applies CNOT/CX to backend control-target pairs.
+    /// @brief Applies CNOT/CX (controlled-NOT) to backend control-target pairs.
     ///
     /// @param controlTargets Flattened backend control-target qubit pairs.
     ////////////////////////////////////////////////////////////
@@ -636,10 +652,11 @@ class SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Non-demolition probe of a Pauli observable on the current state.
     ///
-    /// Returns the real expectation value @f$\langle P\rangle@f$. Stabilizer backends still
-    /// return @c +1, @c -1, or @c 0 because Stim exposes deterministic/random peek semantics.
+    /// Returns the real expectation value @f$\langle P\rangle@f$ of the unsigned Pauli; callers apply the
+    /// stored sign. Stabilizer backends return only @c +1, @c -1, or @c 0 because Stim exposes
+    /// deterministic/random peek semantics.
     ///
-    /// @param pauli Signed Pauli on registered @c QubitCoordinates.
+    /// @param pauli Pauli on registered @c QubitCoordinates; its stored sign is ignored.
     /// @return Real Pauli expectation in @f$[-1, 1]@f$.
     ////////////////////////////////////////////////////////////
     virtual double PeekPauliExpectation(const PauliOperator& pauli) const = 0;
@@ -872,14 +889,14 @@ class SimulatorBase {
     virtual void I(const std::vector<std::uint64_t>& qubits);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Grows the backend register by a backend-specific count.
+    /// @brief Appends @p additionalQubits zero-initialized backend qubits.
     ///
     /// @param additionalQubits Number of backend qubits to append.
     ////////////////////////////////////////////////////////////
     virtual void AddQubits(std::uint64_t additionalQubits) = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Registers new coordinates and appends one backend qubit per new coordinate.
+    /// @brief Registers new coordinates and grows the backend register only as far as they exceed its size.
     ///
     /// @param qubits Logical coordinates that should be available in the backend.
     ////////////////////////////////////////////////////////////
@@ -920,10 +937,45 @@ class SimulatorBase {
     void RecordExecution(const CircuitLayout& circuit);
 
     ////////////////////////////////////////////////////////////
+    /// @brief Records readable layouts with their sampled faults or direct channels.
+    ///
+    /// Called before noisy readable-layout evolution when recording is active. Coordinates are recorded as
+    /// written, so they need not be registered yet; the record matches the one for the prepared layouts.
+    ///
+    /// @param layouts Layouts sharing one instruction-cycle clock, visited in order at each cycle.
+    /// @param faults Fixed faults; null selects direct channels.
+    /// @param noise Localized noise model.
+    /// @param firstNoiseCycle Starting index in the localized noisy schedule.
+    ////////////////////////////////////////////////////////////
+    void RecordExecution(
+        std::span<const CircuitLayout> layouts,
+        const SampledFaultConfiguration* faults,
+        const Noise& noise,
+        std::uint64_t firstNoiseCycle);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Records the sampled faults or direct channels scheduled on one side of one cycle.
+    ///
+    /// @param cycle Execution cycle the noise belongs to.
+    /// @param faults Fixed faults; null selects the direct channels scheduled at @p noiseCycle.
+    /// @param noise Localized noise model.
+    /// @param noiseCycle Index in the localized noisy schedule.
+    /// @param after Whether to record the post-cycle slot instead of the pre-cycle slot.
+    ////////////////////////////////////////////////////////////
+    void RecordCycleNoise(
+        std::uint64_t cycle,
+        const SampledFaultConfiguration* faults,
+        const Noise& noise,
+        std::uint64_t noiseCycle,
+        bool after);
+
+    ////////////////////////////////////////////////////////////
     /// @brief Prepares borrowed layouts without constructing copies of their cycles.
     ///
     /// @param layouts Layout pointers valid for this synchronous call.
     /// @return Immutable prepared circuit.
+    /// @throws std::invalid_argument If a coordinate is unregistered or out of range, or a built-in paired gate has an
+    ///         odd target count or an identical target pair.
     ////////////////////////////////////////////////////////////
     std::shared_ptr<const PreparedCircuit> PrepareCircuitLayouts(
         const std::vector<const CircuitLayout*>& layouts) const;
@@ -1040,6 +1092,8 @@ class SimulatorBase {
     /// @param minusProbability Probability of the -1 Pauli eigenvalue.
     /// @param qubitID Backend qubit ID being measured.
     /// @return Control information for the backend measurement primitive.
+    /// @throws std::runtime_error If either probability is non-finite or outside [0, 1], or their sum is not one,
+    ///         allowing MEASUREMENT_PROBABILITY_TOLERANCE of roundoff.
     ////////////////////////////////////////////////////////////
     MeasurementControl PrepareMeasurement(double plusProbability, double minusProbability, std::uint64_t qubitID);
 
@@ -1053,6 +1107,8 @@ class SimulatorBase {
     /// @param target Numeric measured qubit ID, resolved only when diagnostics are active.
     /// @param basis Measured Pauli basis for diagnostic labelling.
     /// @return @c +/-1 for deterministic results or @c +/-2 for random results.
+    /// @throws std::invalid_argument If @p measurementEigenvalue is neither +1 nor -1.
+    /// @throws std::logic_error If the backend selected an eigenvalue other than the one @p control requested.
     ////////////////////////////////////////////////////////////
     std::int8_t CompleteMeasurement(
         const MeasurementControl& control,
@@ -1074,6 +1130,8 @@ class SimulatorBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Resolves a coordinate to a backend qubit ID, registering it if needed.
+    ///
+    /// A new coordinate that does not fit grows the register by exactly the missing qubit.
     ///
     /// @param qubit Logical coordinate to resolve.
     /// @return Backend qubit ID assigned to @p qubit.
@@ -1159,9 +1217,8 @@ bool HasRepeatedOperationTargets(const std::vector<std::uint64_t>& targets);
 ////////////////////////////////////////////////////////////
 /// @brief Validates complete, non-self pairs before execution; different pairs may overlap.
 ///
-/// @throws std::invalid_argument If a pair is incomplete or uses the same target twice.
-///
 /// @param targets Flattened pairs of physical target indices to validate.
+/// @throws std::invalid_argument If a pair is incomplete or uses the same target twice.
 ////////////////////////////////////////////////////////////
 void ValidateOperationPairs(const std::vector<std::uint64_t>& targets);
 
@@ -1170,10 +1227,13 @@ void ValidateOperationPairs(const std::vector<std::uint64_t>& targets);
 ///
 /// Returns false without executing disjoint batches, leaving their existing fast path intact.
 ///
+/// @tparam Apply Callable taking one occurrence's targets as a @c std::vector<std::uint64_t>.
 /// @param targets Ordered physical targets, grouped into consecutive occurrences.
 /// @param width One for single-qubit operations or two for paired operations.
 /// @param apply Callback applying all primitives of one complete occurrence.
 /// @return Whether the overlapping batch was executed.
+/// @throws std::invalid_argument If @p width is neither one nor two, or, for width two, a pair is incomplete or uses
+///         the same target twice.
 ////////////////////////////////////////////////////////////
 template <typename Apply>
 bool ApplySequentiallyIfOverlapping(const std::vector<std::uint64_t>& targets, std::size_t width, Apply apply) {

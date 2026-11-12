@@ -57,20 +57,24 @@
 std::filesystem::path GetLocalizationDir();
 
 ////////////////////////////////////////////////////////////
-/// @brief Clears localization caches that depend on an explicitly cleared channel seed.
+/// @brief Clears localization caches that depend on a channel family whose caches were cleared.
 ///
-/// Uses recorded channel dependencies and direct identifiers to locate affected caches.
-/// Simulation data is outside this tree.
+/// Reads each noise-model cache folder's `ChannelDependencies.json`
+/// (LocalizationBase::RegisterChannelCacheDependencies()) and clears the folder when a listed channel belongs to the
+/// family; an unreadable record also clears it. A folder without the record is matched by its own name, except under
+/// `LocalizationFile_` localizations, whose folder names do not name their channels. Simulation data is outside this
+/// tree. Each family is cleared at most once per process for each localization directory, so noise-model folders
+/// written after the first clear, such as the `ChannelDependencies.json` of a later Noise, are kept.
 ///
-/// @param seedIdentifier Canonical shared-seed or derived-variant identifier.
+/// @param familyIdentifier Channel family identifier, or a derived variant of it, whose caches were cleared.
 ////////////////////////////////////////////////////////////
-void ClearChannelDependentLocalizationCaches(const std::string& seedIdentifier);
+void ClearChannelDependentLocalizationCaches(const std::string& familyIdentifier);
 
 ////////////////////////////////////////////////////////////
 /// @brief Flag indicating whether two-qubit operations have a two qubit channel applied,
 ///        or if they have a single-qubit channel applied to each qubit.
 ////////////////////////////////////////////////////////////
-inline const bool USE_TWO_QUBIT_CHANNELS = false;
+inline constexpr bool USE_TWO_QUBIT_CHANNELS = false;
 
 ////////////////////////////////////////////////////////////
 /// @brief Multiplicative interval tolerance used when refining rejection-range boundaries.
@@ -79,6 +83,15 @@ inline const bool USE_TWO_QUBIT_CHANNELS = false;
 /// bounds is no greater than this value.
 ////////////////////////////////////////////////////////////
 inline constexpr double REJECTION_RANGE_BOUNDARY_LOG_TOLERANCE = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest accepted distance from one of the total probability in a cached fault-count distribution.
+///
+/// A freshly computed distribution misses one only by floating-point rounding in its binomial or
+/// Poisson-binomial terms, which stays orders of magnitude smaller for any realistic number of locations.
+/// A larger distance means the file was damaged, so LocalizationBase::GetFaultDistribution recomputes it.
+////////////////////////////////////////////////////////////
+inline constexpr double FAULT_DISTRIBUTION_CACHE_SUM_TOLERANCE = 1e-6;
 
 class Noise;
 class Configurator;
@@ -181,7 +194,8 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Initializes the localization based on the provided encoding and noise object.
     ///
-    /// This function sets up the noise map according to the specific localization strategy.
+    /// Builds the localized schedule (sites, channel indices, physical-metric multipliers) and its placement
+    /// map; ConstructNoiseMap() then prepares sampling.
     ///
     /// @param encoding The Encoding object representing the circuit layout.
     /// @param noise The noise object to be used within the localization.
@@ -235,16 +249,22 @@ class LocalizationBase {
     /// @return A pair containing:
     ///         - The compact sampled fault configuration grouped by cycle and placement.
     ///         - Its normalized importance weight; see GetTrialWeightDenormalizationFactor.
+    /// @throws std::invalid_argument If the active fault count exceeds the localized locations or a location's
+    ///         sampler has no nonidentity operations.
     ////////////////////////////////////////////////////////////
     virtual std::pair<SampledFaultConfiguration, double> SampleCircuit() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Recomputes per-location fault probabilities used by SampleCircuit.
     ///
-    /// This refreshes `encodedLocalizedFaultProbabilities` from current
-    /// localization data and the active noise parameter.
+    /// Refreshes `encodedLocalizedFaultProbabilities` from current localization data and the active noise
+    /// parameter, then rebuilds the always-fault and never-fault location counts and the groups of locations that
+    /// share one fault probability. When a sampling-table cache folder is set, it is cleared on cache invalidation,
+    /// a stored table matching the new groups is loaded (an unreadable one is deleted), and the fault-location
+    /// sampling tables for the active fault count are prepared.
     ///
     /// @param noise The active noise object.
+    /// @throws std::runtime_error If a resolved fault probability is outside [0, 1].
     ////////////////////////////////////////////////////////////
     void UpdateLocalizedFaultProbabilities(const Noise& noise);
 
@@ -274,6 +294,7 @@ class LocalizationBase {
     ///
     /// @return `(faultCount, probability)` pairs sorted by decreasing probability,
     ///         with increasing fault count breaking ties.
+    /// @throws std::runtime_error If a resolved fault probability is outside [0, 1].
     ////////////////////////////////////////////////////////////
     std::vector<std::pair<std::size_t, double>> CalculateFaultDistribution(const Noise& noise, double noiseParameter)
         const;
@@ -283,8 +304,12 @@ class LocalizationBase {
     ///
     /// This function checks if the fault distribution is already cached
     /// in a file within the appropriate localization scheme directory.
-    /// If the file exists, it loads the data. Otherwise, it computes the
-    /// distribution, saves it to a file, and returns it.
+    /// The folder is GetLocalizationDir() / localization / noise cache identifier / physical metric / encoding /
+    /// circuit, and the file name holds a fingerprint of the noisy locations (each location's channel, arity and
+    /// multiplier) and the noise parameter, so a changed circuit computes its own distribution.
+    /// If the file exists and passes the checks of LoadFaultDistribution, it loads the data. Otherwise, it
+    /// computes the distribution, saves it to a file, and returns it; a file that fails the checks is replaced
+    /// this way, with a one-line note to standard error only when Verbose() is set.
     ///
     /// @param circuitIdentifier The already-formatted circuit identifier for the current layout.
     /// @param noise The noise object used to compute sampling distributions.
@@ -307,14 +332,12 @@ class LocalizationBase {
     /// Candidates can lie outside that range; each selected reference retains its full
     /// validated interval, including overlaps, for reuse by later output grids.
     ///
-    /// @param circuitIdentifier Forwarded to coverage construction; currently unused there.
     /// @param noise The noise object being used.
     /// @param encoding Encoding whose correction capacity defines significant fault counts.
     /// @param minimumRejectionAcceptance Minimum full-envelope acceptance for reference reuse.
     /// @return A vector of doubles representing the computed noise parameters.
     ////////////////////////////////////////////////////////////
     std::vector<double> CalculateNoiseParameters(
-        const std::string& circuitIdentifier,
         const Noise& noise,
         const Encoding& encoding,
         double minimumRejectionAcceptance) const;
@@ -326,9 +349,10 @@ class LocalizationBase {
     /// Each configured target is assigned once, and only references owning a target are returned.
     /// Missing coverage is constructed and appended without changing existing assignments.
     /// Partitions are stored as numbered binary snapshots in the circuit's `Acceptance_<lane>`
-    /// directory. Existing `Range_*_Acceptance_<lane>/NoiseParameters.bin` files are imported
-    /// on first use. Snapshot order defines precedence; the requested resolution only filters
-    /// established coverage. Explicit invalidation clears both layouts for this acceptance setting.
+    /// directory. Snapshot order defines precedence; the requested resolution only filters
+    /// established coverage. Explicit invalidation clears this acceptance setting's partitions.
+    /// A partition that fails LoadNoiseParameters, here or among the component copies, is deleted, and
+    /// the targets it covered are constructed again like any other missing coverage.
     ///
     /// @param circuitIdentifier Initialized circuit identifier used to isolate the cache.
     /// @param noise The noise object used in the simulation.
@@ -343,6 +367,10 @@ class LocalizationBase {
     ///        for these identifiers. Existing partitions retain precedence; identical snapshots
     ///        are not duplicated. Ignored when availableReferences restricts collation.
     /// @return A vector of doubles representing selected noise parameters.
+    /// @throws std::invalid_argument If @p minimumRejectionAcceptance is not in (0, 1].
+    /// @throws std::runtime_error If @p availableReferences is empty for absolute localization or holds no
+    ///         reference for a requested target, if constructed coverage misses the requested acceptance or
+    ///         leaves a target uncovered, or if a partition cannot be read for copying to a component.
     ////////////////////////////////////////////////////////////
     std::vector<double> GetNoiseParameters(
         const std::string& circuitIdentifier,
@@ -364,12 +392,12 @@ class LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Selects saved data references whose established coverage intersects an interval.
     ///
-    /// Reads existing partitions without changing them; earlier partitions retain overlap precedence.
+    /// Reads existing partitions and deletes any that fail to load, for GetNoiseParameters to rebuild; earlier
+    /// partitions retain overlap precedence.
     /// Selection uses the same quantized boundaries as simulation. Within a partition, ranges
     /// include both endpoints; ordering by lower bound and reference breaks overlaps. Every saved
     /// reference claims its interval in that order, including references without stored data, so a
-    /// shared boundary stays with its owner. Target assignment remains unique, independently of the
-    /// saved overlapping intervals.
+    /// shared boundary stays with its owner. This object's target assignments are not changed.
     ///
     /// @param circuitIdentifier Circuit key used by the saved coverage partitions.
     /// @param noise Noise model identifying the coverage.
@@ -379,6 +407,9 @@ class LocalizationBase {
     /// @param maximumPhysicalMetric Upper bound of the requested interval.
     /// @param minimumRejectionAcceptance Required coverage acceptance threshold.
     /// @return Available references whose saved coverage intersects the interval.
+    /// @throws std::invalid_argument If @p minimumPhysicalMetric exceeds @p maximumPhysicalMetric, or a partition
+    ///         file name is a number outside the std::size_t range.
+    /// @throws std::runtime_error If relative localization has no coverage folder for this circuit and acceptance.
     ////////////////////////////////////////////////////////////
     std::vector<double> GetStoredNoiseReferencesCoveringRange(
         const std::string& circuitIdentifier,
@@ -398,8 +429,6 @@ class LocalizationBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the number of fault locations in the circuit.
-    ///
-    /// This function retrieves the number of possible fault locations in the circuit
     ///
     /// @return Number of localized schedule entries.
     ////////////////////////////////////////////////////////////
@@ -458,6 +487,7 @@ class LocalizationBase {
     /// @param faultConfiguration Fault locations and labels for one attempted configuration.
     /// @param allIdentityLogProbability Optional reusable all-identity log probability.
     /// @return Natural logarithm of the sampled configuration probability.
+    /// @throws std::runtime_error If a faulted schedule index is outside the localized schedule.
     ////////////////////////////////////////////////////////////
     double GetEventLogProbability(
         const Noise& noise,
@@ -577,7 +607,8 @@ class LocalizationBase {
     /// @param noise Active noise model supplying target operation weights.
     /// @param targetParameter Target physical parameter.
     /// @param trial Saved trial and its sampled fault configuration.
-    /// @return Product of target c/p factors divided by the target maximum per fault.
+    /// @return Product of target quasi-to-sampling ratios c/p (quasi-probability coefficient over sampling
+    ///         probability), each divided by the target maximum ratio.
     ////////////////////////////////////////////////////////////
     double GetNormalizedTrialWeight(const Noise& noise, double targetParameter, const TrialData& trial) const;
 
@@ -621,6 +652,12 @@ class LocalizationBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Records the channel dependencies of this localization's cache subtree.
+    ///
+    /// Writes the sorted identifiers of every channel of @p noise to `ChannelDependencies.json` in the folder
+    /// GetLocalizationDir() / localization identifier / noise cache identifier, rewriting it only when the list
+    /// changed. Every Noise object records it when constructed. ClearChannelDependentLocalizationCaches() reads it
+    /// to find caches that depend on a cleared channel, which file-backed noise models need because their folder
+    /// names do not name their channels.
     ///
     /// @param noise Loaded noise model whose channel identifiers are retained.
     ////////////////////////////////////////////////////////////
@@ -724,9 +761,12 @@ class LocalizationBase {
   protected:
     ////////////////////////////////////////////////////////////
     /// @brief Resolves a reusable search domain valid for the localized channel strengths.
+    ///
+    /// Coverage construction further backs off where stable decomposition cannot be validated.
+    ///
     /// @param noise Channels, physical metric, and requested output interval.
     /// @return Positive bounds, extending beyond the output interval where channels permit.
-    /// Coverage construction further backs off where stable decomposition cannot be validated.
+    /// @throws std::runtime_error If some localized channel cannot be built at the requested upper strength.
     ////////////////////////////////////////////////////////////
     std::pair<double, double> GetReferenceSearchRange(const Noise& noise) const;
 
@@ -738,24 +778,25 @@ class LocalizationBase {
     /// imported statistics and collation products when assignments or rejection semantics change.
     /// Changing only the requested output grid uses the existing incremental coverage workflow.
     ///
-    /// @param circuitIdentifier Initialized circuit identifier.
+    /// Searches add 0.005 acceptance headroom, limited to half the gap between the minimum acceptance and one,
+    /// to reduce sensitivity to numerical variation at interval endpoints. Near ties between adjacent
+    /// significant fault counts use the worse of their rejection envelopes. Selected intervals are checked
+    /// on local interior probes and requested targets; detected acceptance dips shrink
+    /// the interval before the finite target cover is selected again.
+    /// Continuous intervals are preferred. If refinement cannot advance or costs more
+    /// references than the requested grid, the grid is covered by validated intervals
+    /// and direct references. Singleton ranges certify only their represented target.
+    ///
     /// @param noise Noise model used to evaluate sampling distributions.
     /// @param encoding Encoding defining significant fault counts.
     /// @param minimumRejectionAcceptance Minimum required rejection acceptance.
     /// @param constructionRange Physical-metric bounds and candidate resolution for this partition.
     /// @return References in the constructed partition; replaces coveredRanges.
-    /// Searches use 0.005 acceptance headroom (capped at one) to reduce sensitivity
-    /// to numerical variation at interval endpoints. Near ties between adjacent
-    /// significant fault counts use the worse of their rejection envelopes.
-    /// Selected intervals are checked
-    /// on local interior probes and requested targets; detected acceptance dips shrink
-    /// the interval before the finite target cover is selected again.
-    /// Continuous intervals are preferred. If refinement cannot advance or costs more
-    /// references than the requested grid, cover that grid using validated intervals
-    /// and direct references. Singleton ranges certify only their represented target.
+    /// @throws std::invalid_argument If @p minimumRejectionAcceptance is not in (0, 1].
+    /// @throws std::runtime_error If @p noise has no channels, the localized schedule and multiplier sizes differ, a
+    ///         requested target has no valid decomposition, or a selected interval misses the requested acceptance.
     ////////////////////////////////////////////////////////////
     std::vector<double> CalculateNoiseParameterCoverage(
-        const std::string& circuitIdentifier,
         const Noise& noise,
         const Encoding& encoding,
         double minimumRejectionAcceptance,
@@ -827,6 +868,8 @@ class LocalizationBase {
     ///
     /// @param localizationArgs Raw localization argument string.
     /// @return Canonical argument string.
+    /// @throws std::invalid_argument If the string has more than two '|' separators, gives multipliers without the
+    ///         two-qubit channel flag 1, or makes both multipliers zero.
     ////////////////////////////////////////////////////////////
     static std::string NormalizeTwoQubitChannelArgumentFormat(const std::string& localizationArgs);
 
@@ -859,13 +902,15 @@ class LocalizationBase {
     void ConstructNoisePlacementMap(const Noise& noise);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Loads fault distribution from a binary file.
+    /// @brief Loads and checks a fault distribution saved by SaveFaultDistribution.
     ///
-    /// This function reads a previously saved fault distribution from a binary file
-    /// and reconstructs it as a vector of `(faultCount, probability)` pairs.
+    /// The file size must match its entry count, every fault count from 0 to the number of localized
+    /// locations must appear exactly once, and every probability must be finite and in [0, 1] with a total
+    /// within FAULT_DISTRIBUTION_CACHE_SUM_TOLERANCE of one.
     ///
     /// @param filename The name of the binary file containing the fault distribution.
-    /// @return The stored fault distribution.
+    /// @return The stored `(faultCount, probability)` pairs in file order.
+    /// @throws std::runtime_error If the file cannot be read or fails any check; the message names the check.
     ////////////////////////////////////////////////////////////
     std::vector<std::pair<std::size_t, double>> LoadFaultDistribution(const std::string& filename) const;
 
@@ -873,10 +918,12 @@ class LocalizationBase {
     /// @brief Saves fault distribution to a binary file.
     ///
     /// Writes a native size_t entry count followed by size_t fault-count and double
-    /// probability pairs in vector order. The format is platform-dependent.
+    /// probability pairs in vector order. The format is platform-dependent. The file is replaced
+    /// through WriteFileAtomically().
     ///
     /// @param filename The name of the binary file to save the distribution.
     /// @param faultDistribution The fault distribution vector to save.
+    /// @throws std::runtime_error If the file cannot be written or replaced.
     ////////////////////////////////////////////////////////////
     void SaveFaultDistribution(
         const std::string& filename,
@@ -889,21 +936,27 @@ class LocalizationBase {
     /// size_t interval count, then one record per reference containing four doubles
     /// (reference, lower bound, upper bound, worst acceptance) and two size_t fault-count
     /// diagnostics. Replaces coveredRanges; intervals retain the original partition boundaries.
+    /// Callers delete a partition that fails to load and rebuild its coverage.
     ///
     /// @param filename The path to the file containing stored noise parameters.
+    /// @param minimumRejectionAcceptance Acceptance every stored reference must reach, as the partition's
+    ///        Acceptance_ folder requires.
     /// @return A vector of doubles representing noise parameters.
+    /// @throws std::runtime_error If the file cannot be read, fails a format or range check, or holds a reference
+    ///         whose worst acceptance is below @p minimumRejectionAcceptance.
     ////////////////////////////////////////////////////////////
-    std::vector<double> LoadNoiseParameters(const std::string& filename) const;
+    std::vector<double> LoadNoiseParameters(const std::string& filename, double minimumRejectionAcceptance) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves noise parameters to a file for caching.
     ///
-    /// Writes the partition format documented by LoadNoiseParameters to a temporary file and
-    /// atomically renames it after a successful close. Each snapshot retains its original
+    /// Writes the partition format documented by LoadNoiseParameters through
+    /// WriteFileAtomically(). Each snapshot retains its original
     /// boundaries; snapshots are not joined across unvalidated gaps.
     ///
     /// @param filename The path to the file where noise parameters will be saved.
     /// @param data A vector of noise parameters to be written to the file.
+    /// @throws std::runtime_error If the file cannot be written or replaced.
     ////////////////////////////////////////////////////////////
     void SaveNoiseParameters(const std::string& filename, const std::vector<double>& data) const;
 
@@ -915,6 +968,7 @@ class LocalizationBase {
     /// to the algorithm. If the sampling law changes, apply the raw-trial restriction in ChannelBase.hpp.
     ///
     /// @param sampledFaultCount Total number of localized faults to sample.
+    /// @throws std::runtime_error If @p sampledFaultCount has zero probability under the active localized noise.
     ////////////////////////////////////////////////////////////
     void PrepareFaultLocationSampling(std::size_t sampledFaultCount);
 
@@ -927,6 +981,9 @@ class LocalizationBase {
     ///
     /// @param sampledFaultCount Total number of localized faults to sample.
     /// @return Sorted unique localized schedule indices.
+    /// @throws std::runtime_error If @p sampledFaultCount has zero probability under the active localized noise,
+    ///         the prepared tables are too shallow, no group allocation fits the count, or the draw does not give a
+    ///         unique set of the requested size.
     ////////////////////////////////////////////////////////////
     std::vector<std::size_t> SampleFaultLocations(std::size_t sampledFaultCount) const;
 
@@ -942,32 +999,33 @@ class LocalizationBase {
         LocalizedFaultLocationSamplingState& state) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Saves a fixed-count sampling table through an atomic file replacement.
+    /// @brief Saves a fixed-count sampling table through WriteFileAtomically().
     ///
     /// @param cacheFile Destination cache file.
     /// @param state Prepared state to save.
+    /// @throws std::runtime_error If the file cannot be written or replaced.
     ////////////////////////////////////////////////////////////
     void SaveLocalizedFaultLocationSamplingCache(
         const std::filesystem::path& cacheFile,
         const LocalizedFaultLocationSamplingState& state) const;
 
     ////////////////////////////////////////////////////////////
-    /// Name of the localization scheme.
+    /// @brief Name of the localization scheme.
     ////////////////////////////////////////////////////////////
     std::string localizationIdentifier;
 
     ////////////////////////////////////////////////////////////
-    /// Whether the scheme requires fault tolerance assumptions.
+    /// @brief Whether the scheme requires fault tolerance assumptions.
     ////////////////////////////////////////////////////////////
     bool requiresFaultTolerance = false;
 
     ////////////////////////////////////////////////////////////
-    /// Current value in the configured physical metric.
+    /// @brief Current value in the configured physical metric.
     ////////////////////////////////////////////////////////////
     double noiseParameter = 0.0;
 
     ////////////////////////////////////////////////////////////
-    /// Number of faults to sample/apply in the current configuration.
+    /// @brief Number of faults to sample/apply in the current configuration.
     ////////////////////////////////////////////////////////////
     std::size_t faultCount = 0;
 
@@ -1086,6 +1144,7 @@ class LocalizationBase {
     std::vector<OperationSamplingData> operationSamplingData;
 
     ////////////////////////////////////////////////////////////
+    /// @struct SamplingLocation
     /// @brief Resolved cycle, placement, and operation sampler for one localized fault site.
     ////////////////////////////////////////////////////////////
     struct SamplingLocation {
@@ -1117,14 +1176,6 @@ class LocalizationBase {
         uint8_t,
         std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>>
         operationWeights = {};
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Quasi-distributions by channel, qubit count, and effective noise-parameter lane.
-    ////////////////////////////////////////////////////////////
-    std::unordered_map<
-        uint8_t,
-        std::unordered_map<std::size_t, std::unordered_map<std::int64_t, std::unordered_map<std::string, double>>>>
-        quasiChannelDistributions = {};
 
     ////////////////////////////////////////////////////////////
     /// @brief In-memory event log-probability tables keyed by quantized noise parameter.

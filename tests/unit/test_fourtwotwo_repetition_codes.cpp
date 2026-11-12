@@ -1,5 +1,5 @@
 ////////////////////////////////////////////////////////////
-/// @file test_new_error_correction_codes.cpp
+/// @file test_fourtwotwo_repetition_codes.cpp
 /// @brief Tests for FourTwoTwoCode and axis-specific RepetitionCode.
 ///
 /// Verifies logical gates, restart acceptance, stored replays and single-fault
@@ -25,7 +25,22 @@
 #include "FourTwoTwoCodeTestProbe.hpp"
 
 ////////////////////////////////////////////////////////////
-/// @brief Accepted and rejected FourTwoTwo attempts retain reproducible seeds after integration.
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values whose computation accumulates rounding over many floating-point operations.
+////////////////////////////////////////////////////////////
+constexpr double ACCUMULATED_ROUNDING_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Permitted deviation of the sampled acceptance fraction over 400 accepted trials from the hook probability.
+////////////////////////////////////////////////////////////
+constexpr double SAMPLED_ACCEPTANCE_FRACTION_TOLERANCE = 0.06;
+
+////////////////////////////////////////////////////////////
+/// @brief Accepted and rejected FourTwoTwo attempts from Run reproduce from their stored seeds.
 ///
 /// Checks r=1/2/3 with amplitude damping on StabilizerState and StateVector,
 /// replaying accepted trials and any observed rejected configurations.
@@ -35,7 +50,7 @@ TEST(FourTwoTwoCodeReplay, AcceptedAndRejectedAttemptsReproduce) {
     for (const std::string backend : {"StabilizerState", "StateVector"}) {
       SCOPED_TRACE(std::to_string(rounds) + " " + backend);
       Noise noise("AmplitudeDamping[CircuitLevel(0)]", {0.01, 0.01, 1});
-      Encoding encoding("FourTwoTwoCode(" + std::to_string(rounds) + ")", backend);
+      Encoding encoding("FourTwoTwoCode(" + std::to_string(rounds) + ")");
       const PauliEigenstate initialization{{{0}, {'Z', true}}};
       const std::string id = "IntegrationReplay";
       encoding().Initialize(
@@ -49,7 +64,8 @@ TEST(FourTwoTwoCodeReplay, AcceptedAndRejectedAttemptsReproduce) {
         const auto& trial = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0);
         const auto replay = encoding().ReplayTrial(id, trial, noise, decoding, backend);
         ASSERT_TRUE(replay.accepted);
-        EXPECT_NEAR(replay.expectations.at(NATIVE_DECODER_IDENTIFIER), trial.trialExpectation, 1e-10);
+        EXPECT_NEAR(
+            replay.expectations.at(NATIVE_DECODER_IDENTIFIER), trial.trialExpectation, ACCUMULATED_ROUNDING_TOLERANCE);
         if (result.rejectedConfigurations.contains(NATIVE_DECODER_IDENTIFIER)) {
           for (const auto& rejected : result.rejectedConfigurations.at(NATIVE_DECODER_IDENTIFIER).at(id)) {
             const auto trace = encoding().TraceFaultConfiguration(
@@ -120,7 +136,7 @@ TEST(ErrorCorrectionCodeFactory, NormalizesAndValidatesFourTwoTwoRounds) {
 ////////////////////////////////////////////////////////////
 /// @brief Each touched block receives the requested noisy rounds only at existing periodic check sites.
 ///
-/// Counts four MZ measurements per round and touched block in identity/CNOT bodies.
+/// Counts four MZ measurements per round, operation and touched block in identity/CNOT bodies.
 /// Checks both original instances and clones; the ideal closing round is separate
 /// from the encoded noisy body and CodeCapacity adds no periodic rounds.
 ////////////////////////////////////////////////////////////
@@ -159,7 +175,8 @@ TEST(FourTwoTwoCodeSyndrome, ConfiguredRoundsAndClonesRespectLocalization) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Nondefault periodic repetitions preserve clean acceptance, fidelity, and recorded replay across backends.
+/// @brief One, two and three periodic repetitions preserve clean acceptance, fidelity, and recorded replay across
+/// backends.
 ////////////////////////////////////////////////////////////
 TEST(FourTwoTwoCodeRun, ConfiguredRoundsPreserveCleanAttemptsAcrossBackends) {
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
@@ -167,7 +184,7 @@ TEST(FourTwoTwoCodeRun, ConfiguredRoundsPreserveCleanAttemptsAcrossBackends) {
     for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
       SCOPED_TRACE(std::to_string(rounds) + " " + backend);
       Noise noise("Depolarizing[CircuitLevel(0)]", {0.0, 0.0, 1});
-      Encoding encoding("FourTwoTwoCode(" + std::to_string(rounds) + ")", backend);
+      Encoding encoding("FourTwoTwoCode(" + std::to_string(rounds) + ")");
       encoding().Initialize(
           {{"CleanRounds", {{{"I", {{0}}}}}}},
           {{initialization, {{{false, {}}, "CleanRounds"}}}},
@@ -181,11 +198,11 @@ TEST(FourTwoTwoCodeRun, ConfiguredRoundsPreserveCleanAttemptsAcrossBackends) {
       Decoding decoding({"Native"});
       const auto result = encoding().Run(noise, decoding, backend);
       const auto& trial = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("CleanRounds").at(0);
-      EXPECT_NEAR(trial.trialExpectation, 1.0, 1e-10);
+      EXPECT_NEAR(trial.trialExpectation, 1.0, ACCUMULATED_ROUNDING_TOLERANCE);
       EXPECT_TRUE(result.rejectedConfigurations.empty());
       const auto replay = encoding().ReplayTrial("CleanRounds", trial, noise, decoding, backend);
       EXPECT_TRUE(replay.accepted);
-      EXPECT_NEAR(replay.expectations.at(NATIVE_DECODER_IDENTIFIER), 1.0, 1e-10);
+      EXPECT_NEAR(replay.expectations.at(NATIVE_DECODER_IDENTIFIER), 1.0, ACCUMULATED_ROUNDING_TOLERANCE);
     }
   }
 }
@@ -196,7 +213,7 @@ TEST(FourTwoTwoCodeRun, ConfiguredRoundsPreserveCleanAttemptsAcrossBackends) {
 TEST(FourTwoTwoCodeState, GaugeErrorsDoNotChangeDataFidelity) {
   for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
     Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
-    FourTwoTwoCode code({}, backend);
+    FourTwoTwoCode code({});
     const PauliEigenstate initial{{{0}, {'Z', true}}};
     code.Initialize({{"Gauge", {{{"I", {{0}}}}}}}, {{initial, {{{false, {}}, "Gauge"}}}}, noise, false, false, backend);
     Decoding decoding({"Native"});
@@ -211,7 +228,7 @@ TEST(FourTwoTwoCodeState, GaugeErrorsDoNotChangeDataFidelity) {
               code.DecodeObservableExpectations(decoding, state, preparation, {false, {}})
                   .at(NATIVE_DECODER_IDENTIFIER),
               1.0,
-              1e-10)
+              ACCUMULATED_ROUNDING_TOLERANCE)
               << backend << " axis " << axis << " sign " << positive;
         }
       }
@@ -402,7 +419,7 @@ TEST(FourTwoTwoCodeGates, ExpandedPrimitiveSingleFaultsPreserveAcceptedData) {
               const auto value =
                   code.DecodeObservableExpectations(decoding, state, initial, {false, {{{0}, outputAxis}}})
                       .at(NATIVE_DECODER_IDENTIFIER);
-              ASSERT_NEAR(value, expected, 1e-10);
+              ASSERT_NEAR(value, expected, ACCUMULATED_ROUNDING_TOLERANCE);
             }
           }
         }
@@ -493,7 +510,7 @@ TEST(FourTwoTwoCodeState, VerifiedNoisyPreparationSingleFaults) {
             ASSERT_NEAR(
                 code.DecodeObservableExpectations(decoding, state, initial, {false, {}}).at(NATIVE_DECODER_IDENTIFIER),
                 1.0,
-                1e-10);
+                ACCUMULATED_ROUNDING_TOLERANCE);
           }
         }
       }
@@ -602,8 +619,8 @@ TEST(FourTwoTwoCodeGates, TwoBlockCliffordsMatchLogicalPauliAlgebra) {
       for (const auto& group : code.GetEncodedCircuit()) {
         state().Evolve(group);
       }
-      ASSERT_NEAR(state().EndPostselectedMeasurements(), 1.0, 1e-12);
-      ASSERT_NEAR(code.CheckFourTwoTwoAcceptance(state, initial, noise), 1.0, 1e-12);
+      ASSERT_NEAR(state().EndPostselectedMeasurements(), 1.0, ROUNDING_TOLERANCE);
+      ASSERT_NEAR(code.CheckFourTwoTwoAcceptance(state, initial, noise), 1.0, ROUNDING_TOLERANCE);
       Simulator reference("StabilizerState", 2);
       reference().Evolve({CircuitLayout{
           {{std::string("R") + axes.first, {{0}}}},
@@ -625,7 +642,7 @@ TEST(FourTwoTwoCodeGates, TwoBlockCliffordsMatchLogicalPauliAlgebra) {
           EXPECT_NEAR(
               code.DecodeObservableExpectations(decoding, state, initial, observable).at(NATIVE_DECODER_IDENTIFIER),
               reference().PeekPauliExpectation(observable),
-              1e-12);
+              ROUNDING_TOLERANCE);
         }
       }
     }
@@ -710,7 +727,7 @@ TEST(FourTwoTwoCodeGates, TwoBlockSingleFaultsPreserveAcceptedData) {
                     code.DecodeObservableExpectations(decoding, state, initial, observable)
                         .at(NATIVE_DECODER_IDENTIFIER),
                     expected,
-                    1e-10);
+                    ACCUMULATED_ROUNDING_TOLERANCE);
               }
             }
           }
@@ -994,7 +1011,7 @@ TEST(RepetitionCodeNative, EvenDistanceTieUsesLexicographicallySmallestCorrectio
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Each localization schedules the expected syndrome measurements, including flag measurements.
+/// @brief CodeCapacity and GateLevel schedule the expected syndrome measurements, including flag measurements.
 ////////////////////////////////////////////////////////////
 TEST(ErrorCorrectionCodeScheduling, LocalizationSelectsSyndromeRoundsIncludingFlags) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
@@ -1053,7 +1070,7 @@ TEST(ErrorCorrectionCodeScheduling, LocalizationSelectsSyndromeRoundsIncludingFl
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Gates that change the protected axis are rejected.
+/// @brief RepetitionCode rejects gates that change its protected axis; FourTwoTwoCode accepts XCY.
 ////////////////////////////////////////////////////////////
 TEST(ErrorCorrectionCodeOperations, RejectsUnsupportedAxisChangingGates) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
@@ -1096,7 +1113,7 @@ TEST(ErrorCorrectionCodeOperations, RejectsUnsupportedAxisChangingGates) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Noiseless physical SPAM preserves every prepared state and observable.
+/// @brief Noiseless physical state preparation and measurement (SPAM) preserves every prepared state and observable.
 ////////////////////////////////////////////////////////////
 TEST(ErrorCorrectionCodeNoisySpam, NoiselessPhysicalSpamPreservesAllPreparedStatesAndObservables) {
   const std::tuple<double, double, std::size_t> range = {0.0, 0.0, 1};
@@ -1159,7 +1176,7 @@ TEST(ErrorCorrectionRetry, StoresAcceptedAttemptAndRejectedConfigurations) {
   EXPECT_EQ(
       result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).at(0).trialFaultConfiguration.size(),
       1);
-  EXPECT_EQ(probe.GetFinalizeAttemptCallCount(), 4);
+  EXPECT_EQ(probe.GetTotalAttemptCount(), 4);
   EXPECT_DOUBLE_EQ(
       result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(circuitIdentifier).at(0).trialExpectation, 1.0);
 }
@@ -1198,7 +1215,7 @@ TEST(ErrorCorrectionRetry, SharedProposalsRetainExtraAcceptances) {
   for (const std::string backend : {"StabilizerState", "FrameFactoredStateVector"}) {
     for (const bool reverse : {false, true}) {
       SCOPED_TRACE(backend + (reverse ? " reversed" : " forward"));
-      FourTwoTwoCodeTestProbe probe(backend);
+      FourTwoTwoCodeTestProbe probe;
       Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
       const PauliEigenstate a{{{0}, {'Z', true}}}, b{{{0}, {'X', true}}}, c{{{0}, {'Y', true}}};
       const CircuitLayout layout = {{{"I", {{0}}}}};
@@ -1271,7 +1288,7 @@ TEST(ErrorCorrectionRetry, SamplesAcceptanceProbabilityAndRejectsInvalidValues) 
     }
   }
   EXPECT_EQ(probe.GetAttemptCount(initialization), accepted + rejected);
-  EXPECT_NEAR(1.0 * accepted / (accepted + rejected), 0.25, 0.06);
+  EXPECT_NEAR(1.0 * accepted / (accepted + rejected), 0.25, SAMPLED_ACCEPTANCE_FRACTION_TOLERANCE);
   for (const double invalid : {-0.1, 1.1, std::numeric_limits<double>::quiet_NaN()}) {
     probe.SetAcceptanceProbability(invalid);
     EXPECT_THROW(probe.Run(noise, decoding), std::runtime_error);
@@ -1313,7 +1330,7 @@ TEST(FourTwoTwoCodeAcceptance, CleanStateAcceptsAndOneNegativeCheckRejects) {
 TEST(FourTwoTwoCodeAcceptance, ConditionsRandomClosingChecksAcrossBackends) {
   for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
     SCOPED_TRACE(backend);
-    FourTwoTwoCodeTestProbe probe(backend);
+    FourTwoTwoCodeTestProbe probe;
     Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
     const PauliEigenstate initialization{{{0}, {'Z', true}}};
     const std::unordered_map<std::string, CircuitLayout> circuits = {{"Closing", {{{"I", {{0}}}}}}};
@@ -1321,10 +1338,10 @@ TEST(FourTwoTwoCodeAcceptance, ConditionsRandomClosingChecksAcrossBackends) {
     probe.Initialize(circuits, configurations, noise, false, false, backend);
     Simulator state = probe.EncodeState(initialization, noise, backend);
     state().Evolve({CircuitLayout{{{"S", {{0, 0}}}}}});
-    EXPECT_NEAR(probe.CheckFourTwoTwoAcceptance(state, initialization, noise), 0.5, 1e-12);
+    EXPECT_NEAR(probe.CheckFourTwoTwoAcceptance(state, initialization, noise), 0.5, ROUNDING_TOLERANCE);
     for (const char axis : {'X', 'Z'}) {
       const PauliOperator stabilizer{false, {{{0, 0}, axis}, {{1, 0}, axis}, {{2, 0}, axis}, {{3, 0}, axis}}};
-      EXPECT_NEAR(state().PeekPauliExpectation(stabilizer), 1.0, 1e-12);
+      EXPECT_NEAR(state().PeekPauliExpectation(stabilizer), 1.0, ROUNDING_TOLERANCE);
     }
     state().BeginPostselectedMeasurements({});
     EXPECT_DOUBLE_EQ(state().EndPostselectedMeasurements(), 1.0);
@@ -1332,7 +1349,7 @@ TEST(FourTwoTwoCodeAcceptance, ConditionsRandomClosingChecksAcrossBackends) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief MWPM fault outcomes are built for both check axes.
+/// @brief Minimum-weight perfect matching (MWPM) fault outcomes are built for both check axes.
 ////////////////////////////////////////////////////////////
 TEST(RepetitionCodeMwpm, BuildsFaultOutcomesForBothCheckAxes) {
   const std::tuple<double, double, std::size_t> range = {1e-5, 1e-3, 3};
@@ -1351,7 +1368,7 @@ TEST(RepetitionCodeMwpm, BuildsFaultOutcomesForBothCheckAxes) {
     EXPECT_NO_THROW({
       const std::vector<FaultEvent>& outcomes = encoding().GetFaultOutcomes(noise, circuitIdentifier);
       EXPECT_FALSE(outcomes.empty());
-      const DetectorFamily expectedFamily = ((checkAxis == 'X') ? DetectorFamily::XCheck : DetectorFamily::ZCheck);
+      const DetectorFamily expectedFamily = ((checkAxis == 'X') ? DetectorFamily::X_CHECK : DetectorFamily::Z_CHECK);
       bool foundExpectedFamily = false;
       for (const FaultEvent& event : outcomes) {
         for (const FaultOutcome& outcome : event.outcomes) {
@@ -1467,8 +1484,8 @@ TEST(FourTwoTwoCodeFaultOutcomes, DistinguishesXAndZCheckDetectorFamilies) {
   for (const FaultEvent& event : outcomes) {
     for (const FaultOutcome& outcome : event.outcomes) {
       for (const Detector& detector : outcome.detectors) {
-        foundXCheck = (foundXCheck || detector.family == DetectorFamily::XCheck);
-        foundZCheck = (foundZCheck || detector.family == DetectorFamily::ZCheck);
+        foundXCheck = (foundXCheck || detector.family == DetectorFamily::X_CHECK);
+        foundZCheck = (foundZCheck || detector.family == DetectorFamily::Z_CHECK);
       }
     }
   }

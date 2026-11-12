@@ -2,11 +2,12 @@
 /// @file CircuitVisualization.cpp
 /// @brief Circuit page composition and spacetime figure/model export.
 ///
-/// Lays out conceptual and recorded circuits, builds reusable vector artwork,
-/// and assembles paginated PDFs. Native composition handles supported drawing
-/// commands while LaTeX renders symbols and complete fallback pages when needed.
-/// Compiled boundaries share a triangulated display mesh for PDF/PNG figures
-/// and self-contained USDA models. Rendering does not modify physical schedules.
+/// Builds conceptual noise labels and reusable vector artwork, and assembles
+/// generated circuit pages into paginated Portable Document Format (PDF) files. Native composition handles supported
+/// drawing commands while LaTeX renders symbols and complete fallback pages when needed.
+/// Compiled boundaries share a triangulated display mesh for PDF and Portable Network Graphics (PNG) figures and
+/// self-contained Universal Scene Description (USD) models in its text format (USDA). Rendering does not modify
+/// physical schedules.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -24,7 +25,6 @@
 #include <array>
 #include <atomic>
 #include <cairo-pdf.h>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -52,17 +52,112 @@
 
 #include "CircuitTrace.hpp"
 
+////////////////////////////////////////////////////////////
+/// @brief Length below which a spacetime normal, edge, slope or window divisor counts as zero.
+////////////////////////////////////////////////////////////
+static constexpr double SPACETIME_DEGENERATE_LENGTH = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest distance from a boundary plane, or outside one of its edges, at which a point still lies on it.
+////////////////////////////////////////////////////////////
+static constexpr double SPACETIME_PLANE_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Edge-parameter margin within which a clipped junction segment is empty or a split point is an endpoint.
+////////////////////////////////////////////////////////////
+static constexpr double SPACETIME_SEGMENT_PARAMETER_TOLERANCE = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Squared length below which a junction edge is empty or, relative to a segment, a point lies on it.
+////////////////////////////////////////////////////////////
+static constexpr double SPACETIME_SQUARED_LENGTH_TOLERANCE = 1e-16;
+
+////////////////////////////////////////////////////////////
+/// @brief Factor applied to junction endpoints before rounding, so shared endpoints compare equal.
+////////////////////////////////////////////////////////////
+static constexpr double SPACETIME_ENDPOINT_ROUNDING_SCALE = 1e8;
+
+////////////////////////////////////////////////////////////
+/// @brief Twice the triangle area (the cross-product magnitude) below which a mesh triangle counts as degenerate.
+////////////////////////////////////////////////////////////
+static constexpr double SPACETIME_DEGENERATE_DOUBLE_AREA = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Signed distance from a splitting plane within which a triangle vertex counts as on the plane.
+////////////////////////////////////////////////////////////
+static constexpr double SPACETIME_SPLIT_PLANE_TOLERANCE = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Radius of the square outline tubes along boundary perimeters and window edges, in normalized model units.
+////////////////////////////////////////////////////////////
+static constexpr double SPACETIME_OUTLINE_RADIUS = .0015;
+
+////////////////////////////////////////////////////////////
+/// @brief Shortest boundary edge, in window insets, that still receives a cutaway window.
+////////////////////////////////////////////////////////////
+static constexpr int SPACETIME_WINDOW_MINIMUM_EDGE_INSETS = 6;
+
+////////////////////////////////////////////////////////////
+/// @brief Angle in radians, just above a right angle, beyond which a dimension label is turned upright.
+////////////////////////////////////////////////////////////
+static constexpr double SPACETIME_LABEL_FLIP_ANGLE = 1.5708;
+
+////////////////////////////////////////////////////////////
+/// @brief Significant digits of the dimension labels in spacetime figures.
+////////////////////////////////////////////////////////////
+static constexpr int SPACETIME_DIMENSION_LABEL_DIGITS = 3;
+
+////////////////////////////////////////////////////////////
+/// @brief Significant digits of relative-strength multipliers in conceptual noise labels.
+////////////////////////////////////////////////////////////
+static constexpr int NOISE_MULTIPLIER_LABEL_DIGITS = 3;
+
+////////////////////////////////////////////////////////////
+/// @brief Decimal digits of the fixed-point TeX coordinates written into generated drawing commands.
+////////////////////////////////////////////////////////////
+static constexpr int CIRCUIT_PDF_COORDINATE_DIGITS = 8;
+
+////////////////////////////////////////////////////////////
+/// @brief TeX scaled points per TeX point.
+////////////////////////////////////////////////////////////
+static constexpr double TEX_SCALED_POINTS_PER_POINT = 65536.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Length of the horizontal TikZ unit, 1.1cm, in TeX scaled points.
+////////////////////////////////////////////////////////////
+static constexpr double CIRCUIT_PDF_HORIZONTAL_BASIS = 2051159.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Length of the vertical TikZ unit, -0.95cm, in TeX scaled points.
+////////////////////////////////////////////////////////////
+static constexpr double CIRCUIT_PDF_VERTICAL_BASIS = -1771440.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Converts TeX points to PDF points.
+////////////////////////////////////////////////////////////
+static constexpr double TEX_TO_PDF_POINT_SCALE = 72.0 / 72.27;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest number of symbols compiled together in one atlas job.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t CIRCUIT_ATLAS_CHUNK_SYMBOLS = 16;
+
+////////////////////////////////////////////////////////////
+/// @brief Border around assembled circuit PDF pages: four millimeters in PDF points.
+////////////////////////////////////////////////////////////
+static constexpr double CIRCUIT_PDF_BORDER = 4.0 * 72.0 / 25.4;
+
 void RebuildCircuitSpacetimeTwists(std::vector<CircuitSpacetimeDefect>& defects) {
   std::erase_if(
       defects, [](const auto& face) { return face.type == 'Y' && !face.temporal && face.label != "Y transition"; });
   using Point = std::array<double, 3>;
-  const auto subtract = [](const Point& a, const Point& b) { return Point{a[0] - b[0], a[1] - b[1], a[2] - b[2]}; };
-  const auto cross = [](const Point& a, const Point& b) {
+  const auto Subtract = [](const Point& a, const Point& b) { return Point{a[0] - b[0], a[1] - b[1], a[2] - b[2]}; };
+  const auto Cross = [](const Point& a, const Point& b) {
     return Point{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
   };
-  const auto dot = [](const Point& a, const Point& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
-  // Clip every edge to the other sheet. Unlike corner matching, this also finds
-  // cap rims terminating partway along a taller spatial face.
+  const auto Dot = [](const Point& a, const Point& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+  // Clip every edge to the other sheet, which also finds cap rims terminating
+  // partway along a taller spatial face.
   std::map<std::pair<Point, Point>, CircuitSpacetimeDefect> segments;
   for (const auto& a : defects) {
     if (a.type != 'X' && a.type != 'Z') {
@@ -72,9 +167,9 @@ void RebuildCircuitSpacetimeTwists(std::vector<CircuitSpacetimeDefect>& defects)
       if (b.type != ((a.type == 'X') ? 'Z' : 'X') || b.vertices.size() < 3) {
         continue;
       }
-      auto normal = cross(subtract(b.vertices[1], b.vertices[0]), subtract(b.vertices[2], b.vertices[0]));
-      const double length = std::sqrt(dot(normal, normal));
-      if (length < 1e-10) {
+      auto normal = Cross(Subtract(b.vertices[1], b.vertices[0]), Subtract(b.vertices[2], b.vertices[0]));
+      const double length = std::sqrt(Dot(normal, normal));
+      if (length < SPACETIME_DEGENERATE_LENGTH) {
         continue;
       }
       for (auto& value : normal) {
@@ -83,19 +178,19 @@ void RebuildCircuitSpacetimeTwists(std::vector<CircuitSpacetimeDefect>& defects)
       for (std::size_t edge = 0; edge < a.vertices.size(); ++edge) {
         const auto& start = a.vertices[edge];
         const auto& finish = a.vertices[(edge + 1) % a.vertices.size()];
-        if (std::abs(dot(normal, subtract(start, b.vertices[0]))) > 1e-8 ||
-            std::abs(dot(normal, subtract(finish, b.vertices[0]))) > 1e-8) {
+        if (std::abs(Dot(normal, Subtract(start, b.vertices[0]))) > SPACETIME_PLANE_TOLERANCE ||
+            std::abs(Dot(normal, Subtract(finish, b.vertices[0]))) > SPACETIME_PLANE_TOLERANCE) {
           continue;
         }
-        const auto delta = subtract(finish, start);
+        const auto delta = Subtract(finish, start);
         double lo = 0;
         double hi = 1;
         for (std::size_t j = 0; j < b.vertices.size(); ++j) {
           const auto& origin = b.vertices[j];
-          const auto inward = cross(normal, subtract(b.vertices[(j + 1) % b.vertices.size()], origin));
-          const double offset = dot(inward, subtract(start, origin)), slope = dot(inward, delta);
-          if (std::abs(slope) < 1e-10) {
-            if (offset < -1e-8) {
+          const auto inward = Cross(normal, Subtract(b.vertices[(j + 1) % b.vertices.size()], origin));
+          const double offset = Dot(inward, Subtract(start, origin)), slope = Dot(inward, delta);
+          if (std::abs(slope) < SPACETIME_DEGENERATE_LENGTH) {
+            if (offset < -SPACETIME_PLANE_TOLERANCE) {
               hi = -1;
               break;
             }
@@ -105,14 +200,16 @@ void RebuildCircuitSpacetimeTwists(std::vector<CircuitSpacetimeDefect>& defects)
             hi = std::min(hi, -offset / slope);
           }
         }
-        if (hi - lo < 1e-9 || dot(delta, delta) < 1e-16) {
+        if (hi - lo < SPACETIME_SEGMENT_PARAMETER_TOLERANCE || Dot(delta, delta) < SPACETIME_SQUARED_LENGTH_TOLERANCE) {
           continue;
         }
         Point p{};
         Point q{};
         for (std::size_t j = 0; j < 3; ++j) {
-          p[j] = std::round((start[j] + lo * delta[j]) * 1e8) / 1e8;
-          q[j] = std::round((start[j] + hi * delta[j]) * 1e8) / 1e8;
+          p[j] = std::round((start[j] + lo * delta[j]) * SPACETIME_ENDPOINT_ROUNDING_SCALE) /
+              SPACETIME_ENDPOINT_ROUNDING_SCALE;
+          q[j] = std::round((start[j] + hi * delta[j]) * SPACETIME_ENDPOINT_ROUNDING_SCALE) /
+              SPACETIME_ENDPOINT_ROUNDING_SCALE;
         }
         if (q < p) {
           std::swap(p, q);
@@ -126,18 +223,18 @@ void RebuildCircuitSpacetimeTwists(std::vector<CircuitSpacetimeDefect>& defects)
             continue;
           }
           const auto n =
-              cross(subtract(wall.vertices[1], wall.vertices[0]), subtract(wall.vertices[2], wall.vertices[0]));
-          const double norm = std::sqrt(dot(n, n));
-          if (norm < 1e-10) {
+              Cross(Subtract(wall.vertices[1], wall.vertices[0]), Subtract(wall.vertices[2], wall.vertices[0]));
+          const double norm = std::sqrt(Dot(n, n));
+          if (norm < SPACETIME_DEGENERATE_LENGTH) {
             continue;
           }
           bool contains = true;
           for (const auto& point : {p, q}) {
-            contains &= (std::abs(dot(n, subtract(point, wall.vertices[0]))) <= 1e-8 * norm);
+            contains &= (std::abs(Dot(n, Subtract(point, wall.vertices[0]))) <= SPACETIME_PLANE_TOLERANCE * norm);
             for (std::size_t j = 0; j < wall.vertices.size(); ++j) {
               contains &=
-                  (dot(cross(n, subtract(wall.vertices[(j + 1) % wall.vertices.size()], wall.vertices[j])),
-                       subtract(point, wall.vertices[j])) >= -1e-8 * norm);
+                  (Dot(Cross(n, Subtract(wall.vertices[(j + 1) % wall.vertices.size()], wall.vertices[j])),
+                       Subtract(point, wall.vertices[j])) >= -SPACETIME_PLANE_TOLERANCE * norm);
             }
           }
           wallJunction |= contains;
@@ -155,8 +252,8 @@ void RebuildCircuitSpacetimeTwists(std::vector<CircuitSpacetimeDefect>& defects)
       }
     }
   }
-  // Split partial overlaps at all endpoints before deduplicating. Otherwise a
-  // long wall and two shorter neighbors draw the same translucent tube twice.
+  // Split partial overlaps at all endpoints before deduplicating, so a long wall
+  // and two shorter neighbors do not draw the same tube twice.
   std::set<Point> endpoints;
   for (const auto& [key, segment] : segments) {
     endpoints.insert(key.first);
@@ -164,14 +261,15 @@ void RebuildCircuitSpacetimeTwists(std::vector<CircuitSpacetimeDefect>& defects)
   }
   std::map<std::pair<Point, Point>, CircuitSpacetimeDefect> atomic;
   for (const auto& [key, segment] : segments) {
-    const auto delta = subtract(key.second, key.first);
-    const double length = dot(delta, delta);
+    const auto delta = Subtract(key.second, key.first);
+    const double length = Dot(delta, delta);
     std::map<double, Point> cuts{{0, key.first}, {1, key.second}};
     for (const auto& p : endpoints) {
-      const auto offset = subtract(p, key.first);
-      const double t = dot(offset, delta) / length;
-      const auto perpendicular = cross(offset, delta);
-      if (t > 1e-9 && t < 1 - 1e-9 && dot(perpendicular, perpendicular) < 1e-16 * length) {
+      const auto offset = Subtract(p, key.first);
+      const double t = Dot(offset, delta) / length;
+      const auto perpendicular = Cross(offset, delta);
+      if (t > SPACETIME_SEGMENT_PARAMETER_TOLERANCE && t < 1 - SPACETIME_SEGMENT_PARAMETER_TOLERANCE &&
+          Dot(perpendicular, perpendicular) < SPACETIME_SQUARED_LENGTH_TOLERANCE * length) {
         cuts.emplace(t, p);
       }
     }
@@ -203,7 +301,7 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
     throw std::invalid_argument("Spacetime normalization must be finite and positive.");
   }
   std::vector<CircuitSpacetimeTriangle> mesh;
-  const auto triangle = [&](const auto& a,
+  const auto Triangle = [&](const auto& a,
                             const auto& b,
                             const auto& c,
                             const auto& color,
@@ -214,18 +312,18 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
     if (!std::isfinite(area)) {
       throw std::invalid_argument("Spacetime geometry exceeds drawable range.");
     }
-    if (area > 1e-12) {
+    if (area > SPACETIME_DEGENERATE_DOUBLE_AREA) {
       mesh.push_back({{a, b, c}, color, normals});
     }
   };
-  // Thin perimeter outlines retain their inexpensive square cross-section.
-  const auto tube = [&](const auto& a, const auto& b, double radius, const auto& color) {
+  // Thin perimeter outlines use an inexpensive square cross-section.
+  const auto Tube = [&](const auto& a, const auto& b, double radius, const auto& color) {
     std::array<double, 3> u{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
     const double length = std::hypot(u[0], u[1], u[2]);
     if (!std::isfinite(length)) {
       throw std::invalid_argument("Spacetime edge exceeds drawable range.");
     }
-    if (length < 1e-10) {
+    if (length < SPACETIME_DEGENERATE_LENGTH) {
       return;
     }
     for (auto& x : u) {
@@ -252,20 +350,20 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
     }
     for (std::size_t j = 0; j < 4; ++j) {
       const auto next = (j + 1) % 4;
-      triangle(p[j], p[next], p[next + 4], color);
-      triangle(p[j], p[next + 4], p[j + 4], color);
+      Triangle(p[j], p[next], p[next + 4], color);
+      Triangle(p[j], p[next + 4], p[j + 4], color);
     }
-    triangle(p[0], p[2], p[1], color);
-    triangle(p[0], p[3], p[2], color);
-    triangle(p[4], p[5], p[6], color);
-    triangle(p[4], p[6], p[7], color);
+    Triangle(p[0], p[2], p[1], color);
+    Triangle(p[0], p[3], p[2], color);
+    Triangle(p[4], p[5], p[6], color);
+    Triangle(p[4], p[6], p[7], color);
   };
   constexpr std::size_t sides = 16;
   constexpr std::size_t rings = 8;
   constexpr double twistRadius = .016;
   const double pi = std::acos(-1.0);
   std::set<std::array<double, 3>> twistJoints;
-  const auto roundTube = [&](const auto& a, const auto& b, const auto& color) {
+  const auto RoundTube = [&](const auto& a, const auto& b, const auto& color) {
     std::array<double, 3> u{};
     std::array<double, 3> v{};
     std::array<double, 3> w{};
@@ -273,7 +371,7 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
       u[j] = b[j] - a[j];
     }
     const double length = std::hypot(u[0], u[1], u[2]);
-    if (length < 1e-10) {
+    if (length < SPACETIME_DEGENERATE_LENGTH) {
       return;
     }
     for (auto& x : u) {
@@ -302,8 +400,8 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
     }
     for (std::size_t i = 0; i < sides; ++i) {
       const auto next = (i + 1) % sides;
-      triangle(start[i], start[next], end[next], color, {n[i], n[next], n[next]});
-      triangle(start[i], end[next], end[i], color, {n[i], n[next], n[i]});
+      Triangle(start[i], start[next], end[next], color, {n[i], n[next], n[next]});
+      Triangle(start[i], end[next], end[i], color, {n[i], n[next], n[i]});
     }
     twistJoints.insert(a);
     twistJoints.insert(b);
@@ -337,7 +435,7 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
       // Making both translucent lets native viewers sort an entire line mesh
       // behind a face mesh and discard parts of the line as the camera rotates.
       for (std::size_t i = 1; i < p.size(); ++i) {
-        roundTube(p[i - 1], p[i], color);
+        RoundTube(p[i - 1], p[i], color);
       }
       continue;
     }
@@ -360,7 +458,7 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
         const double length = std::hypot(edges[i][0], edges[i][1], edges[i][2]);
         // Short transfer/hold strips stay solid: a tiny window would obscure
         // the continuity that the sloped sheet is intended to communicate.
-        window &= (length > 6 * inset);
+        window &= (length > SPACETIME_WINDOW_MINIMUM_EDGE_INSETS * inset);
         if (length > 0) {
           for (auto& value : edges[i]) {
             value /= length;
@@ -372,7 +470,7 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
         normal[j] = edges[0][(j + 1) % 3] * edges[1][(j + 2) % 3] - edges[0][(j + 2) % 3] * edges[1][(j + 1) % 3];
       }
       const double norm = std::hypot(normal[0], normal[1], normal[2]);
-      window &= (norm > 1e-10);
+      window &= (norm > SPACETIME_DEGENERATE_LENGTH);
       if (window) {
         for (auto& value : normal) {
           value /= norm;
@@ -388,7 +486,7 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
           const auto& a = inward[(i + 3) % 4];
           const auto& b = inward[i];
           const double divisor = 1 + std::inner_product(a.begin(), a.end(), b.begin(), 0.0);
-          if (divisor <= 1e-10) {
+          if (divisor <= SPACETIME_DEGENERATE_LENGTH) {
             window = false;
             break;
           }
@@ -408,19 +506,19 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
     if (window) {
       for (std::size_t i = 0; i < 4; ++i) {
         const auto next = (i + 1) % 4;
-        triangle(p[i], p[next], inner[next], color);
-        triangle(p[i], inner[next], inner[i], color);
-        tube(inner[i], inner[next], .0015, border);
+        Triangle(p[i], p[next], inner[next], color);
+        Triangle(p[i], inner[next], inner[i], color);
+        Tube(inner[i], inner[next], SPACETIME_OUTLINE_RADIUS, border);
       }
     } else {
       for (std::size_t i = 1; i + 1 < p.size(); ++i) {
-        triangle(p[0], p[i], p[i + 1], color);
+        Triangle(p[0], p[i], p[i + 1], color);
       }
     }
     // Temporal rectangles are already joined by the compiler. Outlining their
     // exposed perimeter restores merge/split rims without drawing check tiles.
     for (std::size_t i = 0; i < p.size(); ++i) {
-      tube(p[i], p[(i + 1) % p.size()], .0015, border);
+      Tube(p[i], p[(i + 1) % p.size()], SPACETIME_OUTLINE_RADIUS, border);
     }
   }
   // A sphere of the tube radius fills every bend without square protrusions.
@@ -442,8 +540,8 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
       for (std::size_t i = 0; i < sides; ++i) {
         const auto next = (i + 1) % sides;
         const std::array<double, 4> color{.95, 0, .95, 1};
-        triangle(p[row][i], p[row + 1][i], p[row + 1][next], color, {n[row][i], n[row + 1][i], n[row + 1][next]});
-        triangle(p[row][i], p[row + 1][next], p[row][next], color, {n[row][i], n[row + 1][next], n[row][next]});
+        Triangle(p[row][i], p[row + 1][i], p[row + 1][next], color, {n[row][i], n[row + 1][i], n[row + 1][next]});
+        Triangle(p[row][i], p[row + 1][next], p[row][next], color, {n[row][i], n[row + 1][next], n[row][next]});
       }
     }
   }
@@ -458,7 +556,7 @@ std::vector<CircuitSpacetimeTriangle> GetCircuitSpacetimeDrawOrder(
     throw std::invalid_argument("Spacetime view direction must be finite and nonzero.");
   }
   std::vector<CircuitSpacetimeTriangle> result;
-  const auto partition = [&](auto&& self, std::vector<CircuitSpacetimeTriangle> triangles) -> void {
+  const auto Partition = [&](auto&& self, std::vector<CircuitSpacetimeTriangle> triangles) -> void {
     if (triangles.empty()) {
       return;
     }
@@ -488,7 +586,7 @@ std::vector<CircuitSpacetimeTriangle> GetCircuitSpacetimeDrawOrder(
         normal = n;
       }
     }
-    if (largest < 1e-12) {
+    if (largest < SPACETIME_DEGENERATE_DOUBLE_AREA) {
       return;
     }
     for (auto& x : normal) {
@@ -509,7 +607,7 @@ std::vector<CircuitSpacetimeTriangle> GetCircuitSpacetimeDrawOrder(
       for (std::size_t j = 0; j < 3; ++j) {
         n[j] = u[(j + 1) % 3] * v[(j + 2) % 3] - u[(j + 2) % 3] * v[(j + 1) % 3];
       }
-      if (std::hypot(n[0], n[1], n[2]) < 1e-12) {
+      if (std::hypot(n[0], n[1], n[2]) < SPACETIME_DEGENERATE_DOUBLE_AREA) {
         continue;
       }
       std::array<double, 3> distances{};
@@ -518,8 +616,8 @@ std::vector<CircuitSpacetimeTriangle> GetCircuitSpacetimeDrawOrder(
           distances[i] += (tri.vertices[i][j] - origin[j]) * normal[j];
         }
       }
-      const bool positive = (*std::max_element(distances.begin(), distances.end()) > 1e-9);
-      const bool negative = (*std::min_element(distances.begin(), distances.end()) < -1e-9);
+      const bool positive = (*std::max_element(distances.begin(), distances.end()) > SPACETIME_SPLIT_PLANE_TOLERANCE);
+      const bool negative = (*std::min_element(distances.begin(), distances.end()) < -SPACETIME_SPLIT_PLANE_TOLERANCE);
       if (!positive && !negative) {
         coplanar.push_back(tri);
         continue;
@@ -536,10 +634,11 @@ std::vector<CircuitSpacetimeTriangle> GetCircuitSpacetimeDrawOrder(
         std::vector<std::array<double, 3>> polygon;
         for (std::size_t i = 0; i < 3; ++i) {
           const auto next = (i + 1) % 3;
-          if (sign * distances[i] >= -1e-9) {
+          if (sign * distances[i] >= -SPACETIME_SPLIT_PLANE_TOLERANCE) {
             polygon.push_back(tri.vertices[i]);
           }
-          if ((distances[i] > 1e-9 && distances[next] < -1e-9) || (distances[i] < -1e-9 && distances[next] > 1e-9)) {
+          if ((distances[i] > SPACETIME_SPLIT_PLANE_TOLERANCE && distances[next] < -SPACETIME_SPLIT_PLANE_TOLERANCE) ||
+              (distances[i] < -SPACETIME_SPLIT_PLANE_TOLERANCE && distances[next] > SPACETIME_SPLIT_PLANE_TOLERANCE)) {
             std::array<double, 3> p{};
             const double t = distances[i] / (distances[i] - distances[next]);
             for (std::size_t j = 0; j < 3; ++j) {
@@ -559,7 +658,7 @@ std::vector<CircuitSpacetimeTriangle> GetCircuitSpacetimeDrawOrder(
     result.insert(result.end(), coplanar.begin(), coplanar.end());
     self(self, std::move((facing >= 0) ? front : back));
   };
-  partition(partition, mesh);
+  Partition(Partition, mesh);
   return result;
 }
 
@@ -572,8 +671,8 @@ void WriteCircuitSpacetimeUsd(
   }
   std::ostringstream out;
   out.imbue(std::locale::classic());
-  out << std::setprecision(17);
-  const auto quoted = [](const std::string& s) {
+  out << std::setprecision(VISUALIZATION_ROUND_TRIP_DIGITS);
+  const auto Quoted = [](const std::string& s) {
     std::string r = "\"";
     for (char c : s) {
       if (c == '\\' || c == '\"') {
@@ -590,10 +689,10 @@ void WriteCircuitSpacetimeUsd(
     return r + '\"';
   };
   out << "#usda 1.0\n(\n defaultPrim = \"Spacetime\"\n upAxis = \"Z\"\n metersPerUnit = 1\n)\n";
-  out << "def Xform \"Spacetime\" {\n custom string encoding = " << quoted(description.encodingIdentifier) << "\n";
-  out << " custom string circuit = " << quoted(description.circuitConfig) << "\n";
-  out << " custom string noise = " << quoted(description.noiseIdentifier) << "\n";
-  out << " custom string noisePlacement = " << quoted(description.noisePlacementIdentifier) << "\n";
+  out << "def Xform \"Spacetime\" {\n custom string encoding = " << Quoted(description.encodingIdentifier) << "\n";
+  out << " custom string circuit = " << Quoted(description.circuitConfig) << "\n";
+  out << " custom string noise = " << Quoted(description.noiseIdentifier) << "\n";
+  out << " custom string noisePlacement = " << Quoted(description.noisePlacementIdentifier) << "\n";
   out << " custom string preparation = \"" << (description.cachedPreparation ? "ideal" : "noisy") << "\"\n";
   out << " custom string readout = \"" << (description.idealReadout ? "ideal" : "noisy") << "\"\n";
   out << " custom string units = \"x/d, y/d, cycles/(d * referenceRoundCycles)\"\n";
@@ -608,7 +707,7 @@ void WriteCircuitSpacetimeUsd(
       notes += defect.label + '\n';
     }
   }
-  out << " custom string notes = " << quoted(notes) << "\n";
+  out << " custom string notes = " << Quoted(notes) << "\n";
   std::map<std::array<double, 4>, std::vector<const CircuitSpacetimeTriangle*>> groups;
   for (const auto& tri : mesh) {
     groups[tri.color].push_back(&tri);
@@ -618,11 +717,10 @@ void WriteCircuitSpacetimeUsd(
     const auto name = std::to_string(id++);
     out << " def Material \"Material" << name << "\" {\n token outputs:surface.connect = </Spacetime/Material" << name
         << "/Shader.outputs:surface>\n";
-    // Cairo uses display sRGB; USD shader colors are scene-linear. Writing sRGB
-    // directly here washed out the colors in native color-managed viewers.
-    const auto linear = [](double c) { return (c <= .04045) ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); };
+    // Cairo uses standard red-green-blue (sRGB) display colors; USD shader colors are scene-linear, so convert first.
+    const auto ToLinear = [](double c) { return (c <= .04045) ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); };
     out << "  def Shader \"Shader\" {\n uniform token info:id = \"UsdPreviewSurface\"\n color3f inputs:diffuseColor = ("
-        << linear(color[0]) << "," << linear(color[1]) << "," << linear(color[2]) << ")\n";
+        << ToLinear(color[0]) << "," << ToLinear(color[1]) << "," << ToLinear(color[2]) << ")\n";
     out << " float inputs:opacity = " << color[3]
         << "\n float inputs:roughness = 1\n int inputs:useSpecularWorkflow = 1\n color3f inputs:specularColor = "
            "(0,0,0)\n token outputs:surface\n }\n }\n";
@@ -730,7 +828,7 @@ void RenderCircuitSpacetime(
   cairo_set_source_rgb(cr, background, background, background);
   cairo_paint(cr);
   cairo_select_font_face(cr, "Arial", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-  const auto text = [&](double x, double y, const std::string& value, double size) {
+  const auto Text = [&](double x, double y, const std::string& value, double size) {
     cairo_set_source_rgb(cr, foreground, foreground, foreground);
     cairo_set_font_size(cr, size);
     cairo_text_extents_t bounds;
@@ -740,19 +838,19 @@ void RenderCircuitSpacetime(
   };
   // Match comparison-plot context labels, without an additional generic title.
   // Long identifiers shrink to fit within the page margins.
-  const auto heading = [&](double y, const std::string& value, double size) {
+  const auto Heading = [&](double y, const std::string& value, double size) {
     cairo_set_font_size(cr, size);
     cairo_text_extents_t bounds;
     cairo_text_extents(cr, value.c_str(), &bounds);
-    text(width / 2, y, value, size * std::min(1.0, (width - 60) / std::max(1.0, bounds.width)));
+    Text(width / 2, y, value, size * std::min(1.0, (width - 60) / std::max(1.0, bounds.width)));
   };
-  heading(
+  Heading(
       36,
       "Encoding: " + description.encodingIdentifier +
           (description.circuitConfig.empty() ? "" : " | Circuit: " + description.circuitConfig),
       25);
   if (!description.noiseIdentifier.empty()) {
-    heading(
+    Heading(
         66,
         "Noise: " + description.noiseIdentifier +
             (description.noisePlacementIdentifier.empty()
@@ -760,14 +858,14 @@ void RenderCircuitSpacetime(
                  : " | Noise Placement: " + description.noisePlacementIdentifier),
         22);
   }
-  heading(
+  Heading(
       92,
       std::string("Preparation: ") + (description.cachedPreparation ? "ideal" : "noisy") +
           " | Readout: " + (description.idealReadout ? "ideal" : "noisy"),
       18);
   const double spatialScale = 900 / std::max(1.0, upper[0] - lower[0] + upper[1] - lower[1]);
   const double timeScale = 480 / std::max(1.0, upper[2] - lower[2]);
-  const auto project = [&](const std::array<double, 3>& vertex) {
+  const auto Project = [&](const std::array<double, 3>& vertex) {
     const double x = (vertex[0] - (lower[0] + upper[0]) / 2) * spatialScale;
     const double y = (vertex[1] - (lower[1] + upper[1]) / 2) * spatialScale;
     // Unequal x/y projection avoids viewing diagonal Y seams exactly end-on
@@ -775,7 +873,7 @@ void RenderCircuitSpacetime(
     return std::array<double, 2>{
         width / 2 + 0.76 * x + 0.60 * y, 720 - 0.23 * x + 0.32 * y - (vertex[2] - lower[2]) * timeScale};
   };
-  const auto color = [](char type) {
+  const auto Color = [](char type) {
     switch (type) {
       case 'X':
         return std::array<double, 3>{.95, .06, .035};
@@ -793,13 +891,13 @@ void RenderCircuitSpacetime(
   // Divide by display scales because time and space have different magnifications.
   const auto ordered =
       GetCircuitSpacetimeDrawOrder(mesh, {-0.60 / spatialScale, 0.76 / spatialScale, 0.3812 / timeScale});
-  // Shared triangles include window holes and edge tubes. Plane splitting, not
-  // a separate always-on-top line pass, determines visibility of every feature.
+  // Shared triangles include window holes and edge tubes; plane splitting
+  // determines the visibility of every feature.
   cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
   for (const auto& triangle : ordered) {
-    const auto a = project(triangle.vertices[0]);
-    const auto b = project(triangle.vertices[1]);
-    const auto c = project(triangle.vertices[2]);
+    const auto a = Project(triangle.vertices[0]);
+    const auto b = Project(triangle.vertices[1]);
+    const auto c = Project(triangle.vertices[2]);
     cairo_move_to(cr, a[0], a[1]);
     cairo_line_to(cr, b[0], b[1]);
     cairo_line_to(cr, c[0], c[1]);
@@ -819,9 +917,9 @@ void RenderCircuitSpacetime(
   }
   cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
   // Dimensions follow the projected bounding edges.
-  const auto dimension = [&](const auto& from, const auto& to, const std::string& label, double shiftX, double shiftY) {
-    const auto a = project(from);
-    const auto b = project(to);
+  const auto Dimension = [&](const auto& from, const auto& to, const std::string& label, double shiftX, double shiftY) {
+    const auto a = Project(from);
+    const auto b = Project(to);
     const double length = std::hypot(b[0] - a[0], b[1] - a[1]);
     if (length < 1) {
       return;
@@ -840,11 +938,11 @@ void RenderCircuitSpacetime(
     cairo_save(cr);
     cairo_translate(cr, (a[0] + b[0]) / 2 + shiftX, (a[1] + b[1]) / 2 + shiftY);
     double angle = std::atan2(b[1] - a[1], b[0] - a[0]);
-    if (angle < -1.5708 || angle > 1.5708) {
+    if (angle < -SPACETIME_LABEL_FLIP_ANGLE || angle > SPACETIME_LABEL_FLIP_ANGLE) {
       angle += std::acos(-1.0);
     }
     cairo_rotate(cr, angle);
-    text(0, -8, label, 19);
+    Text(0, -8, label, 19);
     cairo_restore(cr);
   };
   // Tube radii should not perturb labels for the underlying physical extents.
@@ -862,27 +960,27 @@ void RenderCircuitSpacetime(
       }
     }
   }
-  const auto number = [](double value) {
+  const auto Number = [](double value) {
     std::ostringstream s;
-    s << std::setprecision(3) << value;
+    s << std::setprecision(SPACETIME_DIMENSION_LABEL_DIGITS) << value;
     return s.str();
   };
-  dimension(
+  Dimension(
       std::array{lower[0], upper[1], lower[2]},
       std::array{upper[0], upper[1], lower[2]},
-      number(upper[0] - lower[0]) + " d",
+      Number(upper[0] - lower[0]) + " d",
       14,
       22);
-  dimension(
+  Dimension(
       std::array{lower[0], lower[1], lower[2]},
       std::array{lower[0], upper[1], lower[2]},
-      number(upper[1] - lower[1]) + " d",
+      Number(upper[1] - lower[1]) + " d",
       -14,
       22);
-  dimension(
+  Dimension(
       std::array{upper[0], upper[1], lower[2]},
       std::array{upper[0], upper[1], upper[2]},
-      number(upper[2] - lower[2]) + " d rounds",
+      Number(upper[2] - lower[2]) + " d rounds",
       38,
       0);
   std::vector<std::string> labels{"X boundary", "Z boundary", "Domain wall", "Y / twist"};
@@ -890,21 +988,21 @@ void RenderCircuitSpacetime(
     labels.push_back("Joint projector");
   }
   for (std::size_t i = 0; i < labels.size(); ++i) {
-    const auto rgb = color(std::string_view("XZHYP")[i]);
+    const auto rgb = Color(std::string_view("XZHYP")[i]);
     const double center = width / 2 + (static_cast<double>(i) - (labels.size() - 1) / 2.0) * 210;
     cairo_set_source_rgb(cr, rgb[0], rgb[1], rgb[2]);
     cairo_rectangle(cr, center - 90, 904, 18, 12);
     cairo_fill(cr);
-    text(center, 918, labels[i], 17);
+    Text(center, 918, labels[i], 17);
   }
   if (std::any_of(defects.begin(), defects.end(), [](const auto& face) { return face.ideal; })) {
-    text(width / 2, 945, "Translucent: ideal preparation / observation", 15);
+    Text(width / 2, 945, "Translucent: ideal preparation / observation", 15);
   }
   if (cairo_status(cr) != CAIRO_STATUS_SUCCESS) {
     throw std::runtime_error("Cannot draw spacetime diagram.");
   }
 
-  const auto append = [](void* closure, const unsigned char* bytes, unsigned int count) -> cairo_status_t {
+  const auto Append = [](void* closure, const unsigned char* bytes, unsigned int count) -> cairo_status_t {
     try {
       static_cast<std::string*>(closure)->append(reinterpret_cast<const char*>(bytes), count);
       return CAIRO_STATUS_SUCCESS;
@@ -915,7 +1013,7 @@ void RenderCircuitSpacetime(
   std::string pdf;
   std::string png;
   NativeCircuitPdfSurface output(
-      cairo_pdf_surface_create_for_stream(append, &pdf, width, height), cairo_surface_destroy);
+      cairo_pdf_surface_create_for_stream(Append, &pdf, width, height), cairo_surface_destroy);
   NativeCircuitPdfContext pdfContext(cairo_create(output.get()), cairo_destroy);
   cairo_set_source_surface(pdfContext.get(), recording.get(), 0, 0);
   cairo_paint(pdfContext.get());
@@ -928,7 +1026,7 @@ void RenderCircuitSpacetime(
   if (cairo_surface_status(output.get()) != CAIRO_STATUS_SUCCESS ||
       cairo_status(pdfContext.get()) != CAIRO_STATUS_SUCCESS ||
       cairo_status(pngContext.get()) != CAIRO_STATUS_SUCCESS ||
-      cairo_surface_write_to_png_stream(preview.get(), append, &png) != CAIRO_STATUS_SUCCESS) {
+      cairo_surface_write_to_png_stream(preview.get(), Append, &png) != CAIRO_STATUS_SUCCESS) {
     throw std::runtime_error("Cannot encode spacetime diagram.");
   }
   RenderScratch::PublishBytes(pdf, prefix.string() + ".pdf");
@@ -962,7 +1060,8 @@ std::vector<ConceptualNoiseSite> BuildConceptualNoiseSites(const Noise& noise) {
     }
     if (includeRelativeStrength) {
       std::ostringstream multiplierStream;
-      multiplierStream << std::setprecision(3) << std::defaultfloat << localizedMultipliers[siteIndex];
+      multiplierStream << std::setprecision(NOISE_MULTIPLIER_LABEL_DIGITS) << std::defaultfloat
+                       << localizedMultipliers[siteIndex];
       label += "^{(r=" + multiplierStream.str() + ")}";
     }
     conceptualSites.push_back(
@@ -984,59 +1083,6 @@ std::string EscapeLatex(const std::string& s) {
   return out;
 }
 
-std::string QubitLabel(const QubitCoordinates& q) {
-  std::ostringstream oss;
-  oss << "$(";
-  for (std::size_t i = 0; i < q.size(); ++i) {
-    if (i) {
-      oss << ",";
-    }
-    oss << q[i];
-  }
-  oss << ")$";
-  return oss.str();
-}
-
-std::vector<QubitCoordinates> CollectSortedQubits(const std::vector<std::vector<CircuitLayout>>& batches) {
-  std::set<QubitCoordinates, QubitWireOrderLess> qs;
-  for (const auto& batch : batches) {
-    for (const auto& layout : batch) {
-      for (const auto& cycle : layout) {
-        for (const auto& [op, qubits] : cycle) {
-          (void)(op);
-          for (const auto& q : qubits) {
-            qs.insert(q);
-          }
-        }
-      }
-    }
-  }
-  return std::vector<QubitCoordinates>(qs.begin(), qs.end());
-}
-
-std::map<QubitCoordinates, std::size_t> WireRowMap(const std::vector<QubitCoordinates>& sorted) {
-  std::map<QubitCoordinates, std::size_t> m;
-  for (std::size_t i = 0; i < sorted.size(); ++i) {
-    m[sorted[i]] = i;
-  }
-  return m;
-}
-
-InstructionCycle MergeAtDepth(const std::vector<CircuitLayout>& batch, std::size_t depth) {
-  InstructionCycle merged;
-  for (const auto& layout : batch) {
-    if (depth >= layout.size()) {
-      continue;
-    }
-    const auto& cycle = layout[depth];
-    for (const auto& [op, qubits] : cycle) {
-      auto& slot = merged[op];
-      slot.insert(slot.end(), qubits.begin(), qubits.end());
-    }
-  }
-  return merged;
-}
-
 std::size_t MaxDepth(const std::vector<CircuitLayout>& batch) {
   std::size_t d = 0;
   for (const auto& layout : batch) {
@@ -1045,575 +1091,17 @@ std::size_t MaxDepth(const std::vector<CircuitLayout>& batch) {
   return d;
 }
 
-int ApproximateVisibleLatexChars(const std::string& s) {
-  int visible = 0;
-  for (std::size_t i = 0; i < s.size(); ++i) {
-    const char c = s[i];
-    if (c == '\\') {
-      std::size_t j = i + 1;
-      while (j < s.size() && std::isalpha(static_cast<unsigned char>(s[j])) != 0) {
-        ++j;
-      }
-      i = ((j > i + 1) ? (j - 1) : i);
-      continue;
-    }
-    if (c == '{' || c == '}' || c == '^' || c == '_') {
-      continue;
-    }
-    ++visible;
-  }
-  return std::max(visible, 1);
-}
-
-std::string GatePrefixWithAdaptiveWidth(
-    const std::string& label,
-    const std::string& styleName,
-    double baseWidthEm,
-    double heightEm) {
-  const int visibleChars = ApproximateVisibleLatexChars(label);
-  const double widthFromText = 0.62 * visibleChars + 0.95;
-  const double widthEm = std::max(baseWidthEm, widthFromText);
-  std::ostringstream oss;
-  oss << "\\gate[disable auto height";
-  if (!styleName.empty()) {
-    oss << ",style=" << styleName;
-  }
-  oss << "][" << widthEm << "em][" << heightEm << "em]";
-  return oss.str();
-}
-
-std::string IdealGateBody(const std::string& op) {
-  if (op == "H") {
-    return "H";
-  }
-  if (op == "X" || op == "Y" || op == "Z") {
-    return op;
-  }
-  if (op == "CNOT") {
-    return "\\mathrm{CNOT}";
-  }
-  if (op == "I") {
-    return "\\mathrm{I}";
-  }
-  if (op.size() >= 2 && op[0] == 'M') {
-    return "\\mathrm{" + EscapeLatex(op) + "}";
-  }
-  return "\\mathrm{" + EscapeLatex(op) + "}";
-}
-
-Column MakeFaultColumn(
-    std::uint64_t noisyIdx,
-    int slot,
-    const SampledFaultConfiguration& faults,
-    const std::vector<std::pair<CircuitLocation, uint8_t>>& encodedLocalizedSchedule,
-    const std::map<QubitCoordinates, std::size_t>& wireRow,
-    std::size_t numWires) {
-  Column col(numWires, "\\qw ");
-  const auto cycleFaultConfigurationIt = faults.find(noisyIdx);
-  if (cycleFaultConfigurationIt == faults.end()) {
-    return col;
-  }
-
-  const auto& cycleFaults =
-      ((slot == 0) ? cycleFaultConfigurationIt->second.first : cycleFaultConfigurationIt->second.second);
-  const auto& labelTable = GetSerializedFaultOperationLabelTable();
-
-  for (std::size_t faultIndex = 0; faultIndex < cycleFaults.first.size(); ++faultIndex) {
-    const auto& circuitLocation = encodedLocalizedSchedule[cycleFaults.first[faultIndex]].first;
-    const std::string body = EscapeLatex(labelTable[cycleFaults.second[faultIndex]]);
-    const std::string gatePrefix = GatePrefixWithAdaptiveWidth(body, "faultgate", 1.0, 0.95);
-    for (const auto& q : circuitLocation.qubits) {
-      if (!wireRow.contains(q)) {
-        continue;
-      }
-      const std::size_t r = wireRow.at(q);
-      col[r] = gatePrefix + "{" + body + "} ";
-    }
-  }
-  return col;
-}
-
-std::vector<IdealPlacedOperation> FlattenCycleOperations(
-    const InstructionCycle& cycle,
-    const std::map<QubitCoordinates, std::size_t>& wireRow) {
-  std::vector<IdealPlacedOperation> placed;
-  std::vector<std::string> opOrder;
-  opOrder.reserve(cycle.size());
-  for (const auto& [op, _] : cycle) {
-    opOrder.push_back(op);
-  }
-  std::sort(opOrder.begin(), opOrder.end());
-
-  for (const std::string& op : opOrder) {
-    const auto& qubits = cycle.at(op);
-    if (TWO_QUBIT_OPERATIONS.contains(op) && qubits.size() >= 2) {
-      for (std::size_t k = 0; k + 1 < qubits.size(); k += 2) {
-        const auto& q0 = qubits[k];
-        const auto& q1 = qubits[k + 1];
-        if (!wireRow.contains(q0) || !wireRow.contains(q1)) {
-          continue;
-        }
-        IdealPlacedOperation gate;
-        gate.op = op;
-        gate.isTwoQubit = true;
-        gate.rowA = wireRow.at(q0);
-        gate.rowB = wireRow.at(q1);
-        gate.spanMin = std::min(gate.rowA, gate.rowB);
-        gate.spanMax = std::max(gate.rowA, gate.rowB);
-        placed.push_back(std::move(gate));
-      }
-      continue;
-    }
-    for (const auto& q : qubits) {
-      if (!wireRow.contains(q)) {
-        continue;
-      }
-      IdealPlacedOperation gate;
-      gate.op = op;
-      gate.rowA = wireRow.at(q);
-      gate.rowB = gate.rowA;
-      gate.spanMin = gate.rowA;
-      gate.spanMax = gate.rowA;
-      gate.isTwoQubit = false;
-      placed.push_back(std::move(gate));
-    }
-  }
-  return placed;
-}
-
-bool OverlapsRange(std::size_t loA, std::size_t hiA, std::size_t loB, std::size_t hiB) {
-  return std::max(loA, loB) <= std::min(hiA, hiB);
-}
-
-bool CanPlaceWithoutConflict(
-    const IdealPlacedOperation& gate,
-    const std::vector<IdealPlacedOperation>& columnOps,
-    const std::vector<char>& occupiedRows) {
-  if (occupiedRows[gate.rowA] != 0) {
-    return false;
-  }
-  if (occupiedRows[gate.rowB] != 0) {
-    return false;
-  }
-  for (const auto& existing : columnOps) {
-    if (existing.isTwoQubit && gate.isTwoQubit &&
-        OverlapsRange(existing.spanMin, existing.spanMax, gate.spanMin, gate.spanMax)) {
-      return false;
-    }
-    if (existing.isTwoQubit && !gate.isTwoQubit && gate.rowA >= existing.spanMin && gate.rowA <= existing.spanMax) {
-      return false;
-    }
-    if (!existing.isTwoQubit && gate.isTwoQubit && existing.rowA >= gate.spanMin && existing.rowA <= gate.spanMax) {
-      return false;
-    }
-  }
-  return true;
-}
-
-Column RenderIdealColumn(const std::vector<IdealPlacedOperation>& columnOps, std::size_t numWires) {
-  Column col(numWires, "\\qw ");
-  for (const auto& gate : columnOps) {
-    if (gate.isTwoQubit) {
-      const std::size_t controlRow = gate.rowA;
-      const std::size_t targetRow = gate.rowB;
-      const auto span = static_cast<std::ptrdiff_t>(targetRow) - static_cast<std::ptrdiff_t>(controlRow);
-      if ((gate.op == "CNOT" || gate.op == "CX") && span != 0) {
-        col[controlRow] = "\\ctrl{" + std::to_string(span) + "} ";
-        col[targetRow] = "\\targ{} ";
-      } else if (gate.op == "SWAP" && span != 0) {
-        const std::size_t rowLo = std::min(gate.rowA, gate.rowB);
-        const std::size_t rowHi = std::max(gate.rowA, gate.rowB);
-        const std::size_t swapSpan = rowHi - rowLo;
-        col[rowLo] = "\\swap{" + std::to_string(swapSpan) + "} ";
-        col[rowHi] = "\\targX{} ";
-      } else if ((gate.op == "CY" || gate.op == "CZ") && span != 0) {
-        const std::string targetBody = ((gate.op == "CY") ? "Y" : "Z");
-        col[controlRow] = "\\ctrl{" + std::to_string(span) + "} ";
-        const std::string gatePrefix = GatePrefixWithAdaptiveWidth("\\Fsglabel{" + targetBody + "}", "", 0.95, 0.92);
-        col[targetRow] = gatePrefix + "{\\Fsglabel{" + targetBody + "}} ";
-      } else {
-        const std::string gateBody = "\\Fsglabel{" + IdealGateBody(gate.op) + "}";
-        const std::string gatePrefix = GatePrefixWithAdaptiveWidth(gateBody, "", 0.95, 0.92);
-        col[gate.rowA] = gatePrefix + "{" + gateBody + "} ";
-        col[gate.rowB] = gatePrefix + "{" + gateBody + "} ";
-      }
-      continue;
-    }
-    const std::string gateBody = "\\Fsglabel{" + IdealGateBody(gate.op) + "}";
-    const std::string gatePrefix = GatePrefixWithAdaptiveWidth(gateBody, "", 0.95, 0.92);
-    col[gate.rowA] = gatePrefix + "{" + gateBody + "} ";
-  }
-  return col;
-}
-
-std::vector<Column> MakeIdealColumns(
-    const InstructionCycle& cycle,
-    const std::map<QubitCoordinates, std::size_t>& wireRow,
-    std::size_t numWires) {
-  const auto gates = FlattenCycleOperations(cycle, wireRow);
-  if (gates.empty()) {
-    return {Column(numWires, "\\qw ")};
-  }
-
-  std::vector<std::vector<IdealPlacedOperation>> packedColumns;
-  std::vector<std::vector<char>> packedOccupied;
-  for (const auto& gate : gates) {
-    bool placed = false;
-    for (std::size_t ci = 0; ci < packedColumns.size(); ++ci) {
-      if (!CanPlaceWithoutConflict(gate, packedColumns[ci], packedOccupied[ci])) {
-        continue;
-      }
-      packedColumns[ci].push_back(gate);
-      packedOccupied[ci][gate.rowA] = 1;
-      packedOccupied[ci][gate.rowB] = 1;
-      placed = true;
-      break;
-    }
-    if (!placed) {
-      packedColumns.push_back({gate});
-      std::vector<char> occupied(numWires, 0);
-      occupied[gate.rowA] = 1;
-      occupied[gate.rowB] = 1;
-      packedOccupied.push_back(std::move(occupied));
-    }
-  }
-
-  std::vector<Column> rendered;
-  rendered.reserve(packedColumns.size());
-  for (const auto& packed : packedColumns) {
-    rendered.push_back(RenderIdealColumn(packed, numWires));
-  }
-  return rendered;
-}
-
-Column MakeConceptualNoiseColumn(
-    std::uint64_t globalTime,
-    const std::vector<ConceptualNoiseSite>& sites,
-    const std::map<QubitCoordinates, std::size_t>& wireRow,
-    std::size_t numWires,
-    const NoisePlacement placement) {
-  Column col(numWires, "\\qw ");
-  for (const auto& site : sites) {
-    const auto& loc = site.location;
-    if (loc.cycleIndex != globalTime) {
-      continue;
-    }
-    if (site.placement != placement) {
-      continue;
-    }
-    for (const auto& q : loc.qubits) {
-      if (!wireRow.contains(q)) {
-        continue;
-      }
-      const std::size_t r = wireRow.at(q);
-      const std::string gateBody = "\\Fsglabel{" + site.label + "}";
-      const std::string gatePrefix = GatePrefixWithAdaptiveWidth(gateBody, "fsnoisechannel", 1.08, 0.98);
-      col[r] = gatePrefix + "{" + gateBody + "} ";
-    }
-  }
-  return col;
-}
-
-bool ColumnHasConceptualNoise(const Column& col) {
-  constexpr std::string_view needle = "fsnoisechannel";
-  for (const auto& cell : col) {
-    if (cell.find(needle) != std::string::npos) {
-      return true;
-    }
-  }
-  return false;
-}
-
-bool ColumnIsQuietWireOnly(const Column& col) {
-  constexpr std::string_view qwCellPrefix = "\\qw ";
-  for (const auto& cell : col) {
-    if (cell != qwCellPrefix) {
-      return false;
-    }
-  }
-  return true;
-}
-
-void AppendSliceToColumn(Column& sliceColumn, std::uint64_t sliceLabelAfterTimestep) {
-  (void)(sliceLabelAfterTimestep);
-  const std::string slice = "\\slice{} ";
-  sliceColumn[0] += slice;
-}
-
-int TryPdflatex(const std::filesystem::path& texPath) {
-  const auto dir = std::filesystem::absolute(texPath.parent_path());
-  const auto fname = texPath.filename().string();
-  const std::filesystem::path pdfPath = dir / (texPath.stem().string() + ".pdf");
-  RenderScratch scratch;
-  const std::string cmdBase = "cd " + NativeCircuitPdfQuote(dir) +
-      " && TMPDIR=" + NativeCircuitPdfQuote(scratch.directory) +
-      " pdflatex -interaction=nonstopmode -halt-on-error -output-directory=" +
-      NativeCircuitPdfQuote(scratch.directory) + " " + NativeCircuitPdfQuote(fname);
-  (void)RunShellCommand(cmdBase + " >/dev/null 2>&1");
-  const auto status = RunShellCommand(cmdBase + " >/dev/null 2>&1");
-  const auto rendered = scratch.directory / pdfPath.filename();
-  if (status == 0 && std::filesystem::exists(rendered)) {
-    RenderScratch::Publish(rendered, pdfPath);
-    return 0;
-  }
-  const auto log = scratch.directory / (texPath.stem().string() + ".log");
-  if (std::filesystem::exists(log)) {
-    RenderScratch::Publish(log, dir / log.filename());
-  }
-  return 1;
-}
-
-std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesErrorCorrectionCodeBase(
-    const std::vector<std::vector<CircuitLayout>>& encoded,
-    bool noisyObservables) {
-  std::vector<std::vector<CircuitLayout>> batches;
-  std::size_t ending = encoded.size();
-  if (noisyObservables && ending > 0) {
-    ending--;
-  }
-  for (std::size_t c = 0; c < ending; ++c) {
-    batches.push_back(encoded[c]);
-  }
-  if (noisyObservables && !encoded.empty()) {
-    batches.push_back(encoded.back());
-  }
-  return batches;
-}
-
-std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesNone(
-    const std::vector<std::vector<CircuitLayout>>& encoded,
-    bool noisyInitalization,
-    bool noisyObservables) {
-  std::vector<std::vector<CircuitLayout>> batches;
-  std::size_t ending = encoded.size();
-  if (noisyObservables && ending > 0) {
-    ending--;
-  }
-  std::size_t start = 0;
-  if (noisyInitalization && !encoded.empty()) {
-    batches.push_back({encoded[0][0]});
-    start = 1;
-  }
-  for (std::size_t s = start; s < ending; ++s) {
-    batches.push_back({encoded[s][0]});
-  }
-  if (noisyObservables && !encoded.empty()) {
-    batches.push_back({encoded.back()[0]});
-  }
-  return batches;
-}
-
-std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesCliNR(
-    const std::vector<std::vector<CircuitLayout>>& encoded,
-    bool noisyInitalization,
-    std::size_t numSubcircuits,
-    const CircuitLayout& swapCircuit) {
-  std::vector<std::vector<CircuitLayout>> batches;
-  std::size_t idx = 0;
-  if (noisyInitalization) {
-    if (idx < encoded.size()) {
-      batches.push_back({encoded[idx][0]});
-      ++idx;
-    }
-  }
-  for (std::size_t r = 0; r < numSubcircuits; ++r) {
-    for (std::size_t step = 0; step < 4; ++step) {
-      if (idx < encoded.size()) {
-        batches.push_back({encoded[idx][0]});
-        ++idx;
-      }
-    }
-    if (!swapCircuit.empty()) {
-      batches.push_back({swapCircuit});
-    }
-  }
-  return batches;
-}
-
-void ExportCircuitDiagram(const CircuitDiagramExportParams& params) {
-  // Standalone exports are caller-directed and independent of runtime verbosity.
-  if (!params.encodedCircuit) {
-    return;
-  }
-
-  std::vector<std::vector<CircuitLayout>> batches = params.evolveBatches;
-  if (batches.empty() && params.mode == CircuitDiagramMode::Conceptual) {
-    batches = BuildEvolveBatchesErrorCorrectionCodeBase(*params.encodedCircuit, false);
-    if (batches.empty()) {
-      batches = BuildEvolveBatchesNone(*params.encodedCircuit, false, false);
-    }
-  }
-  if (batches.empty()) {
-    return;
-  }
-
-  const SampledFaultConfiguration emptyFaults;
-  const SampledFaultConfiguration& faults =
-      ((params.mode == CircuitDiagramMode::FaultTrial && params.faultConfiguration) ? *params.faultConfiguration
-                                                                                    : emptyFaults);
-  const std::vector<std::pair<CircuitLocation, uint8_t>> emptySchedule;
-  const std::vector<std::pair<CircuitLocation, uint8_t>>& encodedLocalizedSchedule =
-      ((params.mode == CircuitDiagramMode::FaultTrial && params.encodedLocalizedSchedule)
-           ? *params.encodedLocalizedSchedule
-           : emptySchedule);
-
-  const std::vector<QubitCoordinates> wires = CollectSortedQubits(batches);
-  if (wires.empty()) {
-    return;
-  }
-  const std::map<QubitCoordinates, std::size_t> wireRow = WireRowMap(wires);
-  const std::size_t numWires = wires.size();
-
-  std::size_t totalTimesteps = 0;
-  for (const auto& batch : batches) {
-    totalTimesteps += MaxDepth(batch);
-  }
-
-  std::vector<Column> columns;
-  std::uint64_t noisyIdx = 0;
-  std::uint64_t globalTime = 0;
-
-  for (const auto& batch : batches) {
-    const std::size_t maxD = MaxDepth(batch);
-    for (std::size_t depth = 0; depth < maxD; ++depth) {
-      const InstructionCycle merged = MergeAtDepth(batch, depth);
-      const bool hasMoreTimesteps = (globalTime + 1u < totalTimesteps);
-      if (params.mode == CircuitDiagramMode::FaultTrial) {
-        Column preFault = MakeFaultColumn(noisyIdx, 0, faults, encodedLocalizedSchedule, wireRow, numWires);
-        if (!ColumnIsQuietWireOnly(preFault)) {
-          columns.push_back(std::move(preFault));
-        }
-        const auto idealColumns = MakeIdealColumns(merged, wireRow, numWires);
-        columns.insert(columns.end(), idealColumns.begin(), idealColumns.end());
-        const std::size_t lastIdealIdx = columns.size() - 1;
-        Column postFault = MakeFaultColumn(noisyIdx, 1, faults, encodedLocalizedSchedule, wireRow, numWires);
-        const bool havePostFault = (!ColumnIsQuietWireOnly(postFault));
-        if (havePostFault) {
-          columns.push_back(std::move(postFault));
-        }
-        if (!faults.empty()) {
-          noisyIdx++;
-        }
-        globalTime++;
-        if (hasMoreTimesteps) {
-          if (havePostFault) {
-            AppendSliceToColumn(columns.back(), globalTime);
-          } else {
-            AppendSliceToColumn(columns[lastIdealIdx], globalTime);
-          }
-        }
-        continue;
-      }
-      {
-        Column preNoise = MakeConceptualNoiseColumn(
-            globalTime, params.conceptualNoiseSites, wireRow, numWires, NoisePlacement::before);
-        if (ColumnHasConceptualNoise(preNoise)) {
-          columns.push_back(std::move(preNoise));
-        }
-        const auto idealColumns = MakeIdealColumns(merged, wireRow, numWires);
-        columns.insert(columns.end(), idealColumns.begin(), idealColumns.end());
-        const std::size_t lastIdealColIdx = columns.size() - 1;
-        Column postNoise = MakeConceptualNoiseColumn(
-            globalTime, params.conceptualNoiseSites, wireRow, numWires, NoisePlacement::after);
-        if (ColumnHasConceptualNoise(postNoise)) {
-          columns.push_back(std::move(postNoise));
-        }
-        globalTime++;
-        if (hasMoreTimesteps) {
-          if (!columns.empty() && ColumnHasConceptualNoise(columns.back())) {
-            AppendSliceToColumn(columns.back(), globalTime);
-          } else {
-            AppendSliceToColumn(columns[lastIdealColIdx], globalTime);
-          }
-        }
-      }
-    }
-  }
-
-  std::ostringstream doc;
-  doc << "\\documentclass[tikz,border=10pt]{standalone}\n";
-  doc << "\\usepackage{amsmath}\n";
-  doc << "\\usepackage{tikz}\n";
-  doc << "\\usetikzlibrary{decorations.pathmorphing}\n";
-  doc << "\\usepackage{xcolor}\n";
-  doc << "\\usepackage{quantikz}\n";
-  WriteLatexTheme(doc, params.darkMode);
-  doc << "\\newcommand{\\Fsglabel}[1]{\\ensuremath{\\vphantom{\\widetilde{\\mathcal{G}}^{(A)}}#1}}\n";
-  doc << "\\tikzset{faultgate/.style={fill=red!20!fsBackground,draw=red,line width=0.6pt}}\n";
-  doc << "\\tikzset{fsnoisechannel/"
-         ".style={operator,fill=yellow!8!fsBackground,draw=fsForeground!72!fsBackground,text=fsForeground,"
-         "inner xsep=2.5pt,inner ysep=1.8pt,minimum width=2.0em,"
-         "decorate,decoration={zigzag,segment length=0.055cm,amplitude=0.012cm}}}\n";
-  doc << "\\tikzset{operator/.append style={draw=fsForeground,fill=fsBackground,text=fsForeground,inner "
-         "xsep=1.5pt,inner ysep=1.2pt,minimum width=0pt}}\n";
-  doc << "\\tikzset{slice/.append style={densely dashed,thin,fsGrid}}\n";
-  doc << "\\begin{document}\n";
-
-  constexpr std::size_t maxColumnsPerQuantikz = 32;
-  for (std::size_t chunkStart = 0; chunkStart < columns.size();) {
-    std::size_t chunkEnd = std::min(chunkStart + maxColumnsPerQuantikz, columns.size());
-    while (chunkEnd < columns.size() && chunkEnd > chunkStart + 1 &&
-           columns[chunkEnd - 1][0].find("\\slice") != std::string::npos) {
-      --chunkEnd;
-    }
-    if (chunkStart != 0) {
-      doc << "\\par\\vspace{0.8em}\n";
-    }
-    doc << "\\begin{quantikz}[row sep=0.30cm,column sep=0.44cm,thin lines,color=fsForeground,background "
-           "color=fsBackground,every node/.append style={text=fsForeground},"
-           "slice style={densely dashed,thin,fsGrid},"
-           "slice label style={text=fsForeground,font=\\scriptsize,inner sep=4pt,text depth=1.5pt}]\n";
-
-    for (std::size_t r = 0; r < numWires; ++r) {
-      doc << "\\lstick{" << QubitLabel(wires[r]) << "} & ";
-      for (std::size_t ci = chunkStart; ci < chunkEnd; ++ci) {
-        doc << columns[ci][r];
-        if (ci + 1 < chunkEnd) {
-          doc << " & ";
-        }
-      }
-      if (r + 1 < numWires) {
-        doc << " \\\\\n";
-      } else {
-        doc << "\n";
-      }
-    }
-
-    doc << "\\end{quantikz}\n";
-    chunkStart = chunkEnd;
-  }
-  doc << "\\end{document}\n";
-
-  std::filesystem::create_directories(params.outputTex.parent_path());
-  std::ofstream out(params.outputTex);
-  if (!out.is_open()) {
-    return;
-  }
-  out << doc.str();
-  out.close();
-
-  if (params.tryCompilePdf) {
-    const int code = TryPdflatex(params.outputTex);
-    if (code != 0 && !Quiet()) {
-      std::cerr << "ExportCircuitDiagram: pdflatex failed for " << params.outputTex << "\n";
-    }
-  }
-}
-
-////////////////////////////////////////////////////////////
-/// @brief The generated coordinate system accepted by the direct compositor.
-////////////////////////////////////////////////////////////
-const std::string pictureStart =
-    "\\begin{tikzpicture}[x=1.1cm,y=-0.95cm,every node/.style={font=\\scriptsize,text=fsForeground},draw=fsForeground]";
-
 double CircuitPdfCoordinate(const std::string& value, bool horizontal) {
-  const double basis = (horizontal ? 2051159.0 : -1771440.0);
-  return std::round(std::round(std::stod(value) * 65536.0) * basis / 65536.0) / 65536.0;
+  const double basis = (horizontal ? CIRCUIT_PDF_HORIZONTAL_BASIS : CIRCUIT_PDF_VERTICAL_BASIS);
+  return std::round(
+             std::round(ParseFloatingPoint(value, "CircuitPdfCoordinate") * TEX_SCALED_POINTS_PER_POINT) * basis /
+             TEX_SCALED_POINTS_PER_POINT) /
+      TEX_SCALED_POINTS_PER_POINT;
 }
 
 void CircuitPdfWriteFaultOutline(std::ostream& out, double width, double height) {
-  const auto w = static_cast<std::int64_t>(std::llround(width * 65536));
-  const auto h = static_cast<std::int64_t>(std::llround(height * 65536));
+  const auto w = static_cast<std::int64_t>(std::llround(width * TEX_SCALED_POINTS_PER_POINT));
+  const auto h = static_cast<std::int64_t>(std::llround(height * TEX_SCALED_POINTS_PER_POINT));
   const std::int64_t verticalFirstEdgeLengths[] = {std::abs(h), std::abs(w), std::abs(h), std::abs(w)};
   const int dx[] = {0, ((w >= 0) ? 1 : -1), 0, ((w >= 0) ? -1 : 1)};
   const int dy[] = {((h >= 0) ? 1 : -1), 0, ((h >= 0) ? -1 : 1), 0};
@@ -1624,7 +1112,7 @@ void CircuitPdfWriteFaultOutline(std::ostream& out, double width, double height)
   const auto total = 2 * (std::abs(w) + std::abs(h));
   std::int64_t edgeStart = 0;
   int edge = 0;
-  const auto point = [&](std::int64_t px, std::int64_t py) {
+  const auto Point = [&](std::int64_t px, std::int64_t py) {
     out << "\\pgfpathlineto{\\pgfqpoint{" << px << "sp}{" << py << "sp}}";
   };
   out << "\\draw[draw=red!80!black,fill=red!8!fsBackground] (0pt,0pt) \\pgfextra{";
@@ -1635,33 +1123,35 @@ void CircuitPdfWriteFaultOutline(std::ostream& out, double width, double height)
     }
     const auto offset = distance - edgeStart + quarter;
     const auto normal = ((distance / half) % 2 ? -amplitude : amplitude);
-    point(x[edge] + dx[edge] * offset - dy[edge] * normal, y[edge] + dy[edge] * offset + dx[edge] * normal);
+    Point(x[edge] + dx[edge] * offset - dy[edge] * normal, y[edge] + dy[edge] * offset + dx[edge] * normal);
   }
   if (distance < total) {
     while (edge < 3 && distance >= edgeStart + verticalFirstEdgeLengths[edge]) {
       edgeStart += verticalFirstEdgeLengths[edge++];
     }
-    point(x[edge] + dx[edge] * (distance - edgeStart), y[edge] + dy[edge] * (distance - edgeStart));
+    Point(x[edge] + dx[edge] * (distance - edgeStart), y[edge] + dy[edge] * (distance - edgeStart));
   }
-  point(0, 0);
+  Point(0, 0);
   out << "};\n";
 }
 
 std::string CircuitPdfComposePage(
     std::string_view source,
     std::map<std::pair<std::string, std::string>, std::size_t>& symbols) {
-  if (!source.starts_with(pictureStart + "\n") || !source.ends_with("\\end{tikzpicture}")) {
+  if (!source.starts_with(CIRCUIT_PICTURE_START + "\n") || !source.ends_with("\\end{tikzpicture}")) {
     return {};
   }
   std::string body(source.substr(
-      pictureStart.size() + 1, source.size() - pictureStart.size() - 1 - std::string("\\end{tikzpicture}").size()));
+      CIRCUIT_PICTURE_START.size() + 1,
+      source.size() - CIRCUIT_PICTURE_START.size() - 1 - std::string("\\end{tikzpicture}").size()));
   const std::string beginWires = "\\begin{pgfonlayer}{wires}\n", endWires = "\\end{pgfonlayer}";
   const auto first = body.find(beginWires);
   const auto last = body.find(endWires);
   if (first == std::string::npos || last == std::string::npos || last < first) {
     return {};
   }
-  // The source emits live wires last, but PGF places that layer behind all glyphs.
+  // The source emits live wires last, but the Portable Graphics Format (PGF) system beneath TikZ places that layer
+  // behind all glyphs.
   auto wires = body.substr(first + beginWires.size(), last - first - beginWires.size());
   // Adjacent live-wire strokes have one style and no overlapping segments.
   // Combine their paths without changing the background layer or wire endpoints.
@@ -1721,7 +1211,7 @@ std::string CircuitPdfComposePage(
       "double=fsBackground,double distance=0.6pt,line width=0.6pt,blue!60!black,preaction={draw=fsBackground,line "
       "width=2.6pt}";
   std::map<std::string, std::pair<std::string, std::string>> anchors;
-  const auto resolve = [&](const std::string& text) -> std::pair<std::string, std::string> {
+  const auto Resolve = [&](const std::string& text) -> std::pair<std::string, std::string> {
     std::smatch match;
     if (!std::regex_match(text, match, point)) {
       return {};
@@ -1729,8 +1219,10 @@ std::string CircuitPdfComposePage(
     if (match[1].matched) {
       std::ostringstream x;
       std::ostringstream y;
-      x << std::fixed << std::setprecision(8) << CircuitPdfCoordinate(match[1], true) << "pt";
-      y << std::fixed << std::setprecision(8) << CircuitPdfCoordinate(match[2], false) << "pt";
+      x << std::fixed << std::setprecision(CIRCUIT_PDF_COORDINATE_DIGITS) << CircuitPdfCoordinate(match[1], true)
+        << "pt";
+      y << std::fixed << std::setprecision(CIRCUIT_PDF_COORDINATE_DIGITS) << CircuitPdfCoordinate(match[2], false)
+        << "pt";
       return {x.str(), y.str()};
     }
     const auto key = match[3].str() + (match[4].matched ? "." + match[4].str() : "");
@@ -1738,7 +1230,7 @@ std::string CircuitPdfComposePage(
     return ((it == anchors.end()) ? std::pair<std::string, std::string>{} : it->second);
   };
   std::ostringstream commands;
-  commands << std::fixed << std::setprecision(8) << "\\FSBegin%\n";
+  commands << std::fixed << std::setprecision(CIRCUIT_PDF_COORDINATE_DIGITS) << "\\FSBegin%\n";
   std::istringstream input(body);
   std::string line;
   while (std::getline(input, line)) {
@@ -1785,8 +1277,8 @@ std::string CircuitPdfComposePage(
           "draw=red!80!black,fill=red!8!fsBackground,decorate,decoration={zigzag,segment length=3pt,amplitude=0.6pt}") {
         CircuitPdfWriteFaultOutline(artwork, width, height);
       } else {
-        artwork << std::fixed << std::setprecision(8) << "\\draw[" << match[1] << "] (0pt,0pt) rectangle (" << width
-                << "pt," << height << "pt);\n";
+        artwork << std::fixed << std::setprecision(CIRCUIT_PDF_COORDINATE_DIGITS) << "\\draw[" << match[1]
+                << "] (0pt,0pt) rectangle (" << width << "pt," << height << "pt);\n";
       }
       const auto [entry, inserted] = symbols.try_emplace(std::pair{std::string{}, artwork.str()}, symbols.size());
       (void)inserted;
@@ -1802,17 +1294,18 @@ std::string CircuitPdfComposePage(
                << CircuitPdfCoordinate(match[4], false) << "pt}%\n";
       if (match[2].matched) {
         for (const std::string anchor : {"north", "south", "east", "west"}) {
-          const auto expression = [&](bool x) {
+          const auto Expression = [&](bool x) {
             std::ostringstream value;
-            value << "\\dimexpr" << std::fixed << std::setprecision(8) << CircuitPdfCoordinate(match[(x ? 3 : 4)], x)
-                  << "pt+\\csname sa" << entry->second << anchor << (x ? 'x' : 'y') << "\\endcsname\\relax";
+            value << "\\dimexpr" << std::fixed << std::setprecision(CIRCUIT_PDF_COORDINATE_DIGITS)
+                  << CircuitPdfCoordinate(match[(x ? 3 : 4)], x) << "pt+\\csname sa" << entry->second << anchor
+                  << (x ? 'x' : 'y') << "\\endcsname\\relax";
             return value.str();
           };
-          anchors[match[2].str() + "." + anchor] = {expression(true), expression(false)};
+          anchors[match[2].str() + "." + anchor] = {Expression(true), Expression(false)};
         }
       }
     } else if (line.starts_with("\\coordinate ") && std::regex_match(line, match, coordinate)) {
-      const auto position = resolve("(" + match[2].str() + ")");
+      const auto position = Resolve("(" + match[2].str() + ")");
       if (position.first.empty()) {
         return {};
       }
@@ -1826,7 +1319,7 @@ std::string CircuitPdfComposePage(
       const auto color =
           (attributes.starts_with("densely dashed,") ? "fsGrid" : attributes.substr(0, attributes.find(',')));
       std::ostringstream drawing;
-      drawing << std::fixed << std::setprecision(8) << "q 0.39850560 w ";
+      drawing << std::fixed << std::setprecision(CIRCUIT_PDF_COORDINATE_DIGITS) << "q 0.39850560 w ";
       if (attributes.find("densely dashed") != std::string::npos) {
         drawing << "[2.98879203 1.99252802] 0 d ";
       } else if (attributes.find("dashed") != std::string::npos) {
@@ -1859,7 +1352,7 @@ std::string CircuitPdfComposePage(
         if ((!separator.empty() && separator != "--") || (!count && !separator.empty())) {
           return {};
         }
-        const auto [x, y] = resolve(token);
+        const auto [x, y] = Resolve(token);
         if (x.empty()) {
           return {};
         }
@@ -1909,19 +1402,19 @@ std::string NormalizeCircuitPage(std::string_view page) {
   normalized.reserve(page.size());
   std::size_t copied = 0;
   std::size_t search = 0;
-  const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+  const auto IsDigit = [](char c) { return c >= '0' && c <= '9'; };
   while ((search = page.find("(g", search)) != std::string_view::npos) {
     const auto begin = search;
     search += 2;
     auto end = search;
-    while (end < page.size() && digit(page[end])) {
+    while (end < page.size() && IsDigit(page[end])) {
       ++end;
     }
     if (end == search || end == page.size() || page[end++] != 'q') {
       continue;
     }
     const auto firstDigit = end;
-    while (end < page.size() && digit(page[end])) {
+    while (end < page.size() && IsDigit(page[end])) {
       ++end;
     }
     if (end == firstDigit || end == page.size() || (page[end] != '.' && page[end] != ')')) {
@@ -1970,7 +1463,7 @@ std::size_t WriteCircuitPdfBatch(
 \makeatletter
 )";
     for (const auto& [symbol, id] : symbols) {
-      out << "\\setbox\\symbolbox=\\hbox{" << pictureStart << '\n';
+      out << "\\setbox\\symbolbox=\\hbox{" << CIRCUIT_PICTURE_START << '\n';
       if (symbol.first.empty()) {
         out << symbol.second;
       } else {
@@ -2004,19 +1497,6 @@ std::size_t WriteCircuitPdfBatch(
   }
   out << "\\end{document}\n";
   return fast;
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Converts TeX points to PDF points.
-////////////////////////////////////////////////////////////
-constexpr double pointScale = 72.0 / 72.27;
-
-std::string NativeCircuitPdfQuote(const std::filesystem::path& path) {
-  std::string result = "'";
-  for (const char c : path.string()) {
-    result += ((c == '\'') ? "'\\''" : std::string(1, c));
-  }
-  return result + "'";
 }
 
 std::string NativeCircuitPdfReadFile(const std::filesystem::path& path) {
@@ -2147,14 +1627,18 @@ double NativeCircuitPdfDimension(const std::string& expression, const std::map<s
       value += sign * metrics.at(expression.substr(pos + 8, end - pos - 8));
       pos = end + 10;
     } else {
-      char* end = nullptr;
-      const double number = std::strtod(expression.c_str() + pos, &end);
-      if (end == expression.c_str() + pos ||
-          expression.substr(static_cast<std::size_t>(end - expression.c_str()), 2) != "pt") {
-        throw std::runtime_error("Unsupported generated PDF dimension: " + expression);
+      const auto unit = expression.find("pt", pos);
+      if (unit == std::string::npos) {
+        throw std::runtime_error("NativeCircuitPdfDimension: unsupported generated PDF dimension: " + expression);
+      }
+      double number = 0;
+      try {
+        number = ParseFloatingPoint(expression.substr(pos, unit - pos), "NativeCircuitPdfDimension");
+      } catch (const std::invalid_argument&) {
+        throw std::runtime_error("NativeCircuitPdfDimension: unsupported generated PDF dimension: " + expression);
       }
       value += sign * number;
-      pos = static_cast<std::size_t>(end - expression.c_str()) + 2;
+      pos = unit + 2;
     }
     sign = 1;
   }
@@ -2168,8 +1652,8 @@ std::string NativeCircuitPdfResolvePath(std::string text, const std::map<std::st
     if (end == std::string::npos) {
       throw std::runtime_error("Missing generated path coordinate.");
     }
-    const auto value =
-        std::to_string(NativeCircuitPdfDimension(text.substr(pos + 10, end - pos - 10), metrics) * pointScale);
+    const auto value = std::to_string(
+        NativeCircuitPdfDimension(text.substr(pos + 10, end - pos - 10), metrics) * TEX_TO_PDF_POINT_SCALE);
     text.replace(pos, end - pos + 1, value);
     pos += value.size();
   }
@@ -2236,10 +1720,11 @@ void NativeCircuitPdfStroke(cairo_t* context, const std::string& color, std::str
     } else if (token == "S") {
       cairo_stroke(context);
     } else {
-      std::size_t consumed = 0;
-      const double number = std::stod(token, &consumed);
-      if (consumed != token.size()) {
-        throw std::runtime_error("Unsupported generated PDF path token.");
+      double number = 0;
+      try {
+        number = ParseFloatingPoint(token, "NativeCircuitPdfStroke");
+      } catch (const std::invalid_argument&) {
+        throw std::runtime_error("NativeCircuitPdfStroke: unsupported generated PDF path token: " + token);
       }
       (inDash ? dash : operands).push_back(number);
     }
@@ -2280,7 +1765,7 @@ bool RenderNativeCircuitBatch(
   std::map<std::size_t, std::size_t> symbolPages;
   const std::regex form(R"(\\csname sf([0-9]+)\\endcsname\{\\the\\pdflastxform\})");
   for (auto it = std::sregex_iterator(header.begin(), header.end(), form); it != std::sregex_iterator(); ++it) {
-    symbolPages.try_emplace(std::stoull((*it)[1]), 0);
+    symbolPages.try_emplace(ParseUInt64((*it)[1], "RenderNativeCircuitBatch symbol identifier"), 0);
   }
   if (symbolPages.empty()) {
     return false;
@@ -2305,7 +1790,7 @@ bool RenderNativeCircuitBatch(
     if (!std::regex_search(definition, match, form)) {
       throw std::runtime_error("Missing circuit symbol identity.");
     }
-    definitions.emplace(std::stoull(match[1]), definition);
+    definitions.emplace(ParseUInt64(match[1], "RenderNativeCircuitBatch symbol identifier"), definition);
     cursor = end + definitionEnd.size();
   }
   common += header.substr(cursor);
@@ -2353,7 +1838,7 @@ bool RenderNativeCircuitBatch(
   // Chunk size controls work granularity independently of the number of parallel workers.
   std::vector<std::pair<std::vector<std::size_t>, std::vector<std::size_t>>> batches;
   for (const auto& [id, producer] : producers) {
-    if (batches.empty() || batches.back().first.size() == 16) {
+    if (batches.empty() || batches.back().first.size() == CIRCUIT_ATLAS_CHUNK_SYMBOLS) {
       batches.emplace_back();
     }
     batches.back().first.push_back(id);
@@ -2366,9 +1851,10 @@ bool RenderNativeCircuitBatch(
   std::atomic<double> latexWorkerSeconds{0};
   const double parseSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - parseStart).count();
   std::function<void()> publishReady;
-  const auto compile = [&] {
+  const auto Compile = [&] {
     try {
       const auto latexStart = std::chrono::steady_clock::now();
+      // par, not par_unseq: workers lock the symbol cache, run pdflatex and catch exceptions.
       std::for_each(std::execution::par, batches.begin(), batches.end(), [&](const auto& batch) {
         try {
           std::string newDefinitions;
@@ -2410,7 +1896,7 @@ bool RenderNativeCircuitBatch(
           }
           const auto compilerStart = std::chrono::steady_clock::now();
           const int status = RunShellCommand(
-              "cd " + NativeCircuitPdfQuote(*working) + " && TMPDIR=" + NativeCircuitPdfQuote(*working) +
+              "cd " + ShellPath(*working) + " && TMPDIR=" + ShellPath(*working) +
               " pdflatex -interaction=nonstopmode -halt-on-error atlas.tex >renderer.log 2>&1");
           latexWorkerSeconds.fetch_add(
               std::chrono::duration<double>(std::chrono::steady_clock::now() - compilerStart).count());
@@ -2430,7 +1916,13 @@ bool RenderNativeCircuitBatch(
           std::string name;
           std::string value;
           while (measured >> name >> value) {
-            fresh->metrics[name] = std::stod(value);
+            const auto points = (value.ends_with("pt") ? value.substr(0, value.size() - 2) : std::string{});
+            try {
+              fresh->metrics[name] = ParseFloatingPoint(points, "RenderNativeCircuitBatch atlas measurement");
+            } catch (const std::invalid_argument&) {
+              throw std::runtime_error(
+                  "RenderNativeCircuitBatch: unsupported circuit symbol atlas measurement: " + name + ' ' + value);
+            }
           }
           {
             const std::lock_guard lock(cacheMutex);
@@ -2489,7 +1981,8 @@ bool RenderNativeCircuitBatch(
   for (std::size_t i = 0; i < pages.size(); ++i) {
     for (auto it = std::sregex_iterator(pages[i].begin(), pages[i].end(), dependency); it != std::sregex_iterator();
          ++it) {
-      const auto id = std::stoull((*it)[1].matched ? (*it)[1].str() : (*it)[2].str());
+      const auto id =
+          ParseUInt64((*it)[1].matched ? (*it)[1].str() : (*it)[2].str(), "RenderNativeCircuitBatch symbol dependency");
       if (!requested.contains(id)) {
         throw std::runtime_error("Missing circuit symbol dependency.");
       }
@@ -2511,7 +2004,7 @@ bool RenderNativeCircuitBatch(
   // Metrics are fixed within the batch. Reuse resolved wire/grid coordinates,
   // but stroke directly into each page to preserve thin-line rasterization.
   std::map<std::string, std::string> geometry;
-  const auto preparePage = [&](std::size_t i) {
+  const auto PreparePage = [&](std::size_t i) {
     if (requestedFallback.contains(i)) {
       const auto page = requestedFallback.at(i).get();
       if (!documents.contains(page.atlas.get())) {
@@ -2524,7 +2017,7 @@ bool RenderNativeCircuitBatch(
           std::numeric_limits<double>::infinity(),
           -std::numeric_limits<double>::infinity(),
           -std::numeric_limits<double>::infinity()};
-      const auto point = [&](double x, double y) {
+      const auto Point = [&](double x, double y) {
         bounds[0] = std::min(bounds[0], x);
         bounds[1] = std::min(bounds[1], y);
         bounds[2] = std::max(bounds[2], x);
@@ -2536,19 +2029,22 @@ bool RenderNativeCircuitBatch(
         const auto args = NativeCircuitPdfArguments(line);
         if (line.starts_with("\\FSPoint")) {
           for (std::size_t a = 0; a < args.size(); a += 2) {
-            point(NativeCircuitPdfDimension(args[a], metrics), NativeCircuitPdfDimension(args[a + 1], metrics));
+            Point(NativeCircuitPdfDimension(args[a], metrics), NativeCircuitPdfDimension(args[a + 1], metrics));
           }
         } else if (line.starts_with("\\FSPlace")) {
           const auto id = args[0];
           const double x = NativeCircuitPdfDimension(args[1], metrics) + metrics.at("sx" + id),
                        y = NativeCircuitPdfDimension(args[2], metrics) + metrics.at("sy" + id);
-          point(x, y);
-          point(x + metrics.at("sw" + id), y + metrics.at("sh" + id));
+          Point(x, y);
+          Point(x + metrics.at("sw" + id), y + metrics.at("sh" + id));
         }
       }
       constexpr double leading = 3.33333;
       cairo_rectangle_t rectangle{
-          0, 0, (bounds[2] - bounds[0] + leading) * pointScale, (bounds[3] - bounds[1]) * pointScale};
+          0,
+          0,
+          (bounds[2] - bounds[0] + leading) * TEX_TO_PDF_POINT_SCALE,
+          (bounds[3] - bounds[1]) * TEX_TO_PDF_POINT_SCALE};
       pictures[i].reset(cairo_recording_surface_create(CAIRO_CONTENT_COLOR_ALPHA, &rectangle));
       NativeCircuitPdfContext context(cairo_create(pictures[i].get()), cairo_destroy);
       commands.clear();
@@ -2561,12 +2057,13 @@ bool RenderNativeCircuitBatch(
                        y = NativeCircuitPdfDimension(args[2], metrics) + metrics.at("sy" + id);
           NativeCircuitPdfPaint(
               context.get(),
-              artwork.at(std::stoull(id)).get(),
-              (leading + x - bounds[0]) * pointScale,
-              (bounds[3] - y - metrics.at("sh" + id)) * pointScale);
+              artwork.at(ParseUInt64(id, "RenderNativeCircuitBatch symbol placement")).get(),
+              (leading + x - bounds[0]) * TEX_TO_PDF_POINT_SCALE,
+              (bounds[3] - y - metrics.at("sh" + id)) * TEX_TO_PDF_POINT_SCALE);
         } else if (line.starts_with("\\FSLine")) {
           cairo_save(context.get());
-          cairo_translate(context.get(), (leading - bounds[0]) * pointScale, bounds[3] * pointScale);
+          cairo_translate(
+              context.get(), (leading - bounds[0]) * TEX_TO_PDF_POINT_SCALE, bounds[3] * TEX_TO_PDF_POINT_SCALE);
           cairo_scale(context.get(), 1, -1);
           if (args[0] == "fsWire" || args[0] == "fsGrid") {
             auto entry = geometry.find(args[1]);
@@ -2584,7 +2081,9 @@ bool RenderNativeCircuitBatch(
   };
   // Replay vector operations directly; importing the intermediate PDFs again
   // would repeatedly decode embedded fonts for every sampled execution.
-  const auto write = [&](const std::filesystem::path& path, const std::vector<std::size_t>& sequence, double border) {
+  const auto WriteDocument = [&](const std::filesystem::path& path,
+                                 const std::vector<std::size_t>& sequence,
+                                 double border) {
     if (sequence.empty()) {
       throw std::invalid_argument("Circuit PDF assembly needs at least one page.");
     }
@@ -2596,7 +2095,7 @@ bool RenderNativeCircuitBatch(
       width = std::max(width, NativeCircuitPdfBounds(pictures[index].get()).width);
     }
     std::string pdf;
-    const auto append = [](void* target, const unsigned char* data, unsigned int size) noexcept {
+    const auto Append = [](void* target, const unsigned char* data, unsigned int size) noexcept {
       try {
         static_cast<std::string*>(target)->append(reinterpret_cast<const char*>(data), size);
         return CAIRO_STATUS_SUCCESS;
@@ -2604,7 +2103,7 @@ bool RenderNativeCircuitBatch(
         return CAIRO_STATUS_WRITE_ERROR;
       }
     };
-    NativeCircuitPdfSurface output(cairo_pdf_surface_create_for_stream(append, &pdf, 1, 1), cairo_surface_destroy);
+    NativeCircuitPdfSurface output(cairo_pdf_surface_create_for_stream(Append, &pdf, 1, 1), cairo_surface_destroy);
     NativeCircuitPdfContext context(cairo_create(output.get()), cairo_destroy);
     for (const auto index : sequence) {
       const auto bounds = NativeCircuitPdfBounds(pictures[index].get());
@@ -2633,7 +2132,7 @@ bool RenderNativeCircuitBatch(
   };
   std::mutex assemblyMutex;
   std::vector<bool> completed(outputs.empty() ? 1 : outputs.size(), false);
-  const auto ready = [](const auto& future) {
+  const auto IsReady = [](const auto& future) {
     return future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
   };
   publishReady = [&] {
@@ -2645,7 +2144,7 @@ bool RenderNativeCircuitBatch(
     }
     const auto begin = std::chrono::steady_clock::now();
     for (const auto& [id, future] : requested) {
-      if (artwork.contains(id) || !ready(future)) {
+      if (artwork.contains(id) || !IsReady(future)) {
         continue;
       }
       const auto symbol = future.get();
@@ -2670,14 +2169,14 @@ bool RenderNativeCircuitBatch(
         continue;
       }
       if (requestedFallback.contains(i)) {
-        if (!ready(requestedFallback.at(i))) {
+        if (!IsReady(requestedFallback.at(i))) {
           continue;
         }
       } else if (!std::all_of(
                      dependencies[i].begin(), dependencies[i].end(), [&](auto id) { return artwork.contains(id); })) {
         continue;
       }
-      preparePage(i);
+      PreparePage(i);
     }
     prepareSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
     for (std::size_t i = 0; i < completed.size(); ++i) {
@@ -2696,10 +2195,10 @@ bool RenderNativeCircuitBatch(
       }
       const auto encoding = std::chrono::steady_clock::now();
       const auto priorPublication = publishSeconds;
-      write(
+      WriteDocument(
           outputs.empty() ? directory / "pages.pdf" : outputs[i].first,
           sequence,
-          outputs.empty() ? 0 : 4.0 * 72.0 / 25.4);
+          outputs.empty() ? 0 : CIRCUIT_PDF_BORDER);
       encodeSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - encoding).count() -
           (publishSeconds - priorPublication);
       completed[i] = true;
@@ -2708,7 +2207,7 @@ bool RenderNativeCircuitBatch(
       }
     }
   };
-  compile();
+  Compile();
   // Producers finish before waiting. Wake on any context's artwork publication,
   // so an unrelated slow future cannot hide another document's ready pages.
   while (true) {
@@ -2727,7 +2226,7 @@ bool RenderNativeCircuitBatch(
     cacheWaitSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
   }
   std::ofstream resolved(directory / "resolved.metrics");
-  resolved << std::setprecision(17);
+  resolved << std::setprecision(VISUALIZATION_ROUND_TRIP_DIGITS);
   for (const auto& [name, value] : metrics) {
     resolved << name << ' ' << value << '\n';
   }

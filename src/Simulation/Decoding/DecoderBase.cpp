@@ -9,7 +9,8 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Decoding/DecoderBase.hpp>
+#include "DecoderBase.hpp"
+
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Operations.hpp>
 
@@ -42,11 +43,6 @@ int DecoderFaultChannelArity(const Noise& noise, const CircuitLocation& circuitL
     return 2;
   }
   return 1;
-}
-
-bool DecoderIsSyntheticBoundaryOutcome(const FaultOutcome& outcome) {
-  return outcome.probability > 0.0 && outcome.probability <= 1e-12 && outcome.detectors.size() == 1 &&
-      outcome.observables.empty();
 }
 
 QubitPauliCorrections DecoderBase::DecodeWithDiagnostics(

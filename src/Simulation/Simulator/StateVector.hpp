@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file StateVector.hpp
-/// @brief Pure statevector quantum simulator backed by QuEST.
+/// @brief Pure statevector quantum simulator backed by the Quantum Exact Simulation Toolkit (QuEST).
 ///
 /// Provides pure-state evolution, measurement and observables with QuEST
 /// statevectors. Direct noise evolution applies unitary channels exactly and samples
@@ -40,6 +40,8 @@ class Noise;
 /// samples general trace-preserving Kraus channels using Born probabilities. Each trajectory
 /// remains normalized; averaging its observables reproduces density-matrix evolution.
 /// Fault-template sampling is stabilizer-only; this backend uses localized channel noise.
+/// The backend keeps one state and one scratch register, about 4 MiB at 17 qubits, against 256 GiB for one dense
+/// double-precision density matrix of the same width.
 ////////////////////////////////////////////////////////////
 class StateVector : public SimulatorBase {
   public:
@@ -52,7 +54,7 @@ class StateVector : public SimulatorBase {
     StateVector(uint64_t numQubits = 1, std::mt19937 rng = std::mt19937(std::random_device{}()));
 
     ////////////////////////////////////////////////////////////
-    /// @brief Copy constructor (independent QuEST register with copied RNG state).
+    /// @brief Copy constructor (independent QuEST register with copied random number generator (RNG) state).
     ///
     /// Call @c ReseedMeasurementRNG when the copy represents a statistically independent trial.
     ///
@@ -83,8 +85,8 @@ class StateVector : public SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Reseeds this statevector's measurement and Kraus-trajectory randomness.
     ///
-    /// Retains the common backend method name. Saved trial seeds reproduce both streams
-    /// of stochastic decisions in execution order; unitary channels consume no draws.
+    /// One stream drives measurement and Kraus-trajectory draws in execution order, so a saved trial
+    /// seed reproduces both; unitary channels consume no draws.
     ///
     /// @param seed Optional explicit seed; omit it to use fresh entropy.
     ////////////////////////////////////////////////////////////
@@ -139,7 +141,7 @@ class StateVector : public SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Applies Hadamard to simulator qubit indices.
     ///
-    /// @param qubits Backend qubit IDs to operate on.
+    /// @param qubits Backend qubit identifiers (IDs) to operate on.
     ////////////////////////////////////////////////////////////
     void H(const std::vector<std::uint64_t>& qubits) override;
 
@@ -151,7 +153,7 @@ class StateVector : public SimulatorBase {
     void S(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Applies CNOT to simulator control-target pairs.
+    /// @brief Applies controlled-NOT (CNOT) to simulator control-target pairs.
     ///
     /// @param controlTargets Flattened backend control-target qubit pairs.
     ////////////////////////////////////////////////////////////
@@ -238,7 +240,7 @@ class StateVector : public SimulatorBase {
     /// and replaces it with a register of @p newNumQubits qubits.
     ///
     /// @param qureg Register to enlarge (updated in place).
-    /// @param newNumQubits Target qubit count (must exceed the current count).
+    /// @param newNumQubits Target qubit count; no change unless it exceeds the current count.
     ////////////////////////////////////////////////////////////
     static void EmbedStateVectorIntoLargerQureg(Qureg& qureg, std::uint64_t newNumQubits);
 
@@ -289,12 +291,6 @@ class StateVector : public SimulatorBase {
     /// physical state. Unitary-only evolution never allocates this workspace.
     ////////////////////////////////////////////////////////////
     Qureg trajectoryScratch{};
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Allocated register width, updated when qubits are appended and tracked independently of coordinate-map
-    /// size.
-    ////////////////////////////////////////////////////////////
-    uint64_t allocatedQubits = 0;
 };
 
 #endif  // STATE_VECTOR_HPP

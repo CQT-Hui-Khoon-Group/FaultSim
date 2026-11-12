@@ -2,6 +2,9 @@
 /// @file ChannelBase.hpp
 /// @brief Foundational abstract base class for quantum noise channel implementations and precise noise description.
 ///
+/// WRST and AVG denote worst-case and average channel infidelity; CPTP means completely positive and
+/// trace-preserving.
+///
 /// This file defines the ChannelBase class, which serves as the foundational abstract base class for all quantum
 /// noise channel implementations used within FaultSim. ChannelBase manages
 /// caching, file-based storage, infidelity computations, Kraus operator management, Pauli Transfer Matrix (PTM)
@@ -37,7 +40,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
-#include <glpk.h>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -46,10 +49,12 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <unsupported/Eigen/KroneckerProduct>
 #include <unsupported/Eigen/MatrixFunctions>
+#include <utility>
 #include <vector>
 
 #include "ChannelCalculations.hpp"
@@ -62,20 +67,86 @@
 std::filesystem::path GetChannelDir();
 
 ////////////////////////////////////////////////////////////
+/// @brief Lower WRST infidelity bound of the stable-region domain.
+////////////////////////////////////////////////////////////
+inline constexpr double MINIMUM_STABLE_DISTRIBUTION_INFIDELITY = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest upper WRST infidelity endpoint of the stable-region domain; requested endpoints are raised to it.
+////////////////////////////////////////////////////////////
+inline constexpr double MINIMUM_STABLE_DISTRIBUTION_UPPER_INFIDELITY = 1e-1;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest number of bisection or interpolation steps in one loop of a channel-strength search.
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t CHANNEL_STRENGTH_SEARCH_MAXIMUM_ITERATIONS = 128;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest first probe strength when ChannelBase::SolveMonotoneChannelMetric() brackets a target metric.
+////////////////////////////////////////////////////////////
+inline constexpr double CHANNEL_STRENGTH_SEARCH_MINIMUM_PROBE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Fraction of the bracket width that an interpolated strength must keep from both bracket ends.
+////////////////////////////////////////////////////////////
+inline constexpr double CHANNEL_STRENGTH_INTERPOLATION_SAFEGUARD = 0.1;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute floor of the metric error allowed when a channel strength is resolved for a target metric.
+////////////////////////////////////////////////////////////
+inline constexpr double CHANNEL_STRENGTH_ABSOLUTE_METRIC_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Metric error allowed when a channel strength is resolved, as a fraction of the target metric.
+////////////////////////////////////////////////////////////
+inline constexpr double CHANNEL_STRENGTH_RELATIVE_METRIC_TOLERANCE = 1e-3;
+
+////////////////////////////////////////////////////////////
+/// @brief Number of WRST infidelities on the grid that validates a randomly generated channel definition.
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t RANDOM_CHANNEL_VALIDATION_POINT_COUNT = 9;
+
+////////////////////////////////////////////////////////////
+/// @brief Lowest WRST infidelity on the grid that validates a randomly generated channel definition.
+////////////////////////////////////////////////////////////
+inline constexpr double RANDOM_CHANNEL_VALIDATION_MINIMUM_INFIDELITY = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Highest WRST infidelity on the grid that validates a randomly generated channel definition.
+////////////////////////////////////////////////////////////
+inline constexpr double RANDOM_CHANNEL_VALIDATION_MAXIMUM_INFIDELITY = 1e-1;
+
+////////////////////////////////////////////////////////////
+/// @brief Number of candidate definitions drawn before random channel generation gives up.
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t RANDOM_CHANNEL_MAXIMUM_ATTEMPTS = 200;
+
+////////////////////////////////////////////////////////////
+/// @brief Divisor of the WRST infidelity giving a random definition's allowed normalization error and required
+///        negativity, which is one percent of the infidelity.
+////////////////////////////////////////////////////////////
+inline constexpr double RANDOM_CHANNEL_VALIDATION_INFIDELITY_DIVISOR = 100.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Number of persisted channel-payload kinds (ChannelBase::CacheIndex), each with one membership index file.
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t CHANNEL_CACHE_INDEX_COUNT = 4;
+
+////////////////////////////////////////////////////////////
+/// @brief Number of channel cache index files: one membership file per payload kind, then the strength log.
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t CHANNEL_CACHE_INDEX_FILE_COUNT = CHANNEL_CACHE_INDEX_COUNT + 1;
+
+////////////////////////////////////////////////////////////
 /// @struct StableChannelDistributionRegion
 /// @brief Restricted-basis reference for one contiguous
 ///        range of canonical WRST channel infidelities.
 ///
-/// Bounds are quantized channel-infidelity lanes. The lower
-/// lane is inclusive and the upper lane is exclusive.
+/// Bounds are quantized channel-infidelity lanes; the lower lane is inclusive and the upper lane exclusive.
 /// `referenceDistribution` is a signed decomposition certified at its cache tolerance and at
-/// `referenceChannelInfidelityLane`. Every retained nonidentity reference coefficient must meet
-/// the loader's normalized-magnitude tolerance at that reference. Construction removes and re-solves
-/// negligible support, selects another reference lane, or splits the region when one numerically
-/// stable reference cannot cover the complete interval. Target coefficients may
-/// vanish; the selected reference must cover the targets' active operation labels.
-/// Construction ranks sampling envelopes and may enlarge a reconstructing basis
-/// to improve reuse within the conditional-negativity allowance.
+/// `referenceChannelInfidelityLane`, and every nonidentity coefficient meets the loader's normalized-magnitude
+/// tolerance. Its labels must cover the active operations of every target in the region; target coefficients may
+/// vanish.
 ////////////////////////////////////////////////////////////
 struct StableChannelDistributionRegion {
     ////////////////////////////////////////////////////////////
@@ -104,8 +175,8 @@ struct StableChannelDistributionRegion {
 /// @class ChannelBase
 /// @brief Base class for quantum noise channels.
 ///
-/// Provides shared logic for channel-strength resolution, Kraus/PTM generation,
-/// file-backed caches, QuEST payload ownership, and sampling distributions across
+/// Provides shared logic for channel-strength resolution, Kraus/PTM generation, file-backed caches,
+/// ownership of QuEST (Quantum Exact Simulation Toolkit) payloads, and sampling distributions across
 /// single- and multi-qubit channel implementations.
 ////////////////////////////////////////////////////////////
 class ChannelBase {
@@ -113,8 +184,13 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Constructor for ChannelBase.
     ///
+    /// Creates the channel's cache folder, or loads its index snapshot. When `--clear-cache` is set or `ClearData`
+    /// names the channel, first removes the index files and derived payload folders through ClearCachePath(), also
+    /// when the folder does not exist yet, so each is cleared at most once per process and caches written later in the
+    /// process survive further constructions.
+    ///
     /// @param channelIdentifier The identifier for the channel.
-    /// @param noiseRange Configured physical noise-parameter range used by channel-strength solvers.
+    /// @param noiseRange Configured physical noise-parameter range; stored for GetChannelInfidelityRange() only.
     ////////////////////////////////////////////////////////////
     ChannelBase(const std::string& channelIdentifier, const std::tuple<double, double, std::size_t>& noiseRange);
 
@@ -177,7 +253,8 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the quasi-distribution for a specified canonical WRST channel infidelity.
     ///
-    /// For supported one- and two-qubit targets inside the validated domain,
+    /// The channel is written as a quasi-probability distribution over stabilizer channels, the decomposition of
+    /// Bennink et al. (2017, arXiv:1703.00111). For supported one- and two-qubit targets inside the validated domain,
     /// this function selects the unique stable region containing the target and
     /// solves over that region's restricted stabilizer basis. A positive
     /// approximation tolerance instead requests a certified CPTP reconstruction;
@@ -200,7 +277,8 @@ class ChannelBase {
     /// @param numQubits The number of qubits in the channel.
     /// @param approximationTolerance Relative PTM reconstruction allowance in `[0, 1]`.
     /// @return Signed quasi-probability coefficients keyed by operation label.
-    /// @throws std::invalid_argument If @p approximationTolerance is outside `[0, 1]` or nonfinite.
+    /// @throws std::invalid_argument If @p approximationTolerance is outside `[0, 1]` or nonfinite, or is positive
+    ///         for a channel on more than two qubits.
     /// @throws std::runtime_error If decomposition or stable-region construction fails.
     ////////////////////////////////////////////////////////////
     virtual std::unordered_map<std::string, double> GetQuasiDistribution(
@@ -212,7 +290,9 @@ class ChannelBase {
     /// @brief Retrieves stable quasi-distribution regions for an arity.
     ///
     /// Returns the in-memory regions when available. Otherwise, validates and
-    /// loads the persistent region cache or reconstructs and atomically saves it.
+    /// loads the persistent region cache or reconstructs and atomically saves it. Any exception from loading or
+    /// validating the cache file, whatever its type, counts as an unreadable file: the rebuilt regions replace it, with
+    /// a notice in verbose mode when the file was present.
     /// Extending the lower endpoint preserves existing regions and their reference coefficients.
     ///
     /// @param minimumChannelInfidelity Positive lower WRST endpoint required by localized strengths.
@@ -222,23 +302,34 @@ class ChannelBase {
     ///        Existing wider cached regions are reused.
     /// @param approximationTolerance Relative PTM allowance; zero selects exact regions.
     /// @return Ordered nonoverlapping stable-distribution regions.
-    /// @throws std::invalid_argument If @p numQubits is not one or two.
+    /// @throws std::invalid_argument If @p numQubits is not one or two, an endpoint is nonfinite, the minimum is not
+    ///         positive or exceeds the maximum, or @p approximationTolerance is nonfinite or outside `[0, 1]`.
     /// @throws std::runtime_error If valid regions cannot be constructed or saved.
     ////////////////////////////////////////////////////////////
     const std::vector<StableChannelDistributionRegion>& GetStableChannelDistributionRegions(
         std::size_t numQubits,
-        double maximumChannelInfidelity = 1e-1,
+        double maximumChannelInfidelity = MINIMUM_STABLE_DISTRIBUTION_UPPER_INFIDELITY,
         double approximationTolerance = 0.0,
-        double minimumChannelInfidelity = 1e-9) const;
+        double minimumChannelInfidelity = MINIMUM_STABLE_DISTRIBUTION_INFIDELITY) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the sampling distribution for a specified canonical WRST channel infidelity.
     ///
     /// This function converts the selected quasi-probability distribution into a
-    /// non-negative sampling distribution used for Monte Carlo sampling. If the
+    /// non-negative sampling distribution used for Monte Carlo sampling, adapting the quasi-probability sampling of
+    /// Bennink et al. (2017, arXiv:1703.00111). If the
     /// quasi-distribution is already non-negative, it is returned unchanged;
     /// otherwise non-identity terms are reweighted proportionally to absolute
     /// coefficient magnitude while preserving normalization.
+    ///
+    /// With zero tolerance, a distribution loaded from disk is checked against the operations of the current
+    /// quasi-distribution only for one- and two-qubit channels at positive infidelity that either compute their
+    /// quasi-distribution directly (ComputesQuasiDistributionDirectly()) or lie inside the stable
+    /// channel-distribution regions; other loaded distributions are used as stored. Stable regions are built only
+    /// for one- and two-qubit channels at positive infidelity without a direct construction. With a positive
+    /// tolerance, a loaded approximate distribution is used only if every probability matches the one computed from
+    /// the current quasi-distribution and the probabilities sum to one, both within 1e-12. Distributions already
+    /// held in memory are returned unchanged.
     ///
     /// @note Changes to the sampling-probability mapping require clearing affected SamplingDistributions,
     /// ApproximateSamplingDistributions, and sampling_dist_cache.bin, plus dependent localized
@@ -258,8 +349,8 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves the configured physical noise-parameter range.
     ///
-    /// The returned tuple contains the minimum, maximum, and resolution for the configured physical metric used
-    /// by channel-strength solvers.
+    /// The returned tuple contains the minimum, maximum, and resolution passed to the constructor. Channel
+    /// calculations do not read it.
     ///
     /// @return Tuple `(min physical metric, max physical metric, resolution)`.
     ////////////////////////////////////////////////////////////
@@ -304,6 +395,9 @@ class ChannelBase {
     ///
     /// Decoder fault tables use the operations a direct construction samples, because the stable
     /// regions may describe the same channel with a different operation support.
+    /// A channel that overrides GetQuasiDistribution with its own construction must return true here,
+    /// or the decoder's fault table may miss operations the channel samples and minimum-weight perfect matching
+    /// (MWPM) decoder setup can throw.
     ///
     /// @param numQubits Number of qubits acted on by the channel.
     /// @return False for the generic numerical decomposition.
@@ -339,6 +433,7 @@ class ChannelBase {
     /// @param channelInfidelity Canonical WRST infidelity identifying the channel.
     /// @param numQubits Number of channel target qubits.
     /// @return Cached owning pointers to Kraus matrices with unchanged operator entries.
+    /// @throws std::overflow_error If @p numQubits is zero or too large for a QuEST target count.
     /// @throws std::runtime_error If the Kraus representation is invalid.
     ////////////////////////////////////////////////////////////
     const std::vector<std::shared_ptr<CompMatr>>& GetQuestKrausMatrices(double channelInfidelity, std::size_t numQubits)
@@ -353,6 +448,7 @@ class ChannelBase {
     /// @param channelInfidelity Canonical WRST channel infidelity used to retrieve/build the unitary.
     /// @param numQubits Number of target qubits for the matrix.
     /// @return Cached QuEST dense matrix.
+    /// @throws std::runtime_error If the channel does not have exactly one Kraus operator.
     ////////////////////////////////////////////////////////////
     const CompMatr& GetQuestCompMatr(double channelInfidelity, std::size_t numQubits) const;
 
@@ -458,6 +554,8 @@ class ChannelBase {
     /// @param numQubits Channel arity.
     /// @param physicalMetric Canonical physical metric identifier.
     /// @return Worst-case channel infidelity used by low-level channel caches.
+    /// @throws std::invalid_argument If @p physicalMetric is not ChannelInfidelity, ChannelInfidelity(WRST) or
+    ///         ChannelInfidelity(AVG).
     ////////////////////////////////////////////////////////////
     virtual double ResolveChannelInfidelity(
         double noiseParameter,
@@ -468,8 +566,9 @@ class ChannelBase {
     /// @brief Retrieves the channel strength that yields the specified channel infidelity.
     ///
     /// This function checks if the channel strength for the given infidelity is already cached.
-    /// If not, it computes the channel strength using ComputeChannelStrengthAtTargetInfidelity
-    /// and caches the result for future use.
+    /// If not, it computes the channel strength using ComputeChannelStrengthAtTargetInfidelity,
+    /// caches the result, and appends it to channel_strength_cache.bin as one record
+    /// (ChannelBaseAppendCacheRecord()).
     ///
     /// @note Changes to strength calibration or infidelity evaluation require clearing affected
     /// channel_strength_cache.bin and PhysicalMetrics mappings, Kraus/PTM payloads and their indexes,
@@ -478,6 +577,7 @@ class ChannelBase {
     /// @param infidelity The desired channel infidelity.
     /// @param numQubits The number of qubits in the channel.
     /// @return The channel strength that produces the specified infidelity.
+    /// @throws std::runtime_error If a new strength cannot be appended to the strength log; the message names the log.
     ////////////////////////////////////////////////////////////
     double GetStrength(double infidelity, std::size_t numQubits) const;
 
@@ -498,6 +598,10 @@ class ChannelBase {
     /// produced while evaluating the metric itself remain
     /// failures.
     ///
+    /// Strength probes are expanded until the target or the physical
+    /// endpoint is bracketed. The resulting sign-changing bracket is
+    /// refined with safeguarded interpolation and bisection fallback.
+    ///
     /// @tparam MetricEvaluator Callable metric evaluator type.
     /// @param targetMetric Requested metric value.
     /// @param maximumStrength Configured strength upper bound.
@@ -505,6 +609,8 @@ class ChannelBase {
     /// @param evaluateMetric Physical-channel metric evaluator.
     /// @param errorContext Prefix used in diagnostic exceptions.
     /// @return Strength whose metric matches the requested target.
+    /// @throws std::invalid_argument If the target metric or allowed error is negative, or the maximum
+    ///         strength is not positive.
     /// @throws std::runtime_error If the target is unreachable or
     ///         the bracketed solve cannot meet the tolerance.
     ////////////////////////////////////////////////////////////
@@ -519,27 +625,30 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Loads Kraus operators from a file for a specified canonical WRST channel infidelity.
     ///
-    /// Reads a native uint64 matrix dimension followed by native complex-double
-    /// matrices in Eigen storage order until EOF. No operator count is stored.
-    /// Requires a valid header and complete matrices; a partial final matrix is
-    /// discarded, and contents/completeness are not validated here.
+    /// The file holds a native uint64 matrix dimension @f$d=2^n@f$, then one or more native complex-double
+    /// @f$d\times d@f$ matrices in Eigen storage order. No operator count is stored, so the payload size must be a
+    /// positive multiple of one matrix. Completeness is not checked here.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity for which to load the Kraus operators.
     /// @param numQubits The number of qubits in the channel.
     /// @return A vector of Kraus operators as complex matrices.
+    /// @throws std::runtime_error If the file cannot be read, has the wrong dimension or size, or holds a
+    ///         nonfinite entry.
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> LoadKrausFromFile(double channelInfidelity, std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves Kraus operators to a file for caching.
     ///
-    /// Uses the native format documented by LoadKrausFromFile(), then appends
-    /// a native uint64 arity and double infidelity to the cache index. Assumes
-    /// equal square matrix dimensions; payload write failures are not checked.
+    /// Writes the format documented by LoadKrausFromFile() to a unique temporary file in the same folder, checks
+    /// the stream, renames it into place, and only then appends a native uint64 arity and double infidelity to
+    /// the cache index.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity associated with the Kraus operators.
     /// @param numQubits The number of qubits in the channel.
     /// @param krausOps Kraus operators to save as complex matrices.
+    /// @throws std::runtime_error If the set is empty, the matrices are not equal square matrices, or a write
+    ///         fails.
     ////////////////////////////////////////////////////////////
     void SaveKrausToFile(double channelInfidelity, std::size_t numQubits, const std::vector<Eigen::MatrixXcd>& krausOps)
         const;
@@ -547,26 +656,27 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Loads the Pauli Transfer Matrix (PTM) from a file for a specified canonical WRST channel infidelity.
     ///
-    /// Reads a native uint64 dimension and a square native-double matrix in
-    /// Eigen storage order. Requires a complete valid file; payload reads and
-    /// trailing bytes are not checked here.
+    /// The file holds a native uint64 dimension @f$D=4^n@f$ and exactly one native-double @f$D\times D@f$ matrix in
+    /// Eigen storage order.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity for which to load the PTM.
     /// @param numQubits The number of qubits in the channel.
     /// @return The Pauli Transfer Matrix as an Eigen::MatrixXd with dimension d^2 x d^2.
+    /// @throws std::runtime_error If the file cannot be read, has the wrong dimension or size, or holds a
+    ///         nonfinite entry.
     ////////////////////////////////////////////////////////////
     Eigen::MatrixXd LoadPTMFromFile(double channelInfidelity, std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Saves the Pauli Transfer Matrix (PTM) to a file for caching.
     ///
-    /// Writes the native dimension/matrix format documented by LoadPTMFromFile()
-    /// and appends the arity/infidelity cache-index record. Requires a square
-    /// matrix; payload write failures are not checked.
+    /// Writes the format documented by LoadPTMFromFile() to a unique temporary file in the same folder, checks
+    /// the stream, renames it into place, and only then appends the arity/infidelity cache-index record.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity associated with the PTM.
     /// @param numQubits The number of qubits in the channel.
     /// @param channelPTM The Pauli Transfer Matrix to save with dimension d^2 x d^2.
+    /// @throws std::runtime_error If the matrix is not square or a write fails.
     ////////////////////////////////////////////////////////////
     void SavePTMToFile(double channelInfidelity, std::size_t numQubits, const Eigen::MatrixXd& channelPTM) const;
 
@@ -605,13 +715,15 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Loads a tolerance-specific approximate quasi-distribution.
     ///
-    /// Uses the same native format and structural checks as LoadQuasiDistributionFromFile().
-    /// Approximation certification is performed by the caller.
+    /// Uses the native format and structural checks of LoadQuasiDistributionFromFile(), then reads the
+    /// `.bound` sidecar and checks that the map's proxy negativity does not exceed it. GetQuasiDistribution()
+    /// certifies the loaded map with CertifyApproximateDistribution().
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity.
     /// @param numQubits Channel arity.
     /// @param approximationTolerance Relative PTM reconstruction allowance.
     /// @return Cached signed quasi-probability coefficients.
+    /// @throws std::runtime_error If the file or sidecar is invalid or the map exceeds its stored bound.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double> LoadApproximateQuasiDistributionFromFile(
         double channelInfidelity,
@@ -622,7 +734,8 @@ class ChannelBase {
     /// @brief Saves a tolerance-specific approximate quasi-distribution.
     ///
     /// Uses the labeled-map format and temporary-file replacement described by
-    /// SaveQuasiDistributionToFile(), without an appended cache-index record.
+    /// SaveQuasiDistributionToFile(), without an appended cache-index record. Also writes the map's
+    /// conditional negativity to a `.bound` sidecar read by LoadApproximateQuasiDistributionFromFile().
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity.
     /// @param numQubits Channel arity.
@@ -701,11 +814,11 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs stable restricted-basis regions for an arity.
     ///
-    /// Builds compact supports by normalized candidate pruning, restores
-    /// required witness labels that enlarge the support's PTM span (so restricted
-    /// solves never receive linearly dependent labels), and partitions the validated WRST domain into
-    /// contiguous half-open regions that pass continuation and sampled interior
-    /// checks. These numerical checks cover a subset of lanes.
+    /// Builds compact supports by normalized candidate pruning and partitions the validated WRST domain into
+    /// contiguous half-open regions that pass continuation and sampled interior checks. These numerical checks
+    /// cover a subset of lanes. When a region is extended to a new target, labels of that target's unrestricted
+    /// solution that the support lacks are added only if they enlarge the support's PTM span; other support
+    /// unions are not span-checked.
     /// When support expansion recovers all unrestricted labels, reuses their
     /// coefficients if reconstruction passes, then applies the same reference
     /// cleanup and region checks. Compact support selection retains only
@@ -714,8 +827,10 @@ class ChannelBase {
     /// residuals before solving and rescaling the resulting coefficients. Positive-tolerance
     /// regions use certified approximate solves and continuation of the reconstructed PTM.
     /// Reference selection compares conditional sampling envelopes; approximate candidates
-    /// also test a shared stochastic mixture, accepting it only after physical, WRST,
-    /// gamma-band, and approximation-error certification.
+    /// also test a shared stochastic mixture, accepting it only after certifying physicality, WRST
+    /// infidelity, the PTM-distance bound on the nonidentity weight, and the approximation error.
+    /// Exact regions may enlarge the reference basis with unrestricted labels when that lowers the
+    /// sampling envelope within the conditional-negativity allowance.
     ///
     /// @note Changes to region construction, continuation, or validation require clearing affected
     /// StableDistributionRegions files, including tolerance-specific lanes. Clear derived quasi/sampling
@@ -733,9 +848,9 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     std::vector<StableChannelDistributionRegion> ConstructStableChannelDistributionRegions(
         std::size_t numQubits,
-        double maximumChannelInfidelity = 1e-1,
+        double maximumChannelInfidelity = MINIMUM_STABLE_DISTRIBUTION_UPPER_INFIDELITY,
         double approximationTolerance = 0.0,
-        double minimumChannelInfidelity = 1e-9) const;
+        double minimumChannelInfidelity = MINIMUM_STABLE_DISTRIBUTION_INFIDELITY) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Loads and validates stable regions for an arity from disk.
@@ -744,27 +859,24 @@ class ChannelBase {
     /// and reference-channel reconstruction. It does not repeat interior solves.
     /// The binary layout is documented by SaveStableChannelDistributionRegionsToFile().
     ///
-    /// @param minimumChannelInfidelity Positive lower WRST endpoint required by localized strengths.
     /// @param numQubits Channel arity.
-    /// @param minimumMaximumChannelInfidelity Minimum upper endpoint the
-    ///        loaded regions must cover.
     /// @param approximationTolerance Relative PTM allowance; zero selects exact regions.
+    /// @param minimumChannelInfidelity Positive lower WRST endpoint required by localized strengths.
     /// @return Loaded ordered stable-distribution regions.
-    /// @throws std::runtime_error If the file is absent, malformed, incomplete,
-    ///         noncontiguous, or contains an invalid reference decomposition.
+    /// @throws std::runtime_error If the file is absent, malformed, incomplete, noncontiguous, extends past the
+    ///         physical maximum, or contains an invalid reference decomposition.
     ////////////////////////////////////////////////////////////
     std::vector<StableChannelDistributionRegion> LoadStableChannelDistributionRegionsFromFile(
         std::size_t numQubits,
-        double minimumMaximumChannelInfidelity,
         double approximationTolerance = 0.0,
-        double minimumChannelInfidelity = 1e-9) const;
+        double minimumChannelInfidelity = MINIMUM_STABLE_DISTRIBUTION_INFIDELITY) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Atomically saves stable regions for an arity to disk.
     ///
     /// Writes native uint64 region count; per region, three int64 lanes (lower,
     /// upper-exclusive, reference) and uint64 entry count; per sorted label,
-    /// uint64 byte length, label bytes, and double coefficient. Uses a sibling
+    /// uint64 byte length, label bytes, and double coefficient. Uses a unique sibling
     /// temporary file and rename. The caller supplies validated regions.
     ///
     /// @param numQubits Channel arity.
@@ -778,13 +890,28 @@ class ChannelBase {
         double approximationTolerance = 0.0) const;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Loads this channel's resolved-infidelity log for @p physicalMetric once and returns its path.
+    ///
+    /// The log is `PhysicalMetrics/<metric>/resolved_worst_channel_infidelity.bin` in the channel cache folder. On the
+    /// first call for @p physicalMetric its records are read into the in-memory mapping; a log that fails to load
+    /// is deleted, because later appends would stay misaligned behind a partial record, and is rebuilt by later
+    /// resolutions. Later calls only return the path.
+    ///
+    /// @param physicalMetric Canonical physical metric of the log.
+    /// @return Path of the log, for appending newly resolved entries.
+    /// @throws std::filesystem::filesystem_error If a log that failed to load cannot be deleted.
+    ////////////////////////////////////////////////////////////
+    std::filesystem::path LoadResolvedChannelInfidelityCache(const std::string& physicalMetric) const;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Loads resolved physical-metric-to-WRST infidelity mappings from a cache file.
     ///
-    /// Reads native uint64 arity and two doubles per record until EOF. Requires
-    /// complete records; trailing partial records are not validated here.
+    /// Reads native uint64 arity and two doubles per record until the end of the file. The file size must be a whole
+    /// number of records and every value finite; entries are stored only after the whole file passes.
     ///
     /// @param cacheFilePath File containing `(numQubits, physicalMetricValue, resolvedWrstInfidelity)` records.
     /// @param physicalMetric Canonical physical metric represented by the cache file.
+    /// @throws std::runtime_error If the file cannot be read, ends in a partial record, or holds a nonfinite value.
     ////////////////////////////////////////////////////////////
     void LoadResolvedChannelInfidelityCacheFromFile(
         const std::filesystem::path& cacheFilePath,
@@ -793,13 +920,15 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Appends a resolved physical-metric-to-WRST infidelity mapping to a cache file.
     ///
-    /// Appends a native uint64 arity and two doubles (input metric, resolved WRST).
-    /// Opening is checked, but subsequent writes are not.
+    /// Appends a native uint64 arity and two doubles (input metric, resolved WRST) as one record
+    /// (ChannelBaseAppendCacheRecord()); the folder is created when missing.
     ///
     /// @param cacheFilePath File to append the record to.
     /// @param numQubits Channel arity.
     /// @param noiseParameter Value in the configured physical metric.
     /// @param resolvedWrstInfidelity Resolved worst-case channel infidelity.
+    /// @throws std::runtime_error If the record cannot be appended; the message names @p cacheFilePath.
+    /// @throws std::filesystem::filesystem_error If the folder cannot be created.
     ////////////////////////////////////////////////////////////
     void SaveResolvedChannelInfidelityCacheEntryToFile(
         const std::filesystem::path& cacheFilePath,
@@ -823,20 +952,20 @@ class ChannelBase {
     std::string channelIdentifier;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Configured range used when searching channel strengths.
-    ///
-    /// Low-level channel cache methods still take canonical WRST channel infidelity keys.
+    /// @brief Configured physical noise-parameter range passed to the constructor; returned by
+    ///        GetChannelInfidelityRange() and not read by channel calculations.
     ////////////////////////////////////////////////////////////
     std::tuple<double, double, std::size_t> channelInfidelityRange;
 
     ////////////////////////////////////////////////////////////
+    /// @enum CacheIndex
     /// @brief Identifies a persisted channel-payload membership index.
     ////////////////////////////////////////////////////////////
     enum class CacheIndex {
       ////////////////////////////////////////////////////////////
       /// @brief Saved Kraus-operator payloads.
       ////////////////////////////////////////////////////////////
-      Kraus,
+      KRAUS,
 
       ////////////////////////////////////////////////////////////
       /// @brief Saved Pauli-transfer matrices.
@@ -846,12 +975,12 @@ class ChannelBase {
       ////////////////////////////////////////////////////////////
       /// @brief Saved quasi-distributions.
       ////////////////////////////////////////////////////////////
-      QuasiDistribution,
+      QUASI_DISTRIBUTION,
 
       ////////////////////////////////////////////////////////////
       /// @brief Saved sampling distributions.
       ////////////////////////////////////////////////////////////
-      SamplingDistribution
+      SAMPLING_DISTRIBUTION
     };
 
     ////////////////////////////////////////////////////////////
@@ -865,6 +994,7 @@ class ChannelBase {
     using CacheMembershipOverrides = std::unordered_map<std::size_t, std::unordered_map<std::int64_t, bool>>;
 
     ////////////////////////////////////////////////////////////
+    /// @struct ChannelCacheIndexes
     /// @brief Immutable indexes and their source bytes for one channel-cache directory.
     ///
     /// Membership records which payloads may be loaded; it does not own their matrices
@@ -875,7 +1005,7 @@ class ChannelBase {
         ////////////////////////////////////////////////////////////
         /// @brief Payload indexes in CacheIndex order.
         ////////////////////////////////////////////////////////////
-        std::array<CacheMembership, 4> membership;
+        std::array<CacheMembership, CHANNEL_CACHE_INDEX_COUNT> membership;
 
         ////////////////////////////////////////////////////////////
         /// @brief Persisted strength values indexed by arity and canonical infidelity lane.
@@ -885,7 +1015,7 @@ class ChannelBase {
         ////////////////////////////////////////////////////////////
         /// @brief Exact contents of the four membership files followed by the strength file.
         ////////////////////////////////////////////////////////////
-        std::array<std::string, 5> serializedFiles;
+        std::array<std::string, CHANNEL_CACHE_INDEX_FILE_COUNT> serializedFiles;
     };
 
     ////////////////////////////////////////////////////////////
@@ -916,11 +1046,44 @@ class ChannelBase {
     void ClearCacheIndexes() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Clears an invalidated seed family's channel and dependent localization caches.
+    /// @brief Clears a channel family's caches so they are rebuilt from the channel definition.
     ///
-    /// @param seedIdentifier Canonical identifier of the shared seed or derived variant.
+    /// Removes every channel-cache folder whose name contains the filesystem-safe @p familyIdentifier at its start
+    /// or after `_` (the channel, its weighted variants and channels that wrap it), the localization caches that
+    /// depend on it, and this instance's index snapshot. Each family is cleared at most once per process for each
+    /// channel directory, and each path at most once, so caches written after the first clear are kept; later calls
+    /// for the same family return without scanning.
+    ///
+    /// @param familyIdentifier Canonical identifier of a base channel or of one variant.
     ////////////////////////////////////////////////////////////
-    void ClearSeedFamilyCaches(const std::string& seedIdentifier) const;
+    void ClearChannelFamilyCaches(const std::string& familyIdentifier) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Applies a `ClearData` request for a generated channel.
+    ///
+    /// When `ClearData` names @p baseIdentifier, clears the whole family with ClearChannelFamilyCaches(); otherwise,
+    /// when it names this channel's own identifier, clears only this variant's family. Because the definition is
+    /// derived from the identifier, the channel then regenerates identically.
+    ///
+    /// @param baseIdentifier Canonical identifier of the base channel that this variant shares its definition with.
+    ////////////////////////////////////////////////////////////
+    void ClearRequestedFamilyCaches(const std::string& baseIdentifier) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Returns exact stable regions for the channel's current definition, from the region cache when possible.
+    ///
+    /// Loads the region cache file with LoadStableChannelDistributionRegionsFromFile(), which accepts it only when its
+    /// references reconstruct the current channel. Any exception from loading or validating the file, whatever its
+    /// type, counts as an unreadable file: the regions are then constructed, and the file is neither deleted nor
+    /// overwritten. Nothing is saved, so generation can test candidate definitions and save the regions of the
+    /// accepted one, which replace an unreadable file.
+    ///
+    /// @param numQubits Channel arity.
+    /// @return The regions, and true when they were constructed rather than loaded.
+    /// @throws std::runtime_error If construction fails.
+    ////////////////////////////////////////////////////////////
+    std::pair<std::vector<StableChannelDistributionRegion>, bool> LoadOrConstructStableChannelDistributionRegions(
+        std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Shared disk-index snapshot captured during construction, or null before loading/after clearing.
@@ -932,7 +1095,7 @@ class ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Per-instance membership changes relative to the shared snapshot.
     ////////////////////////////////////////////////////////////
-    mutable std::array<CacheMembershipOverrides, 4> cacheMembershipOverrides;
+    mutable std::array<CacheMembershipOverrides, CHANNEL_CACHE_INDEX_COUNT> cacheMembershipOverrides;
 
     ////////////////////////////////////////////////////////////
     /// @brief Cached Kraus operator payloads.
@@ -1022,10 +1185,13 @@ class ChannelBase {
     ///
     /// Serializes reads with in-process index writes. Missing files supply empty indexes.
     /// Every call reads the files; matching bytes allow reuse of parsed results.
-    /// Live instances retain their prior snapshots. File-open and read failures throw.
+    /// Live instances retain their prior snapshots, so do not edit these files while a run is using them. An index
+    /// file that cannot be read, ends in a partial record, or holds a nonfinite value is deleted and treated as empty,
+    /// so its payloads are recomputed and indexed again.
     ///
     /// @param directory Channel-cache directory, resolved before comparison.
     /// @return Immutable parsed indexes; membership files precede the strength file.
+    /// @throws std::filesystem::filesystem_error If a damaged index file cannot be removed.
     ////////////////////////////////////////////////////////////
     static std::shared_ptr<const ChannelCacheIndexes> LoadCacheIndexes(const std::filesystem::path& directory);
 
@@ -1034,22 +1200,25 @@ class ChannelBase {
     ///
     /// Membership records contain uint64 arity and double infidelity; strength records
     /// append a double strength. Infidelities are quantized with QuantizeDouble.
-    /// Duplicate strengths use the last record. Incomplete membership tails are ignored;
-    /// incomplete strength records throw before publication.
+    /// Duplicate strengths use the last record. The files hold whole records, as LoadCacheIndexes() ensures.
     ///
     /// @param serializedFiles Four membership files followed by the strength file.
     /// @return Parsed indexes retaining their source bytes for exact reuse checks.
     ////////////////////////////////////////////////////////////
-    static std::shared_ptr<const ChannelCacheIndexes> ParseCacheIndexes(std::array<std::string, 5> serializedFiles);
+    static std::shared_ptr<const ChannelCacheIndexes> ParseCacheIndexes(
+        std::array<std::string, CHANNEL_CACHE_INDEX_FILE_COUNT> serializedFiles);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Lists the channel-cache folders named after a channel or variant identifier.
+    ///
+    /// A folder matches when its name contains the filesystem-safe identifier at its start or after `_`.
+    ///
+    /// @param familyIdentifier Canonical identifier of a base channel or variant.
+    /// @return Matching entries of the channel directory.
+    ////////////////////////////////////////////////////////////
+    static std::vector<std::filesystem::path> FindChannelFamilyPaths(const std::string& familyIdentifier);
 };
 
-////////////////////////////////////////////////////////////
-/// @brief Resolves a target value of a monotone channel metric.
-///
-/// Strength probes are expanded until the target or the physical
-/// endpoint is bracketed. The resulting sign-changing bracket is
-/// refined with safeguarded interpolation and bisection fallback.
-////////////////////////////////////////////////////////////
 template <typename MetricEvaluator>
 double ChannelBase::SolveMonotoneChannelMetric(
     double targetMetric,
@@ -1096,7 +1265,7 @@ double ChannelBase::SolveMonotoneChannelMetric(
 
   double lowerStrength = 0.0;
   double lowerMetric = zeroMetric.value();
-  double upperStrength = std::clamp(targetMetric, 1e-12, maximumStrength);
+  double upperStrength = std::clamp(targetMetric, CHANNEL_STRENGTH_SEARCH_MINIMUM_PROBE, maximumStrength);
   double upperMetric = lowerMetric;
   bool targetBracketed = false;
   bool physicalEndpointFound = false;
@@ -1108,7 +1277,7 @@ double ChannelBase::SolveMonotoneChannelMetric(
       double physicalMetric = lowerMetric;
       double nonphysicalStrength = upperStrength;
 
-      for (std::size_t iteration = 0; iteration < 128; ++iteration) {
+      for (std::size_t iteration = 0; iteration < CHANNEL_STRENGTH_SEARCH_MAXIMUM_ITERATIONS; ++iteration) {
         const double midpoint = physicalStrength + 0.5 * (nonphysicalStrength - physicalStrength);
         if (QuantizeDouble(midpoint) == QuantizeDouble(physicalStrength) ||
             QuantizeDouble(midpoint) == QuantizeDouble(nonphysicalStrength)) {
@@ -1188,7 +1357,7 @@ double ChannelBase::SolveMonotoneChannelMetric(
   double thirdResidual = lowerResidual;
   bool hasThirdPoint = false;
 
-  for (std::size_t iteration = 0; iteration < 128; ++iteration) {
+  for (std::size_t iteration = 0; iteration < CHANNEL_STRENGTH_SEARCH_MAXIMUM_ITERATIONS; ++iteration) {
     if (std::abs(bestMetric - targetMetric) <= allowedError) {
       break;
     }
@@ -1208,7 +1377,7 @@ double ChannelBase::SolveMonotoneChannelMetric(
               ((upperResidual - lowerResidual) * (upperResidual - thirdResidual)) +
           thirdStrength * lowerResidual * upperResidual /
               ((thirdResidual - lowerResidual) * (thirdResidual - upperResidual));
-      const double safeguard = 0.1 * bracketWidth;
+      const double safeguard = CHANNEL_STRENGTH_INTERPOLATION_SAFEGUARD * bracketWidth;
       if (inverseQuadraticStrength > lowerStrength + safeguard &&
           inverseQuadraticStrength < upperStrength - safeguard) {
         candidateStrength = inverseQuadraticStrength;
@@ -1219,7 +1388,7 @@ double ChannelBase::SolveMonotoneChannelMetric(
     const double residualDifference = upperResidual - lowerResidual;
     if (!interpolationAccepted && std::abs(residualDifference) > std::numeric_limits<double>::epsilon()) {
       const double interpolatedStrength = upperStrength - upperResidual * bracketWidth / residualDifference;
-      const double safeguard = 0.1 * bracketWidth;
+      const double safeguard = CHANNEL_STRENGTH_INTERPOLATION_SAFEGUARD * bracketWidth;
       if (interpolatedStrength > lowerStrength + safeguard && interpolatedStrength < upperStrength - safeguard) {
         candidateStrength = interpolatedStrength;
       }
@@ -1270,12 +1439,13 @@ double ChannelBase::SolveMonotoneChannelMetric(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Tests binary64 finiteness without fast-math predicates.
+/// @brief Tests that serialized native doubles are all finite, without fast-math predicates.
 ///
-/// @param value Value to inspect.
-/// @return True unless the exponent denotes infinity or NaN.
+/// @param bytes Serialized data.
+/// @param firstByte Offset of the first double; the bytes after it must be whole doubles.
+/// @return True when every double after @p firstByte is finite and no partial double remains.
 ////////////////////////////////////////////////////////////
-bool ChannelBaseIsFiniteChannelDouble(double value);
+bool ChannelBaseHasOnlyFiniteDoubles(const std::string& bytes, std::size_t firstByte);
 
 ////////////////////////////////////////////////////////////
 /// @brief Checks normalized nonidentity magnitudes shared by reference construction and loading.
@@ -1291,29 +1461,82 @@ bool ChannelBaseHasStableReferenceCoefficientMagnitudes(const std::unordered_map
 /// @param filePath File containing size_t entry count, then size_t label length,
 ///        label bytes, and double coefficient for each entry.
 /// @return Unique labels with finite coefficients; no trailing bytes are accepted.
-/// @throws std::runtime_error For I/O errors, oversized fields, or malformed data.
+/// @throws std::runtime_error If reading or writing fails, a field is oversized, or the data are malformed.
 ////////////////////////////////////////////////////////////
 std::unordered_map<std::string, double> ChannelBaseLoadDistributionMap(const std::filesystem::path& filePath);
 
 ////////////////////////////////////////////////////////////
-/// @brief Writes a coefficient map to a sibling temporary file, then renames it into place.
+/// @brief Writes a coefficient map to a unique sibling temporary file, then renames it into place.
 ///
 /// @param filePath Destination cache file; parent directories are created as needed.
 /// @param distribution Labels and finite coefficients in the LoadDistributionMap() format.
-/// @throws std::runtime_error For invalid entries or write/rename failures.
+/// @throws std::runtime_error If an entry is invalid, or writing or renaming the file fails.
 ////////////////////////////////////////////////////////////
 void ChannelBaseSaveDistributionMap(
     const std::filesystem::path& filePath,
     const std::unordered_map<std::string, double>& distribution);
 
 ////////////////////////////////////////////////////////////
-/// @brief Sums absolute nonidentity coefficients normalized by 1-c_I.
+/// @brief Reads every byte of a channel cache file.
 ///
-/// @param distribution Signed coefficient map containing identity.
-/// @return Conditional nonidentity L1 norm.
-/// @throws std::runtime_error If identity is missing or 1-c_I is not positive and finite.
+/// @param filePath File to read.
+/// @return The file contents.
+/// @throws std::runtime_error If @p filePath cannot be opened, measured, or read completely; the message names it.
 ////////////////////////////////////////////////////////////
-double ChannelBaseCalculateDistributionProxyL1(const std::unordered_map<std::string, double>& distribution);
+std::string ChannelBaseReadFileBytes(const std::filesystem::path& filePath);
+
+////////////////////////////////////////////////////////////
+/// @brief Appends one record to a channel cache index or log.
+///
+/// Builds the record, a native uint64 arity followed by @p values as native doubles, in one buffer and appends it
+/// with a single write, so records that several processes append to the same file stay contiguous. The stream is
+/// checked after opening, after the write and after closing. Membership indexes such as kraus_cache.bin are
+/// appended after their payload file is in place.
+///
+/// @param path Index or log file, such as kraus_cache.bin or channel_strength_cache.bin; its folder must exist.
+/// @param numQubits Channel arity of the record.
+/// @param values Doubles that follow the arity, such as the canonical WRST infidelity and its strength.
+/// @throws std::runtime_error If @p path cannot be opened or the record cannot be written; the message names it.
+////////////////////////////////////////////////////////////
+void ChannelBaseAppendCacheRecord(
+    const std::filesystem::path& path,
+    std::size_t numQubits,
+    std::initializer_list<double> values);
+
+////////////////////////////////////////////////////////////
+/// @brief Text added to a channel's base identifier to form the identity text of its derived two-qubit definition.
+///
+/// The derived definition for weight key `k` of base channel `B` is generated from DeriveSeed() of
+/// `B|TwoQubit:k`, so every weight key has its own reproducible draws. The unweighted NonunitaryWithFixedRatios
+/// channel does not use the suffix: it draws its correlated labels from its base engine right after its ratios.
+////////////////////////////////////////////////////////////
+inline constexpr std::string_view CHANNEL_TWO_QUBIT_IDENTITY_SUFFIX = "|TwoQubit:";
+
+////////////////////////////////////////////////////////////
+/// @brief Draws strictly positive weights that sum to one, uniformly on the simplex.
+///
+/// Sorts @p count minus one DrawUnitInterval() draws and returns the spacings between zero, the sorted draws and
+/// one, with the last weight set to one minus the others. A set of draws that leaves a weight at or below zero is
+/// redrawn. Only sorting, subtraction and addition follow the draws, so the result is the same on every platform.
+///
+/// @param count Number of weights.
+/// @param engine Engine to draw from.
+/// @return Weights in draw order.
+/// @throws std::invalid_argument If @p count is zero.
+////////////////////////////////////////////////////////////
+std::vector<double> ChannelBaseDrawSimplexWeights(std::size_t count, std::mt19937_64& engine);
+
+////////////////////////////////////////////////////////////
+/// @brief Shuffles labels reproducibly with the Fisher-Yates method.
+///
+/// Swaps each position, from the last down to the second, with a position drawn by DrawIndex() at or below it, so
+/// the same engine state and input order give the same permutation with every standard library. Callers sort the
+/// labels first when their order comes from an unordered container.
+///
+/// @param labels Labels to permute in place.
+/// @param engine Engine to draw from.
+////////////////////////////////////////////////////////////
+void ChannelBaseShuffleLabels(std::vector<std::string>& labels, std::mt19937_64& engine);
 
 ////////////////////////////////////////////////////////////
 /// @brief Finds the upper usable strength by bisection when Kraus generation throws.
@@ -1335,7 +1558,7 @@ double CalculateMaximumPhysicalChannelInfidelity(
     physicalKrausOperators = generateKrausOperators(maximumStrength);
     physicalStrength = maximumStrength;
   } catch (const std::exception&) {
-    for (std::size_t iteration = 0; iteration < 128; ++iteration) {
+    for (std::size_t iteration = 0; iteration < CHANNEL_STRENGTH_SEARCH_MAXIMUM_ITERATIONS; ++iteration) {
       const double midpoint = physicalStrength + 0.5 * (nonphysicalStrength - physicalStrength);
       if (QuantizeDouble(midpoint) == QuantizeDouble(physicalStrength) ||
           QuantizeDouble(midpoint) == QuantizeDouble(nonphysicalStrength)) {
@@ -1353,4 +1576,5 @@ double CalculateMaximumPhysicalChannelInfidelity(
 
   return CalculateChannelInfidelity(physicalKrausOperators);
 }
+
 #endif  // CHANNEL_BASE_HPP

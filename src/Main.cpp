@@ -85,7 +85,7 @@ void Simulate(const Configurator& cfg) {
                 const auto key = std::make_pair(Encoding::ConstructEncodingIdentifier(encoding), simulatorIdentifier);
                 auto selection = decoderSelections.find(key);
                 if (selection == decoderSelections.end()) {
-                  Encoding probe(encoding, simulatorIdentifier);
+                  Encoding probe(encoding);
                   selection =
                       decoderSelections.emplace(key, Encoding::FilterSupportedDecoders(probe(), cfg.decoders, true))
                           .first;
@@ -188,7 +188,7 @@ void Collate(const Configurator& cfg) {
             for (const auto& component : Circuit::GetComponentCircuitConfigurations(circuitConfig)) {
               for (const auto& concrete : Encoding::GetComponentEncodingSchemes(
                        encoding, component, {cfg.minPhysicalMetric, cfg.maxPhysicalMetric, cfg.resolution})) {
-                Encoding probe(concrete, simulatorIdentifier);
+                Encoding probe(concrete);
                 decoders = Encoding::FilterSupportedDecoders(probe(), decoders);
               }
             }
@@ -206,7 +206,6 @@ void Collate(const Configurator& cfg) {
                     cfg.quickSimulation,
                     cfg.curveFittingMode,
                     cfg.estimators,
-                    cfg.plotExtension,
                     cfg.batchSize,
                     cfg.useRejectionSampling,
                     cfg.minimumRejectionAcceptance,

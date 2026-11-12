@@ -8,7 +8,8 @@ set(CMAKE_SUPPRESS_DEVELOPER_WARNINGS ON CACHE BOOL "" FORCE)
 set(CMAKE_WARN_DEPRECATED OFF CACHE BOOL "" FORCE)
 
 # Apple's compiler is not supported (see the parallel-algorithm checks below). On macOS, use the newest
-# Homebrew GCC unless a compiler was chosen with CC/CXX or -DCMAKE_C_COMPILER/-DCMAKE_CXX_COMPILER.
+# Homebrew GNU Compiler Collection (GCC) unless a compiler was chosen with CC/CXX or
+# -DCMAKE_C_COMPILER/-DCMAKE_CXX_COMPILER.
 if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_CXX_COMPILER AND NOT DEFINED ENV{CXX})
   find_program(FAULTSIM_HOMEBREW_GXX NAMES g++-17 g++-16 g++-15 g++-14 g++-13 g++-12
     HINTS /opt/homebrew/bin /usr/local/bin)
@@ -24,6 +25,7 @@ endif()
 project(FaultSim LANGUAGES CXX C)
 set(PROJECT_VERSION "1.0")
 
+# Single-configuration builds default to Release only when no build type was chosen; -DCMAKE_BUILD_TYPE=Debug is kept.
 if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build configuration" FORCE)
 endif()
@@ -34,7 +36,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # FaultSim uses no C++ modules. Scanning for them makes Ninja pass -fmodules-ts to GCC, which breaks ALGLIB.
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
-# Ninja runs at most as many compiles as installed RAM allows. A FaultSim source needs up to
+# Ninja runs at most as many compiles as installed random-access memory (RAM) allows. A FaultSim source needs up to
 # about 1.8 GB with GCC (1.4 GB with Clang); dependency sources need about 400 MB.
 cmake_host_system_information(RESULT FAULTSIM_MEMORY_MIB QUERY TOTAL_PHYSICAL_MEMORY)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
@@ -65,8 +67,9 @@ else()
 endif()
 
 # Trials, collation and rendering run std::execution::par loops of a few hundred elements. libc++ (Apple's
-# compiler, or Clang with -stdlib=libc++) splits these loops into 256-element chunks, so small loops run on one
-# thread and a 1000-element loop on three. libstdc++ runs them on TBB across all cores.
+# compiler, or Clang with -stdlib=libc++) gives each thread a chunk of at least 256 elements, so loops of fewer
+# than 512 elements run on one thread and a 1000-element loop on three. libstdc++ runs them on Intel's Threading
+# Building Blocks (TBB) across all cores.
 include(CheckCXXSourceCompiles)
 check_cxx_source_compiles("#include <version>
 #ifdef _LIBCPP_VERSION
@@ -78,9 +81,9 @@ if(NOT FAULTSIM_LIBSTDCXX)
     "run loops of fewer than 512 elements on one thread. Use GCC (Homebrew GCC on macOS) or Clang with libstdc++.")
 endif()
 
-# Apple SDK headers (e.g. mach/message.h) use C11 `_Static_assert` inside macros. GCC's C++
-# frontend rejects that spelling in `.cpp` translation units; Clang treats it as an extension.
-# Redirect to ISO C++ `static_assert` when building C++ with GCC on Darwin (googletest pulls Mach headers).
+# Apple software development kit (SDK) headers (e.g. mach/message.h) use C11 `_Static_assert` inside macros. GCC's
+# C++ frontend rejects that spelling in `.cpp` translation units; Clang treats it as an extension.
+# Redirect to standard C++ `static_assert` when building C++ with GCC on Darwin (googletest pulls Mach headers).
 if(APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   add_compile_definitions($<$<COMPILE_LANGUAGE:CXX>:_Static_assert=static_assert>)
 endif()
@@ -90,8 +93,8 @@ endif()
 set(FAULTSIM_WARNING_OPTIONS)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
   set(FAULTSIM_WARNING_OPTIONS -Wall -Wextra -Wno-attributes)
-  # stim/pymatching headers are included in many TUs; without these, the same third-party
-  # warnings repeat once per .cpp (not "recompiling" deps—each TU parses those headers).
+  # Stim and PyMatching headers are parsed in many translation units, so without these flags their
+  # warnings repeat for every .cpp file.
   # Stim defines custom copy assignment on PauliStringRef/simd_bits_range_ref without an
   # explicit copy ctor, so -Wall/-Wextra trigger -Wdeprecated-copy on template code.
   list(APPEND FAULTSIM_WARNING_OPTIONS -Wno-ignored-qualifiers -Wno-psabi -Wno-deprecated-copy)
@@ -143,7 +146,7 @@ int main() {
     if (!firstOwner.compare_exchange_strong(expected, owner, std::memory_order_relaxed) && expected != owner) {
       secondOwnerSeen.store(true, std::memory_order_relaxed);
     }
-    const auto wait = (index == 0) ? std::chrono::microseconds(5000000) : std::chrono::microseconds(50);
+    const auto wait = ((index == 0) ? std::chrono::microseconds(5000000) : std::chrono::microseconds(50));
     const auto until = std::chrono::steady_clock::now() + wait;
     while (std::chrono::steady_clock::now() < until &&
            !(index == 0 && secondOwnerSeen.load(std::memory_order_relaxed))) {
@@ -152,7 +155,7 @@ int main() {
   });
   const std::size_t threads = std::set<std::thread::id>(owners.begin(), owners.end()).size();
   std::osyncstream(std::cout) << threads << " threads for 256 elements";
-  return threads > 1 ? 0 : 1;
+  return (threads > 1) ? 0 : 1;
 }
 ]=]
   CXX_STANDARD 23
@@ -177,33 +180,9 @@ pkg_check_modules(FAULTSIM_COINUTILS REQUIRED IMPORTED_TARGET coinutils)
 pkg_check_modules(FAULTSIM_NLOPT REQUIRED IMPORTED_TARGET nlopt)
 pkg_check_modules(FAULTSIM_ZSTD REQUIRED IMPORTED_TARGET libzstd)
 
-pkg_check_modules(FAULTSIM_GLPK_PC QUIET IMPORTED_TARGET glpk)
-add_library(faultsim_glpk INTERFACE)
-# Homebrew's glpk.pc usually sets Cflags to -I/opt/homebrew/include. That is searched before FetchContent
-# gtest's -I and pulls Homebrew's gtest/gtest.h while linking FetchContent libgtest (ABI mismatch).
-# On Apple, resolve GLPK through a narrow prefix (opt/glpk/include or CMAKE_PREFIX_PATH).
-if(FAULTSIM_GLPK_PC_FOUND AND NOT APPLE)
-  target_link_libraries(faultsim_glpk INTERFACE PkgConfig::FAULTSIM_GLPK_PC)
-else()
-  # Prefer GLPK's own prefix (e.g. Homebrew opt/glpk/include) over generic /opt/homebrew/include so
-  # dependents do not add -I/opt/homebrew/include (which shadows FetchContent GoogleTest with Homebrew gtest).
-  find_path(FAULTSIM_GLPK_INCLUDE_DIR NAMES glpk.h
-    PATHS
-      /opt/homebrew/opt/glpk/include
-      /usr/local/opt/glpk/include
-    NO_DEFAULT_PATH
-  )
-  if(NOT FAULTSIM_GLPK_INCLUDE_DIR)
-    find_path(FAULTSIM_GLPK_INCLUDE_DIR NAMES glpk.h REQUIRED)
-  endif()
-  find_library(FAULTSIM_GLPK_LIBRARY NAMES glpk libglpk REQUIRED)
-  target_include_directories(faultsim_glpk INTERFACE "${FAULTSIM_GLPK_INCLUDE_DIR}")
-  target_link_libraries(faultsim_glpk INTERFACE "${FAULTSIM_GLPK_LIBRARY}")
-endif()
-
 include(FetchContent)
 
-# Header-only and third-party sources (no vendored copies under include/)
+# Header-only and third-party sources, fetched at configure time
 set(ARGPARSE_GIT_TAG "v3.2" CACHE STRING "p-ranav/argparse git tag")
 FetchContent_Declare(
   argparse_fc
@@ -223,7 +202,7 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(inipp_fc)
 
-# The release archive holds only the library (the git repository is about 190 MB).
+# The release archive holds only the library.
 FetchContent_Declare(
   nlohmann_json_fc
   URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
@@ -242,7 +221,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(alglib_fc)
 set(ALGLIB_SRC_ROOT "${alglib_fc_SOURCE_DIR}/src")
 file(GLOB ALGLIB_SOURCES CONFIGURE_DEPENDS "${ALGLIB_SRC_ROOT}/*.cpp")
-# Mirror fetched src/ into build dir as alglib/ so #include <alglib/...> works without vendoring.
+# Mirror fetched src/ into the build tree as alglib/ so sources include ALGLIB headers as <alglib/...>.
 set(_faultsim_alglib_view "${CMAKE_BINARY_DIR}/generated/alglib_fsview")
 file(MAKE_DIRECTORY "${_faultsim_alglib_view}")
 if(EXISTS "${_faultsim_alglib_view}/alglib")
@@ -282,9 +261,11 @@ set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(USE_LAPACK OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(scs_fc)
 
-# SCIP would otherwise use any SoPlex installed on the system, whose optional features vary by
-# machine (Fedora's links PaPILO, which SCIP rejects). Build one pinned SoPlex at configure time.
-# Without Boost and GMP, SoPlex raises FaultSim's 1e-11 LP tolerances to 1e-10.
+# The Solving Constraint Integer Programs (SCIP) solver would otherwise use any SoPlex installed on the system, whose
+# optional features vary by machine (Fedora's links PaPILO, which SCIP rejects). Build one pinned SoPlex at configure
+# time. SoPlex drops the GNU Multiple Precision Arithmetic Library (GMP), Boost or the GNU Multiple Precision
+# Floating-Point Reliable Library (MPFR) silently when one is missing and then raises FaultSim's 1e-11
+# linear-programming tolerances to 1e-10, so decompositions would depend on the machine; all three are required.
 FetchContent_Declare(
   soplex_fc
   URL https://github.com/scipopt/soplex/archive/refs/tags/release-701.tar.gz
@@ -292,12 +273,40 @@ FetchContent_Declare(
   SOURCE_SUBDIR configure-time-build
 )
 FetchContent_MakeAvailable(soplex_fc)
+# The command list is expanded unquoted, so escaped semicolons keep every prefix-path entry in one -D argument.
+string(REPLACE ";" "\\;" _faultsim_soplex_prefix_path "${CMAKE_PREFIX_PATH}")
+set(FAULTSIM_SOPLEX_CONFIGURE_COMMAND
+  "${CMAKE_COMMAND}" -S "${soplex_fc_SOURCE_DIR}" -B "${soplex_fc_BINARY_DIR}" -G "${CMAKE_GENERATOR}"
+  -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+  "-DCMAKE_PREFIX_PATH=${_faultsim_soplex_prefix_path}" -DBOOST=ON -DGMP=ON -DMPFR=ON -DZLIB=OFF -DPAPILO=OFF
+  -DQUADMATH=OFF)
+function(faultsim_missing_soplex_features result)
+  set(config "")
+  if(EXISTS "${soplex_fc_BINARY_DIR}/soplex/config.h")
+    file(READ "${soplex_fc_BINARY_DIR}/soplex/config.h" config)
+  endif()
+  set(missing "")
+  foreach(feature IN ITEMS GMP BOOST MPFR)
+    if(NOT config MATCHES "#define SOPLEX_WITH_${feature}")
+      list(APPEND missing "${feature}")
+    endif()
+  endforeach()
+  set(${result} "${missing}" PARENT_SCOPE)
+endfunction()
 if(NOT EXISTS "${soplex_fc_BINARY_DIR}/soplex-config.cmake")
-  execute_process(
-    COMMAND "${CMAKE_COMMAND}" -S "${soplex_fc_SOURCE_DIR}" -B "${soplex_fc_BINARY_DIR}" -G "${CMAKE_GENERATOR}"
-      -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
-      -DBOOST=ON -DGMP=ON -DMPFR=ON -DZLIB=OFF -DPAPILO=OFF -DQUADMATH=OFF
-    COMMAND_ERROR_IS_FATAL ANY)
+  execute_process(COMMAND ${FAULTSIM_SOPLEX_CONFIGURE_COMMAND} COMMAND_ERROR_IS_FATAL ANY)
+endif()
+faultsim_missing_soplex_features(FAULTSIM_SOPLEX_MISSING)
+if(FAULTSIM_SOPLEX_MISSING)
+  # Libraries installed after the first configure are found on a fresh SoPlex configure.
+  execute_process(COMMAND ${FAULTSIM_SOPLEX_CONFIGURE_COMMAND} COMMAND_ERROR_IS_FATAL ANY)
+  faultsim_missing_soplex_features(FAULTSIM_SOPLEX_MISSING)
+endif()
+if(FAULTSIM_SOPLEX_MISSING)
+  list(JOIN FAULTSIM_SOPLEX_MISSING ", " FAULTSIM_SOPLEX_MISSING_TEXT)
+  message(FATAL_ERROR "SoPlex found no ${FAULTSIM_SOPLEX_MISSING_TEXT}. FaultSim needs GMP, Boost and MPFR so its "
+    "linear-programming tolerances, and the decompositions they give, are the same on every machine. Install them "
+    "with scripts/install-deps.sh and rerun cmake.")
 endif()
 execute_process(
   COMMAND "${CMAKE_COMMAND}" --build "${soplex_fc_BINARY_DIR}" --target libsoplex --parallel ${FAULTSIM_DEPENDENCY_JOBS}
@@ -397,7 +406,6 @@ foreach(_faultsim_skip IN ITEMS
   endif()
 endforeach()
 
-set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 foreach(_faultsim_gtest_tgt IN ITEMS gtest gmock gtest_main gmock_main)
   if(TARGET "${_faultsim_gtest_tgt}")
@@ -405,7 +413,8 @@ foreach(_faultsim_gtest_tgt IN ITEMS gtest gmock gtest_main gmock_main)
   endif()
 endforeach()
 
-# QuEST (CPU-only: no GPU, no MPI; static lib for predictable linking)
+# The Quantum Exact Simulation Toolkit (QuEST), built for the central processing unit (CPU) only: no graphics
+# processing unit (GPU) or Message Passing Interface (MPI) support, and a static library for predictable linking.
 set(QUEST_GIT_TAG "v4.2.0" CACHE STRING "QuEST-Kit/QuEST git tag")
 FetchContent_Declare(
   quest_fc
@@ -432,7 +441,6 @@ add_library(faultsim_quest INTERFACE)
 target_link_libraries(faultsim_quest INTERFACE QuEST::QuEST)
 
 set(FAULTSIM_PKG_DEPS
-  faultsim_glpk
   PkgConfig::FAULTSIM_CLP
   PkgConfig::FAULTSIM_COINUTILS
   PkgConfig::FAULTSIM_NLOPT
@@ -458,7 +466,7 @@ list(REMOVE_ITEM SOURCES "${CMAKE_SOURCE_DIR}/src/Main.cpp")
 add_library(FaultSimLib STATIC ${SOURCES})
 include(cmake/Gnuplot.cmake)
 
-# Circuit visualization uses Cairo/Poppler for native vector-PDF composition.
+# Circuit visualization uses Cairo/Poppler for native vector Portable Document Format (PDF) composition.
 pkg_check_modules(FAULTSIM_NATIVE_PDF REQUIRED IMPORTED_TARGET poppler-glib cairo-pdf)
 target_link_libraries(FaultSimLib PUBLIC PkgConfig::FAULTSIM_NATIVE_PDF)
 find_package(PNG REQUIRED)
@@ -466,13 +474,14 @@ target_sources(FaultSimLib PRIVATE ${CMAKE_SOURCE_DIR}/cmake/FastPng.cpp)
 target_link_libraries(FaultSimLib PRIVATE PNG::PNG)
 target_include_directories(FaultSimLib PRIVATE ${CMAKE_SOURCE_DIR}/cmake)
 
-# Preserve finite-value checks in plotting, decoding, collation, fitting, and bounded sampling.
-# Structural noise-support certification also requires reliable exact-zero comparisons.
+# Preserve finite-value checks in configuration parsing, plotting, decoding, collation, fitting, and bounded
+# sampling. Structural noise-support certification also requires reliable exact-zero comparisons.
 # Localization coverage uses infinity sentinels and log-domain zero probabilities.
 # Fitting also requires small projected losses to survive arithmetic reassociation.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
   set_source_files_properties(
     "${CMAKE_SOURCE_DIR}/src/Simulation/Utility/Numeric.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Configurator/Configurator.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Simulator/FrameFactoredStateVector.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Noise/Channel/ChannelCalculations.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Noise/Channel/ChannelBase.cpp"
@@ -490,6 +499,14 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     "${CMAKE_SOURCE_DIR}/src/Simulation/Encoding/ErrorCorrectionCodeBase.cpp"
     "${CMAKE_SOURCE_DIR}/src/Simulation/Encoding/FourTwoTwoCode.cpp"
     PROPERTIES COMPILE_OPTIONS "-fno-fast-math"
+  )
+  # Generated channels and circuits and the fit-band draws compute their random values here; without fused
+  # multiply-add contraction those values round identically on every platform.
+  set_property(SOURCE
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Utility/Numeric.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Numerics/Statistics.cpp"
+    "${CMAKE_SOURCE_DIR}/src/Simulation/Numerics/FidelityFitting.cpp"
+    APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off"
   )
 endif()
 
@@ -534,16 +551,19 @@ target_compile_options(FaultSim PRIVATE
 )
 
 enable_testing()
+# `cmake --build build --target test` runs this many test entries at once; `ctest -j N` sets it per run.
+cmake_host_system_information(RESULT FAULTSIM_PHYSICAL_CORES QUERY NUMBER_OF_PHYSICAL_CORES)
+math(EXPR _faultsim_default_test_jobs "${FAULTSIM_PHYSICAL_CORES} / 2")
+if(_faultsim_default_test_jobs LESS 1)
+  set(_faultsim_default_test_jobs 1)
+endif()
+set(FAULTSIM_TEST_JOBS "${_faultsim_default_test_jobs}" CACHE STRING
+  "Test entries that `cmake --build build --target test` runs at once")
+set(CMAKE_CTEST_ARGUMENTS --output-on-failure -j "${FAULTSIM_TEST_JOBS}")
 
 file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS
   ${CMAKE_SOURCE_DIR}/tests/**/*.cpp
 )
-
-set(FAULTSIM_CIRCUIT_VIZ_ARTIFACT_DIR "${CMAKE_BINARY_DIR}/Testing/Results/Visualizations/Testing")
-configure_file(
-  "${CMAKE_SOURCE_DIR}/cmake/TestCircuitVizArtifactDir.hpp.in"
-  "${CMAKE_BINARY_DIR}/generated/TestCircuitVizArtifactDir.hpp"
-  @ONLY)
 
 add_executable(FaultSimTests ${TEST_SOURCES})
 set_target_properties(FaultSimTests PROPERTIES
@@ -556,9 +576,8 @@ target_include_directories(FaultSimTests PRIVATE
   ${CMAKE_SOURCE_DIR}/cmake
   ${CMAKE_BINARY_DIR}/generated
 )
-# FetchContent gtest must resolve before Homebrew's gtest/gtest.h. GCC/clang search all -I before any -isystem.
-# NO_SYSTEM_FROM_IMPORTED would turn Eigen -isystem dirs into -I, putting /opt/homebrew/include ahead of
-# GTest's -isystem bundled headers — same MakeAndRegisterTestInfo link failure as mixing Homebrew headers + FC libs.
+# Put FetchContent GoogleTest headers first (BEFORE, as -I) so Homebrew's gtest/gtest.h under /opt/homebrew/include
+# is never compiled against the FetchContent GoogleTest libraries.
 target_include_directories(FaultSimTests BEFORE PRIVATE
   "${gtest_SOURCE_DIR}/include"
   "${gmock_SOURCE_DIR}/include"
@@ -577,16 +596,27 @@ target_compile_options(FaultSimTests PRIVATE
   ${FAULTSIM_WARNING_OPTIONS}
   ${FAULTSIM_PERFORMANCE_OPTIONS}
 )
-# Keep NaN/infinity assertions and independent references reliable without changing production flags.
+# Keep not-a-number (NaN) and infinity assertions and independent references reliable without changing production
+# flags.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
   target_compile_options(FaultSimTests PRIVATE -fno-fast-math)
 endif()
 
 target_compile_definitions(FaultSimTests PRIVATE
   FAULTSIM_EXECUTABLE_PATH="$<TARGET_FILE:FaultSim>"
+  FAULTSIM_TEST_FIXTURES_PATH="${CMAKE_BINARY_DIR}/Testing/Fixtures"
 )
 
-# libstim exposes its headers with -I, so our TUs still get -Wunused-parameter etc. on Stim templates.
+# Tests read only under Testing/: copy the golden data and shipped configurations there on every build.
+add_custom_target(FaultSimTestFixtures
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/tests/unit/data"
+          "${CMAKE_BINARY_DIR}/Testing/Fixtures/data"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/Configs"
+          "${CMAKE_BINARY_DIR}/Testing/Fixtures/Configs"
+  VERBATIM)
+add_dependencies(FaultSimTests FaultSimTestFixtures)
+
+# libstim exposes its headers with -I, so FaultSim's translation units get -Wunused-parameter etc. on Stim templates.
 # Duplicate path as -isystem so diagnostics in Stim sources are treated as system headers.
 if(DEFINED stim_SOURCE_DIR)
   foreach(_faultsim_stim_consumer IN ITEMS FaultSimLib FaultSim FaultSimTests)
@@ -605,47 +635,62 @@ add_custom_target(tests
 
 add_dependencies(FaultSimTests FaultSimLib FaultSim)
 
-# Classify existing suites from their source ownership without duplicating the
-# executable or registering an additional all-tests entry that runs them twice.
-set(FAULTSIM_INTEGRATION_FILTER)
-set(FAULTSIM_PERFORMANCE_FILTER)
+# Register each test suite as its own CTest (CMake's test runner) entry, labeled unit, integration or performance by
+# the folder that declares it. Every entry runs FaultSimTests in its own working folder under Testing/Suites/, where
+# the tests' relative Testing/ paths keep its files apart from every other entry's, so `ctest -j N` runs N entries at
+# once. Suites listed in FAULTSIM_PER_TEST_SUITES get one entry and folder per test, because their tests are each
+# long. Performance entries run alone so other tests do not distort their timings.
+set(FAULTSIM_PER_TEST_SUITES ChannelDefinitionTest)
+set(FAULTSIM_TEST_FOLDERS)
+set(_faultsim_test_entries)
 foreach(_test_source IN LISTS TEST_SOURCES)
+  if(NOT _test_source MATCHES "\\.cpp$")
+    continue()
+  endif()
+  set(_test_category unit)
   if(_test_source MATCHES "/tests/(integration|performance)/")
     set(_test_category "${CMAKE_MATCH_1}")
-    # New suite declarations in an existing file must refresh its CTest filter.
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_test_source}")
-    file(READ "${_test_source}" _test_contents)
-    string(REGEX MATCHALL "TEST(_F|_P)?\\([ \t\r\n]*[A-Za-z_][A-Za-z_0-9]*[ \t\r\n]*," _suite_declarations "${_test_contents}")
-    foreach(_declaration IN LISTS _suite_declarations)
-      string(REGEX REPLACE "TEST(_F|_P)?\\([ \t\r\n]*([A-Za-z_][A-Za-z_0-9]*)[ \t\r\n]*," "\\2" _suite "${_declaration}")
-      string(TOUPPER "${_test_category}" _category_upper)
-      list(APPEND FAULTSIM_${_category_upper}_FILTER "${_suite}.*" "*/${_suite}.*" "${_suite}/*")
-    endforeach()
   endif()
+  # New tests in an existing file must refresh the CTest entries.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_test_source}")
+  file(READ "${_test_source}" _test_contents)
+  string(REGEX MATCHALL "TEST(_F|_P)?\\([ \t\r\n]*[A-Za-z_][A-Za-z_0-9]*[ \t\r\n]*,[ \t\r\n]*[A-Za-z_][A-Za-z_0-9]*"
+    _test_declarations "${_test_contents}")
+  foreach(_declaration IN LISTS _test_declarations)
+    string(REGEX REPLACE
+      "TEST(_F|_P)?\\([ \t\r\n]*([A-Za-z_][A-Za-z_0-9]*)[ \t\r\n]*,[ \t\r\n]*([A-Za-z_][A-Za-z_0-9]*)" "\\2;\\3"
+      _test_parts "${_declaration}")
+    list(GET _test_parts 0 _suite)
+    list(GET _test_parts 1 _case)
+    if(_suite IN_LIST FAULTSIM_PER_TEST_SUITES)
+      set(_entry "${_suite}.${_case}")
+      set(_filter "${_suite}.${_case}")
+    else()
+      set(_entry "${_suite}")
+      set(_filter "${_suite}.*:*/${_suite}.*:${_suite}/*")
+    endif()
+    if(_entry IN_LIST _faultsim_test_entries)
+      continue()
+    endif()
+    list(APPEND _faultsim_test_entries "${_entry}")
+    set(_folder "${CMAKE_BINARY_DIR}/Testing/Suites/${_entry}")
+    list(APPEND FAULTSIM_TEST_FOLDERS "${_folder}")
+    add_test(NAME "${_entry}" COMMAND FaultSimTests "--gtest_filter=${_filter}" WORKING_DIRECTORY "${_folder}")
+    set_tests_properties("${_entry}" PROPERTIES LABELS "${_test_category}")
+    if(_test_category STREQUAL "performance")
+      set_tests_properties("${_entry}" PROPERTIES RUN_SERIAL TRUE)
+    endif()
+  endforeach()
 endforeach()
-foreach(_category IN ITEMS INTEGRATION PERFORMANCE)
-  list(REMOVE_DUPLICATES FAULTSIM_${_category}_FILTER)
-  list(JOIN FAULTSIM_${_category}_FILTER ":" FAULTSIM_${_category}_FILTER)
-endforeach()
-add_test(NAME FaultSimTests COMMAND FaultSimTests
-  "--gtest_filter=-${FAULTSIM_INTEGRATION_FILTER}:${FAULTSIM_PERFORMANCE_FILTER}")
-set_tests_properties(FaultSimTests PROPERTIES LABELS unit RESOURCE_LOCK FaultSimSharedFixtures)
-add_test(NAME FaultSimIntegrationTests COMMAND FaultSimTests
-  "--gtest_filter=${FAULTSIM_INTEGRATION_FILTER}")
-set_tests_properties(FaultSimIntegrationTests PROPERTIES LABELS integration RESOURCE_LOCK FaultSimSharedFixtures)
-add_test(NAME FaultSimPerformanceTests COMMAND FaultSimTests
-  "--gtest_filter=${FAULTSIM_PERFORMANCE_FILTER}-SimulatorPerformanceCombinedPlot.*")
-set_tests_properties(FaultSimPerformanceTests PROPERTIES LABELS performance RESOURCE_LOCK FaultSimSharedFixtures)
-add_test(NAME FaultSimSimulatorPerformanceCombinedPlot
-  COMMAND FaultSimTests --gtest_filter=SimulatorPerformanceCombinedPlot.*)
-set_tests_properties(FaultSimSimulatorPerformanceCombinedPlot PROPERTIES
-  LABELS performance RESOURCE_LOCK FaultSimSharedFixtures DEPENDS FaultSimPerformanceTests)
+add_custom_command(TARGET FaultSimTestFixtures POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${FAULTSIM_TEST_FOLDERS}
+  VERBATIM)
 
 # Circuit diagrams and topology videos call these at run time; neither is needed to build.
 find_program(FAULTSIM_PDFLATEX pdflatex)
 find_program(FAULTSIM_FFMPEG ffmpeg)
 if(NOT FAULTSIM_PDFLATEX)
-  message(STATUS "pdflatex not found: circuit diagrams need LaTeX with quantikz (scripts/install-deps.sh installs it).")
+  message(STATUS "pdflatex not found: circuit diagrams need LaTeX (scripts/install-deps.sh installs it).")
 endif()
 if(NOT FAULTSIM_FFMPEG)
   message(STATUS "ffmpeg not found: topology videos need ffmpeg with libx264 (scripts/install-deps.sh installs it).")
@@ -665,6 +710,8 @@ if(DOXYGEN_FOUND)
   string(JOIN " " DOXYGEN_INPUT ${DOXYGEN_INPUT_DIRS})
   configure_file("${DOXYFILE_IN}" "${DOXYFILE_OUT}" @ONLY)
 
+  # Writes HyperText Markup Language (HTML) and LaTeX sources; compiling the PDF manual is a separate
+  # `make -C docs/latex` step that needs xelatex and makeindex.
   add_custom_target(docs
     COMMENT "Generating FaultSim documentation with Doxygen"
     COMMAND ${DOXYGEN_EXECUTABLE} "${DOXYFILE_OUT}"

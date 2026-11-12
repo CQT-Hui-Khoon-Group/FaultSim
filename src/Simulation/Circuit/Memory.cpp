@@ -51,7 +51,7 @@ static constexpr std::array<std::pair<std::size_t, std::size_t>, 3> MEMORY_STATE
 static constexpr double MEMORY_REFERENCE_RELATIVE_TOLERANCE = 0.02;
 
 ////////////////////////////////////////////////////////////
-/// @brief SCIP feasibility tolerance for worst-case memory optimization.
+/// @brief SCIP (Solving Constraint Integer Programs) solver feasibility tolerance for worst-case memory optimization.
 ////////////////////////////////////////////////////////////
 static constexpr double MEMORY_SCIP_FEASIBILITY_TOLERANCE = 1e-9;
 
@@ -61,14 +61,12 @@ static constexpr double MEMORY_SCIP_FEASIBILITY_TOLERANCE = 1e-9;
 static constexpr double MEMORY_SCIP_ABSOLUTE_GAP = 1e-10;
 
 ////////////////////////////////////////////////////////////
-/// @brief Time limit, in seconds, for SCIP worst-case memory optimization.
+/// @brief Branch-and-bound node limit, across restarts, for SCIP worst-case memory optimization.
+///
+/// A work limit makes success or failure the same on every machine; it allows about three minutes of search at the
+/// measured fraction of a millisecond per node.
 ////////////////////////////////////////////////////////////
-static constexpr double MEMORY_SCIP_TIME_LIMIT_SECONDS = 180.0;
-
-////////////////////////////////////////////////////////////
-/// @brief Tolerance for accepting a worst-case memory infidelity solution.
-////////////////////////////////////////////////////////////
-static constexpr double MEMORY_WORST_INFIDELITY_TOLERANCE = 1e-8;
+static constexpr long long MEMORY_SCIP_NODE_LIMIT = 1000000;
 
 ////////////////////////////////////////////////////////////
 /// @brief Absolute tolerance for roundoff below physical uncertainty bounds.
@@ -76,9 +74,9 @@ static constexpr double MEMORY_WORST_INFIDELITY_TOLERANCE = 1e-8;
 static constexpr double MEMORY_UNCERTAINTY_ROUNDOFF_TOLERANCE = 1e-10;
 
 ////////////////////////////////////////////////////////////
-/// @brief Fallback absolute coefficient bound when a diagonal variance is negligible.
+/// @brief Smallest magnitude that scales the spread of component infidelities in reference-point selection.
 ////////////////////////////////////////////////////////////
-static constexpr double MEMORY_VARIANCE_BOUND_FALLBACK = 4.0;
+static constexpr double MEMORY_REFERENCE_SPREAD_SCALE_FLOOR = 1e-12;
 
 Memory::Memory(
     const std::string& circuitIdentifier,
@@ -98,7 +96,6 @@ Memory::Memory(
           physicalMetric,
           encodingScheme,
           decoderNames,
-          simulatorIdentifier,
           quickSimulation,
           noisePlacement,
           decompositionApproximationTolerance) {
@@ -141,7 +138,6 @@ Memory::Memory(
     if (noise.localization().IsNoisyOperation(initialLocation, "Logical")) {
       anyNoisyInitializations = true;
 
-      const auto initOperation = INITIALIZATION_OPERATIONS.at(inputState);
       InstructionCycle initializationCycle;
       initializationCycle[initializationOperation].insert(
           initializationCycle[initializationOperation].end(), logicalQubit);
@@ -150,9 +146,8 @@ Memory::Memory(
     if (noise.localization().IsNoisyOperation(measurementLocation, "Logical")) {
       anyNoisyObservables = true;
 
-      const auto obsOperation = OBSERVABLE_OPERATIONS.at(projectionState);
       InstructionCycle measurementCycle;
-      measurementCycle[obsOperation].insert(measurementCycle[obsOperation].end(), logicalQubit);
+      measurementCycle[observableOperation].insert(measurementCycle[observableOperation].end(), logicalQubit);
       circuitLayout.push_back(std::move(measurementCycle));
     }
 
@@ -277,7 +272,8 @@ std::vector<std::vector<double>> Memory::AggregateData(
     std::tuple<int, int, int> uncertaintyColumns,
     double confidenceLevel,
     const ComponentCovariances* componentCovariances,
-    const ComponentDraws* componentDraws) {
+    const ComponentDraws* componentDraws,
+    const bool jointlySimulated) {
   if (componentResults.empty()) {
     throw std::invalid_argument("Memory::AggregateData: empty input map");
   }
@@ -370,9 +366,21 @@ std::vector<std::vector<double>> Memory::AggregateData(
         continue;
       }
       const auto draws = parameter->second.find(context);
-      const bool sampled = (draws != parameter->second.end() && draws->second.size() == drawCount);
+      if (draws == parameter->second.end() || draws->second.size() != drawCount) {
+        for (double& value : combined) {
+          value += weight * alignedComponentResults.at(context)[1][point];
+        }
+        continue;
+      }
+      std::vector<double> paired = draws->second;
+      if (jointlySimulated) {
+        std::sort(paired.begin(), paired.end());
+        if (weight < 0.0) {
+          std::reverse(paired.begin(), paired.end());
+        }
+      }
       for (std::size_t draw = 0; draw < drawCount; ++draw) {
-        combined[draw] += weight * (sampled ? draws->second[draw] : alignedComponentResults.at(context)[1][point]);
+        combined[draw] += weight * paired[draw];
       }
     }
     const double drawMean = std::accumulate(combined.begin(), combined.end(), 0.0) / combined.size();
@@ -540,7 +548,7 @@ std::size_t Memory::SelectWorstCaseReferencePhysicalMetricIndex(
       maxY = std::max(maxY, y);
     }
 
-    const double scale = std::max({std::abs(minY), std::abs(maxY), 1e-12});
+    const double scale = std::max({std::abs(minY), std::abs(maxY), MEMORY_REFERENCE_SPREAD_SCALE_FLOOR});
     if ((maxY - minY) / scale > relativeTolerance) {
       return candidateIndex;
     }
@@ -589,34 +597,6 @@ Eigen::MatrixXd Memory::BuildMemoryPairMatrixAtPhysicalMetricIndex(
   return matrix;
 }
 
-Eigen::VectorXd Memory::ComputeVarianceCoefficientBounds(
-    const Eigen::VectorXd& feasibleCoefficients,
-    const Eigen::MatrixXd& varianceMatrix) {
-  if (feasibleCoefficients.size() != MEMORY_STATE_DIMENSION) {
-    throw std::invalid_argument("Memory::ComputeVarianceCoefficientBounds: expected six feasible coefficients");
-  }
-  if (varianceMatrix.rows() != MEMORY_STATE_DIMENSION || varianceMatrix.cols() != MEMORY_STATE_DIMENSION) {
-    throw std::invalid_argument("Memory::ComputeVarianceCoefficientBounds: expected a 6x6 variance matrix");
-  }
-
-  const Eigen::VectorXd squaredFeasibleCoefficients = feasibleCoefficients.array().square().matrix();
-  const double feasibleVariance =
-      std::max(0.0, squaredFeasibleCoefficients.dot(varianceMatrix * squaredFeasibleCoefficients));
-  Eigen::VectorXd bounds(MEMORY_STATE_DIMENSION);
-  for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
-    const double diagonalVariance = varianceMatrix(state, state);
-    if (diagonalVariance < -1e-15) {
-      throw std::invalid_argument("Memory::ComputeVarianceCoefficientBounds: negative diagonal variance");
-    }
-    double bound = MEMORY_VARIANCE_BOUND_FALLBACK;
-    if (diagonalVariance > 1e-15) {
-      bound = std::pow(feasibleVariance / diagonalVariance, 0.25);
-    }
-    bounds[state] = std::max(bound, std::abs(feasibleCoefficients[state]) + 1e-9);
-  }
-  return bounds;
-}
-
 Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(const Eigen::MatrixXd& infidelityMatrix) {
   if (infidelityMatrix.rows() != MEMORY_STATE_DIMENSION || infidelityMatrix.cols() != MEMORY_STATE_DIMENSION) {
     throw std::invalid_argument("Memory::SolveWorstInfidelityStateWithScip: expected a 6x6 infidelity matrix");
@@ -662,7 +642,7 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(const Eigen::MatrixXd&
     RequireScipSuccess(
         SCIPsetRealParam(scip, "numerics/feastol", MEMORY_SCIP_FEASIBILITY_TOLERANCE), "setting feasibility tolerance");
     RequireScipSuccess(SCIPsetRealParam(scip, "limits/absgap", MEMORY_SCIP_ABSOLUTE_GAP), "setting absolute gap limit");
-    RequireScipSuccess(SCIPsetRealParam(scip, "limits/time", MEMORY_SCIP_TIME_LIMIT_SECONDS), "setting time limit");
+    RequireScipSuccess(SCIPsetLongintParam(scip, "limits/totalnodes", MEMORY_SCIP_NODE_LIMIT), "setting node limit");
 
     const auto AddVariable =
         [&](SCIP_VAR** variable, const std::string& name, double lowerBound, double upperBound, double objective) {
@@ -800,484 +780,6 @@ Eigen::VectorXd Memory::SolveWorstInfidelityStateWithScip(const Eigen::MatrixXd&
     }
     Cleanup();
     return stateCoefficients;
-  } catch (...) {
-    Cleanup();
-    throw;
-  }
-}
-
-Eigen::VectorXd Memory::SolveLowestVarianceWorstStateWithScip(
-    const Eigen::MatrixXd& referenceInfidelityMatrix,
-    const Eigen::MatrixXd& referenceVarianceMatrix,
-    double worstInfidelity) {
-  if (referenceInfidelityMatrix.rows() != MEMORY_STATE_DIMENSION ||
-      referenceInfidelityMatrix.cols() != MEMORY_STATE_DIMENSION ||
-      referenceVarianceMatrix.rows() != MEMORY_STATE_DIMENSION ||
-      referenceVarianceMatrix.cols() != MEMORY_STATE_DIMENSION) {
-    throw std::invalid_argument("Memory::SolveLowestVarianceWorstStateWithScip: expected 6x6 matrices");
-  }
-
-  const Eigen::VectorXd feasibleCoefficients = Memory::SolveWorstInfidelityStateWithScip(referenceInfidelityMatrix);
-  const Eigen::VectorXd freeBounds =
-      Memory::ComputeVarianceCoefficientBounds(feasibleCoefficients, referenceVarianceMatrix);
-
-  SCIP* scip = nullptr;
-  std::vector<SCIP_VAR*> variables;
-  std::vector<SCIP_CONS*> constraints;
-  std::vector<SCIP_VAR*> stateVars(MEMORY_STATE_COUNT, nullptr);
-  std::vector<SCIP_VAR*> freeVars(MEMORY_STATE_COUNT, nullptr);
-  std::vector<SCIP_VAR*> squareVars(MEMORY_STATE_COUNT, nullptr);
-  SCIP_VAR* selectedInfidelityVar = nullptr;
-  SCIP_VAR* referenceVarianceVar = nullptr;
-
-  const auto Cleanup = [&]() {
-    if (scip == nullptr) {
-      return;
-    }
-    for (SCIP_CONS* constraint : constraints) {
-      if (constraint != nullptr) {
-        SCIPreleaseCons(scip, &constraint);
-      }
-    }
-    for (SCIP_VAR* variable : variables) {
-      if (variable != nullptr) {
-        SCIPreleaseVar(scip, &variable);
-      }
-    }
-    SCIPfree(&scip);
-  };
-
-  const auto RequireScipSuccess = [](SCIP_RETCODE returnCode, const std::string& action) {
-    if (returnCode != SCIP_OKAY) {
-      throw std::runtime_error(
-          "Memory::SolveLowestVarianceWorstStateWithScip: SCIP failed while " + action + " (code " +
-          std::to_string(static_cast<int>(returnCode)) + ").");
-    }
-  };
-
-  try {
-    RequireScipSuccess(SCIPcreate(&scip), "creating the solver");
-    RequireScipSuccess(SCIPincludeDefaultPlugins(scip), "including default plugins");
-    RequireScipSuccess(SCIPcreateProbBasic(scip, "memory_wrst_low_variance_state"), "creating the problem");
-    RequireScipSuccess(SCIPsetObjsense(scip, SCIP_OBJSENSE_MINIMIZE), "setting objective sense");
-    RequireScipSuccess(SCIPsetIntParam(scip, "display/verblevel", 0), "silencing solver output");
-    RequireScipSuccess(
-        SCIPsetRealParam(scip, "numerics/feastol", MEMORY_SCIP_FEASIBILITY_TOLERANCE), "setting feasibility tolerance");
-    RequireScipSuccess(SCIPsetRealParam(scip, "limits/absgap", MEMORY_SCIP_ABSOLUTE_GAP), "setting absolute gap limit");
-    RequireScipSuccess(SCIPsetRealParam(scip, "limits/time", MEMORY_SCIP_TIME_LIMIT_SECONDS), "setting time limit");
-
-    const auto AddVariable =
-        [&](SCIP_VAR** variable, const std::string& name, double lowerBound, double upperBound, double objective) {
-          RequireScipSuccess(
-              SCIPcreateVarBasic(
-                  scip, variable, name.c_str(), lowerBound, upperBound, objective, SCIP_VARTYPE_CONTINUOUS),
-              "creating variable " + name);
-          variables.push_back(*variable);
-          RequireScipSuccess(SCIPaddVar(scip, *variable), "adding variable " + name);
-        };
-
-    for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
-      AddVariable(&stateVars[state], "stateCoeff" + std::to_string(state), -1.0 / 3.0, 2.0 / 3.0, 0.0);
-      AddVariable(&freeVars[state], "freeCoeff" + std::to_string(state), -freeBounds[state], freeBounds[state], 0.0);
-      AddVariable(
-          &squareVars[state], "squareCoeff" + std::to_string(state), 0.0, freeBounds[state] * freeBounds[state], 0.0);
-    }
-    AddVariable(&selectedInfidelityVar, "selectedInfidelity", -SCIPinfinity(scip), SCIPinfinity(scip), 0.0);
-    AddVariable(&referenceVarianceVar, "referenceVariance", 0.0, SCIPinfinity(scip), 1.0);
-
-    const auto AddLinearConstraint = [&](const std::string& name,
-                                         const std::vector<SCIP_VAR*>& vars,
-                                         const std::vector<SCIP_Real>& coefs,
-                                         double lhs,
-                                         double rhs) {
-      const int varCount =
-          CheckedIntegerCast<int>(vars.size(), "Memory::SolveLowestVarianceWorstStateWithScip SCIP variable count");
-      SCIP_CONS* constraint = nullptr;
-      RequireScipSuccess(
-          SCIPcreateConsBasicLinear(
-              scip,
-              &constraint,
-              name.c_str(),
-              varCount,
-              const_cast<SCIP_VAR**>(vars.data()),
-              const_cast<SCIP_Real*>(coefs.data()),
-              lhs,
-              rhs),
-          "creating linear constraint " + name);
-      constraints.push_back(constraint);
-      RequireScipSuccess(SCIPaddCons(scip, constraint), "adding linear constraint " + name);
-    };
-
-    const auto AddQuadraticConstraint = [&](const std::string& name,
-                                            const std::vector<SCIP_VAR*>& linVars,
-                                            const std::vector<SCIP_Real>& linCoefs,
-                                            const std::vector<SCIP_VAR*>& quadVars1,
-                                            const std::vector<SCIP_VAR*>& quadVars2,
-                                            const std::vector<SCIP_Real>& quadCoefs,
-                                            double lhs,
-                                            double rhs) {
-      const int linVarCount = CheckedIntegerCast<int>(
-          linVars.size(), "Memory::SolveLowestVarianceWorstStateWithScip SCIP linear variable count");
-      const int quadVarCount = CheckedIntegerCast<int>(
-          quadVars1.size(), "Memory::SolveLowestVarianceWorstStateWithScip SCIP quadratic variable count");
-      SCIP_CONS* constraint = nullptr;
-      RequireScipSuccess(
-          SCIPcreateConsBasicQuadraticNonlinear(
-              scip,
-              &constraint,
-              name.c_str(),
-              linVarCount,
-              linVars.empty() ? nullptr : const_cast<SCIP_VAR**>(linVars.data()),
-              linCoefs.empty() ? nullptr : const_cast<SCIP_Real*>(linCoefs.data()),
-              quadVarCount,
-              quadVars1.empty() ? nullptr : const_cast<SCIP_VAR**>(quadVars1.data()),
-              quadVars2.empty() ? nullptr : const_cast<SCIP_VAR**>(quadVars2.data()),
-              quadCoefs.empty() ? nullptr : const_cast<SCIP_Real*>(quadCoefs.data()),
-              lhs,
-              rhs),
-          "creating quadratic constraint " + name);
-      constraints.push_back(constraint);
-      RequireScipSuccess(SCIPaddCons(scip, constraint), "adding quadratic constraint " + name);
-    };
-
-    AddLinearConstraint("pairSumX", {stateVars[0], stateVars[1]}, {1.0, 1.0}, 1.0 / 3.0, 1.0 / 3.0);
-    AddLinearConstraint("pairSumY", {stateVars[2], stateVars[3]}, {1.0, 1.0}, 1.0 / 3.0, 1.0 / 3.0);
-    AddLinearConstraint("pairSumZ", {stateVars[4], stateVars[5]}, {1.0, 1.0}, 1.0 / 3.0, 1.0 / 3.0);
-    AddLinearConstraint(
-        "freeCoeffSum",
-        {freeVars[0], freeVars[1], freeVars[2], freeVars[3], freeVars[4], freeVars[5]},
-        {1.0, 1.0, 1.0, 1.0, 1.0, 1.0},
-        1.0,
-        1.0);
-    AddLinearConstraint(
-        "sameStateX", {freeVars[0], freeVars[1], stateVars[0], stateVars[1]}, {1.0, -1.0, -1.0, 1.0}, 0.0, 0.0);
-    AddLinearConstraint(
-        "sameStateY", {freeVars[2], freeVars[3], stateVars[2], stateVars[3]}, {1.0, -1.0, -1.0, 1.0}, 0.0, 0.0);
-    AddLinearConstraint(
-        "sameStateZ", {freeVars[4], freeVars[5], stateVars[4], stateVars[5]}, {1.0, -1.0, -1.0, 1.0}, 0.0, 0.0);
-    AddLinearConstraint(
-        "preserveWorstInfidelity",
-        {selectedInfidelityVar},
-        {1.0},
-        worstInfidelity - MEMORY_WORST_INFIDELITY_TOLERANCE,
-        worstInfidelity + MEMORY_WORST_INFIDELITY_TOLERANCE);
-
-    std::vector<SCIP_VAR*> pureVars1;
-    std::vector<SCIP_VAR*> pureVars2;
-    std::vector<SCIP_Real> pureCoefs;
-    for (const auto& [plusIndex, minusIndex] : MEMORY_STATE_PAIRS) {
-      pureVars1.push_back(stateVars[plusIndex]);
-      pureVars2.push_back(stateVars[plusIndex]);
-      pureCoefs.push_back(1.0);
-      pureVars1.push_back(stateVars[minusIndex]);
-      pureVars2.push_back(stateVars[minusIndex]);
-      pureCoefs.push_back(1.0);
-      pureVars1.push_back(stateVars[plusIndex]);
-      pureVars2.push_back(stateVars[minusIndex]);
-      pureCoefs.push_back(-2.0);
-    }
-    AddQuadraticConstraint("pureState", {}, {}, pureVars1, pureVars2, pureCoefs, 1.0, 1.0);
-
-    for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
-      AddQuadraticConstraint(
-          "squareLift" + std::to_string(state),
-          {squareVars[state]},
-          {1.0},
-          {freeVars[state]},
-          {freeVars[state]},
-          {-1.0},
-          0.0,
-          0.0);
-    }
-
-    std::vector<SCIP_VAR*> infidelityLinVars = {selectedInfidelityVar};
-    std::vector<SCIP_Real> infidelityLinCoefs = {1.0};
-    std::vector<SCIP_VAR*> infidelityQuadVars1;
-    std::vector<SCIP_VAR*> infidelityQuadVars2;
-    std::vector<SCIP_Real> infidelityQuadCoefs;
-    for (std::size_t stateA = 0; stateA < MEMORY_STATE_COUNT; ++stateA) {
-      for (std::size_t stateB = stateA; stateB < MEMORY_STATE_COUNT; ++stateB) {
-        const double matrixCoefficient =
-            ((stateA == stateB)
-                 ? referenceInfidelityMatrix(stateA, stateB)
-                 : referenceInfidelityMatrix(stateA, stateB) + referenceInfidelityMatrix(stateB, stateA));
-        infidelityQuadVars1.push_back(stateVars[stateA]);
-        infidelityQuadVars2.push_back(stateVars[stateB]);
-        infidelityQuadCoefs.push_back(-matrixCoefficient);
-      }
-    }
-    AddQuadraticConstraint(
-        "selectedInfidelityDefinition",
-        infidelityLinVars,
-        infidelityLinCoefs,
-        infidelityQuadVars1,
-        infidelityQuadVars2,
-        infidelityQuadCoefs,
-        0.0,
-        0.0);
-
-    std::vector<SCIP_VAR*> varianceLinVars = {referenceVarianceVar};
-    std::vector<SCIP_Real> varianceLinCoefs = {1.0};
-    std::vector<SCIP_VAR*> varianceQuadVars1;
-    std::vector<SCIP_VAR*> varianceQuadVars2;
-    std::vector<SCIP_Real> varianceQuadCoefs;
-    for (std::size_t stateA = 0; stateA < MEMORY_STATE_COUNT; ++stateA) {
-      for (std::size_t stateB = stateA; stateB < MEMORY_STATE_COUNT; ++stateB) {
-        const double matrixCoefficient =
-            ((stateA == stateB) ? referenceVarianceMatrix(stateA, stateB)
-                                : referenceVarianceMatrix(stateA, stateB) + referenceVarianceMatrix(stateB, stateA));
-        varianceQuadVars1.push_back(squareVars[stateA]);
-        varianceQuadVars2.push_back(squareVars[stateB]);
-        varianceQuadCoefs.push_back(-matrixCoefficient);
-      }
-    }
-    AddQuadraticConstraint(
-        "referenceVarianceDefinition",
-        varianceLinVars,
-        varianceLinCoefs,
-        varianceQuadVars1,
-        varianceQuadVars2,
-        varianceQuadCoefs,
-        0.0,
-        0.0);
-
-    RequireScipSuccess(SCIPsolve(scip), "solving the lowest variance worst-state problem");
-    SCIP_SOL* bestSolution = SCIPgetBestSol(scip);
-    if (bestSolution == nullptr) {
-      throw std::runtime_error("Memory::SolveLowestVarianceWorstStateWithScip: SCIP returned no solution");
-    }
-    const SCIP_STATUS status = SCIPgetStatus(scip);
-    const double primalBound = SCIPgetPrimalbound(scip);
-    const double dualBound = SCIPgetDualbound(scip);
-    const bool acceptedStatus = (status == SCIP_STATUS_OPTIMAL || status == SCIP_STATUS_GAPLIMIT);
-    const bool acceptedGap = (std::fabs(primalBound - dualBound) <= MEMORY_SCIP_ABSOLUTE_GAP);
-    if (!acceptedStatus && !acceptedGap) {
-      throw std::runtime_error(
-          "Memory::SolveLowestVarianceWorstStateWithScip: SCIP did not reach an acceptable global solution");
-    }
-
-    Eigen::VectorXd stateCoefficients(MEMORY_STATE_DIMENSION);
-    for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
-      stateCoefficients[state] = SCIPgetSolVal(scip, bestSolution, stateVars[state]);
-    }
-    Cleanup();
-    return stateCoefficients;
-  } catch (...) {
-    Cleanup();
-    throw;
-  }
-}
-
-Eigen::VectorXd Memory::SolveMinimumVarianceDecompositionWithScip(
-    const Eigen::VectorXd& selectedStateCoefficients,
-    const Eigen::MatrixXd& varianceMatrix) {
-  if (selectedStateCoefficients.size() != MEMORY_STATE_DIMENSION || varianceMatrix.rows() != MEMORY_STATE_DIMENSION ||
-      varianceMatrix.cols() != MEMORY_STATE_DIMENSION) {
-    throw std::invalid_argument(
-        "Memory::SolveMinimumVarianceDecompositionWithScip: expected six coefficients and a 6x6 matrix");
-  }
-
-  const Eigen::VectorXd freeBounds =
-      Memory::ComputeVarianceCoefficientBounds(selectedStateCoefficients, varianceMatrix);
-
-  SCIP* scip = nullptr;
-  std::vector<SCIP_VAR*> variables;
-  std::vector<SCIP_CONS*> constraints;
-  std::vector<SCIP_VAR*> freeVars(MEMORY_STATE_COUNT, nullptr);
-  std::vector<SCIP_VAR*> squareVars(MEMORY_STATE_COUNT, nullptr);
-  SCIP_VAR* pointVarianceVar = nullptr;
-
-  const auto Cleanup = [&]() {
-    if (scip == nullptr) {
-      return;
-    }
-    for (SCIP_CONS* constraint : constraints) {
-      if (constraint != nullptr) {
-        SCIPreleaseCons(scip, &constraint);
-      }
-    }
-    for (SCIP_VAR* variable : variables) {
-      if (variable != nullptr) {
-        SCIPreleaseVar(scip, &variable);
-      }
-    }
-    SCIPfree(&scip);
-  };
-
-  const auto RequireScipSuccess = [](SCIP_RETCODE returnCode, const std::string& action) {
-    if (returnCode != SCIP_OKAY) {
-      throw std::runtime_error(
-          "Memory::SolveMinimumVarianceDecompositionWithScip: SCIP failed while " + action + " (code " +
-          std::to_string(static_cast<int>(returnCode)) + ").");
-    }
-  };
-
-  try {
-    RequireScipSuccess(SCIPcreate(&scip), "creating the solver");
-    RequireScipSuccess(SCIPincludeDefaultPlugins(scip), "including default plugins");
-    RequireScipSuccess(SCIPcreateProbBasic(scip, "memory_wrst_decomposition"), "creating the problem");
-    RequireScipSuccess(SCIPsetObjsense(scip, SCIP_OBJSENSE_MINIMIZE), "setting objective sense");
-    RequireScipSuccess(SCIPsetIntParam(scip, "display/verblevel", 0), "silencing solver output");
-    RequireScipSuccess(
-        SCIPsetRealParam(scip, "numerics/feastol", MEMORY_SCIP_FEASIBILITY_TOLERANCE), "setting feasibility tolerance");
-    RequireScipSuccess(SCIPsetRealParam(scip, "limits/absgap", MEMORY_SCIP_ABSOLUTE_GAP), "setting absolute gap limit");
-    RequireScipSuccess(SCIPsetRealParam(scip, "limits/time", MEMORY_SCIP_TIME_LIMIT_SECONDS), "setting time limit");
-
-    const auto AddVariable =
-        [&](SCIP_VAR** variable, const std::string& name, double lowerBound, double upperBound, double objective) {
-          RequireScipSuccess(
-              SCIPcreateVarBasic(
-                  scip, variable, name.c_str(), lowerBound, upperBound, objective, SCIP_VARTYPE_CONTINUOUS),
-              "creating variable " + name);
-          variables.push_back(*variable);
-          RequireScipSuccess(SCIPaddVar(scip, *variable), "adding variable " + name);
-        };
-
-    for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
-      AddVariable(&freeVars[state], "freeCoeff" + std::to_string(state), -freeBounds[state], freeBounds[state], 0.0);
-      AddVariable(
-          &squareVars[state], "squareCoeff" + std::to_string(state), 0.0, freeBounds[state] * freeBounds[state], 0.0);
-    }
-    AddVariable(&pointVarianceVar, "pointVariance", 0.0, SCIPinfinity(scip), 1.0);
-
-    const auto AddLinearConstraint = [&](const std::string& name,
-                                         const std::vector<SCIP_VAR*>& vars,
-                                         const std::vector<SCIP_Real>& coefs,
-                                         double lhs,
-                                         double rhs) {
-      const int varCount =
-          CheckedIntegerCast<int>(vars.size(), "Memory::SolveMinimumVarianceDecompositionWithScip SCIP variable count");
-      SCIP_CONS* constraint = nullptr;
-      RequireScipSuccess(
-          SCIPcreateConsBasicLinear(
-              scip,
-              &constraint,
-              name.c_str(),
-              varCount,
-              const_cast<SCIP_VAR**>(vars.data()),
-              const_cast<SCIP_Real*>(coefs.data()),
-              lhs,
-              rhs),
-          "creating linear constraint " + name);
-      constraints.push_back(constraint);
-      RequireScipSuccess(SCIPaddCons(scip, constraint), "adding linear constraint " + name);
-    };
-
-    const auto AddQuadraticConstraint = [&](const std::string& name,
-                                            const std::vector<SCIP_VAR*>& linVars,
-                                            const std::vector<SCIP_Real>& linCoefs,
-                                            const std::vector<SCIP_VAR*>& quadVars1,
-                                            const std::vector<SCIP_VAR*>& quadVars2,
-                                            const std::vector<SCIP_Real>& quadCoefs,
-                                            double lhs,
-                                            double rhs) {
-      const int linVarCount = CheckedIntegerCast<int>(
-          linVars.size(), "Memory::SolveMinimumVarianceDecompositionWithScip SCIP linear variable count");
-      const int quadVarCount = CheckedIntegerCast<int>(
-          quadVars1.size(), "Memory::SolveMinimumVarianceDecompositionWithScip SCIP quadratic variable count");
-      SCIP_CONS* constraint = nullptr;
-      RequireScipSuccess(
-          SCIPcreateConsBasicQuadraticNonlinear(
-              scip,
-              &constraint,
-              name.c_str(),
-              linVarCount,
-              linVars.empty() ? nullptr : const_cast<SCIP_VAR**>(linVars.data()),
-              linCoefs.empty() ? nullptr : const_cast<SCIP_Real*>(linCoefs.data()),
-              quadVarCount,
-              quadVars1.empty() ? nullptr : const_cast<SCIP_VAR**>(quadVars1.data()),
-              quadVars2.empty() ? nullptr : const_cast<SCIP_VAR**>(quadVars2.data()),
-              quadCoefs.empty() ? nullptr : const_cast<SCIP_Real*>(quadCoefs.data()),
-              lhs,
-              rhs),
-          "creating quadratic constraint " + name);
-      constraints.push_back(constraint);
-      RequireScipSuccess(SCIPaddCons(scip, constraint), "adding quadratic constraint " + name);
-    };
-
-    AddLinearConstraint(
-        "freeCoeffSum",
-        {freeVars[0], freeVars[1], freeVars[2], freeVars[3], freeVars[4], freeVars[5]},
-        {1.0, 1.0, 1.0, 1.0, 1.0, 1.0},
-        1.0,
-        1.0);
-    AddLinearConstraint(
-        "fixedStateX",
-        {freeVars[0], freeVars[1]},
-        {1.0, -1.0},
-        selectedStateCoefficients[0] - selectedStateCoefficients[1],
-        selectedStateCoefficients[0] - selectedStateCoefficients[1]);
-    AddLinearConstraint(
-        "fixedStateY",
-        {freeVars[2], freeVars[3]},
-        {1.0, -1.0},
-        selectedStateCoefficients[2] - selectedStateCoefficients[3],
-        selectedStateCoefficients[2] - selectedStateCoefficients[3]);
-    AddLinearConstraint(
-        "fixedStateZ",
-        {freeVars[4], freeVars[5]},
-        {1.0, -1.0},
-        selectedStateCoefficients[4] - selectedStateCoefficients[5],
-        selectedStateCoefficients[4] - selectedStateCoefficients[5]);
-
-    for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
-      AddQuadraticConstraint(
-          "squareLift" + std::to_string(state),
-          {squareVars[state]},
-          {1.0},
-          {freeVars[state]},
-          {freeVars[state]},
-          {-1.0},
-          0.0,
-          0.0);
-    }
-
-    std::vector<SCIP_VAR*> varianceLinVars = {pointVarianceVar};
-    std::vector<SCIP_Real> varianceLinCoefs = {1.0};
-    std::vector<SCIP_VAR*> varianceQuadVars1;
-    std::vector<SCIP_VAR*> varianceQuadVars2;
-    std::vector<SCIP_Real> varianceQuadCoefs;
-    for (std::size_t stateA = 0; stateA < MEMORY_STATE_COUNT; ++stateA) {
-      for (std::size_t stateB = stateA; stateB < MEMORY_STATE_COUNT; ++stateB) {
-        const double matrixCoefficient =
-            ((stateA == stateB) ? varianceMatrix(stateA, stateB)
-                                : varianceMatrix(stateA, stateB) + varianceMatrix(stateB, stateA));
-        varianceQuadVars1.push_back(squareVars[stateA]);
-        varianceQuadVars2.push_back(squareVars[stateB]);
-        varianceQuadCoefs.push_back(-matrixCoefficient);
-      }
-    }
-    AddQuadraticConstraint(
-        "pointVarianceDefinition",
-        varianceLinVars,
-        varianceLinCoefs,
-        varianceQuadVars1,
-        varianceQuadVars2,
-        varianceQuadCoefs,
-        0.0,
-        0.0);
-
-    RequireScipSuccess(SCIPsolve(scip), "solving the minimum variance decomposition problem");
-    SCIP_SOL* bestSolution = SCIPgetBestSol(scip);
-    if (bestSolution == nullptr) {
-      throw std::runtime_error("Memory::SolveMinimumVarianceDecompositionWithScip: SCIP returned no solution");
-    }
-    const SCIP_STATUS status = SCIPgetStatus(scip);
-    const double primalBound = SCIPgetPrimalbound(scip);
-    const double dualBound = SCIPgetDualbound(scip);
-    const bool acceptedStatus = (status == SCIP_STATUS_OPTIMAL || status == SCIP_STATUS_GAPLIMIT);
-    const bool acceptedGap = (std::fabs(primalBound - dualBound) <= MEMORY_SCIP_ABSOLUTE_GAP);
-    if (!acceptedStatus && !acceptedGap) {
-      throw std::runtime_error(
-          "Memory::SolveMinimumVarianceDecompositionWithScip: SCIP did not reach an acceptable global solution");
-    }
-
-    Eigen::VectorXd freeCoefficients(MEMORY_STATE_DIMENSION);
-    for (std::size_t state = 0; state < MEMORY_STATE_COUNT; ++state) {
-      freeCoefficients[state] = SCIPgetSolVal(scip, bestSolution, freeVars[state]);
-    }
-    Cleanup();
-    return freeCoefficients;
   } catch (...) {
     Cleanup();
     throw;

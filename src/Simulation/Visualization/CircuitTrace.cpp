@@ -35,18 +35,75 @@
 #include <limits>
 #include <mutex>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <syncstream>
 
 #include "CircuitVisualization.hpp"
 #include "VisualizationHelpers.hpp"
 
+////////////////////////////////////////////////////////////
+/// @brief Significant digits of numbers in trajectory keys and plot coordinates.
+////////////////////////////////////////////////////////////
+static constexpr int CIRCUIT_TRACE_VISIBLE_DIGITS = 6;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest gap, in circuit drawing units, between live-wire intervals that are drawn as one segment.
+////////////////////////////////////////////////////////////
+static constexpr double CIRCUIT_TRACE_WIRE_JOIN_TOLERANCE = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Longest gate label drawn in an ordinary gate box; longer labels widen their column like atomic blocks.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t CIRCUIT_TRACE_GATE_LABEL_LENGTH = 4;
+
+////////////////////////////////////////////////////////////
+/// @brief Digits in the zero-padded frame number of topology frame file names.
+////////////////////////////////////////////////////////////
+static constexpr int CIRCUIT_TRACE_FRAME_NUMBER_DIGITS = 6;
+
+////////////////////////////////////////////////////////////
+/// @brief Straight segments that approximate the semicircle drawn for a weight-two boundary face.
+////////////////////////////////////////////////////////////
+static constexpr int CIRCUIT_TRACE_SEMICIRCLE_SEGMENTS = 32;
+
+////////////////////////////////////////////////////////////
+/// @brief Line that separates the setup of a decoder plot source from its frame drawing.
+////////////////////////////////////////////////////////////
+static constexpr std::string_view CIRCUIT_TRACE_FRAME_MARKER = "# FRAME\n";
+
+////////////////////////////////////////////////////////////
+/// @brief Starting value of the earliest-cycle search in a detector layer, above every execution cycle.
+////////////////////////////////////////////////////////////
+static constexpr double CIRCUIT_TRACE_CYCLE_SEARCH_START = 1e30;
+
+////////////////////////////////////////////////////////////
+/// @brief Scale that rounds detector coordinate labels to hundredths.
+////////////////////////////////////////////////////////////
+static constexpr int CIRCUIT_TRACE_COORDINATE_LABEL_SCALE = 100;
+
+////////////////////////////////////////////////////////////
+/// @brief Bytes in the size prefix that starts every stored trial frame; no frame is shorter.
+////////////////////////////////////////////////////////////
+static constexpr std::uint64_t CIRCUIT_TRACE_FRAME_SIZE_PREFIX_BYTES = 8;
+
+////////////////////////////////////////////////////////////
+/// @brief Stream buffer size, in bytes, for reading stored trial files.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t CIRCUIT_TRACE_RECORD_READ_BUFFER_BYTES = 1024 * 1024;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest difference between a replayed and a saved trial expectation that still counts as a match.
+////////////////////////////////////////////////////////////
+static constexpr double CIRCUIT_TRACE_REPLAY_EXPECTATION_TOLERANCE = 1e-10;
+
 std::string VisibleNumber(double value) {
   std::ostringstream text;
-  text << std::setprecision(6) << value;
+  text << std::setprecision(CIRCUIT_TRACE_VISIBLE_DIGITS) << value;
   return text.str();
 }
 
@@ -59,14 +116,6 @@ std::string CoordinateText(const QubitCoordinates& qubit) {
     text << qubit[i];
   }
   return text.str();
-}
-
-std::string ShellPath(const std::filesystem::path& path) {
-  std::string result = "'";
-  for (const char c : path.string()) {
-    result += ((c == '\'') ? "'\\''" : std::string(1, c));
-  }
-  return result + "'";
 }
 
 void RequireAnimationEncoder() {
@@ -408,7 +457,8 @@ std::string WriteCircuitTex(
       double innerHalfWidth = (swapOnly ? 0.18 : 0.35);
       for (const auto& glyph : columns[c]) {
         if (!faultInsets.contains(glyph.operation) &&
-            (GHZResetArity(operations[glyph.operation].label) || operations[glyph.operation].label.size() > 4)) {
+            (GHZResetArity(operations[glyph.operation].label) ||
+             operations[glyph.operation].label.size() > CIRCUIT_TRACE_GATE_LABEL_LENGTH)) {
           // Conservative scriptsize character half-width in 1.1cm plot units,
           // plus node padding and visible clearance on each side of the block.
           const double blockHalfWidth = 0.11 * operations[glyph.operation].label.size() + 0.20;
@@ -447,13 +497,11 @@ std::string WriteCircuitTex(
       edges.back() = positions.back() + lastHalfWidth;
     }
     const std::string box = "\\circuitbox";
-    out << "\\setbox" << box << "=\\hbox{\n"
-        << "\\begin{tikzpicture}[x=1.1cm,y=-0.95cm,every "
-           "node/.style={font=\\scriptsize,text=fsForeground},draw=fsForeground]\n";
+    out << "\\setbox" << box << "=\\hbox{\n" << CIRCUIT_PICTURE_START << '\n';
     std::vector<std::vector<std::pair<double, double>>> wireIntervals(rows.size());
-    const auto wire = [&](std::size_t row, double start, double finish) {
+    const auto Wire = [&](std::size_t row, double start, double finish) {
       auto& intervals = wireIntervals[row];
-      if (!intervals.empty() && std::abs(intervals.back().second - start) < 1e-9) {
+      if (!intervals.empty() && std::abs(intervals.back().second - start) < CIRCUIT_TRACE_WIRE_JOIN_TOLERANCE) {
         intervals.back().second = finish;
       } else {
         intervals.emplace_back(start, finish);
@@ -462,7 +510,7 @@ std::string WriteCircuitTex(
     for (const auto& [qubit, row] : rows) {
       out << "\\node[anchor=east] at (0," << row << ") {(" << EscapeLatex(CoordinateText(qubit)) << ")};\n";
       if (active[row]) {
-        wire(row, 0, 0.5);
+        Wire(row, 0, 0.5);
       }
     }
     for (const auto boundary : boundaries) {
@@ -497,11 +545,11 @@ std::string WriteCircuitTex(
       // Merge only touching live-wire intervals; gates remain on the foreground layer.
       for (std::size_t row = 0; row < rows.size(); ++row) {
         if (active[row]) {
-          wire(row, edges.at(c - first), x);
+          Wire(row, edges.at(c - first), x);
         }
         active[row] = after[row];
         if (active[row]) {
-          wire(row, x, edges.at(c - first + 1));
+          Wire(row, x, edges.at(c - first + 1));
         }
       }
       for (const auto& glyph : columns[c]) {
@@ -616,7 +664,7 @@ std::string WriteCircuitTex(
       out << ";\n";
     }
     out << "\\end{pgfonlayer}\n";
-    // Ship each picture to a PDF form immediately, releasing its TeX box. Only
+    // Ship each picture to a Portable Document Format (PDF) form immediately, releasing its TeX box. Only
     // form identifiers remain while we determine the common output-page width.
     out << "\\end{tikzpicture}}\n\\ifdim\\wd" << box << ">\\circuitwidth\\circuitwidth=\\wd" << box << "\\fi\n"
         << "\\immediate\\pdfxform" << box << '\n'
@@ -694,7 +742,7 @@ void CompileCircuitPdfs(
       throw std::runtime_error("Circuit source has no pages.");
     }
   }
-  const auto compile = [&](const std::filesystem::path& directory, const std::string& name, const std::string& job) {
+  const auto Compile = [&](const std::filesystem::path& directory, const std::string& name, const std::string& job) {
     RunRenderer(
         "cd " + ShellPath(directory) + " && pdflatex -interaction=nonstopmode -halt-on-error -jobname=" + job + " " +
             name + " >renderer.log 2>&1",
@@ -743,7 +791,7 @@ void CompileCircuitPdfs(
       if (!file) {
         throw std::runtime_error("Cannot write vector-page batch.");
       }
-      compile(directory, "pages.tex", "pages");
+      Compile(directory, "pages.tex", "pages");
     }
     if (!Quiet()) {
       std::osyncstream(std::cout) << "CircuitDiagrams: composed " << fast << '/' << batch.size()
@@ -773,7 +821,7 @@ void CompileCircuitPdfs(
     if (!out) {
       throw std::runtime_error("Cannot write circuit PDF assembly.");
     }
-    compile(directories[i], "circuit-assembly.tex", "circuit");
+    Compile(directories[i], "circuit-assembly.tex", "circuit");
     if (published) {
       published(i);
     }
@@ -947,7 +995,7 @@ void WriteFrameLayers(
     std::lock_guard lock(cache->mutex);
     layers = cache->layers.at(frame);
   }
-  const auto relative = [&](const std::filesystem::path& path) {
+  const auto Relative = [&](const std::filesystem::path& path) {
     if (path.empty()) {
       return std::string("-");
     }
@@ -958,7 +1006,7 @@ void WriteFrameLayers(
     }
     return result;
   };
-  output << relative(layers.first) << '\t' << relative(layers.second);
+  output << Relative(layers.first) << '\t' << Relative(layers.second);
 }
 
 void EncodeAnimation(
@@ -1045,7 +1093,7 @@ void EncodeAnimation(
       return;
     }
   }
-  const auto read = [&](const std::filesystem::path& path) {
+  const auto Read = [&](const std::filesystem::path& path) {
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     if (!input || input.tellg() <= 0) {
       throw std::runtime_error("Cannot read animation frame: " + path.string());
@@ -1059,7 +1107,7 @@ void EncodeAnimation(
   };
   EncodeAnimation(frames.size(), prefix, [&](const auto& write) {
     for (const auto& path : frames) {
-      write(*read(path));
+      write(*Read(path));
     }
   });
 }
@@ -1114,7 +1162,7 @@ void RenderTopologyLayers(
       std::shared_future<std::filesystem::path>>>
       ownedFrames;
   std::ostringstream source;
-  const auto layer = [&](const std::string& drawing, bool header) {
+  const auto Layer = [&](const std::string& drawing, bool header) {
     const auto key = FrameKey((header ? "topology-header" : "topology-body"), preamble, drawing);
     std::lock_guard lock(cache.mutex);
     auto found = cache.frames.find(key);
@@ -1168,8 +1216,8 @@ void RenderTopologyLayers(
       // Keep the original canvas, margins, ranges and aspect ratio for title placement.
       const auto header = std::string("unset border\nunset tics\nunset key\nunset grid\nunset xlabel\nunset ylabel\n") +
           title + "plot 1/0 notitle\n";
-      std::get<2>(ownedFrames.back()) = layer(body, false);
-      std::get<3>(ownedFrames.back()) = layer(header, true);
+      std::get<2>(ownedFrames.back()) = Layer(body, false);
+      std::get<3>(ownedFrames.back()) = Layer(header, true);
     }
     source << "reset\n" << preamble << overview;
     RenderScratch job;
@@ -1262,7 +1310,7 @@ void RenderTopology(
   std::vector<std::string> faultDescriptions;
   std::map<std::pair<double, double>, std::string> overviewLabels;
   const auto executionPositions = TopologyPositionChanges(description, trace.execution.operations);
-  const auto positionsAt = [&](const auto& changes, std::uint64_t cycle) -> const auto& {
+  const auto PositionsAt = [&](const auto& changes, std::uint64_t cycle) -> const auto& {
     const auto next = changes.upper_bound(cycle);
     return (next == changes.begin()) ? description.positions : std::prev(next)->second;
   };
@@ -1279,7 +1327,7 @@ void RenderTopology(
       if (!description.positions.contains(qubit)) {
         continue;
       }
-      auto& labels = overviewLabels[positionsAt(executionPositions, operation.cycle).at(qubit)];
+      auto& labels = overviewLabels[PositionsAt(executionPositions, operation.cycle).at(qubit)];
       if (!labels.empty()) {
         labels += ", ";
       }
@@ -1323,18 +1371,19 @@ void RenderTopology(
     lastCycle = std::max(lastCycle, op.cycle);
   }
   std::size_t frameIndex = 0;
-  const auto frame = [&](std::uint64_t cycle,
+  const auto Frame = [&](std::uint64_t cycle,
                          bool idealPreparation = false,
                          bool overview = false,
                          bool recovery = false,
                          const std::vector<SimulatorBase::ExecutionOperation>* visible = nullptr,
                          const std::string& stage = "") {
-    const auto& positions = positionsAt(idealPreparation ? preparationPositions : executionPositions, cycle);
+    const auto& positions = PositionsAt(idealPreparation ? preparationPositions : executionPositions, cycle);
     std::filesystem::path framePath;
     if (!overview) {
       {
         std::ostringstream filename;
-        filename << "frame-" << std::setw(6) << std::setfill('0') << frameIndex << ".png";
+        filename << "frame-" << std::setw(CIRCUIT_TRACE_FRAME_NUMBER_DIGITS) << std::setfill('0') << frameIndex
+                 << ".png";
         framePath = framesDirectory / filename.str();
         out << "set output " << PlotText(framePath.string()) << '\n';
       }
@@ -1392,8 +1441,8 @@ void RenderTopology(
           if (outward > 0) {
             // The data pair is the diameter; the check location selects the outward half.
             polygon.clear();
-            for (int step = 0; step <= 32; ++step) {
-              const double angle = std::acos(-1.0) * step / 32;
+            for (int step = 0; step <= CIRCUIT_TRACE_SEMICIRCLE_SEGMENTS; ++step) {
+              const double angle = std::acos(-1.0) * step / CIRCUIT_TRACE_SEMICIRCLE_SEGMENTS;
               polygon.push_back(
                   {cx + (a.first - cx) * std::cos(angle) + radius * dx / outward * std::sin(angle),
                    cy + (a.second - cy) * std::cos(angle) + radius * dy / outward * std::sin(angle)});
@@ -1645,16 +1694,16 @@ void RenderTopology(
     }
   };
   for (std::size_t cycle = 0; cycle < description.preparation.size(); ++cycle) {
-    frame(cycle, true);
+    Frame(cycle, true);
   }
   for (std::uint64_t cycle = trace.execution.firstCycle; cycle <= lastCycle; ++cycle) {
     std::vector<SimulatorBase::ExecutionOperation> ordinary;
     bool emitted = false;
-    const auto flush = [&]() {
+    const auto Flush = [&]() {
       if (ordinary.empty()) {
         return;
       }
-      frame(cycle, false, false, false, &ordinary, "Operations");
+      Frame(cycle, false, false, false, &ordinary, "Operations");
       ordinary.clear();
       emitted = true;
     };
@@ -1666,11 +1715,11 @@ void RenderTopology(
         ordinary.push_back(op);
         continue;
       }
-      flush();
+      Flush();
       const auto layout = FaultInsetLayout(op);
       if (layout.empty()) {
         const std::vector<SimulatorBase::ExecutionOperation> atomic{op};
-        frame(cycle, false, false, false, &atomic, "Noise: " + op.label + " (atomic)");
+        Frame(cycle, false, false, false, &atomic, "Noise: " + op.label + " (atomic)");
       } else {
         for (std::size_t step = 0; step < layout.size(); ++step) {
           std::vector<SimulatorBase::ExecutionOperation> primitives;
@@ -1682,7 +1731,7 @@ void RenderTopology(
             }
             primitives.push_back({cycle, label, std::move(physical), false, op.faultSlot});
           }
-          frame(
+          Frame(
               cycle,
               false,
               false,
@@ -1693,13 +1742,13 @@ void RenderTopology(
       }
       emitted = true;
     }
-    flush();
+    Flush();
     if (!emitted) {
-      frame(cycle);
+      Frame(cycle);
     }
   }
   if (trace.accepted && !description.recoveryWires.empty()) {
-    frame(lastCycle, false, false, true);
+    Frame(lastCycle, false, false, true);
   }
   const auto overviewStart = static_cast<std::size_t>(out.tellp());
   out << "unset output\nset term " << PLOT_EXTENSIONS.at(extension) << " noenhanced"
@@ -1707,7 +1756,7 @@ void RenderTopology(
       << ThemePlotColor("white", darkMode) << "'\nset output "
       << PlotText((directory / ("topology." + extension)).string()) << '\n';
   WriteGnuplotTheme(out, darkMode);
-  frame(lastCycle, false, true);
+  Frame(lastCycle, false, true);
   out << "unset output\n";
   std::ofstream source(script);
   source << out.view();
@@ -1725,7 +1774,7 @@ void RenderTopology(
     RenderTopologyLayers(frames, preamble, std::string(out.view().substr(overviewStart)), *cache, directory, extension);
   });
   if (cache) {
-    // Keep the retained full source executable without materializing trial-local PNGs.
+    // Keep the retained full source executable without materializing trial-local Portable Network Graphics (PNG) files.
     std::ofstream replaySource(script);
     replaySource << preamble;
     for (const auto& [path, drawing] : frames) {
@@ -1788,7 +1837,7 @@ void RenderDecodingGraph(
     if (diagnostic.detectors.empty()) {
       continue;
     }
-    const auto prefix = directory / ("decoding_" + FilesystemPathSanitizer(decoder));
+    const auto prefix = directory / ("decoding_" + SanitizeFilenameToken(decoder));
     const bool separated = (decoder.ends_with("_XCheck") || decoder.ends_with("_ZCheck"));
     const std::string selectedColor = "#65d6a0";
     const bool resolvedCycles =
@@ -1895,7 +1944,7 @@ void RenderDecodingGraph(
     // all image decoding outside the short registration lock.
     std::vector<std::tuple<std::filesystem::path, std::promise<std::filesystem::path>, bool>> owned;
     std::vector<std::pair<std::shared_future<std::filesystem::path>, std::shared_future<std::filesystem::path>>> layers;
-    const auto registerFrame = [&](const std::string& drawing, bool header) {
+    const auto RegisterFrame = [&](const std::string& drawing, bool header) {
       // The source already includes the exact layer-specific preamble.
       const auto key = FrameKey((header ? "decoder-header" : "decoder-body"), {}, drawing);
       std::lock_guard lock(cache->mutex);
@@ -1910,8 +1959,10 @@ void RenderDecodingGraph(
       cache->frames.emplace(key, future);
       owned.emplace_back(path, std::move(promise), header);
       sharedSource << "reset\n"
-                   << drawing.substr(0, drawing.find("# FRAME\n")) << "set output " << PlotText(path.string()) << '\n'
-                   << drawing.substr(drawing.find("# FRAME\n") + 8) << "unset output\n";
+                   << drawing.substr(0, drawing.find(CIRCUIT_TRACE_FRAME_MARKER)) << "set output "
+                   << PlotText(path.string()) << '\n'
+                   << drawing.substr(drawing.find(CIRCUIT_TRACE_FRAME_MARKER) + CIRCUIT_TRACE_FRAME_MARKER.size())
+                   << "unset output\n";
       return future;
     };
     std::ofstream edgeTable(prefix.string() + "_edges.tsv");
@@ -1932,7 +1983,7 @@ void RenderDecodingGraph(
     if (!edgeTable) {
       throw std::runtime_error("Cannot write decoder edge table.");
     }
-    const auto frame = [&](std::ostream& out, double time) {
+    const auto Frame = [&](std::ostream& out, double time) {
       out << "unset arrow\nunset label\nunset title\n# " << PlotText(caption + " | " + decoder) << "\n# time "
           << VisibleNumber(time) << '\n';
       out << "set label 901 "
@@ -1979,9 +2030,6 @@ void RenderDecodingGraph(
           }
           out << "# Active physical labels for edge " << edge.first << ',' << edge.second.value_or(SIZE_MAX) << ": "
               << PlotText(labels) << '\n';
-          if (labels.size() > 24) {
-            labels = labels.substr(0, 21) + "...";
-          }
           out << "set label " << label++ << ' ' << PlotText("E" + std::to_string(&edge - diagnostic.edges.data() + 1))
               << " at " << (first[0] + second[0]) / 2 << ',' << (first[1] + second[1]) / 2 << ','
               << (first[2] + second[2]) / 2 << " font ',10' textcolor rgb '" << ThemePlotColor("black", darkMode)
@@ -2030,7 +2078,7 @@ void RenderDecodingGraph(
       animationFrames.push_back(framesDirectory / ("frame-" + std::to_string(cycle) + ".png"));
       out << "set output " << PlotText(animationFrames.back().string()) << '\n';
       std::ostringstream drawing;
-      frame(drawing, cycle);
+      Frame(drawing, cycle);
       out << drawing.view();
       if (shared) {
         std::istringstream lines(drawing.str());
@@ -2049,9 +2097,11 @@ void RenderDecodingGraph(
         std::ostringstream header;
         header << preamble.substr(0, preamble.find("\nset lmargin")) << '\n';
         WriteGnuplotTheme(header, darkMode);
-        header << "unset border\nunset tics\nunset key\nunset grid\nset xrange [0:1]\nset yrange [0:1]\n# FRAME\n"
-               << title << "plot 1/0 notitle\n";
-        layers.emplace_back(registerFrame(preamble + "# FRAME\n" + body, false), registerFrame(header.str(), true));
+        header << "unset border\nunset tics\nunset key\nunset grid\nset xrange [0:1]\nset yrange [0:1]\n"
+               << CIRCUIT_TRACE_FRAME_MARKER << title << "plot 1/0 notitle\n";
+        layers.emplace_back(
+            RegisterFrame(preamble + std::string(CIRCUIT_TRACE_FRAME_MARKER) + body, false),
+            RegisterFrame(header.str(), true));
       }
     }
     const std::string suffix = extension;
@@ -2059,7 +2109,7 @@ void RenderDecodingGraph(
         << ((extension == "pdf") ? " size 12in,9in" : " size 1200,900") << " background rgb '"
         << ThemePlotColor("white", darkMode) << "'\nset output " << PlotText(prefix.string() + '.' + suffix) << '\n';
     WriteGnuplotTheme(out, darkMode);
-    frame(out, maxTime);
+    Frame(out, maxTime);
     out << "unset output\n";
     std::ofstream source(prefix.string() + ".gnuplot");
     source << out.view();
@@ -2214,8 +2264,8 @@ void RenderNativeSyndromes(
   std::map<std::size_t, double> identityProbability;
   const bool analytical = (!diagnostic.recoveryBranches.empty());
   for (const auto& branch : diagnostic.recoveryBranches) {
-    branches << branch.block << '\t' << branch.syndromeMask << '\t' << std::setprecision(17) << branch.probability
-             << '\t';
+    branches << branch.block << '\t' << branch.syndromeMask << '\t'
+             << std::setprecision(VISUALIZATION_ROUND_TRIP_DIGITS) << branch.probability << '\t';
     if (branch.correction.second.empty()) {
       branches << 'I';
       identityProbability[branch.block] += branch.probability;
@@ -2239,7 +2289,7 @@ void RenderNativeSyndromes(
     throw std::runtime_error("Cannot write native diagnostic tables.");
   }
   const auto foreground = ThemePlotColor("black", darkMode);
-  const bool xChecks = (diagnostic.detectors.front().family == DetectorFamily::XCheck);
+  const bool xChecks = (diagnostic.detectors.front().family == DetectorFamily::X_CHECK);
   const std::string color = (xChecks ? "#5599ee" : "#e8c547");
   std::ofstream out(prefix.string() + ".gnuplot");
   out << "set term " << PLOT_EXTENSIONS.at(extension) << " noenhanced"
@@ -2461,7 +2511,8 @@ void RenderDetectorLayers(
   identity << description.encodingIdentifier << '|' << native << '|' << diagnostic.syndromeRounds.size() << '|'
            << diagnostic.executionCycles.size() << '|';
   for (const auto& [q, position] : description.positions) {
-    identity << CoordinateText(q) << ':' << std::setprecision(17) << position.first << ',' << position.second << ';';
+    identity << CoordinateText(q) << ':' << std::setprecision(VISUALIZATION_ROUND_TRIP_DIGITS) << position.first << ','
+             << position.second << ';';
   }
   for (std::size_t i = 0; i < diagnostic.detectors.size(); ++i) {
     for (const auto& [q, times] : diagnostic.detectors[i]) {
@@ -2508,12 +2559,12 @@ void RenderDetectorLayers(
   const auto layerCount = layout->layerCount;
   const bool explicitRounds = layout->explicitRounds;
   const double pitch = 4.6;
-  const auto project = [&](double x, double y, std::size_t layer) {
+  const auto Project = [&](double x, double y, std::size_t layer) {
     const double u = (x - minX) / (maxX - minX);
     const double v = (y - minY) / (maxY - minY);
     return std::pair<double, double>{8 * u + 1.3 * v, pitch * layer + 2.6 * v};
   };
-  const auto at = [&](std::size_t i) { return project(nodes[i].x, nodes[i].y, nodes[i].layer); };
+  const auto At = [&](std::size_t i) { return Project(nodes[i].x, nodes[i].y, nodes[i].layer); };
   const std::set<std::uint64_t> fired(diagnostic.flips.begin(), diagnostic.flips.end());
   std::ofstream table(prefix.string() + "_layers.tsv");
   table << "detector\tlayer\tcycle\tx\ty\tdefect\n";
@@ -2533,33 +2584,33 @@ void RenderDetectorLayers(
   const auto panels = layerCount + (recovery ? 1 : 0);
   const auto height = 100 + 215 * panels;
   // Size the surrounding canvas to the visible graph without rescaling its geometry.
-  const auto boundaryPoint = [&](std::size_t i) {
-    const bool xCheck = (diagnostic.detectors[i].family == DetectorFamily::XCheck);
+  const auto BoundaryPoint = [&](std::size_t i) {
+    const bool xCheck = (diagnostic.detectors[i].family == DetectorFamily::X_CHECK);
     const auto& n = nodes[i];
     const double x =
         (xCheck ? n.x : ((n.x < (minX + maxX) / 2) ? minX - .06 * (maxX - minX) : maxX + .06 * (maxX - minX)));
     const double y =
         ((!xCheck) ? n.y : ((n.y < (minY + maxY) / 2) ? minY - .06 * (maxY - minY) : maxY + .06 * (maxY - minY)));
-    return project(x, y, n.layer);
+    return Project(x, y, n.layer);
   };
-  double graphLeft = at(0).first;
+  double graphLeft = At(0).first;
   double graphRight = graphLeft;
-  const auto includePoint = [&](const auto& p) {
+  const auto IncludePoint = [&](const auto& p) {
     graphLeft = std::min(graphLeft, p.first);
     graphRight = std::max(graphRight, p.first);
   };
   for (std::size_t i = 0; i < nodes.size(); ++i) {
-    includePoint(at(i));
+    IncludePoint(At(i));
   }
   for (const auto& region : description.topologyRegions) {
     for (const auto& q : region.boundary) {
       const auto p = description.positions.at(q);
-      includePoint(project(p.first, p.second, 0));
+      IncludePoint(Project(p.first, p.second, 0));
     }
   }
   for (const auto& edge : diagnostic.edges) {
     if (!edge.second && (includeAllEdges || edge.selected || !edge.operationLabels.empty())) {
-      includePoint(boundaryPoint(edge.first));
+      IncludePoint(BoundaryPoint(edge.first));
     }
   }
   if (recovery) {
@@ -2567,14 +2618,14 @@ void RenderDetectorLayers(
       for (const auto& [q, letters] : diagnostic.predictedFlips) {
         if (!letters.empty()) {
           const auto p = description.positions.at(q);
-          includePoint(project(p.first, p.second, 0));
+          IncludePoint(Project(p.first, p.second, 0));
         }
       }
     }
     for (const auto& branch : diagnostic.recoveryBranches) {
       for (const auto& [q, letter] : branch.correction.second) {
         const auto p = description.positions.at(q);
-        includePoint(project(p.first, p.second, 0));
+        IncludePoint(Project(p.first, p.second, 0));
       }
     }
   }
@@ -2612,7 +2663,7 @@ void RenderDetectorLayers(
   int label = 1;
   // Consecutive style groups preserve the original back-to-front stroke order.
   std::vector<std::pair<std::string, std::vector<std::array<double, 4>>>> segments;
-  const auto line = [&](auto a, auto b, const std::string& color, double width, int dash) {
+  const auto Line = [&](auto a, auto b, const std::string& color, double width, int dash) {
     const auto style = "lc rgb '" + color + "' lw " + VisibleNumber(width) + " dt " + std::to_string(dash);
     if (segments.empty() || segments.back().first != style) {
       segments.emplace_back(style, std::vector<std::array<double, 4>>{});
@@ -2624,10 +2675,10 @@ void RenderDetectorLayers(
       for (std::size_t j = 0; j < region.boundary.size(); ++j) {
         const auto a = description.positions.at(region.boundary[j]);
         const auto b = description.positions.at(region.boundary[(j + 1) % region.boundary.size()]);
-        line(project(a.first, a.second, layer), project(b.first, b.second, layer), faint, 0.8, 1);
+        Line(Project(a.first, a.second, layer), Project(b.first, b.second, layer), faint, 0.8, 1);
       }
     }
-    double first = 1e30;
+    double first = CIRCUIT_TRACE_CYCLE_SEARCH_START;
     double last = -1;
     for (const auto& node : nodes) {
       if (node.layer == layer) {
@@ -2658,7 +2709,7 @@ void RenderDetectorLayers(
   if (native) {
     for (const auto& [support, history] : histories) {
       for (std::size_t j = 1; j < history.size(); ++j) {
-        line(at(history[j - 1]), at(history[j]), edgeColor, 1.3, 2);
+        Line(At(history[j - 1]), At(history[j]), edgeColor, 1.3, 2);
       }
     }
     for (std::size_t i = 0; i < nodes.size(); ++i) {
@@ -2670,7 +2721,7 @@ void RenderDetectorLayers(
         const auto& b = diagnostic.spatialSupports.at(j);
         if (std::any_of(
                 a.begin(), a.end(), [&](const auto& q) { return std::find(b.begin(), b.end(), q) != b.end(); })) {
-          line(at(i), at(j), edgeColor, 1.5, 1);
+          Line(At(i), At(j), edgeColor, 1.5, 1);
         }
       }
     }
@@ -2680,10 +2731,10 @@ void RenderDetectorLayers(
         if (edge.selected != selected) {
           continue;
         }
-        auto a = at(edge.first);
+        auto a = At(edge.first);
         auto b = a;
         if (edge.second) {
-          b = at(*edge.second);
+          b = At(*edge.second);
           if (!includeAllEdges && !selected && nodes[edge.first].layer != nodes[*edge.second].layer &&
               (nodes[edge.first].x != nodes[*edge.second].x || nodes[edge.first].y != nodes[*edge.second].y)) {
             continue;
@@ -2694,18 +2745,21 @@ void RenderDetectorLayers(
           if (!includeAllEdges && !selected && edge.operationLabels.empty()) {
             continue;
           }
-          b = boundaryPoint(edge.first);
+          b = BoundaryPoint(edge.first);
           out << "set label " << label++ << " '' at " << b.first << ',' << b.second << " center point pt "
               << (steane ? 6 : 7) << " ps 1.2 lc rgb '" << (steane ? edgeColor : "#e8c547") << "' front\n";
         }
-        line(a, b, selected ? "#65d6a0" : edgeColor, selected ? 3.8 : 1.15, (selected || edge.second) ? 1 : 2);
+        Line(a, b, selected ? "#65d6a0" : edgeColor, selected ? 3.8 : 1.15, (selected || edge.second) ? 1 : 2);
       }
     }
   }
   for (std::size_t i = 0; i < nodes.size(); ++i) {
-    const auto p = at(i);
-    const std::string coordinate = "(" + VisibleNumber(std::round(nodes[i].x * 100) / 100) + "," +
-        VisibleNumber(std::round(nodes[i].y * 100) / 100) + ")";
+    const auto p = At(i);
+    const double roundedX =
+        std::round(nodes[i].x * CIRCUIT_TRACE_COORDINATE_LABEL_SCALE) / CIRCUIT_TRACE_COORDINATE_LABEL_SCALE;
+    const double roundedY =
+        std::round(nodes[i].y * CIRCUIT_TRACE_COORDINATE_LABEL_SCALE) / CIRCUIT_TRACE_COORDINATE_LABEL_SCALE;
+    const std::string coordinate = "(" + VisibleNumber(roundedX) + "," + VisibleNumber(roundedY) + ")";
     out << "set label " << label++ << ' ' << PlotText(coordinate) << " at " << p.first << ',' << p.second
         << " center offset 0,-1 font ',8' tc rgb '" << fg << "' front\n";
   }
@@ -2724,10 +2778,10 @@ void RenderDetectorLayers(
       }
     }
     for (const auto& [q, probability] : targets) {
-      const auto physical = description.positions.at(q), p = project(physical.first, physical.second, layerCount);
+      const auto physical = description.positions.at(q), p = Project(physical.first, physical.second, layerCount);
       out << "set label " << label++ << ' '
           << PlotText(
-                 std::string((diagnostic.detectors.front().family == DetectorFamily::XCheck) ? "Z(" : "X(") +
+                 std::string((diagnostic.detectors.front().family == DetectorFamily::X_CHECK) ? "Z(" : "X(") +
                  CoordinateText(q) + ")" +
                  (diagnostic.recoveryBranches.empty() ? " prediction" : "  " + VisibleNumber(probability * 100) + "%"))
           << " at " << p.first << ',' << p.second
@@ -2751,11 +2805,11 @@ void RenderDetectorLayers(
     out << "e\n";
   }
   for (std::size_t i = 0; i < nodes.size(); ++i) {
-    out << at(i).first << ' ' << at(i).second << '\n';
+    out << At(i).first << ' ' << At(i).second << '\n';
   }
   out << "e\n";
   for (const auto i : fired) {
-    out << at(i).first << ' ' << at(i).second << '\n';
+    out << At(i).first << ' ' << At(i).second << '\n';
   }
   out << "e\nunset output\n";
   out.close();
@@ -2790,7 +2844,7 @@ void RenderDecoderDiagnosticsImpl(
       continue;
     }
     std::filesystem::create_directories(directory);
-    std::ofstream predictions(directory / ("decoding_" + FilesystemPathSanitizer(decoder) + "_predictions.tsv"));
+    std::ofstream predictions(directory / ("decoding_" + SanitizeFilenameToken(decoder) + "_predictions.tsv"));
     predictions
         << (original.edges.empty() ? "physical_coordinate\trecovery_paulis\n" : "logical_coordinate\tparity_tags\n");
     for (const auto& [q, letters] : original.predictedFlips) {
@@ -2804,13 +2858,12 @@ void RenderDecoderDiagnosticsImpl(
     if (!predictions) {
       throw std::runtime_error("Cannot write decoder prediction table.");
     }
-    // Retain the established combined matching export for compatibility.
     if (!original.edges.empty()) {
       auto combined = trace;
       combined.decoders = {{decoder, original}};
       RenderDecodingGraph(description, combined, directory, caption, extension, darkMode, cache);
     }
-    for (const auto family : {DetectorFamily::XCheck, DetectorFamily::ZCheck, DetectorFamily::Generic}) {
+    for (const auto family : {DetectorFamily::X_CHECK, DetectorFamily::Z_CHECK, DetectorFamily::GENERIC}) {
       DecoderDiagnostic part;
       part.singleFaultLift = original.singleFaultLift;
       std::map<std::size_t, std::size_t> remap;
@@ -2855,36 +2908,36 @@ void RenderDecoderDiagnosticsImpl(
       }
       for (const auto& [q, letters] : original.predictedFlips) {
         for (const auto letter : letters) {
-          if (family == DetectorFamily::Generic || letter == 'Y' ||
-              (family == DetectorFamily::XCheck && letter == 'Z') ||
-              (family == DetectorFamily::ZCheck && letter == 'X')) {
+          if (family == DetectorFamily::GENERIC || letter == 'Y' ||
+              (family == DetectorFamily::X_CHECK && letter == 'Z') ||
+              (family == DetectorFamily::Z_CHECK && letter == 'X')) {
             part.predictedFlips[q].push_back(letter);
           }
         }
       }
       const std::string suffix =
-          ((family == DetectorFamily::XCheck)       ? "XCheck"
-               : (family == DetectorFamily::ZCheck) ? "ZCheck"
-                                                    : "Generic");
+          ((family == DetectorFamily::X_CHECK)       ? "XCheck"
+               : (family == DetectorFamily::Z_CHECK) ? "ZCheck"
+                                                     : "Generic");
       const std::string name = decoder + "_" + suffix;
       if (original.edges.empty()) {
         RenderTimedStep(directory, "native recovery plot", [&] {
           RenderNativeSyndromes(
               description,
               part,
-              directory / ("decoding_" + FilesystemPathSanitizer(name) + "_recovery"),
+              directory / ("decoding_" + SanitizeFilenameToken(name) + "_recovery"),
               description.encodingIdentifier + " | " + decoder + " | " + suffix +
-                  ((family == DetectorFamily::XCheck) ? " (detects Z errors)" : " (detects X errors)"),
+                  ((family == DetectorFamily::X_CHECK) ? " (detects Z errors)" : " (detects X errors)"),
               extension,
               darkMode);
         });
       }
-      if (family != DetectorFamily::Generic) {
+      if (family != DetectorFamily::GENERIC) {
         RenderTimedStep(directory, "detector overview plot", [&] {
           RenderDetectorLayers(
               description,
               part,
-              directory / ("decoding_" + FilesystemPathSanitizer(name)),
+              directory / ("decoding_" + SanitizeFilenameToken(name)),
               description.encodingIdentifier + " | " + decoder + " | " + suffix,
               extension,
               darkMode,
@@ -2893,12 +2946,12 @@ void RenderDecoderDiagnosticsImpl(
               &detectorPlots);
         });
       }
-      if (family != DetectorFamily::Generic && !original.edges.empty()) {
+      if (family != DetectorFamily::GENERIC && !original.edges.empty()) {
         RenderTimedStep(directory, "detector full plot", [&] {
           RenderDetectorLayers(
               description,
               part,
-              directory / ("decoding_" + FilesystemPathSanitizer(name) + "_full"),
+              directory / ("decoding_" + SanitizeFilenameToken(name) + "_full"),
               description.encodingIdentifier + " | " + decoder + " | " + suffix + " | full connectivity",
               extension,
               darkMode,
@@ -2964,7 +3017,7 @@ void ValidateDetectorCycles(const CircuitExecutionTrace& trace) {
       continue;
     }
     for (std::size_t i = 0; i < diagnostic.detectors.size(); ++i) {
-      if (diagnostic.detectors[i].family == DetectorFamily::Generic) {
+      if (diagnostic.detectors[i].family == DetectorFamily::GENERIC) {
         continue;
       }
       if (i < diagnostic.executionCycles.size() && diagnostic.executionCycles[i]) {
@@ -3163,7 +3216,7 @@ void RenderConceptualCircuit(
       cycle = description.noisyCyclePositions.at(cycle);
     }
     trace.execution.operations.push_back(
-        {cycle, site.label, site.location.qubits, false, (site.placement == NoisePlacement::before) ? -1 : 1});
+        {cycle, site.label, site.location.qubits, false, (site.placement == NoisePlacement::BEFORE) ? -1 : 1});
   }
   std::stable_sort(
       trace.execution.operations.begin(), trace.execution.operations.end(), [](const auto& first, const auto& second) {
@@ -3190,11 +3243,10 @@ void RenderConceptualCircuit(
 }
 
 std::uint64_t CircuitDiagramRecordsIndexChecksum(const CircuitDiagramRecordsFrameIndex& frames) {
-  std::uint64_t hash = 14695981039346656037ULL;
+  std::uint64_t hash = FNV1A_64_OFFSET_BASIS;
   for (const auto& [offset, count] : frames) {
     for (const auto value : {offset, count}) {
-      hash ^= value;
-      hash *= 1099511628211ULL;
+      hash = (hash ^ value) * FNV1A_64_PRIME;
     }
   }
   return hash;
@@ -3246,7 +3298,8 @@ bool CircuitDiagramRecordsLoadIndex(
   std::int64_t savedStamp;
   int savedKind;
   if (!(input >> savedSize >> savedStamp >> savedKind >> count >> checksum) || savedSize != size ||
-      savedStamp != stamp || savedKind != static_cast<int>(rejected) || count > size / 8) {
+      savedStamp != stamp || savedKind != static_cast<int>(rejected) ||
+      count > size / CIRCUIT_TRACE_FRAME_SIZE_PREFIX_BYTES) {
     return false;
   }
   CircuitDiagramRecordsFrameIndex loaded;
@@ -3254,8 +3307,9 @@ bool CircuitDiagramRecordsLoadIndex(
   for (std::uint64_t i = 0; i < count; ++i) {
     std::uint64_t offset;
     std::uint64_t records;
-    if (!(input >> offset >> records) || offset >= size || size - offset < 8 || (i == 0 && offset != 0) ||
-        (i && offset <= loaded.back().first) || (i && offset - loaded.back().first < 8) ||
+    if (!(input >> offset >> records) || offset >= size || size - offset < CIRCUIT_TRACE_FRAME_SIZE_PREFIX_BYTES ||
+        (i == 0 && offset != 0) || (i && offset <= loaded.back().first) ||
+        (i && offset - loaded.back().first < CIRCUIT_TRACE_FRAME_SIZE_PREFIX_BYTES) ||
         records > std::numeric_limits<std::uint64_t>::max() - total) {
       return false;
     }
@@ -3285,9 +3339,9 @@ void CircuitDiagramRecordsSaveIndex(
   try {
     RenderScratch::PublishBytes(output.str(), path);
   } catch (const std::exception&) {
-    if (!Quiet()) {
-      std::osyncstream(std::cerr) << "CircuitDiagrams: could not retain optional record index | " << path.string()
-                                  << '\n';
+    if (Verbose()) {
+      std::osyncstream(std::cerr) << "Warning: CircuitDiagrams could not retain the optional record index | "
+                                  << path.string() << '\n';
     }
   }
 }
@@ -3323,9 +3377,9 @@ void AppendDiagramRecordIndex(
         rejected,
         frames);
   } catch (const std::filesystem::filesystem_error&) {
-    if (!Quiet()) {
-      std::osyncstream(std::cerr) << "CircuitDiagrams: could not append optional record index | " << file.string()
-                                  << '\n';
+    if (Verbose()) {
+      std::osyncstream(std::cerr) << "Warning: CircuitDiagrams could not extend the optional record index | "
+                                  << file.string() << '\n';
     }
   }
 }
@@ -3346,50 +3400,57 @@ std::vector<TrialData> SampleDiagramRecords(
   const auto size = std::filesystem::file_size(file);
   const auto modified = std::filesystem::last_write_time(file);
   const auto stamp = static_cast<std::int64_t>(modified.time_since_epoch().count());
-  if (size == 0) {
+  const auto statisticsFile = GetStatisticsFileBesideStratumFile(file);
+  std::uint64_t committed = 0;
+  if (statisticsFile.empty()) {
+    committed = GetCompleteCompressedFrameLength(file);
+  } else {
+    const auto committedLengths = GetCommittedStoredTrialLengths(statisticsFile);
+    committed = (rejected ? committedLengths.rejectedBytes : committedLengths.trialBytes);
+  }
+  if (committed == 0) {
     return {};
   }
   const auto path = std::filesystem::path(file.string() + ".diagram-index");
   CircuitDiagramRecordsFrameIndex frames;
   bool reused = CircuitDiagramRecordsLoadIndex(path, size, stamp, rejected, frames);
-  std::vector<char> buffer(1024 * 1024);
+  // An index written with an append also covers a batch whose statistics were never committed.
+  std::erase_if(frames, [committed](const auto& frame) { return frame.first >= committed; });
+  std::vector<char> buffer(CIRCUIT_TRACE_RECORD_READ_BUFFER_BYTES);
   std::ifstream input;
   input.rdbuf()->pubsetbuf(buffer.data(), static_cast<std::streamsize>(buffer.size()));
   input.open(file, std::ios::binary);
   if (!input) {
     throw std::runtime_error("Cannot open circuit diagnostic data: " + file.string());
   }
-  const auto unchanged = [&] {
+  const auto Unchanged = [&] {
     if (std::filesystem::file_size(file) != size || std::filesystem::last_write_time(file) != modified) {
       throw std::runtime_error("Saved trial source changed during diagram selection: " + file.string());
     }
   };
   std::size_t decoded = 0;
-  const auto build = [&] {
+  const auto Build = [&] {
     frames.clear();
     input.clear();
     input.seekg(0);
     std::uint64_t offset = 0;
-    while (offset < size) {
+    while (offset < committed) {
       std::size_t count = 0;
       const std::vector<std::size_t> none;
       CircuitDiagramRecordsReadFrame(input, rejected, &none, &count);
       ++decoded;
       frames.emplace_back(offset, count);
       const auto next = input.tellg();
-      if (next < 0 || static_cast<std::uint64_t>(next) <= offset || static_cast<std::uint64_t>(next) > size) {
+      if (next < 0 || static_cast<std::uint64_t>(next) <= offset || static_cast<std::uint64_t>(next) > committed) {
         throw std::runtime_error("Invalid trial frame boundary: " + file.string());
       }
       offset = static_cast<std::uint64_t>(next);
     }
-    unchanged();
+    Unchanged();
     CircuitDiagramRecordsSaveIndex(path, size, stamp, rejected, frames);
   };
-  if (!reused) {
-    build();
-  }
   const auto originalRng = rng;
-  const auto select = [&] {
+  const auto Select = [&] {
     std::uint64_t total = 0;
     for (const auto& [offset, count] : frames) {
       (void)offset;
@@ -3440,22 +3501,44 @@ std::vector<TrialData> SampleDiagramRecords(
     if (result.size() != amount) {
       throw std::runtime_error("Incomplete indexed record selection.");
     }
-    unchanged();
+    Unchanged();
     return result;
   };
-  std::vector<TrialData> result;
-  try {
-    result = select();
-  } catch (const std::exception&) {
-    if (!reused) {
-      throw;
+  const auto Attempt = [&]() -> std::optional<std::vector<TrialData>> {
+    try {
+      if (!reused) {
+        Build();
+      }
+      return Select();
+    } catch (const std::exception&) {
+      Unchanged();
+      return std::nullopt;
     }
-    // A damaged cache must not conceal a source error; a full scan revalidates it.
+  };
+  auto selection = Attempt();
+  if (!selection.has_value() && reused) {
+    // A damaged index must not conceal a readable source; a full scan rebuilds it.
     reused = false;
     rng = originalRng;
-    build();
-    result = select();
+    selection = Attempt();
   }
+  if (!selection.has_value()) {
+    // An unreadable saved source is replayed as holding no records; without its statistics file, the next load finds
+    // the damage and the next export restarts the stratum.
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+    DiscardDamagedStratumStatistics(statisticsFile);
+    rng = originalRng;
+    if (recordCount) {
+      *recordCount = 0;
+    }
+    if (Verbose()) {
+      std::osyncstream(std::cerr) << "Note: CircuitDiagrams treats unreadable saved records as empty | "
+                                  << file.string() << '\n';
+    }
+    return {};
+  }
+  auto result = std::move(*selection);
   if (!Quiet()) {
     std::osyncstream(std::cout) << "CircuitDiagrams: record selection index=" << (reused ? "reused" : "built")
                                 << " frames=" << decoded << '/' << frames.size() << " selected=" << result.size()
@@ -3521,23 +3604,30 @@ std::map<double, std::set<std::size_t>> DiagramStrata(
     if (!reference.is_directory()) {
       continue;
     }
-    std::size_t consumed = 0;
     double value;
     try {
-      value = std::stod(reference.path().filename().string(), &consumed);
-    } catch (const std::exception&) {
+      value = ParseFloatingPoint(reference.path().filename().string(), "DiagramStrata");
+    } catch (const std::invalid_argument&) {
       continue;
     }
-    if (consumed != reference.path().filename().string().size() || !IsFiniteDistributionDouble(value) || value < 0) {
+    if (!IsFiniteDistributionDouble(value) || value < 0) {
       continue;
     }
+    const auto HasCommittedRecords = [&](std::size_t faultCount, bool includeRejected) {
+      try {
+        const auto committed = GetCommittedStoredTrialLengths(reference.path(), backend, faultCount);
+        return committed.trialBytes > 0 || (includeRejected && committed.rejectedBytes > 0);
+      } catch (const std::runtime_error&) {
+        return false;
+      }
+    };
     if (backend != "StabilizerState") {
-      const auto file = reference.path() / TrialStorageFile(backend, 0, "data.bin.zst");
-      if (std::filesystem::exists(file) && std::filesystem::file_size(file) > 0) {
+      if (HasCommittedRecords(0, false)) {
         result[value].insert(0);
       }
       continue;
     }
+    std::set<std::size_t> storedFaultCounts;
     for (const auto& file : std::filesystem::directory_iterator(reference.path())) {
       const auto name = file.path().filename().string();
       const auto separator = name.find('_');
@@ -3548,8 +3638,13 @@ std::map<double, std::set<std::size_t>> DiagramStrata(
       if (name.substr(separator) != "_data.bin.zst" && name.substr(separator) != "_rejected_configurations.bin.zst") {
         continue;
       }
-      if (file.is_regular_file() && file.file_size() > 0) {
-        result[value].insert(std::stoull(name.substr(0, separator)));
+      if (file.is_regular_file()) {
+        storedFaultCounts.insert(ParseSize(name.substr(0, separator), "DiagramStrata"));
+      }
+    }
+    for (const auto faultCount : storedFaultCounts) {
+      if (HasCommittedRecords(faultCount, true)) {
+        result[value].insert(faultCount);
       }
     }
   }
@@ -3570,7 +3665,7 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
           for (const auto& parentEncoding : cfg.encodings) {
             for (const auto& encoding : Encoding::GetComponentEncodingSchemes(parentEncoding, circuit, range)) {
               for (const auto& backend : cfg.simulators) {
-                Encoding encodingProbe(encoding, backend);
+                Encoding encodingProbe(encoding);
                 for (const auto& decoder : Encoding::FilterSupportedDecoders(encodingProbe(), cfg.decoders)) {
                   uniqueJobs.insert({circuit, encoding, noise, decoder, backend});
                 }
@@ -3644,7 +3739,7 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
               << " diagrams (one conceptual per context, up to " << limit << " accepted and " << limit
               << " rejected records per context across reference strengths and strata)." << std::endl;
   }
-  const auto complete = [&] {
+  const auto Complete = [&] {
     const auto count = ++completed;
     if (!Quiet()) {
       const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -3686,7 +3781,17 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
           cfg.noisePlacement,
           cfg.decompositionApproximationTolerance);
       auto& circuit = *owned;
-      circuit().encoding().LoadReplaySetup(DATA_PATH / experimentPath / "ReplaySetup", circuit().noise, backend);
+      try {
+        circuit().encoding().LoadReplaySetup(DATA_PATH / experimentPath / "ReplaySetup", circuit().noise, backend);
+      } catch (const std::runtime_error& error) {
+        if (Verbose()) {
+          std::osyncstream(std::cerr)
+              << "Warning: CircuitDiagrams skips saved trials whose replay setup cannot be loaded | " << circuitConfig
+              << " | " << encoding << " | " << decoder << ": " << error.what() << std::endl;
+        }
+        storedStrata[index].clear();
+        continue;
+      }
       circuit().noise.localization().Initialize(circuit().encoding, circuit().noise);
       circuit().decoding = Decoding({decoder});
       if (circuit().encoding().CheckDecoderSupport(circuit().decoding.GetDecoderIdentifiers())) {
@@ -3707,10 +3812,10 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
   std::mutex weightMutex;
   auto frames = std::make_shared<CircuitFrameCache>(
       RESULTS_PATH / "Visualizations" / "CircuitDiagrams" / "SharedFrames" / invocation);
-  const auto execute = [&](std::size_t index) {
+  const auto Execute = [&](std::size_t index) {
     const auto& [circuitConfig, encoding, noiseScheme, decoder, backend] = jobs[index];
     const auto setupStart = std::chrono::steady_clock::now();
-    const auto measure = [&](std::size_t phase, const auto& action) {
+    const auto Measure = [&](std::size_t phase, const auto& action) {
       const auto began = std::chrono::steady_clock::now();
       try {
         action();
@@ -3807,7 +3912,7 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
           conceptualDirectory.parent_path() / "PageCache",
           cfg.plotExtension,
           cfg.darkMode,
-          complete,
+          Complete,
           frames);
       for (const auto reference : references) {
         const auto availableIt = std::find_if(strata.begin(), strata.end(), [&](const auto& item) {
@@ -3827,7 +3932,7 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
             continue;
           }
           std::vector<CircuitRenderRecord> records;
-          measure(0, [&] {
+          Measure(0, [&] {
             std::lock_guard lock(weightMutex);
             circuit().noise.localization().UpdateNoiseParameter(reference, count);
             // Only the conditional count changes between strata; channels and decoder weights do not.
@@ -3843,11 +3948,11 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
               ToScientificString(reference) /
               ((backend == "StabilizerState") ? "k_" + std::to_string(count) : "Direct") / invocation;
           if (!conceptualRendered) {
-            measure(4, [&] { RenderConceptualCircuit(description, conceptualDirectory, cfg.darkMode); });
+            Measure(4, [&] { RenderConceptualCircuit(description, conceptualDirectory, cfg.darkMode); });
             conceptualRendered = true;
-            complete();
+            Complete();
           }
-          measure(3, [&] {
+          Measure(3, [&] {
             CreateOutputDirectory(outputDirectory, outputParents);
             std::ofstream conceptualLink(outputDirectory / "conceptual.txt");
             // Both paths are constructed beneath the same results root; resolving
@@ -3865,7 +3970,7 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
             }
             const std::string source = (rejected ? "RejectedSource" : "AcceptedSource");
             std::vector<TrialData> samples;
-            measure(1, [&] {
+            Measure(1, [&] {
               samples = SampleDiagramRecords(
                   inputDirectory /
                       TrialStorageFile(backend, count, rejected ? "rejected_configurations.bin.zst" : "data.bin.zst"),
@@ -3875,7 +3980,7 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
             });
             for (std::size_t sample = 0; sample < samples.size(); ++sample) {
               CircuitExecutionTrace trace;
-              measure(2, [&] {
+              Measure(2, [&] {
                 trace = circuit().encoding().ReplayTrial(
                     circuitConfig, samples[sample], circuit().noise, circuit().decoding, backend);
                 if (trace.accepted == rejected) {
@@ -3884,7 +3989,8 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
                 if (!rejected) {
                   const auto key = Decoding::ConstructDecoderIdentifier(decoder);
                   if (!trace.expectations.contains(key) ||
-                      std::abs(trace.expectations.at(key) - samples[sample].trialExpectation) > 1e-10) {
+                      std::abs(trace.expectations.at(key) - samples[sample].trialExpectation) >
+                          CIRCUIT_TRACE_REPLAY_EXPECTATION_TOLERANCE) {
                     throw std::runtime_error(
                         "Replay contribution differs from the saved trial: seed=" +
                         std::to_string(samples[sample].randomSeed) + " reference=" + ToScientificString(reference) +
@@ -3903,7 +4009,7 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
             }
           }
           // Preserve context caches while publishing this stratum before loading the next.
-          measure(4, [&] { renderer.Render(records); });
+          Measure(4, [&] { renderer.Render(records); });
           rendered[index] += records.size();
         }
       }
@@ -3915,7 +4021,8 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit) {
       failures[index] = circuitConfig + " | " + encoding + " | " + noiseScheme + " | " + decoder + ": " + error.what();
     }
   };
-  std::for_each(std::execution::par, indices.begin(), indices.end(), execute);
+  // par, not par_unseq: contexts catch exceptions, lock the weight cache and write synchronized progress.
+  std::for_each(std::execution::par, indices.begin(), indices.end(), Execute);
   if (!Quiet()) {
     std::array<double, 5> totals{};
     for (const auto& times : phases) {

@@ -2,8 +2,8 @@
 /// @file test_progress.cpp
 /// @brief Unit tests for `ProgressBar` task batching, timing, and logging interaction
 ///
-/// Covers construction, quiet and verbose modes, batch completion, and coarse stress checks
-/// while forcing logging to a non-intrusive level during assertions.
+/// Covers construction, quiet, info and verbose output, batch tables and redraws, and coarse stress checks.
+/// Tests run at INFO and capture the output they check, unless they select another level.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -11,67 +11,68 @@
 
 #include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Progress/ProgressBar.hpp>
+#include <Simulation/Utility/Numeric.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <functional>
 #include <gtest/gtest.h>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
-#include <thread>
+#include <unordered_map>
 #include <vector>
 
 ////////////////////////////////////////////////////////////
 /// @class TestProgressScopedStreamSilencer
-/// @brief RAII redirect of `std::cout` and `std::cerr` for quiet test runs.
+/// @brief Resource-acquisition-is-initialization (RAII) redirect of `std::cout` and `std::cerr` for quiet test runs.
 ////////////////////////////////////////////////////////////
 class TestProgressScopedStreamSilencer {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Redirect stdout and stderr into this scope's capture buffers.
+    /// @brief Redirects stdout and stderr into this scope's capture buffers.
     ////////////////////////////////////////////////////////////
     TestProgressScopedStreamSilencer()
-        : oldCout_(std::cout.rdbuf(coutSink_.rdbuf())), oldCerr_(std::cerr.rdbuf(cerrSink_.rdbuf())) {
+        : oldCout(std::cout.rdbuf(coutSink.rdbuf())), oldCerr(std::cerr.rdbuf(cerrSink.rdbuf())) {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Restore the original stdout and stderr stream buffers.
+    /// @brief Restores the original stdout and stderr stream buffers.
     ////////////////////////////////////////////////////////////
     ~TestProgressScopedStreamSilencer() {
-      std::cout.rdbuf(oldCout_);
-      std::cerr.rdbuf(oldCerr_);
+      std::cout.rdbuf(oldCout);
+      std::cerr.rdbuf(oldCerr);
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Read the captured standard-output buffer.
+    /// @brief Reads the captured standard-output buffer.
     ///
     /// @return Captured stdout text.
     ////////////////////////////////////////////////////////////
     std::string CoutContents() const {
-      return coutSink_.str();
+      return coutSink.str();
     }
 
   private:
     ////////////////////////////////////////////////////////////
     /// @brief Buffer receiving redirected standard output.
     ////////////////////////////////////////////////////////////
-    std::ostringstream coutSink_;
+    std::ostringstream coutSink;
 
     ////////////////////////////////////////////////////////////
     /// @brief Buffer receiving redirected standard error.
     ////////////////////////////////////////////////////////////
-    std::ostringstream cerrSink_;
+    std::ostringstream cerrSink;
 
     ////////////////////////////////////////////////////////////
     /// @brief Original standard-output stream buffer, restored at scope exit.
     ////////////////////////////////////////////////////////////
-    std::streambuf* oldCout_;
+    std::streambuf* oldCout;
 
     ////////////////////////////////////////////////////////////
     /// @brief Original standard-error stream buffer, restored at scope exit.
     ////////////////////////////////////////////////////////////
-    std::streambuf* oldCerr_;
+    std::streambuf* oldCerr;
 };
 
 ////////////////////////////////////////////////////////////
@@ -81,26 +82,26 @@ class TestProgressScopedStreamSilencer {
 class TestProgressScopedLoggingLevel {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Save and replace the logging level for this scope.
+    /// @brief Saves and replaces the logging level for this scope.
     ///
     /// @param level Logging level to use during the scope.
     ////////////////////////////////////////////////////////////
-    explicit TestProgressScopedLoggingLevel(Logging level) : savedLevel_(LOGGING) {
+    explicit TestProgressScopedLoggingLevel(Logging level) : savedLevel(LOGGING) {
       LOGGING = level;
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Restore the previous logging level.
+    /// @brief Restores the previous logging level.
     ////////////////////////////////////////////////////////////
     ~TestProgressScopedLoggingLevel() {
-      LOGGING = savedLevel_;
+      LOGGING = savedLevel;
     }
 
   private:
     ////////////////////////////////////////////////////////////
     /// @brief Logging level saved for restoration.
     ////////////////////////////////////////////////////////////
-    Logging savedLevel_;
+    Logging savedLevel;
 };
 
 ////////////////////////////////////////////////////////////
@@ -116,7 +117,23 @@ static std::string TestProgressCaptureStdout(const std::function<void()>& action
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Wrap named statistics in one decoder/circuit progress entry.
+/// @brief Counts the non-overlapping occurrences of @p pattern in @p text.
+///
+/// @param text Captured output.
+/// @param pattern Nonempty text to count.
+/// @return Number of occurrences.
+////////////////////////////////////////////////////////////
+static std::size_t TestProgressCountOccurrences(const std::string& text, const std::string& pattern) {
+  std::size_t count = 0;
+  for (std::size_t position = text.find(pattern); position != std::string::npos;
+       position = text.find(pattern, position + pattern.size())) {
+    ++count;
+  }
+  return count;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Wraps named statistics in one decoder/circuit progress entry.
 ///
 /// @param stats Named scalar progress values.
 /// @return Progress map keyed by decoder, circuit, and statistic name.
@@ -126,9 +143,9 @@ static ProgressStats TestProgressMakeProgressStats(const std::unordered_map<std:
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build unequal-width progress entries for table-alignment tests.
+/// @brief Builds unequal-width progress entries for table-alignment tests.
 ///
-/// @return Two decoder/circuit entries with distinct labels and NIS statistics.
+/// @return Two decoder/circuit entries with distinct labels and normalized importance-sampling (NIS) statistics.
 ////////////////////////////////////////////////////////////
 static ProgressStats TestProgressMakeProgressTableStats() {
   return {
@@ -141,154 +158,206 @@ static ProgressStats TestProgressMakeProgressTableStats() {
 }
 
 ////////////////////////////////////////////////////////////
+/// @class ProgressBarTest
 /// @brief Test fixture for ProgressBar tests
 ///
-/// Sets `LOGGING` to `NONE` before each test and resets it to `INFO` afterward.
+/// Runs each test at the INFO level, so the progress lines a test checks are printed.
 ////////////////////////////////////////////////////////////
 class ProgressBarTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Initialize the per-test fixtures and test environment.
+    /// @brief Selects the INFO logging level.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      // Set up quiet mode to avoid output during tests
-      LOGGING = Logging::NONE;
-    }
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Reset the global logging level to INFO.
-    ////////////////////////////////////////////////////////////
-    void TearDown() override {
       LOGGING = Logging::INFO;
     }
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Test basic construction
+/// @brief A task-only bar prints its task line with an empty bar, and a batch bar prints the batch line with the
+///        trials counted so far and the shared decoder and circuit; neither prints the summary before its last task.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, Construction) {
-  ProgressBar taskOnly(5);
-  EXPECT_NO_THROW(taskOnly.StartTask("TestTask"));
-  EXPECT_NO_THROW(taskOnly.EndTask("TestTask"));
+  const std::string taskOutput = TestProgressCaptureStdout([] {
+    ProgressBar taskOnly(5);
+    taskOnly.StartTask("TestTask");
+    taskOnly.EndTask("TestTask");
+  });
+  EXPECT_NE(taskOutput.find("Progress[ TestTask ]: ["), std::string::npos) << taskOutput;
+  EXPECT_NE(taskOutput.find("0.00%"), std::string::npos) << taskOutput;
+  EXPECT_EQ(taskOutput.find("Total Tasks"), std::string::npos) << taskOutput;
 
-  ProgressBar batchMode(10, 100);
-  EXPECT_NO_THROW(batchMode.StartTask("BatchTask"));
-  EXPECT_NO_THROW(batchMode.StartBatch());
-  EXPECT_NO_THROW(batchMode.UpdateBatch(TestProgressMakeProgressStats({{"test", 1.0}}), 50));
-  EXPECT_NO_THROW(batchMode.EndTask("BatchTask"));
+  const std::string batchOutput = TestProgressCaptureStdout([] {
+    ProgressBar batchMode(10, 100);
+    batchMode.StartTask("BatchTask");
+    batchMode.StartBatch();
+    batchMode.UpdateBatch(TestProgressMakeProgressStats({{"test", 1.0}}), 50);
+    batchMode.EndTask("BatchTask");
+  });
+  EXPECT_NE(batchOutput.find("Progress[ BatchTask ]: ["), std::string::npos) << batchOutput;
+  EXPECT_NE(batchOutput.find("Batch[ 1 ]: [ Total Trials: 0 |"), std::string::npos) << batchOutput;
+  EXPECT_NE(batchOutput.find("Batch[ 1 ]: [ Total Trials: 50 |"), std::string::npos) << batchOutput;
+  EXPECT_NE(batchOutput.find("| Decoder: decoder | Circuit: circuit ]"), std::string::npos) << batchOutput;
+  EXPECT_NE(batchOutput.find("<test>"), std::string::npos) << batchOutput;
+  EXPECT_EQ(batchOutput.find("Total Tasks"), std::string::npos) << batchOutput;
 
+  // A bar with no tasks is exercised only in quiet mode, where no progress fraction is computed.
+  TestProgressScopedLoggingLevel quietLevel(Logging::NONE);
   ProgressBar zeroTasks(0);
   EXPECT_NO_THROW(zeroTasks.StartTask("ZeroTask"));
   EXPECT_NO_THROW(zeroTasks.EndTask("ZeroTask"));
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test task management
+/// @brief Each task start shows the completed fraction, and only an early termination before the last task prints the
+///        summary with the task total.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, TaskManagement) {
   ProgressBar progress(3);
+  const std::string firstTask = TestProgressCaptureStdout([&] {
+    progress.StartTask("TestTask");
+    progress.EndTask("TestTask");
+  });
+  EXPECT_NE(firstTask.find("Progress[ TestTask ]: ["), std::string::npos) << firstTask;
+  EXPECT_NE(firstTask.find("0.00%"), std::string::npos) << firstTask;
+  EXPECT_EQ(firstTask.find("Total Tasks"), std::string::npos) << firstTask;
 
-  EXPECT_NO_THROW(progress.StartTask("TestTask"));
+  const std::string secondStart = TestProgressCaptureStdout([&] { progress.StartTask("Task2"); });
+  EXPECT_NE(secondStart.find("Progress[ Task2 ]: ["), std::string::npos) << secondStart;
+  EXPECT_NE(secondStart.find("33.33%"), std::string::npos) << secondStart;
 
-  EXPECT_NO_THROW(progress.EndTask("TestTask"));
-
-  EXPECT_NO_THROW(progress.StartTask("Task2"));
-  EXPECT_NO_THROW(progress.EndTask("Task2"));
-
-  EXPECT_NO_THROW(progress.StartTask("Task3"));
-  EXPECT_NO_THROW(progress.EndTask("Task3", true));  // Early termination
+  const std::string earlyEnd = TestProgressCaptureStdout([&] { progress.EndTask("Task2", true); });
+  EXPECT_NE(earlyEnd.find("Progress[ Task2 ]: [ Average Time: "), std::string::npos) << earlyEnd;
+  EXPECT_NE(earlyEnd.find("| Total Tasks: 3 ]"), std::string::npos) << earlyEnd;
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test batch operations
+/// @brief Batch lines count the trials of each update, list the statistics as table columns, and a batch started
+///        after a full batch takes the next batch number.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, BatchOperations) {
-  ProgressBar progress(2, 50);  // 2 tasks, 50 operations per batch
-
-  progress.StartTask("BatchTask");
-
-  std::unordered_map<std::string, double> stats = {{"error_rate", 0.01}, {"confidence", 0.95}};
-  EXPECT_NO_THROW(progress.StartBatch(TestProgressMakeProgressStats(stats)));
-
-  EXPECT_NO_THROW(progress.UpdateBatch(TestProgressMakeProgressStats(stats), 10));
-
-  EXPECT_NO_THROW(progress.UpdateBatch(TestProgressMakeProgressStats(stats)));
-
-  for (std::size_t i = 0; i < 39; ++i) {
+  const std::string output = TestProgressCaptureStdout([] {
+    ProgressBar progress(2, 50);
+    progress.StartTask("BatchTask");
+    const std::unordered_map<std::string, double> stats = {{"error_rate", 0.01}, {"confidence", 0.95}};
+    progress.StartBatch(TestProgressMakeProgressStats(stats));
+    progress.UpdateBatch(TestProgressMakeProgressStats(stats), 10);
     progress.UpdateBatch(TestProgressMakeProgressStats(stats));
-  }
-
-  EXPECT_NO_THROW(progress.StartBatch(TestProgressMakeProgressStats(stats)));
-
-  progress.EndTask("BatchTask");
+    for (std::size_t i = 0; i < 39; ++i) {
+      progress.UpdateBatch(TestProgressMakeProgressStats(stats));
+    }
+    progress.StartBatch(TestProgressMakeProgressStats(stats));
+    progress.EndTask("BatchTask");
+  });
+  EXPECT_NE(output.find("Batch[ 1 ]: [ Total Trials: 0 |"), std::string::npos) << output;
+  EXPECT_NE(output.find("Batch[ 1 ]: [ Total Trials: 10 |"), std::string::npos) << output;
+  EXPECT_NE(output.find("Batch[ 1 ]: [ Total Trials: 11 |"), std::string::npos) << output;
+  EXPECT_NE(output.find("Batch[ 1 ]: [ Total Trials: 50 |"), std::string::npos) << output;
+  EXPECT_NE(output.find("Batch[ 2 ]: [ Total Trials: 50 |"), std::string::npos) << output;
+  EXPECT_EQ(output.find("Total Trials: 51"), std::string::npos) << output;
+  EXPECT_NE(output.find("<error_rate>"), std::string::npos) << output;
+  EXPECT_NE(output.find("<confidence>"), std::string::npos) << output;
+  EXPECT_NE(output.find(ToScientificString(0.01)), std::string::npos) << output;
+  EXPECT_NE(output.find(ToScientificString(0.95)), std::string::npos) << output;
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test AddTasks functionality
+/// @brief AddTasks raises the total that task starts divide by and moves the cursor up one line; adding zero tasks
+///        changes no total.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, AddTasks) {
   ProgressBar progress(2);
+  const std::string added = TestProgressCaptureStdout([&] {
+    progress.AddTasks(3);
+    progress.AddTasks(0);
+  });
+  EXPECT_EQ(added, "\033[F\033[K\033[F\033[K");
 
-  EXPECT_NO_THROW(progress.AddTasks(3));
-
-  EXPECT_NO_THROW(progress.AddTasks(0));
-
-  progress.StartTask("Task1");
-  progress.EndTask("Task1");
-  progress.StartTask("Task2");
-  progress.EndTask("Task2");
+  const std::string output = TestProgressCaptureStdout([&] {
+    progress.StartTask("Task1");
+    progress.EndTask("Task1");
+    progress.StartTask("Task2");
+    progress.EndTask("Task2");
+  });
+  EXPECT_NE(output.find("20.00%"), std::string::npos) << output;
+  EXPECT_EQ(output.find("50.00%"), std::string::npos) << output;
+  EXPECT_EQ(output.find("Total Tasks"), std::string::npos) << output;
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test statistics handling
+/// @brief Every statistic key passed to a batch becomes a table column with its value, including very small, very
+///        large, negative and zero values, and an entry without statistics prints only the shared labels.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, StatisticsHandling) {
   ProgressBar progress(1, 20);
-  progress.StartTask("StatsTask");
-
-  std::unordered_map<std::string, double> emptyStats;
-  EXPECT_NO_THROW(progress.StartBatch(TestProgressMakeProgressStats(emptyStats)));
-  EXPECT_NO_THROW(progress.UpdateBatch(TestProgressMakeProgressStats(emptyStats)));
-
-  std::unordered_map<std::string, double> stats1 = {{"error_rate", 0.01}};
-  std::unordered_map<std::string, double> stats2 = {{"confidence", 0.95}, {"samples", 1000}};
-  std::unordered_map<std::string, double> stats3 = {{"temperature", 273.15}, {"pressure", 101.325}, {"humidity", 0.5}};
-
-  EXPECT_NO_THROW(progress.StartBatch(TestProgressMakeProgressStats(stats1)));
-  EXPECT_NO_THROW(progress.UpdateBatch(TestProgressMakeProgressStats(stats2)));
-  EXPECT_NO_THROW(progress.UpdateBatch(TestProgressMakeProgressStats(stats3)));
-
-  std::unordered_map<std::string, double> extremeStats = {
+  const std::unordered_map<std::string, double> extremeStats = {
       {"very_small", 1e-10}, {"very_large", 1e10}, {"negative", -1.0}, {"zero", 0.0}};
+  const std::string emptyOutput = TestProgressCaptureStdout([&] {
+    progress.StartTask("StatsTask");
+    progress.StartBatch(TestProgressMakeProgressStats({}));
+    progress.UpdateBatch(TestProgressMakeProgressStats({}));
+  });
+  EXPECT_NE(emptyOutput.find("| Decoder: decoder | Circuit: circuit ]"), std::string::npos) << emptyOutput;
+  EXPECT_EQ(emptyOutput.find('<'), std::string::npos) << emptyOutput;
 
-  EXPECT_NO_THROW(progress.UpdateBatch(TestProgressMakeProgressStats(extremeStats)));
-
-  progress.EndTask("StatsTask");
+  const std::string output = TestProgressCaptureStdout([&] {
+    progress.StartBatch(TestProgressMakeProgressStats({{"error_rate", 0.01}}));
+    progress.UpdateBatch(TestProgressMakeProgressStats({{"confidence", 0.95}, {"samples", 1000}}));
+    progress.UpdateBatch(
+        TestProgressMakeProgressStats({{"temperature", 273.15}, {"pressure", 101.325}, {"humidity", 0.5}}));
+    progress.UpdateBatch(TestProgressMakeProgressStats(extremeStats));
+    progress.EndTask("StatsTask");
+  });
+  for (const char* key :
+       {"error_rate", "confidence", "samples", "temperature", "pressure", "humidity", "very_small", "zero"}) {
+    EXPECT_NE(output.find(std::string("<") + key + ">"), std::string::npos) << key;
+  }
+  for (const auto& [key, value] : extremeStats) {
+    EXPECT_NE(output.find(ToScientificString(value)), std::string::npos) << key;
+  }
+  EXPECT_NE(output.find(ToScientificString(273.15)), std::string::npos) << output;
+  EXPECT_NE(output.find("| Total Tasks: 1 ]"), std::string::npos) << output;
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test edge cases
+/// @brief A single task prints the summary when it ends, a million-task bar does not after one task, a million-trial
+///        batch counts a half-batch update, and a zero batch size prints no batch line.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, EdgeCases) {
-  ProgressBar singleTask(1);
-  EXPECT_NO_THROW(singleTask.StartTask("Single"));
-  EXPECT_NO_THROW(singleTask.EndTask("Single"));
+  const std::string singleOutput = TestProgressCaptureStdout([] {
+    ProgressBar singleTask(1);
+    singleTask.StartTask("Single");
+    singleTask.EndTask("Single");
+  });
+  EXPECT_NE(singleOutput.find("0.00%"), std::string::npos) << singleOutput;
+  EXPECT_NE(singleOutput.find("| Total Tasks: 1 ]"), std::string::npos) << singleOutput;
 
-  ProgressBar largeTasks(1000000);
-  EXPECT_NO_THROW(largeTasks.StartTask("Large"));
-  EXPECT_NO_THROW(largeTasks.EndTask("Large"));
+  const std::string largeOutput = TestProgressCaptureStdout([] {
+    ProgressBar largeTasks(1000000);
+    largeTasks.StartTask("Large");
+    largeTasks.EndTask("Large");
+  });
+  EXPECT_NE(largeOutput.find("Progress[ Large ]: ["), std::string::npos) << largeOutput;
+  EXPECT_EQ(largeOutput.find("Total Tasks"), std::string::npos) << largeOutput;
 
-  ProgressBar largeBatch(1, 1000000);
-  largeBatch.StartTask("LargeBatch");
-  largeBatch.StartBatch();
-  EXPECT_NO_THROW(largeBatch.UpdateBatch(TestProgressMakeProgressStats({{"test", 1.0}}), 500000));
-  largeBatch.EndTask("LargeBatch");
+  const std::string largeBatchOutput = TestProgressCaptureStdout([] {
+    ProgressBar largeBatch(1, 1000000);
+    largeBatch.StartTask("LargeBatch");
+    largeBatch.StartBatch();
+    largeBatch.UpdateBatch(TestProgressMakeProgressStats({{"test", 1.0}}), 500000);
+    largeBatch.EndTask("LargeBatch");
+  });
+  EXPECT_NE(largeBatchOutput.find("Batch[ 1 ]: [ Total Trials: 500000 |"), std::string::npos) << largeBatchOutput;
 
-  ProgressBar zeroBatch(1, 0);
-  zeroBatch.StartTask("ZeroBatch");
-  zeroBatch.StartBatch();
-  EXPECT_NO_THROW(zeroBatch.UpdateBatch(TestProgressMakeProgressStats({{"test", 1.0}})));
-  zeroBatch.EndTask("ZeroBatch");
+  const std::string zeroBatchOutput = TestProgressCaptureStdout([] {
+    ProgressBar zeroBatch(1, 0);
+    zeroBatch.StartTask("ZeroBatch");
+    zeroBatch.StartBatch();
+    zeroBatch.UpdateBatch(TestProgressMakeProgressStats({{"test", 1.0}}));
+    zeroBatch.EndTask("ZeroBatch");
+  });
+  EXPECT_EQ(zeroBatchOutput.find("Batch["), std::string::npos) << zeroBatchOutput;
+  EXPECT_NE(zeroBatchOutput.find("| Total Tasks: 1 ]"), std::string::npos) << zeroBatchOutput;
 }
 
 ////////////////////////////////////////////////////////////
@@ -315,7 +384,27 @@ TEST_F(ProgressBarTest, QuietModeBehavior) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test verbose mode behavior
+/// @brief AddTasks prints nothing in quiet mode yet still raises the total that the final informational summary
+///        reports.
+////////////////////////////////////////////////////////////
+TEST_F(ProgressBarTest, QuietAddTasksPrintsNothing) {
+  LOGGING = Logging::NONE;
+  ProgressBar progress(1);
+  const std::string quietOutput = TestProgressCaptureStdout([&] { progress.AddTasks(2); });
+  EXPECT_TRUE(quietOutput.empty());
+
+  LOGGING = Logging::INFO;
+  const std::string infoOutput = TestProgressCaptureStdout([&] {
+    for (std::size_t task = 0; task < 3; ++task) {
+      progress.StartTask("Added");
+      progress.EndTask("Added");
+    }
+  });
+  EXPECT_NE(infoOutput.find("Total Tasks: 3"), std::string::npos) << infoOutput;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Verbose mode prints the task lines and the final summary.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, VerboseModeBehavior) {
   TestProgressScopedLoggingLevel verboseLevel(Logging::VERBOSE);
@@ -334,22 +423,26 @@ TEST_F(ProgressBarTest, VerboseModeBehavior) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test batch completion scenarios
+/// @brief A full batch of single updates reaches the batch size, the next batch takes the next number, and a partial
+///        update in it keeps that number.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, BatchCompletionScenarios) {
-  ProgressBar progress(1, 100);
-  progress.StartTask("BatchTask");
-
-  progress.StartBatch();
-  for (std::size_t i = 0; i < 100; ++i) {
-    progress.UpdateBatch(TestProgressMakeProgressStats({{"iteration", i}}));
-  }
-
-  progress.StartBatch();
-
-  progress.UpdateBatch(TestProgressMakeProgressStats({{"partial", 0.5}}), 25);
-
-  progress.EndTask("BatchTask");
+  const std::string output = TestProgressCaptureStdout([] {
+    ProgressBar progress(1, 100);
+    progress.StartTask("BatchTask");
+    progress.StartBatch();
+    for (std::size_t i = 0; i < 100; ++i) {
+      progress.UpdateBatch(TestProgressMakeProgressStats({{"iteration", static_cast<double>(i)}}));
+    }
+    progress.StartBatch();
+    progress.UpdateBatch(TestProgressMakeProgressStats({{"partial", 0.5}}), 25);
+    progress.EndTask("BatchTask");
+  });
+  EXPECT_NE(output.find("Batch[ 1 ]: [ Total Trials: 100 |"), std::string::npos) << output;
+  EXPECT_EQ(output.find("Batch[ 2 ]: [ Total Trials: 99 |"), std::string::npos) << output;
+  EXPECT_NE(output.find("Batch[ 2 ]: [ Total Trials: 100 |"), std::string::npos) << output;
+  EXPECT_NE(output.find("Batch[ 2 ]: [ Total Trials: 125 |"), std::string::npos) << output;
+  EXPECT_NE(output.find("| Total Tasks: 1 ]"), std::string::npos) << output;
 }
 
 ////////////////////////////////////////////////////////////
@@ -371,7 +464,7 @@ TEST_F(ProgressBarTest, UpdateBatchSeedsCumulativeTotalsBeforeNextStartBatch) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify table headings, labels and status text appear without extra blank lines.
+/// @brief The batch table prints its headings, row labels and status text without blank lines.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, BatchTableContainsHeadingsLabelsAndStatusWithoutBlankLines) {
   TestProgressScopedLoggingLevel logging(Logging::INFO);
@@ -395,7 +488,7 @@ TEST_F(ProgressBarTest, BatchTableContainsHeadingsLabelsAndStatusWithoutBlankLin
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify batch table uses encountered stat keys for columns.
+/// @brief The batch table has one column per statistic key, in the order the keys are first met.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, BatchTableUsesEncounteredStatKeysForColumns) {
   TestProgressScopedLoggingLevel logging(Logging::INFO);
@@ -441,7 +534,7 @@ TEST_F(ProgressBarTest, BatchTableUsesEncounteredStatKeysForColumns) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify batch table omits shared decoder and circuit columns.
+/// @brief A decoder and circuit shared by every row move to the batch line instead of table columns.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, BatchTableOmitsSharedDecoderAndCircuitColumns) {
   TestProgressScopedLoggingLevel logging(Logging::INFO);
@@ -463,7 +556,7 @@ TEST_F(ProgressBarTest, BatchTableOmitsSharedDecoderAndCircuitColumns) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify batch redraw clears previously printed table block.
+/// @brief A batch redraw moves the cursor up over the table block printed before it.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, BatchRedrawClearsPreviouslyPrintedTableBlock) {
   TestProgressScopedLoggingLevel logging(Logging::INFO);
@@ -483,7 +576,7 @@ TEST_F(ProgressBarTest, BatchRedrawClearsPreviouslyPrintedTableBlock) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify batch size zero does not print batch block.
+/// @brief A zero batch size prints no batch line or table.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, BatchSizeZeroDoesNotPrintBatchBlock) {
   TestProgressScopedLoggingLevel logging(Logging::INFO);
@@ -500,55 +593,50 @@ TEST_F(ProgressBarTest, BatchSizeZeroDoesNotPrintBatchBlock) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Require 1,000 quiet-mode batch updates to complete within one millisecond.
+/// @brief 1,000 single-trial batch updates each redraw the batch line, and the last reports all 1,000 trials in the
+///        first batch.
 ////////////////////////////////////////////////////////////
-TEST_F(ProgressBarTest, ThousandQuietBatchUpdatesCompleteWithinOneMillisecond) {
-  ProgressBar progress(1, 1000);
-  progress.StartTask("PerformanceTest");
-
-  auto start = std::chrono::high_resolution_clock::now();
-
-  const ProgressStats stats = TestProgressMakeProgressStats({{"iteration", 1.0}});
-  for (std::size_t i = 0; i < 1000; ++i) {
-    (void)(i);
-    progress.UpdateBatch(stats);
-  }
-
-  auto end = std::chrono::high_resolution_clock::now();
-  auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-
-  // 1000 operations should be very fast (less than 1 millisecond)
-  EXPECT_LT(duration.count(), 1000);
-
-  progress.EndTask("PerformanceTest");
+TEST_F(ProgressBarTest, ThousandBatchUpdatesCountEveryTrial) {
+  const std::string output = TestProgressCaptureStdout([] {
+    ProgressBar progress(1, 1000);
+    progress.StartTask("PerformanceTest");
+    const ProgressStats stats = TestProgressMakeProgressStats({{"iteration", 1.0}});
+    for (std::size_t i = 0; i < 1000; ++i) {
+      progress.UpdateBatch(stats);
+    }
+    progress.EndTask("PerformanceTest");
+  });
+  EXPECT_EQ(TestProgressCountOccurrences(output, "Batch[ 1 ]: [ Total Trials: "), 1000U);
+  EXPECT_NE(output.find("Batch[ 1 ]: [ Total Trials: 1000 |"), std::string::npos);
+  EXPECT_EQ(output.find("Batch[ 2 ]"), std::string::npos);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Exercise construction, use, and destruction of 100 quiet-mode progress bars.
+/// @brief 100 progress bars used side by side each count their own trials, and only the one-task bar prints the
+///        summary.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, ManyProgressBarsCanBeConstructedUsedAndDestroyed) {
-  // Lifetime smoke test; no memory usage or leak detection is performed here.
-  std::vector<std::unique_ptr<ProgressBar>> progressBars;
-
-  for (std::size_t i = 0; i < 100; ++i) {
-    progressBars.push_back(std::make_unique<ProgressBar>(i + 1, (i + 1) * 10));
-  }
-
-  for (auto& progress : progressBars) {
-    progress->StartTask("MemoryTest");
-    progress->StartBatch();
-    progress->UpdateBatch(TestProgressMakeProgressStats({{"test", 1.0}}), 5);
-    progress->EndTask("MemoryTest");
-  }
-
-  progressBars.clear();
-
-  // Reaching this point completes the lifetime smoke test.
-  EXPECT_TRUE(true);
+  // Lifetime check of independent bars; no memory usage or leak detection is performed here.
+  const std::string output = TestProgressCaptureStdout([] {
+    std::vector<std::unique_ptr<ProgressBar>> progressBars;
+    for (std::size_t i = 0; i < 100; ++i) {
+      progressBars.push_back(std::make_unique<ProgressBar>(i + 1, (i + 1) * 10));
+    }
+    for (auto& progress : progressBars) {
+      progress->StartTask("MemoryTest");
+      progress->StartBatch();
+      progress->UpdateBatch(TestProgressMakeProgressStats({{"test", 1.0}}), 5);
+      progress->EndTask("MemoryTest");
+    }
+    progressBars.clear();
+  });
+  EXPECT_EQ(TestProgressCountOccurrences(output, "Batch[ 1 ]: [ Total Trials: 5 |"), 100U);
+  EXPECT_EQ(TestProgressCountOccurrences(output, "Total Tasks:"), 1U);
+  EXPECT_NE(output.find("| Total Tasks: 1 ]"), std::string::npos);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test integration with logging system
+/// @brief Quiet mode prints no task line, and INFO and VERBOSE print the task line and summary.
 ////////////////////////////////////////////////////////////
 TEST_F(ProgressBarTest, LoggingIntegration) {
   const std::string quietOutput = TestProgressCaptureStdout([&] {

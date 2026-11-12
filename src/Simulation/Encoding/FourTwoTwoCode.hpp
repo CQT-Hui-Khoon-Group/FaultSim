@@ -30,34 +30,9 @@
 ////////////////////////////////////////////////////////////
 struct FourTwoTwoSyndromeMeasurementRecord {
     ////////////////////////////////////////////////////////////
-    /// @brief Exposed logical block containing the check.
-    ////////////////////////////////////////////////////////////
-    std::size_t logicalBlockId = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Repeated noisy-syndrome round index.
-    ////////////////////////////////////////////////////////////
-    std::size_t roundIndex = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Stabilizer axis, either @c X or @c Z.
-    ////////////////////////////////////////////////////////////
-    char checkAxis = 'Z';
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Check purpose; all recorded checks require the positive outcome.
-    ////////////////////////////////////////////////////////////
-    std::string checkRole = "syndrome";
-
-    ////////////////////////////////////////////////////////////
     /// @brief Ancilla measured for this stabilizer.
     ////////////////////////////////////////////////////////////
     QubitCoordinates ancilla;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Encoded-layout measurement cycle recorded during construction.
-    ////////////////////////////////////////////////////////////
-    std::uint64_t encodedMeasurementCycleIndex = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Simulator measurement-register cycle bound after evolution.
@@ -65,7 +40,7 @@ struct FourTwoTwoSyndromeMeasurementRecord {
     std::uint64_t simulatorMeasurementCycle = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Registration order among noisy syndrome measurements.
+    /// @brief Registration order among all registered checks (syndrome, flag, preparation and gadget).
     ////////////////////////////////////////////////////////////
     std::uint64_t measurementOrdinal = 0;
 
@@ -89,13 +64,13 @@ struct FourTwoTwoSyndromeMeasurementRecord {
 class FourTwoTwoCode : public ErrorCorrectionCodeBase {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Interpolates measured proposal acceptance with a shape-preserving cubic (PCHIP).
+    /// @brief Fits proposal acceptance with the shared stretched-exponential model
+    ///        (FitStretchedAcceptanceFromCounts()).
     ///
-    /// Anchors zero-fault acceptance at one, ignores zero-attempt observations, and
-    /// preserves local rises, falls, and plateaus without overshoot between knots.
-    /// Beyond the last observed fault count, holds its acceptance fraction constant;
-    /// this boundary convention is not an inferred physical asymptote. Sparse knots
-    /// do not establish unsampled tail behavior. No predictor uncertainty is propagated.
+    /// Zero-fault acceptance is one and zero-attempt observations are ignored; beyond the last
+    /// observed fault count the fitted decay and floor continue. When every positive-fault proposal was
+    /// accepted it returns one; when none was, it returns zero for k > 0. Neither case is fitted.
+    /// No predictor uncertainty is propagated.
     ///
     /// @param args Positive periodic syndrome-round count; empty selects two.
     /// @param circuitConfig Concrete constituent circuit identifier.
@@ -115,10 +90,9 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Fits a protected robust conditional-fidelity decay for accepted executions.
     ///
-    /// The audited restart gadget protects one circuit fault conditional on acceptance;
-    /// this is not a change to the advertised distance two. Uses common density/scaling
-    /// constraints, a supported-zero or assumed-0.5 asymptote, and paired bounded
-    /// likelihood/penalty uncertainty. No channel-specific constants or reference data.
+    /// One circuit fault is harmless conditional on acceptance (t=1); both code distances are two.
+    /// Uses common density/scaling constraints, a supported-zero or assumed-0.5 asymptote, and
+    /// paired bounded likelihood/penalty uncertainty.
     ///
     /// @param args Canonical syndrome-round count; unused by the shared fidelity fitting policy.
     /// @param request Estimator observations, unconditional fault density, scaling and uncertainty settings.
@@ -129,15 +103,12 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs the code with a configurable periodic syndrome-round count.
     ///
-    /// Periodic checks are inserted only for localizations requiring fault tolerance.
     /// The canonical identifier always includes the count, including the default two.
-    /// Mandatory gadget/preparation checks and the one ideal closing round are independent.
     ///
     /// @param encodingArgs Positive integer repetition count; empty selects two.
-    /// @param simulatorIdentifier Simulator backend identifier.
     /// @throws std::invalid_argument If the repetition count is not a positive integer.
     ////////////////////////////////////////////////////////////
-    FourTwoTwoCode(const std::string& encodingArgs, const std::string& simulatorIdentifier = "StabilizerState");
+    FourTwoTwoCode(const std::string& encodingArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Virtual destructor.
@@ -158,6 +129,7 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Reports protocol-level rejection support.
+    ///
     /// @return Always @c true.
     ////////////////////////////////////////////////////////////
     static bool CheckRejectionSupport();
@@ -188,7 +160,7 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// @param decoding Decoder registry; only Native is supported.
     /// @param state State after destructive measurement.
     /// @param observable Requested logical observable.
-    /// @param initialization Preparation reference; configured readout metadata determines the axes.
+    /// @param initialization Preparation reference; sets the readout axes of an ideal fidelity readout.
     /// @return Native logical measurement register.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, QubitOutcomes> DecodeLogicalRegisters(
@@ -214,6 +186,7 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a polymorphic copy.
+    ///
     /// @return Copied encoding instance.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<EncodingBase> Clone() const override;
@@ -228,7 +201,7 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     PauliOperator EncodeObservable(const PauliOperator& observable) const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Returns noisy syndrome checks whose sampled sign is negative.
+    /// @brief Returns registered checks (syndrome, flag, preparation and gadget) whose sampled sign is negative.
     ///
     /// @param state Evolved encoded state.
     /// @return Fired detector identities.
@@ -246,14 +219,14 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
         const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Conditions noisy and ideal closing syndrome checks on positive XXXX/ZZZZ signs.
+    /// @brief Conditions every check-ancilla measurement in the noisy body and the ideal closing round on +1.
     ///
     /// @param state Prepared state updated to the passing trajectory when possible.
     /// @param initialization Logical preparation reference.
     /// @param faultConfiguration Fault configuration applied to the noisy body.
     /// @param noise Configured noise and placement policy.
     /// @param endingCycleIndex Exclusive end of the body before observable readout.
-    /// @return Product of the conditional probabilities of all passing syndrome checks.
+    /// @return Product of the conditional probabilities of all passing check-ancilla measurements.
     ////////////////////////////////////////////////////////////
     double EvolveAttemptAndConditionOnAcceptance(
         Simulator& state,
@@ -266,9 +239,7 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Periodic noisy syndrome repetitions requested by the encoding identifier.
     ///
-    /// Applies once for each eligible operation and touched block.
-    /// Defaults to two; localizations not requiring fault tolerance omit these rounds.
-    /// The mandatory gadget/preparation checks and ideal closing round are not counted here.
+    /// Applied after each eligible operation on each touched block.
     ////////////////////////////////////////////////////////////
     std::size_t configuredSyndromeRounds;
 
@@ -303,6 +274,8 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// @param internalLogicalIndex Zero for data, one for gauge.
     /// @param axis Pauli axis X, Y, or Z.
     /// @return Signed physical representative.
+    /// @throws std::invalid_argument If @p axis is not X, Y or Z.
+    /// @throws std::out_of_range If @p internalLogicalIndex is greater than one.
     ////////////////////////////////////////////////////////////
     PauliOperator BuildInternalLogicalPauli(std::size_t logicalBlockId, std::size_t internalLogicalIndex, char axis)
         const;
@@ -315,6 +288,7 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// @param plusEigen Whether the target eigenvalue is positive.
     /// @param registerDetectors Whether to register checks in the noisy body.
     /// @return Reset, verification, and basis-change circuit.
+    /// @throws std::invalid_argument If @p axis is not X, Y or Z.
     ////////////////////////////////////////////////////////////
     CircuitLayout BuildDataStatePreparation(
         std::size_t logicalBlockId,
@@ -329,27 +303,21 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// so detector binding cannot confuse gadget and syndrome measurements.
     ///
     /// @param circuit Layout receiving the measurement.
-    /// @param block Logical block owning the check.
     /// @param ancilla Physical measured qubit.
     /// @param axis Detector family associated with the check.
-    /// @param role Diagnostic purpose of the check.
-    /// @param round Syndrome repetition index, or zero for other checks.
     /// @param registerDetectors Whether to retain noisy-body detector metadata.
     ////////////////////////////////////////////////////////////
     void AppendCheckMeasurement(
         CircuitLayout& circuit,
-        std::size_t block,
         const QubitCoordinates& ancilla,
         char axis,
-        const std::string& role,
-        std::size_t round,
         bool registerDetectors);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expands a fixed Pauli-pair rotation into existing Clifford primitives.
+    /// @brief Expands a fixed Pauli-pair rotation into the simulator's standard Clifford gates.
     ///
     /// ZZ and YY use +pi/2; XX uses -pi/2, matching the published gadget.
-    /// No new simulator operation, runtime parsing, or atomic-noise assumption is used.
+    /// Noise acts on the expanded gates.
     ///
     /// @param circuit Layout receiving the expansion.
     /// @param axis Pauli axis X, Y, or Z.
@@ -365,14 +333,15 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Builds a protected logical Z(+pi/2) or X(-pi/2) rotation.
     ///
-    /// Prepares the shared ancillas in a Bell state, uses Gerhard--Brun Figures
-    /// 4(a)/5(a) and Table I, then measures the product-state ancillas separately.
+    /// Prepares the shared ancillas in a Bell state, follows Figures 4(a) and 5(a) and Table I of Gerhard and Brun
+    /// (2024, arXiv:2408.14828), then measures the product-state ancillas separately.
     /// The complete lifecycle ends before either ancilla is reused for a syndrome.
     ///
     /// @param block Data block on which to act.
     /// @param axis Logical rotation axis X or Z.
     /// @param registerDetectors Whether to register noisy gadget measurements.
     /// @return Primitive circuit including required checks and Pauli corrections.
+    /// @throws std::invalid_argument If @p axis is not X or Z.
     ////////////////////////////////////////////////////////////
     CircuitLayout BuildProtectedRotation(std::size_t block, char axis, bool registerDetectors);
 
@@ -380,11 +349,10 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// @brief Builds sequential flagged XXXX and ZZZZ checks with two shared ancillas.
     ///
     /// @param logicalBlockId Block to check.
-    /// @param roundIndex Repetition index for detector metadata.
     /// @param registerDetectors Whether to register noisy-body checks.
     /// @return Checks with explicit reset and flag measurements.
     ////////////////////////////////////////////////////////////
-    CircuitLayout BuildSyndromeRound(std::size_t logicalBlockId, std::size_t roundIndex, bool registerDetectors);
+    CircuitLayout BuildSyndromeRound(std::size_t logicalBlockId, bool registerDetectors);
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds syndrome rounds for every exposed logical block.
@@ -397,9 +365,6 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns the configured noisy rounds for fault-tolerant localization, else zero.
-    ///
-    /// This is a per-site repetition count. Mandatory gadget/preparation checks
-    /// and the additional ideal closing round do not use this count.
     ///
     /// @param noise Active localization policy.
     /// @return Configured periodic repetitions, or zero when fault tolerance is not required.
@@ -418,6 +383,8 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// @param logicalCycleIndex Input cycle; zero denotes noisy initialization.
     /// @param noise Active localization policy.
     /// @return Parallel layouts for independent logical operations.
+    /// @throws std::invalid_argument If @p logicalOperation is empty or unsupported, or a two-qubit operation has
+    ///         an odd number of operands.
     ////////////////////////////////////////////////////////////
     std::vector<CircuitLayout> EncodeLogicalOperation(
         const std::string& logicalOperation,
@@ -432,6 +399,8 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// @param logicalBlockId Data block to operate on.
     /// @param registerDetectors Whether to register noisy gadget measurements.
     /// @return Physical Clifford layout with mandatory gadget checks.
+    /// @throws std::invalid_argument If @p logicalOperation is not I, H, S, St, X, Y, Z or a Clifford with a
+    ///         primitive expansion.
     ////////////////////////////////////////////////////////////
     CircuitLayout EncodeSingleQubitOperation(
         const std::string& logicalOperation,
@@ -442,9 +411,10 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// @brief Encodes one supported two-logical-qubit Clifford operation.
     ///
     /// @param logicalOperation Input two-qubit identifier.
-    /// @param logicalBlockIds Ordered control/target block IDs.
+    /// @param logicalBlockIds Ordered control/target block identifiers (IDs).
     /// @param registerDetectors Whether to register noisy gadget measurements.
-    /// @return Physical layout; transversal CNOT may also evolve the gauge pair.
+    /// @return Physical layout; transversal controlled-NOT (CNOT) may also evolve the gauge pair.
+    /// @throws std::invalid_argument If @p logicalOperation is not CNOT, CX, CZ, CY, XCY or SWAP.
     ////////////////////////////////////////////////////////////
     CircuitLayout EncodeTwoQubitOperation(
         const std::string& logicalOperation,
@@ -457,15 +427,17 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// @param resetOperation Input reset identifier.
     /// @param logicalBlockId Data block to reset.
     /// @return Verified data preparation circuit.
+    /// @throws std::invalid_argument If @p resetOperation is not a supported single-qubit reset.
     ////////////////////////////////////////////////////////////
     CircuitLayout EncodeReset(const std::string& resetOperation, std::size_t logicalBlockId);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Encodes a noisy destructive logical measurement.
+    /// @brief Encodes one destructive logical measurement of the data representative and records its basis.
     ///
     /// @param measurementOperation Input Pauli measurement identifier.
     /// @param logicalBlockId Data block to measure.
     /// @return Measurements of the data representative only.
+    /// @throws std::invalid_argument If @p measurementOperation is not a supported single-qubit measurement.
     ////////////////////////////////////////////////////////////
     CircuitLayout EncodeMeasurement(const std::string& measurementOperation, std::size_t logicalBlockId);
 
@@ -482,6 +454,7 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// @brief Binds registered syndrome records to simulator measurement cycles.
     ///
     /// @param state Evolved state containing noisy-body measurements.
+    /// @throws std::runtime_error If an ancilla has fewer measurements than a record's occurrence requires.
     ////////////////////////////////////////////////////////////
     void EnsureSyndromeMeasurementCyclesBound(const Simulator& state) const;
 
@@ -491,6 +464,7 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// @param state Evolved state containing measurement outcomes.
     /// @param record Bound check occurrence.
     /// @return Positive or negative eigenvalue, ignoring random-outcome magnitude.
+    /// @throws std::runtime_error If the bound measurement cycle is missing or does not contain the record's ancilla.
     ////////////////////////////////////////////////////////////
     std::int8_t ReadSyndromeSign(const Simulator& state, const FourTwoTwoSyndromeMeasurementRecord& record) const;
 
@@ -502,6 +476,7 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// @param internalLogicalIndex Internal representative index, zero for scored data.
     /// @param axis Pauli axis of the representative.
     /// @return Product of constituent outcomes including the representative sign.
+    /// @throws std::runtime_error If a data qubit of the representative has no measurement.
     ////////////////////////////////////////////////////////////
     std::int8_t ReadInternalLogicalSign(
         const Simulator& state,
@@ -524,11 +499,12 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     /// @param state State after ideal inverse computation.
     /// @param initialization Target input eigenstates.
     /// @return Joint data fidelity, including correlations between data qubits.
+    /// @throws std::runtime_error If there are 64 or more logical blocks, so the projector terms cannot be counted.
     ////////////////////////////////////////////////////////////
     double EvaluateDataInitializationProjector(const Simulator& state, const PauliEigenstate& initialization) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Registered noisy syndrome measurements.
+    /// @brief Registered noisy-body check measurements of every role.
     ////////////////////////////////////////////////////////////
     mutable std::vector<FourTwoTwoSyndromeMeasurementRecord> syndromeMeasurementRecords;
 
@@ -543,14 +519,9 @@ class FourTwoTwoCode : public ErrorCorrectionCodeBase {
     std::unordered_map<std::size_t, char> destructiveReadoutBasisByBlock;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether syndrome records are currently bound to simulator cycles.
-    ////////////////////////////////////////////////////////////
-    mutable bool syndromeCycleBindingComplete = false;
-
-    ////////////////////////////////////////////////////////////
     /// @brief Next syndrome measurement registration ordinal.
     ////////////////////////////////////////////////////////////
     std::uint64_t nextSyndromeMeasurementOrdinal = 0;
 };
 
-#endif
+#endif  // FOUR_TWO_TWO_CODE_HPP

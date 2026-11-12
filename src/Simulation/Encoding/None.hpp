@@ -21,11 +21,9 @@
 /// @class None
 /// @brief Implements a trivial encoding where the encoded circuit directly implements the logical circuit.
 ///
-/// This class provides a "no encoding" option where no encoding is applied to the logical circuit.
-/// Logical operations are passed through directly as physical operations. This is useful for
-/// simulating raw logical circuits without any form of protection or redundancy.
-/// Inactive logical qubits receive explicit identity operations within existing body cycles;
-/// this preserves the ideal circuit action and depth while exposing idle noise locations.
+/// Logical operations run directly as physical operations, without protection or redundancy. Inactive logical
+/// qubits receive explicit identities within existing body cycles, preserving the ideal action and depth while
+/// exposing idle noise locations.
 ////////////////////////////////////////////////////////////
 class None : public EncodingBase {
   public:
@@ -52,12 +50,12 @@ class None : public EncodingBase {
         std::optional<std::uint64_t> seed = std::nullopt) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Construct with identifier (e.g., "None").
+    /// @brief Constructs the None encoding.
     ///
-    /// @param encodingArgs Text inside the None parentheses, usually empty (no arguments allowed).
-    /// @param simulatorIdentifier Quantum simulator backend identifier (see Simulator).
+    /// @param encodingArgs Text inside the None parentheses; must be empty.
+    /// @throws std::invalid_argument If @p encodingArgs is nonempty.
     ////////////////////////////////////////////////////////////
-    None(const std::string& encodingArgs, const std::string& simulatorIdentifier = "StabilizerState");
+    None(const std::string& encodingArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Default destructor for the None encoding.
@@ -119,14 +117,14 @@ class None : public EncodingBase {
         const std::string& simulatorIdentifier) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Clone implementation
+    /// @brief Clones the None encoding.
     ///
     /// @return A unique pointer to a copy of the None object.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<EncodingBase> Clone() const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Normalize argument format (no args for None)
+    /// @brief Normalizes the argument format; None takes no arguments.
     ///
     /// @param encodingArgs The arguments for the None encoding.
     /// @return The normalized argument format.
@@ -138,11 +136,13 @@ class None : public EncodingBase {
     ////////////////////////////////////////////////////////////
     /// @brief Shared production/diagnostic execution; recording is compiled out for production.
     ///
+    /// @tparam recordExecution Whether to replay the faults and seed saved in @p trace and record the execution there.
     /// @param noise Configured noise model and localized channel schedule.
     /// @param decoding Configured decoders and their execution context.
     /// @param simulatorIdentifier Simulation backend identifier.
     /// @param trace Optional execution trace populated by the recording specialization.
     /// @return Accepted and rejected trial contributions indexed by decoder and circuit.
+    /// @throws std::runtime_error If the encoding is not initialized.
     ////////////////////////////////////////////////////////////
     template <bool recordExecution>
     EncodingRunResult RunImpl(

@@ -33,19 +33,51 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <limits>
 #include <map>
 #include <random>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <syncstream>
 #include <tuple>
 #include <unordered_map>
 
-CliNR::CliNR(const std::string& encodingArgs, const std::string& simulatorIdentifier)
-    : EncodingBase(
-          ConstructParameterizedIdentifier("CliNR", NormalizeArgumentFormat(encodingArgs)),
-          simulatorIdentifier) {
+////////////////////////////////////////////////////////////
+/// @brief Copies of each logical qubit in the encoded register (blocks 0, 1 and 2); one check ancilla completes
+///        the 3n + 1 encoded qubits.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t CLINR_BLOCK_COUNT = 3;
+
+////////////////////////////////////////////////////////////
+/// @brief Encoded batches per subcircuit: Bell preparation, block-2 body, stabilizer check and teleportation.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t CLINR_SUBCIRCUIT_BATCH_COUNT = 4;
+
+////////////////////////////////////////////////////////////
+/// @brief Position of the stabilizer-check batch among the CLINR_SUBCIRCUIT_BATCH_COUNT batches of a subcircuit.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t CLINR_STABILIZER_CHECK_BATCH_POSITION = 2;
+
+////////////////////////////////////////////////////////////
+/// @brief Cycles of the teleportation circuit: CNOT, H and MZ.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t CLINR_TELEPORTATION_CYCLE_COUNT = 3;
+
+////////////////////////////////////////////////////////////
+/// @brief Cycles each stabilizer check adds besides its controlled-Pauli gates: RX, H and MZ.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t CLINR_CHECK_FRAME_CYCLE_COUNT = 3;
+
+////////////////////////////////////////////////////////////
+/// @brief Independent stabilizer bases of one Bell pair a random check basis is drawn from: {XX, ZZ}, {-YY, ZZ}
+///        and {XX, -YY}.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t CLINR_BELL_PAIR_BASIS_COUNT = 3;
+
+CliNR::CliNR(const std::string& encodingArgs)
+    : EncodingBase(ConstructParameterizedIdentifier("CliNR", NormalizeArgumentFormat(encodingArgs))) {
   supportedDecoderIdentifiers = {NATIVE_DECODER_IDENTIFIER};
   const auto [numSubcircuitsArg, stabilizerSetIndexArg] = ParseResolvedAttributes(encodingArgs);
   numSubcircuits = numSubcircuitsArg;
@@ -59,37 +91,7 @@ std::function<double(std::size_t)> CliNR::GetAcceptancePredictor(
     const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount) {
   ParseResolvedAttributes(encodingArgs);
   Circuit::GetLogicalQubitAndGateCount(circuitConfig);
-  std::map<std::size_t, double> successes;
-  for (const auto& [k, s] : successesByFaultCount) {
-    if (s < 0 || !successes.emplace(k, s).second) {
-      throw std::invalid_argument("CliNR acceptance: invalid or duplicate accepted counts");
-    }
-  }
-  std::vector<std::array<double, 3>> rows;
-  std::set<std::size_t> seen;
-  double total = 0;
-  double accepted = 0;
-  for (const auto& [k, n] : trialsByFaultCount) {
-    if (!seen.insert(k).second || !successes.contains(k) || n < successes.at(k)) {
-      throw std::invalid_argument("CliNR acceptance: inconsistent proposal counts");
-    }
-    const double s = successes.at(k);
-    if (k == 0 && s != n) {
-      throw std::invalid_argument("CliNR acceptance: zero-fault proposals must be accepted");
-    }
-    if (k && n > 0) {
-      rows.push_back({static_cast<double>(k), s, n});
-      total += n;
-      accepted += s;
-    }
-  }
-  if (seen.size() != successes.size() || rows.empty()) {
-    throw std::invalid_argument("CliNR acceptance: missing positive-fault observations");
-  }
-  if (accepted == total || accepted == 0) {
-    return [allAccepted = (accepted == total)](std::size_t k) { return (k == 0 || allAccepted) ? 1.0 : 0.0; };
-  }
-  return FitStretchedAcceptance(rows);
+  return FitStretchedAcceptanceFromCounts(successesByFaultCount, trialsByFaultCount, "CliNR");
 }
 
 std::string CliNR::NormalizeArgumentFormat(const std::string& encodingArgs) {
@@ -397,7 +399,7 @@ CircuitDiagramDescription CliNR::DescribeCircuit(
   auto description = EncodingBase::DescribeCircuit(circuitConfig, noise, simulatorIdentifier);
   std::uint64_t cycle = 0;
   std::uint64_t noisyCycle = 0;
-  const auto append = [&](const CircuitLayout& layout, bool ideal) {
+  const auto Append = [&](const CircuitLayout& layout, bool ideal) {
     for (const auto& instruction : layout) {
       if (!ideal) {
         description.noisyCyclePositions[noisyCycle++] = cycle;
@@ -410,12 +412,12 @@ CircuitDiagramDescription CliNR::DescribeCircuit(
   };
   std::size_t batch = 0;
   if (noisyInitalization) {
-    append(encodedCircuit.at(batch++).at(0), false);
+    Append(encodedCircuit.at(batch++).at(0), false);
   }
   for (std::size_t subcircuit = 0; subcircuit < numSubcircuits; ++subcircuit) {
-    for (std::size_t step = 0; step < 4; ++step) {
-      append(encodedCircuit.at(batch++).at(0), false);
-      if (step == 2 && cycle > 0) {
+    for (std::size_t step = 0; step < CLINR_SUBCIRCUIT_BATCH_COUNT; ++step) {
+      Append(encodedCircuit.at(batch++).at(0), false);
+      if (step == CLINR_STABILIZER_CHECK_BATCH_POSITION && cycle > 0) {
         description.conceptualConditions[cycle - 1] =
             "Checks match ideal signs: continue; otherwise reject and restart this initialization.";
       }
@@ -432,10 +434,10 @@ CircuitDiagramDescription CliNR::DescribeCircuit(
       }
     }
     description.conceptualOperations.push_back({cycle++, "Q(m)", {targets.begin(), targets.end()}, true, 0});
-    append(encodedSwapCircuit, true);
+    Append(encodedSwapCircuit, true);
   }
   if (noisyObservables) {
-    append(encodedCircuit.back().at(0), false);
+    Append(encodedCircuit.back().at(0), false);
   }
   return description;
 }
@@ -771,7 +773,6 @@ void CliNR::Setup(Noise& noise) {
 
 void CliNR::EncodeCircuit(Noise& noise) {
   (void)(noise);
-  inverseCliffordSubcircuits.clear();
   postEntangledStabilizerGenerators.clear();
   postEntangledRandomStabilizers.clear();
   propagatedTeleportCorrectionPaulis.clear();
@@ -830,8 +831,6 @@ void CliNR::EncodeCircuit(Noise& noise) {
     }
     std::vector<CircuitLayout> cliffordSubcircuit = {cliffordSubcircuitLayout};
     encodedSubcircuit.push_back(cliffordSubcircuit);
-
-    inverseCliffordSubcircuits[subcircuitIndex] = ConstructInverseCircuit(cliffordSubcircuit[0]);
 
     postEntangledStabilizerGenerators[subcircuitIndex] =
         ComputePostEntangledStabilizerGenerators(logicalQubitsRef, cliffordSubcircuit[0], encodedQubitCount);
@@ -917,8 +916,6 @@ std::pair<std::size_t, std::uint64_t> CliNR::CalculateCliNRParameters(const Circ
     bodyCircuitLayout.pop_back();
   }
 
-  constexpr std::size_t CLI_NR_ENCODING_OVERHEAD = 3;
-
   // The initialized register can include wires absent from the body (even identity).
   const std::uint64_t numLogicalQubits = logicalQubitCount;
   if (numLogicalQubits == 0) {
@@ -929,8 +926,7 @@ std::pair<std::size_t, std::uint64_t> CliNR::CalculateCliNRParameters(const Circ
   const double gateToQubitRatio = 1.0 * gateCount / numLogicalQubits;
   const std::size_t numRandomStabilizers = ((gateToQubitRatio > 1.0) ? std::ceil(std::log(gateToQubitRatio)) : 1);
 
-  // Calculate total encoded qubits using CliNR formula: 3n + 1
-  const std::uint64_t numEncodedQubits = (CLI_NR_ENCODING_OVERHEAD * numLogicalQubits) + 1;
+  const std::uint64_t numEncodedQubits = (CLINR_BLOCK_COUNT * numLogicalQubits) + 1;
 
   return {numRandomStabilizers, numEncodedQubits};
 }
@@ -973,10 +969,9 @@ CircuitLayout CliNR::ConstructBellStatePreparationCircuit(const std::vector<Qubi
   for (const auto& logicalQubit : logicalQubits) {
     QubitCoordinates encodedQubit1 = logicalQubit;
     QubitCoordinates encodedQubit2 = logicalQubit;
-    encodedQubit1.push_back(1);  // Block 1
+    encodedQubit1.push_back(1);
     encodedQubit2.push_back(2);
 
-    // Prepare block 1 in |+> and block 2 in |0>.
     bellstatePrepCircuit[0]["RX"].push_back(encodedQubit1);
     bellstatePrepCircuit[0]["RZ"].push_back(encodedQubit2);
 
@@ -1025,22 +1020,19 @@ const std::vector<PauliOperator>& CliNR::GetPostEntangledRandomStabilizers(std::
 }
 
 CircuitLayout CliNR::ConstructTeleportationCircuit(const std::vector<QubitCoordinates>& logicalQubits) {
-  CircuitLayout teleportationCircuit(3);
+  CircuitLayout teleportationCircuit(CLINR_TELEPORTATION_CYCLE_COUNT);
 
   for (const auto& logicalQubit : logicalQubits) {
     QubitCoordinates encodedQubit0 = logicalQubit;
     QubitCoordinates encodedQubit1 = logicalQubit;
-    encodedQubit0.push_back(0);  // Block 0
-    encodedQubit1.push_back(1);  // Block 1
+    encodedQubit0.push_back(0);
+    encodedQubit1.push_back(1);
 
-    // CNOT gates
     teleportationCircuit[0]["CNOT"].push_back(encodedQubit0);
     teleportationCircuit[0]["CNOT"].push_back(encodedQubit1);
 
-    // Hadamard gate
     teleportationCircuit[1]["H"].push_back(encodedQubit0);
 
-    // Measurements
     teleportationCircuit[2]["MZ"].push_back(encodedQubit0);
     teleportationCircuit[2]["MZ"].push_back(encodedQubit1);
   }
@@ -1054,8 +1046,8 @@ CircuitLayout CliNR::ConstructEncodedSwapCircuit(const std::vector<QubitCoordina
   for (const auto& logicalQubit : qubits) {
     QubitCoordinates encodedQubit0 = logicalQubit;
     QubitCoordinates encodedQubit2 = logicalQubit;
-    encodedQubit0.push_back(0);  // Block 0
-    encodedQubit2.push_back(2);  // Block 2
+    encodedQubit0.push_back(0);
+    encodedQubit2.push_back(2);
 
     swapCircuit[0]["SWAP"].push_back(encodedQubit0);
     swapCircuit[0]["SWAP"].push_back(encodedQubit2);
@@ -1129,7 +1121,7 @@ CircuitLayout CliNR::ConstructStabilizerCheckCircuit(const std::vector<PauliOper
   std::size_t totalScheduleDepth = 0;
   for (const auto& randomStabilizer : stabilizers) {
     totalScheduleDepth += randomStabilizer.second.size();
-    totalScheduleDepth += 3;
+    totalScheduleDepth += CLINR_CHECK_FRAME_CYCLE_COUNT;
   }
 
   CircuitLayout stabilizerCheckCircuit(totalScheduleDepth);
@@ -1173,7 +1165,11 @@ void CliNR::SaveReplayChecks(const std::filesystem::path& directory) const {
 void CliNR::LoadReplayChecks(const std::filesystem::path& directory) {
   std::unordered_map<std::size_t, std::vector<PauliOperator>> checks;
   for (std::size_t index = 0; index < numSubcircuits; ++index) {
-    checks[index] = ReadStabilizersFromFile(directory / ("checks_" + std::to_string(index) + ".bin"));
+    const auto file = directory / ("checks_" + std::to_string(index) + ".bin");
+    if (!std::ifstream(file, std::ios::binary).is_open()) {
+      throw std::runtime_error("CliNR::LoadReplayChecks: missing or unreadable saved checks: " + file.string());
+    }
+    checks[index] = ReadStabilizersFromFile(file);
   }
   replayStabilizers = std::move(checks);
 }
@@ -1187,9 +1183,8 @@ std::vector<PauliOperator> CliNR::GetRandomStabilizers(std::size_t subcircuitInd
     postEntangledRandomStabilizers[subcircuitIndex] = replayStabilizers->at(subcircuitIndex);
     return postEntangledRandomStabilizers.at(subcircuitIndex);
   }
-  const std::string circuitIdentifier = circuitConfigurations.begin()->second[0].second;
   const std::filesystem::path stabilizerFilePath = GetEncodingsPath() / "CliNR" /
-      FilesystemPathSanitizer(circuitIdentifier) / ("NumSubcircuits_" + std::to_string(numSubcircuits)) /
+      SanitizeFilenameToken(GetStabilizerCircuitIdentifier()) / ("NumSubcircuits_" + std::to_string(numSubcircuits)) /
       ("RandomStabilizerSet_" + std::to_string(stabilizerSetIndex)) /
       ("Subcircuit_" + std::to_string(subcircuitIndex) + ".bin");
 
@@ -1208,8 +1203,11 @@ std::vector<PauliOperator> CliNR::GetRandomStabilizers(std::size_t subcircuitInd
       postEntangledRandomStabilizers[subcircuitIndex] = std::move(randomStabilizers);
       return postEntangledRandomStabilizers.at(subcircuitIndex);
     }
-  } catch (const std::exception& e) {
-    // Corrupt cache; fall through to regenerate.
+  } catch (const std::exception& error) {
+    if (Verbose()) {
+      std::osyncstream(std::cerr) << "Note: regenerating CliNR random stabilizers " << stabilizerFilePath.string()
+                                  << ": " << error.what() << '\n';
+    }
   }
   const auto randomStabilizers = GenerateRandomStabilizers(subcircuitIndex);
   WriteStabilizersToFile(stabilizerFilePath, randomStabilizers, postEntangledStabilizerGenerators.at(subcircuitIndex));
@@ -1269,35 +1267,43 @@ void CliNR::WriteStabilizersToFile(
     const std::filesystem::path& path,
     const std::vector<PauliOperator>& data,
     const std::vector<PauliOperator>& generators) {
-  std::filesystem::create_directories(path.parent_path());
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  if (!out) {
-    throw std::runtime_error("CliNR::WriteStabilizersToFile: could not open " + path.string());
-  }
   const std::uint32_t n =
       CheckedIntegerCast<std::uint32_t>(data.size() + generators.size(), "CliNR::WriteStabilizersToFile record count");
-  WriteBinaryPod(out, n);
-  for (std::size_t index = 0; index < n; ++index) {
-    const auto& p = ((index < generators.size()) ? generators[index] : data[index - generators.size()]);
-    const std::uint8_t signByte = (p.first ? 1 : 0);
-    out.write(reinterpret_cast<const char*>(&signByte), sizeof(signByte));
-    const std::uint32_t m =
-        CheckedIntegerCast<std::uint32_t>(p.second.size(), "CliNR::WriteStabilizersToFile Pauli term count");
-    out.write(reinterpret_cast<const char*>(&m), sizeof(m));
-    for (const auto& [coord, ch] : p.second) {
-      const std::uint32_t d =
-          CheckedIntegerCast<std::uint32_t>(coord.size(), "CliNR::WriteStabilizersToFile coordinate dimension");
-      out.write(reinterpret_cast<const char*>(&d), sizeof(d));
-      for (std::uint16_t c : coord) {
-        out.write(reinterpret_cast<const char*>(&c), sizeof(c));
+  WriteFileAtomically(path, [&](std::ostream& out) {
+    WriteBinaryPod(out, n);
+    for (std::size_t index = 0; index < n; ++index) {
+      const auto& p = ((index < generators.size()) ? generators[index] : data[index - generators.size()]);
+      const std::uint8_t signByte = (p.first ? 1 : 0);
+      WriteBinaryPod(out, signByte);
+      WriteBinaryPod(
+          out, CheckedIntegerCast<std::uint32_t>(p.second.size(), "CliNR::WriteStabilizersToFile Pauli term count"));
+      for (const auto& [coord, ch] : p.second) {
+        WriteBinaryPod(
+            out, CheckedIntegerCast<std::uint32_t>(coord.size(), "CliNR::WriteStabilizersToFile coordinate dimension"));
+        for (const std::uint16_t c : coord) {
+          WriteBinaryPod(out, c);
+        }
+        WriteBinaryPod(out, ch);
       }
-      out.write(&ch, 1);
+    }
+  });
+}
+
+std::string CliNR::GetStabilizerCircuitIdentifier() const {
+  std::optional<std::string> circuitIdentifier;
+  for (const auto& [initialization, rows] : circuitConfigurations) {
+    (void)initialization;
+    for (const auto& [observable, componentCircuitIdentifier] : rows) {
+      (void)observable;
+      if (!circuitIdentifier || componentCircuitIdentifier < *circuitIdentifier) {
+        circuitIdentifier = componentCircuitIdentifier;
+      }
     }
   }
-  out.flush();
-  if (!out) {
-    throw std::runtime_error("CliNR::WriteStabilizersToFile: write failed: " + path.string());
+  if (!circuitIdentifier) {
+    throw std::runtime_error("CliNR::GetStabilizerCircuitIdentifier: no circuit configuration is stored");
   }
+  return *circuitIdentifier;
 }
 
 std::vector<PauliOperator> CliNR::GenerateRandomStabilizers(std::size_t subcircuitIndex) {
@@ -1335,8 +1341,8 @@ std::vector<PauliOperator> CliNR::GenerateRandomStabilizers(std::size_t subcircu
     }
   }
 
-  std::mt19937 gen(std::random_device{}());
-  std::uniform_int_distribution<std::size_t> basisDistribution(0, 2);
+  std::mt19937_64 engine(DeriveSeed(
+      GetEncodingIdentifier() + "|" + std::to_string(subcircuitIndex) + "|" + GetStabilizerCircuitIdentifier()));
   std::vector<PauliOperator> randomizedBasis;
   randomizedBasis.reserve(stabilizerGenerators.size());
   for (const auto& [logicalQubit, generatorPair] : generatorPairs) {
@@ -1348,7 +1354,7 @@ std::vector<PauliOperator> CliNR::GenerateRandomStabilizers(std::size_t subcircu
     }
 
     const PauliOperator productGenerator = MultiplyPauliOperators(*xGenerator, *zGenerator);
-    switch (basisDistribution(gen)) {
+    switch (DrawIndex(engine, CLINR_BELL_PAIR_BASIS_COUNT)) {
       case 0:
         randomizedBasis.push_back(*xGenerator);
         randomizedBasis.push_back(*zGenerator);
@@ -1364,7 +1370,7 @@ std::vector<PauliOperator> CliNR::GenerateRandomStabilizers(std::size_t subcircu
     }
   }
 
-  return PickRandomStabilizers(randomizedBasis, numR, gen);
+  return PickRandomStabilizers(randomizedBasis, numR, engine);
 }
 
 void CliNR::SetOutcomeAnalysisEnabled(bool enabled) {

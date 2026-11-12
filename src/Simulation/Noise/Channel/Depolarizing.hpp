@@ -3,6 +3,8 @@
 /// @brief Defines the Depolarizing class, implementing a customizable
 ///        depolarizing noise model as a derived class of ChannelBase.
 ///
+/// WRST and AVG denote worst-case and average channel infidelity.
+///
 /// The Depolarizing class introduces random Pauli noise with a specified
 /// infidelity, allowing customized ratios for X, Y, and Z errors.
 ///
@@ -22,6 +24,8 @@
 ///
 /// The Depolarizing class allows custom ratios for the probabilities of
 /// applying Pauli operations X, Y, and Z based on a specified infidelity.
+/// Equal ratios give the uniform multi-qubit Pauli channel; unequal ratios act on each qubit independently, as the
+/// tensor product of one-qubit channels.
 ////////////////////////////////////////////////////////////
 class Depolarizing : public ChannelBase {
   public:
@@ -29,7 +33,7 @@ class Depolarizing : public ChannelBase {
     /// @brief Constructor for Depolarizing.
     ///
     /// @param channelArgs Normalized argument string inside the channel parentheses.
-    /// @param noiseRange Configured physical noise-parameter range used by channel-strength solvers.
+    /// @param noiseRange Configured physical noise-parameter range; stored for GetChannelInfidelityRange() only.
     ////////////////////////////////////////////////////////////
     Depolarizing(const std::string& channelArgs, const std::tuple<double, double, std::size_t>& noiseRange);
 
@@ -42,7 +46,8 @@ class Depolarizing : public ChannelBase {
     ///
     /// @param channelArgs Input argument string (e.g., "X:2|Z:1").
     /// @return std::unordered_map<std::string, std::size_t> mapping "X", "Y", "Z" to their specified ratios.
-    /// @throw std::invalid_argument if an unrecognized Pauli key is found.
+    /// @throws std::invalid_argument If a Pauli key is not X, Y or Z, a ratio is not a nonnegative integer, or every
+    ///         ratio is zero.
     ////////////////////////////////////////////////////////////
     static std::unordered_map<std::string, std::size_t> ParsePauliRatios(const std::string& channelArgs);
 
@@ -68,7 +73,7 @@ class Depolarizing : public ChannelBase {
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity for the quasi-distribution.
     /// @param numQubits The number of qubits in the channel.
-    /// @param approximationTolerance Relative PTM reconstruction allowance.
+    /// @param approximationTolerance Relative Pauli-transfer-matrix (PTM) reconstruction allowance.
     /// @return Signed quasi-probability coefficients keyed by operation.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double> GetQuasiDistribution(
@@ -151,7 +156,7 @@ class Depolarizing : public ChannelBase {
     std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double channelStrength, std::size_t numQubits) const override;
 
     ////////////////////////////////////////////////////////////
-    /// Ratios for X, Y, Z error probabilities.
+    /// @brief Ratios for X, Y, Z error probabilities.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::size_t> pauliRatios;
 };

@@ -9,6 +9,7 @@
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
+
 #include "OutcomeAnalysis.hpp"
 
 #include <bit>
@@ -91,9 +92,6 @@ const AffineBit& OutcomeAnalysis::Latest(std::size_t target) const {
   return outcomes.at(*latest[target]);
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Combines affine parity expressions by symmetric difference.
-////////////////////////////////////////////////////////////
 AffineBit operator^(AffineBit left, const AffineBit& right) {
   return left ^= right;
 }

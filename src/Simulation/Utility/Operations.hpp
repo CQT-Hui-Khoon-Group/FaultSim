@@ -77,13 +77,6 @@ inline const std::unordered_map<std::string, std::vector<std::string>>
         {"HWZ", {"Z", "H", "St", "H", "St", "H"}}};
 
 ////////////////////////////////////////////////////////////
-/// @brief Nonidentity stabilizer-channel labels: 23 Clifford representatives and six Pauli resets.
-////////////////////////////////////////////////////////////
-inline const std::vector<std::string> SQ_NI_STABILIZER_OPERATIONS = {
-    "X",  "Y",   "Z",   "H",   "HX", "HY",  "HZ",  "V",   "VX", "VY", "VZ", "W",   "WX",  "WY", "WZ",
-    "HW", "HWX", "HWY", "HWZ", "HV", "HVX", "HVY", "HVZ", "RX", "RY", "RZ", "R_X", "R_Y", "R_Z"};
-
-////////////////////////////////////////////////////////////
 /// @brief Set of all supported single-qubit operations recognized by the simulator.
 ////////////////////////////////////////////////////////////
 inline const std::unordered_set<std::string> SINGLE_QUBIT_OPERATIONS = {

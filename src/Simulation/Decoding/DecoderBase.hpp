@@ -82,7 +82,7 @@ struct DecoderRecoveryBranch {
     ////////////////////////////////////////////////////////////
     /// @brief Stabilizer-check family being marginalized.
     ////////////////////////////////////////////////////////////
-    DetectorFamily family = DetectorFamily::Generic;
+    DetectorFamily family = DetectorFamily::GENERIC;
 
     ////////////////////////////////////////////////////////////
     /// @brief Bit i is one when check i has negative terminal parity.
@@ -240,14 +240,5 @@ std::string DecoderFaultEventKey(const CircuitLocation& circuitLocation, const s
 /// @return Channel arity used for sampling-distribution lookup.
 ////////////////////////////////////////////////////////////
 int DecoderFaultChannelArity(const Noise& noise, const CircuitLocation& circuitLocation);
-
-////////////////////////////////////////////////////////////
-/// @brief Identifies artificial one-detector boundary support outcomes.
-///
-/// @param outcome Fault outcome to inspect.
-/// @return True for positive probability at most 1e-12, one detector, and no observables.
-///         This classifies structure without verifying outcome provenance.
-////////////////////////////////////////////////////////////
-bool DecoderIsSyntheticBoundaryOutcome(const FaultOutcome& outcome);
 
 #endif  // DECODER_BASE_HPP

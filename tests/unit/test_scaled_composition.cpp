@@ -1,10 +1,10 @@
 ////////////////////////////////////////////////////////////
 /// @file test_scaled_composition.cpp
-/// @brief Tests scaled composition across calibration, localization, and simulation.
+/// @brief Scaled and joint channel composition across calibration, localization, and simulation.
 ///
 /// Exercises composition from configuration through localization, calibration,
-/// sampling and backend execution. Tests also cover independent child weights,
-/// channel ordering, replay and decoder probability refresh.
+/// sampling and backend execution, including independent child weights,
+/// channel ordering, replay and decoder initialization.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -14,12 +14,48 @@
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Noise/Channel/ScaledComposition.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
-#include <Simulation/Visualization/CircuitVisualization.hpp>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 #include <sstream>
 #include <test_paths.hpp>
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values whose computation accumulates rounding over many floating-point operations.
+////////////////////////////////////////////////////////////
+constexpr double ACCUMULATED_ROUNDING_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for composite transfer matrices, expectations and strengths built from child channels
+///        whose strengths are solved numerically.
+////////////////////////////////////////////////////////////
+constexpr double COMPOSED_CHANNEL_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative tolerance for a reference strength recovered by solving the composite metric for a target value.
+////////////////////////////////////////////////////////////
+constexpr double STRENGTH_INVERSION_RELATIVE_TOLERANCE = 0.003;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative tolerance for the infidelity achieved by Kraus operators computed for a target infidelity.
+////////////////////////////////////////////////////////////
+constexpr double INFIDELITY_INVERSION_RELATIVE_TOLERANCE = 0.002;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for the worst-case infidelity of a wrapper channel calibrated to its target.
+////////////////////////////////////////////////////////////
+constexpr double WRAPPED_INFIDELITY_TOLERANCE = 2e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for composed Pauli sampling probabilities and for comparing localized sampling
+///        distributions.
+////////////////////////////////////////////////////////////
+constexpr double SAMPLING_PROBABILITY_TOLERANCE = 1e-7;
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds one explicitly sequenced physical-noise rule.
@@ -28,7 +64,7 @@
 /// @param channel Child channel identifier.
 /// @param strength Configured infidelity multiplier or absolute value.
 /// @param sequence Execution-order index within the gate's rules.
-/// @return JSON rule for the test localization file.
+/// @return JavaScript Object Notation (JSON) rule for the test localization file.
 ////////////////////////////////////////////////////////////
 static nlohmann::json TestScaledCompositionRule(
     const std::string& gate,
@@ -70,7 +106,7 @@ static void TestScaledCompositionLocalize(
     const CircuitLayout& layout,
     const std::string& backend = "StabilizerState",
     bool sampling = false) {
-  Encoding encoding("None", backend);
+  Encoding encoding("None");
   encoding().Initialize(
       {{"ComposedNoise", layout}},
       {{PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "ComposedNoise"}}}},
@@ -86,16 +122,33 @@ static void TestScaledCompositionLocalize(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Joint and scaled composition identifiers instantiate successfully.
+/// @brief Joint and scaled compositions of the same weighted children give the Pauli transfer matrix (PTM) product of
+///        the children at their weighted infidelities, with the scaled composition applying its leftmost child first
+///        and the joint composition its rightmost child first.
 ////////////////////////////////////////////////////////////
-TEST(ScaledComposition, CompositionIdentifiersConstruct) {
+TEST(ScaledComposition, JointAndScaledCompositionsApplyChildrenInOppositeOrders) {
   const std::tuple<double, double, std::size_t> range{0.001, 0.01, 2};
-  EXPECT_NO_THROW(Channel("JointComposition(2|AmplitudeDamping|1|Unitary(Z))", range));
-  EXPECT_NO_THROW(Channel("ScaledComposition(2|AmplitudeDamping|1|Unitary(Z))", range));
+  const double strength = 0.001;
+  const Channel damping("AmplitudeDamping", range);
+  const Channel rotation("Unitary(X)", range);
+  const Channel joint("JointComposition(2|AmplitudeDamping|1|Unitary(X))", range);
+  const Channel scaled("ScaledComposition(2|AmplitudeDamping|1|Unitary(X))", range);
+  const Eigen::MatrixXd jointExpected =
+      ScaledComposition::ComposePTM({{rotation, strength}, {damping, 2 * strength}}, 1);
+  const Eigen::MatrixXd scaledExpected =
+      ScaledComposition::ComposePTM({{damping, 2 * strength}, {rotation, strength}}, 1);
+  EXPECT_GT((jointExpected - scaledExpected).norm(), COMPOSED_CHANNEL_TOLERANCE);
+  EXPECT_LT(
+      (ComputePauliTransferMatrix(joint().GenerateKrausOperators(strength, 1)) - jointExpected).norm(),
+      COMPOSED_CHANNEL_TOLERANCE);
+  EXPECT_LT(
+      (ComputePauliTransferMatrix(scaled().GenerateKrausOperators(strength, 1)) - scaledExpected).norm(),
+      COMPOSED_CHANNEL_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify ordered rules produce one composed channel per localized target without extra cycles.
+/// @brief Ordered rules on one gate compile into one scaled-composition channel per localized target, in sequence
+///        order and without extra cycles, for one- and two-qubit channels.
 ////////////////////////////////////////////////////////////
 TEST(ScaledComposition, CompilesSequenceIntoOneChannelPerTarget) {
   for (bool two : {false, true}) {
@@ -122,7 +175,9 @@ TEST(ScaledComposition, CompilesSequenceIntoOneChannelPerTarget) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify sequence validation, canonical cache identity, and disjoint circuit targets.
+/// @brief The noise cache identifier ignores rule order and sequence offsets but follows sequence order; negative,
+///        fractional, text, out-of-range, duplicate and partly missing sequence values are rejected, as are
+///        overlapping circuit targets.
 ////////////////////////////////////////////////////////////
 TEST(ScaledComposition, SequenceValidationAndCacheIdentity) {
   auto a = TestScaledCompositionRule("H", "AmplitudeDamping", 0.3, 10),
@@ -153,7 +208,8 @@ TEST(ScaledComposition, SequenceValidationAndCacheIdentity) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Compare absolute and relative localized evolution with an explicitly ordered PTM product.
+/// @brief Absolute and relative composed noise evolve a density matrix like the explicitly ordered PTM product of
+///        its children, in both sequence orders.
 ////////////////////////////////////////////////////////////
 TEST(ScaledComposition, AbsoluteAndRelativeDensityEvolution) {
   for (bool relative : {false, true}) {
@@ -179,16 +235,19 @@ TEST(ScaledComposition, AbsoluteAndRelativeDensityEvolution) {
       actual().Evolve(layout, {}, noise);
       for (int i = 1; i <= 3; ++i) {
         EXPECT_NEAR(
-            actual().PeekPauliExpectation({false, {{{0}, std::string("IXYZ")[i]}}}), ptm(i, 0) + ptm(i, 1), 1e-8);
+            actual().PeekPauliExpectation({false, {{{0}, std::string("IXYZ")[i]}}}),
+            ptm(i, 0) + ptm(i, 1),
+            COMPOSED_CHANNEL_TOLERANCE);
       }
     }
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify composite-site sampling, serialization, replay validation, and fault-diagram content.
+/// @brief A composed site samples one fault per trial that validates, survives serialization, and replays as the
+///        sampled stabilizer channel; a duplicated fault and a fault count above one are rejected.
 ////////////////////////////////////////////////////////////
-TEST(ScaledComposition, SingleFaultSamplingReplayAndDiagram) {
+TEST(ScaledComposition, SingleFaultSamplingAndReplay) {
   Noise noise(
       TestScaledCompositionFile(
           {TestScaledCompositionRule("H", "Depolarizing", 1, 0), TestScaledCompositionRule("H", "Depolarizing", 2, 1)}),
@@ -211,9 +270,8 @@ TEST(ScaledComposition, SingleFaultSamplingReplayAndDiagram) {
     sampled().Evolve(CircuitLayout{{{"H", {{0}}}}}, loaded, noise);
     const auto& label = GetSerializedFaultOperationLabelTable().at(faults.at(0).second.second.front());
     const auto& faultPTM = GetStabilizerChannelPTMs(1).at(label);
-    EXPECT_NEAR(sampled().PeekPauliExpectation({false, {{{0}, 'X'}}}), faultPTM(1, 0) + faultPTM(1, 1), 1e-12);
-    EXPECT_FALSE(ColumnIsQuietWireOnly(
-        MakeFaultColumn(0, 1, faults, noise.localization().GetEncodedLocalizedSchedule(), {{{0}, 0}}, 1)));
+    EXPECT_NEAR(
+        sampled().PeekPauliExpectation({false, {{{0}, 'X'}}}), faultPTM(1, 0) + faultPTM(1, 1), ROUNDING_TOLERANCE);
     auto invalid = faults;
     invalid.at(0).second.first.push_back(0);
     invalid.at(0).second.second.push_back(invalid.at(0).second.second.front());
@@ -223,7 +281,8 @@ TEST(ScaledComposition, SingleFaultSamplingReplayAndDiagram) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check reference-strength calibration and composite-infidelity getters for both arities.
+/// @brief For one and two qubits, the composite infidelity, strength, Kraus, PTM and average-infidelity getters agree
+///        with the Kraus operators generated at the reference strength.
 ////////////////////////////////////////////////////////////
 TEST(ScaledComposition, StrengthAndInfidelityInterfaces) {
   for (std::size_t q : {1U, 2U}) {
@@ -231,20 +290,24 @@ TEST(ScaledComposition, StrengthAndInfidelityInterfaces) {
     const double s = 0.001;
     const auto kraus = c().GenerateKrausOperators(s, q);
     const double r = CalculateChannelInfidelity(kraus);
-    EXPECT_NEAR(c().ResolveChannelInfidelity(s, q, "ChannelInfidelity(WRST)"), r, 1e-10);
-    EXPECT_NEAR(c().GetStrength(r, q), s, 1e-8);
+    EXPECT_NEAR(c().ResolveChannelInfidelity(s, q, "ChannelInfidelity(WRST)"), r, ACCUMULATED_ROUNDING_TOLERANCE);
+    EXPECT_NEAR(c().GetStrength(r, q), s, COMPOSED_CHANNEL_TOLERANCE);
     Channel fresh("ScaledComposition(0.5|AmplitudeDamping|1|Depolarizing)", {0.001, 0.01, 2});
     const auto [inverse, strength] = fresh().ComputeKrausOperators(r, q);
-    EXPECT_NEAR(strength, s, s * 0.003);
-    EXPECT_NEAR(CalculateChannelInfidelity(inverse), r, r * 0.002);
-    EXPECT_LT((c().GetPauliTransferMatrix(r, q) - ComputePauliTransferMatrix(kraus)).norm(), 1e-8);
+    EXPECT_NEAR(strength, s, s * STRENGTH_INVERSION_RELATIVE_TOLERANCE);
+    EXPECT_NEAR(CalculateChannelInfidelity(inverse), r, r * INFIDELITY_INVERSION_RELATIVE_TOLERANCE);
+    EXPECT_LT(
+        (c().GetPauliTransferMatrix(r, q) - ComputePauliTransferMatrix(kraus)).norm(), COMPOSED_CHANNEL_TOLERANCE);
     EXPECT_NEAR(
-        c().ComputeChannelStrengthAtTargetAverageInfidelity(CalculateAverageChannelInfidelity(kraus), q), s, s * 0.003);
+        c().ComputeChannelStrengthAtTargetAverageInfidelity(CalculateAverageChannelInfidelity(kraus), q),
+        s,
+        s * STRENGTH_INVERSION_RELATIVE_TOLERANCE);
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify AVG child targets resolve to the expected composite WRST infidelity.
+/// @brief Average (AVG) child targets give the composite the PTM product of its children at their AVG strengths,
+///        and the composite worst-case (WRST) infidelity maps back to the reference strength.
 ////////////////////////////////////////////////////////////
 TEST(ScaledComposition, AverageReference) {
   Noise noise(
@@ -258,12 +321,13 @@ TEST(ScaledComposition, AverageReference) {
   const double r2 = d().ResolveChannelInfidelity(0.001, 1, "ChannelInfidelity(AVG)");
   const Eigen::MatrixXd expected = d().GetPauliTransferMatrix(r2, 1) * d().GetPauliTransferMatrix(r1, 1);
   const double r = c.ResolveChannelInfidelity(0.001, 1, "ChannelInfidelity(AVG)");
-  EXPECT_LT((c.GetPauliTransferMatrix(r, 1) - expected).norm(), 1e-8);
-  EXPECT_NEAR(c.GetStrength(r, 1), 0.001, 1e-8);
+  EXPECT_LT((c.GetPauliTransferMatrix(r, 1) - expected).norm(), COMPOSED_CHANNEL_TOLERANCE);
+  EXPECT_NEAR(c.GetStrength(r, 1), 0.001, COMPOSED_CHANNEL_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check invalid domains, preserved child order, and composition inside channel wrappers.
+/// @brief Strengths outside the composite domain and malformed weights are rejected, repeated children keep their
+///        order in the identifier, and wrapped compositions reach their target infidelity.
 ////////////////////////////////////////////////////////////
 TEST(ScaledComposition, BoundsRepeatedChildrenAndWrappers) {
   Channel c("ScaledComposition(2|Depolarizing|1|Depolarizing)", {0.001, 0.01, 2});
@@ -286,7 +350,7 @@ TEST(ScaledComposition, BoundsRepeatedChildrenAndWrappers) {
        {"Mixture(1|ScaledComposition(1|Depolarizing|1|Depolarizing)|1|AmplitudeDamping)",
         "PauliTwirling(ScaledComposition(1|Depolarizing|1|Depolarizing))"}) {
     Channel wrapped(name, {0.001, 0.01, 2});
-    EXPECT_NEAR(CalculateChannelInfidelity(wrapped().GetKrausOperators(0.001, 1)), 0.001, 2e-6);
+    EXPECT_NEAR(CalculateChannelInfidelity(wrapped().GetKrausOperators(0.001, 1)), 0.001, WRAPPED_INFIDELITY_TOLERANCE);
   }
   Channel folded("ScaledComposition(1|Unitary(X)|1|Unitary(X))", {0.001, 0.01, 2});
   EXPECT_LT(folded().GetMaximumStrength(1), 1);
@@ -294,7 +358,7 @@ TEST(ScaledComposition, BoundsRepeatedChildrenAndWrappers) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Compare unitary composition in state-vector and density-matrix backends with a PTM reference.
+/// @brief Unitary composition evolves state-vector and density-matrix backends like the sequential PTM product.
 ////////////////////////////////////////////////////////////
 TEST(ScaledComposition, UnitaryBackendsMatchSequentialPTM) {
   const auto file = TestScaledCompositionFile(
@@ -313,15 +377,17 @@ TEST(ScaledComposition, UnitaryBackendsMatchSequentialPTM) {
       EXPECT_NEAR(
           simulator().PeekPauliExpectation({false, {{{0}, std::string("IXYZ")[i]}}}),
           expected(i, 0) + expected(i, 1),
-          1e-8);
+          COMPOSED_CHANNEL_TOLERANCE);
     }
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify distribution reuse and MWPM initialization use the composed fault probability.
+/// @brief Two composed bit-flip children give the combined X probability, equal sampling distributions across
+///        reference strengths, and a composed-noise fault event that minimum-weight perfect matching (MWPM) decodes
+///        to X.
 ////////////////////////////////////////////////////////////
-TEST(ScaledComposition, DecoderAndReferenceReuseUseComposedFaultProbability) {
+TEST(ScaledComposition, ComposedFaultProbabilitySupportsReuseAndMwpmDecoding) {
   Noise noise(
       TestScaledCompositionFile(
           {TestScaledCompositionRule("H", "Depolarizing(X:1|Y:0|Z:0)", 1, 0),
@@ -330,8 +396,9 @@ TEST(ScaledComposition, DecoderAndReferenceReuseUseComposedFaultProbability) {
   TestScaledCompositionLocalize(noise, {{{"H", {{0}}}}}, "StabilizerState", true);
   const auto& channel = noise.GetChannel(0)();
   const double r = channel.ResolveChannelInfidelity(0.001, 1, noise.GetPhysicalMetric());
-  EXPECT_NEAR(channel.GetSamplingDistribution(r, 1).at("X"), 0.003 - 0.000004, 1e-7);
-  EXPECT_TRUE(noise.localization().CheckLocalizedSamplingDistributionEquality(noise, 0.001, 0.002, 1e-7));
+  EXPECT_NEAR(channel.GetSamplingDistribution(r, 1).at("X"), 0.003 - 0.000004, SAMPLING_PROBABILITY_TOLERANCE);
+  EXPECT_TRUE(noise.localization().CheckLocalizedSamplingDistributionEquality(
+      noise, 0.001, 0.002, SAMPLING_PROBABILITY_TOLERANCE));
   const Detector detector{{QubitCoordinates{0}, {0}}};
   FaultEvent event;
   event.faultOperationType = "X";

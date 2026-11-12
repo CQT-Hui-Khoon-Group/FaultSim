@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file test_state_vector.cpp
-/// @brief Unit tests for the QuEST-backed StateVector simulator.
+/// @brief Unit tests for the StateVector simulator backed by the Quantum Exact Simulation Toolkit (QuEST).
 ///
 /// Checks pure-state gates, measurements and noise application through the
 /// common simulator interface. Results are compared with known states and
@@ -29,7 +29,28 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// @brief QuEST state-vector fixture with a seeded construction RNG.
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values whose computation accumulates rounding over many floating-point operations.
+////////////////////////////////////////////////////////////
+constexpr double ACCUMULATED_ROUNDING_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for Bloch components of the renormalized no-jump amplitude-damping branch.
+////////////////////////////////////////////////////////////
+constexpr double NO_JUMP_BRANCH_TOLERANCE = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Permitted deviation of the jump fraction over 1,000 seeded shots from its exact probability.
+////////////////////////////////////////////////////////////
+constexpr double SAMPLED_JUMP_FRACTION_TOLERANCE = 0.05;
+
+////////////////////////////////////////////////////////////
+/// @class StateVectorTest
+/// @brief QuEST state-vector fixture with a seeded construction random number generator (RNG).
 ////////////////////////////////////////////////////////////
 class StateVectorTest : public ::testing::Test {
   protected:
@@ -72,7 +93,7 @@ static void InitializeStateVectorMeasurementNoise(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify construction.
+/// @brief Verifies construction.
 ////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, Construction) {
   StateVector state(1, rng);
@@ -85,34 +106,34 @@ TEST_F(StateVectorTest, Construction) {
 class StateVectorNQubitsTest : public StateVectorTest, public ::testing::WithParamInterface<int> {};
 
 ////////////////////////////////////////////////////////////
-/// @brief Check signed Bloch components after each dispatched gate and preserve spectator qubits.
+/// @brief Checks signed Bloch components after each dispatched gate and preserves spectator qubits.
 ////////////////////////////////////////////////////////////
 TEST_P(StateVectorNQubitsTest, SingleQubitCliffordDispatchMatchesBlochVector) {
   const std::size_t numQubits = GetParam();
   StateVector state(numQubits, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
-  const auto expectBloch = [&](double x, double y, double z) {
-    EXPECT_NEAR(state.PeekPauliExpectation({false, {{{0}, 'X'}}}), x, 1e-12);
-    EXPECT_NEAR(state.PeekPauliExpectation({false, {{{0}, 'Y'}}}), y, 1e-12);
-    EXPECT_NEAR(state.PeekPauliExpectation({false, {{{0}, 'Z'}}}), z, 1e-12);
+  const auto ExpectBloch = [&](double x, double y, double z) {
+    EXPECT_NEAR(state.PeekPauliExpectation({false, {{{0}, 'X'}}}), x, ROUNDING_TOLERANCE);
+    EXPECT_NEAR(state.PeekPauliExpectation({false, {{{0}, 'Y'}}}), y, ROUNDING_TOLERANCE);
+    EXPECT_NEAR(state.PeekPauliExpectation({false, {{{0}, 'Z'}}}), z, ROUNDING_TOLERANCE);
   };
-  expectBloch(0, 0, 1);
+  ExpectBloch(0, 0, 1);
   state.ApplyOperation("H", {0}, meas);
-  expectBloch(1, 0, 0);
+  ExpectBloch(1, 0, 0);
   state.ApplyOperation("S", {0}, meas);
-  expectBloch(0, 1, 0);
+  ExpectBloch(0, 1, 0);
   state.ApplyOperation("X", {0}, meas);
-  expectBloch(0, -1, 0);
+  ExpectBloch(0, -1, 0);
   state.ApplyOperation("Z", {0}, meas);
-  expectBloch(0, 1, 0);
+  ExpectBloch(0, 1, 0);
   state.ApplyOperation("St", {0}, meas);
   state.ApplyOperation("H", {0}, meas);
-  expectBloch(0, 0, 1);
+  ExpectBloch(0, 0, 1);
   state.ApplyOperation("MZ", {0}, meas);
   ASSERT_TRUE(meas.contains(0));
   EXPECT_EQ(meas.at(0), 1);
   for (std::uint16_t q = 1; q < numQubits; ++q) {
-    EXPECT_NEAR(state.PeekPauliExpectation({false, {{{q}, 'Z'}}}), 1, 1e-12);
+    EXPECT_NEAR(state.PeekPauliExpectation({false, {{{q}, 'Z'}}}), 1, ROUNDING_TOLERANCE);
   }
 }
 
@@ -133,15 +154,15 @@ TEST_P(StateVectorTwoQubitGateTest, CnotAndCzProduceSignedBellCorrelations) {
   const PauliOperator xx{false, {{{0}, 'X'}, {{1}, 'X'}}};
   const PauliOperator yy{false, {{{0}, 'Y'}, {{1}, 'Y'}}};
   const PauliOperator zz{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
-  EXPECT_NEAR(state.PeekPauliExpectation(PauliOperator{false, {}}), 1, 1e-12);
-  EXPECT_NEAR(state.PeekPauliExpectation(xx), 1, 1e-12);
-  EXPECT_NEAR(state.PeekPauliExpectation(yy), -1, 1e-12);
-  EXPECT_NEAR(state.PeekPauliExpectation(zz), 1, 1e-12);
-  EXPECT_NEAR(state.PeekPauliExpectation({false, {{{0}, 'Z'}}}), 0, 1e-12);
+  EXPECT_NEAR(state.PeekPauliExpectation(PauliOperator{false, {}}), 1, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(state.PeekPauliExpectation(xx), 1, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(state.PeekPauliExpectation(yy), -1, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(state.PeekPauliExpectation(zz), 1, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(state.PeekPauliExpectation({false, {{{0}, 'Z'}}}), 0, ROUNDING_TOLERANCE);
   state.ApplyOperation("CZ", {0, 1}, meas);
-  EXPECT_NEAR(state.PeekPauliExpectation(xx), -1, 1e-12);
-  EXPECT_NEAR(state.PeekPauliExpectation(yy), 1, 1e-12);
-  EXPECT_NEAR(state.PeekPauliExpectation(zz), 1, 1e-12);
+  EXPECT_NEAR(state.PeekPauliExpectation(xx), -1, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(state.PeekPauliExpectation(yy), 1, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(state.PeekPauliExpectation(zz), 1, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -163,23 +184,26 @@ TEST_P(StateVectorNQubitsTest, RandomCliffordEvolveMatchesTableauStabilizers) {
     const auto generators = reference.GetStabilizerGenerators();
     ASSERT_EQ(generators.size(), n);
     for (const auto& generator : generators) {
-      EXPECT_NEAR(state.PeekPauliExpectation({false, generator.second}), generator.first ? -1 : 1, 1e-10);
+      EXPECT_NEAR(
+          state.PeekPauliExpectation({false, generator.second}),
+          generator.first ? -1 : 1,
+          ACCUMULATED_ROUNDING_TOLERANCE);
     }
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Register the explicit qubit-count cases for the parameterized simulator tests.
+/// @brief Registers the explicit qubit-count cases for the parameterized simulator tests.
 ////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(N1Through7, StateVectorNQubitsTest, ::testing::Values(1, 2, 3, 4, 5, 6, 7));
 
 ////////////////////////////////////////////////////////////
-/// @brief Register two-qubit gate cases only for supported register widths.
+/// @brief Registers two-qubit gate cases only for supported register widths.
 ////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(N2Through7, StateVectorTwoQubitGateTest, ::testing::Values(2, 3, 4, 5, 6, 7));
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify identity body then mz readout.
+/// @brief Verifies identity body then mz readout.
 ////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, IdentityBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
@@ -215,7 +239,7 @@ TEST_F(StateVectorTest, IdentityBodyThenMzReadout) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify Bell state mz outcomes valid.
+/// @brief Verifies Bell state mz outcomes valid.
 ////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, BellStateMzOutcomesValid) {
   auto ExpectCorrelatedPauliOutcomes = [](const std::vector<std::int8_t>& outcomes) {
@@ -242,7 +266,7 @@ TEST_F(StateVectorTest, BellStateMzOutcomesValid) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify conditioned reset reports probabilities and preserves Bell branch.
+/// @brief Verifies conditioned reset reports probabilities and preserves Bell branch.
 ////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, ConditionedResetReportsProbabilitiesAndPreservesBellBranch) {
   for (const bool measuredOne : {false, true}) {
@@ -271,7 +295,7 @@ TEST_F(StateVectorTest, ConditionedResetReportsProbabilitiesAndPreservesBellBran
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify conditioned measurements reject invalid eigenvalues.
+/// @brief Verifies conditioned measurements reject invalid eigenvalues.
 ////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, ConditionedMeasurementsRejectInvalidEigenvalues) {
   StateVector state(1, rng);
@@ -292,12 +316,12 @@ TEST_F(StateVectorTest, PeekPauliExpectationUsesBackendQubitIds) {
   const PauliOperator z0{false, {{{27}, 'Z'}}};
   const PauliOperator z1{false, {{{9}, 'Z'}}};
 
-  EXPECT_NEAR(state.PeekPauliExpectation(z0), 1.0, 1e-12);
-  EXPECT_NEAR(state.PeekPauliExpectation(z1), -1.0, 1e-12);
+  EXPECT_NEAR(state.PeekPauliExpectation(z0), 1.0, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(state.PeekPauliExpectation(z1), -1.0, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify applies measurement noise before ideal measurement.
+/// @brief Verifies applies measurement noise before ideal measurement.
 ////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
   if (!isQuESTEnvInit()) {
@@ -305,9 +329,9 @@ TEST_F(StateVectorTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
   }
   const QubitCoordinates qubit{0};
   const CircuitLayout measurementLayout = BuildStateVectorMzMeasurementLayout(qubit);
-  for (const NoisePlacement placement : {NoisePlacement::before, NoisePlacement::after}) {
+  for (const NoisePlacement placement : {NoisePlacement::BEFORE, NoisePlacement::AFTER}) {
     Noise noise("Unitary(X)[CircuitLevel]", {1.0, 1.0, 1}, "ChannelInfidelity(WRST)", placement);
-    Encoding encoding("None", "StateVector");
+    Encoding encoding("None");
     InitializeStateVectorMeasurementNoise(noise, encoding, measurementLayout);
 
     StateVector state(1, rng);
@@ -325,7 +349,7 @@ TEST_F(StateVectorTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
 ///
 /// Fixed seeds and measured standard errors check physical trajectories without requiring
 /// individual trajectories to equal the mixed state. Includes both localization placements,
-/// multi-qubit Kraus maps, mixtures and direct compositions at AVG and WRST strengths.
+/// multi-qubit Kraus maps, mixtures and direct compositions at average (AVG) and worst-case (WRST) strengths.
 ////////////////////////////////////////////////////////////
 TEST_F(StateVectorTest, KrausEnsemblesMatchDensityMatrix) {
   const CircuitLayout layout = {{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}, {{"X", {{1}}}}};
@@ -344,12 +368,12 @@ TEST_F(StateVectorTest, KrausEnsemblesMatchDensityMatrix) {
            {"ScaledComposition(1|AmplitudeDamping|0.5|Unitary(Z))", 0.1},
            {"NonunitaryWithDilutedUnitaryKraus(2|74012|PI/4)", 0.05},
            {"StochasticStabilizer(2|95070)", 0.1}}) {
-    for (const auto placement : {NoisePlacement::before, NoisePlacement::after}) {
+    for (const auto placement : {NoisePlacement::BEFORE, NoisePlacement::AFTER}) {
       for (const auto& localization : {"[CircuitLevel(0)]", "[CircuitLevel(1)]"}) {
         for (const auto& metric : {"ChannelInfidelity(AVG)", "ChannelInfidelity(WRST)"}) {
           SCOPED_TRACE(std::string(scheme) + localization + metric + NoisePlacementToString(placement));
           Noise noise(scheme + localization, {infidelity, infidelity, 1}, metric, placement);
-          Encoding encoding("None", "StateVector");
+          Encoding encoding("None");
           encoding().Initialize(
               {{"KrausEnsemble", layout}},
               {{PauliEigenstate{{{0}, {'Z', true}}, {{1}, {'Z', true}}}, {{observables.front(), "KrausEnsemble"}}}},
@@ -400,7 +424,7 @@ TEST_F(StateVectorTest, KrausAmplitudeDampingBranches) {
   const CircuitLayout layout = {{{"I", {{0}}}}};
   for (const double infidelity : {0.0, 0.25, 1.0}) {
     Noise noise("AmplitudeDamping[GateLevel]", {infidelity, infidelity, 1});
-    Encoding encoding("None", "StateVector");
+    Encoding encoding("None");
     encoding().Initialize(
         {{"DampingBranches", layout}},
         {{PauliEigenstate{{{0}, {'Z', true}}}, {{PauliOperator{false, {{{0}, 'Z'}}}, "DampingBranches"}}}},
@@ -422,21 +446,21 @@ TEST_F(StateVectorTest, KrausAmplitudeDampingBranches) {
       const double z = state.PeekPauliExpectation({false, {{{0}, 'Z'}}});
       const double x = state.PeekPauliExpectation({false, {{{0}, 'X'}}});
       if (infidelity == 0.0) {
-        EXPECT_NEAR(x, 1.0, 1e-10);
-        EXPECT_NEAR(z, 0.0, 1e-10);
+        EXPECT_NEAR(x, 1.0, ACCUMULATED_ROUNDING_TOLERANCE);
+        EXPECT_NEAR(z, 0.0, ACCUMULATED_ROUNDING_TOLERANCE);
       } else if (infidelity == 1.0) {
-        EXPECT_NEAR(z, 1.0, 1e-10);
+        EXPECT_NEAR(z, 1.0, ACCUMULATED_ROUNDING_TOLERANCE);
       } else if (z > 0.99) {
         ++jumps;
-        EXPECT_NEAR(x, 0.0, 1e-10);
+        EXPECT_NEAR(x, 0.0, ACCUMULATED_ROUNDING_TOLERANCE);
       } else {
         // For WRST damping r=1/4, the no-jump branch is proportional to (1,sqrt(3/4)).
-        EXPECT_NEAR(z, 1.0 / 7.0, 1e-9);
-        EXPECT_NEAR(x, 4.0 * std::sqrt(3.0) / 7.0, 1e-9);
+        EXPECT_NEAR(z, 1.0 / 7.0, NO_JUMP_BRANCH_TOLERANCE);
+        EXPECT_NEAR(x, 4.0 * std::sqrt(3.0) / 7.0, NO_JUMP_BRANCH_TOLERANCE);
       }
     }
     if (infidelity == 0.25) {
-      EXPECT_NEAR(jumps / 1000.0, 0.125, 0.05);
+      EXPECT_NEAR(jumps / 1000.0, 0.125, SAMPLED_JUMP_FRACTION_TOLERANCE);
     }
   }
 }
@@ -449,7 +473,7 @@ TEST_F(StateVectorTest, KrausWorkspaceAndSeededOverloads) {
   CircuitLayout fullLayout = layout;
   fullLayout.insert(fullLayout.end(), layout.begin(), layout.end());
   Noise noise("AmplitudeDamping[GateLevel]", {0.2, 0.2, 1});
-  Encoding encoding("None", "StateVector");
+  Encoding encoding("None");
   encoding().Initialize(
       {{"KrausCopies", fullLayout}},
       {{PauliEigenstate{{{0}, {'Z', true}}}, {{PauliOperator{false, {{{0}, 'Z'}}}, "KrausCopies"}}}},
@@ -480,7 +504,7 @@ TEST_F(StateVectorTest, KrausWorkspaceAndSeededOverloads) {
     EXPECT_NEAR(
         initial.PeekPauliExpectation({false, {{{0}, 'X'}}}),
         assigned.PeekPauliExpectation({false, {{{0}, 'X'}}}),
-        1e-12);
+        ROUNDING_TOLERANCE);
     EXPECT_FALSE(record.operations.empty());
   }
 }
@@ -491,7 +515,7 @@ TEST_F(StateVectorTest, KrausWorkspaceAndSeededOverloads) {
 TEST_F(StateVectorTest, UnitaryNoisePreservesMeasurementRandomStream) {
   const CircuitLayout layout = {{{"I", {{0}}}}};
   Noise noise("Unitary(Z)[GateLevel]", {0.1, 0.1, 1});
-  Encoding encoding("None", "StateVector");
+  Encoding encoding("None");
   encoding().Initialize(
       {{"UnitaryStream", layout}},
       {{PauliEigenstate{{{0}, {'Z', true}}}, {{PauliOperator{false, {{{0}, 'Z'}}}, "UnitaryStream"}}}},

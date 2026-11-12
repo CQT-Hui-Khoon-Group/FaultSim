@@ -3,8 +3,8 @@
 /// @brief Indexed numeric collation products for fault-count plotting.
 ///
 /// Stores the exact observations, fitted curves and fault probabilities produced
-/// by collation. Indexed table reads and shared-fit references let visualization
-/// load the required interval without repeating statistical processing.
+/// by collation. Indexed table reads let visualization load the required interval
+/// without repeating statistical processing.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -18,22 +18,58 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <future>
 #include <limits>
-#include <map>
-#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 ////////////////////////////////////////////////////////////
+/// @brief Columns of FaultCountData::exact: k, mean, variance, lower and upper bounds, and accepted-trial count.
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t FAULT_COUNT_EXACT_COLUMNS = 6;
+
+////////////////////////////////////////////////////////////
+/// @brief Columns of FaultCountData::probability: k and P(k) or P(k|A).
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t FAULT_COUNT_PROBABILITY_COLUMNS = 2;
+
+////////////////////////////////////////////////////////////
+/// @brief Columns of FaultCountData::fit: k, mean, variance, and lower and upper bounds.
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t FAULT_COUNT_FIT_COLUMNS = 5;
+
+////////////////////////////////////////////////////////////
+/// @brief Columns of FaultCountData::acceptance: k, unconditional P(k) and fitted P(A|k).
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t FAULT_COUNT_ACCEPTANCE_COLUMNS = 3;
+
+////////////////////////////////////////////////////////////
+/// @brief Columns of FaultCountData::acceptanceObservations: k, accepted proposals and attempted proposals.
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t FAULT_COUNT_ACCEPTANCE_OBSERVATION_COLUMNS = 3;
+
+////////////////////////////////////////////////////////////
+/// @brief Variance, lower-bound and upper-bound column indexes of collated and fault-count series, in the form
+///        UniformAverageKeyedDataVectors() and the aggregation helpers take.
+////////////////////////////////////////////////////////////
+inline constexpr std::tuple<int, int, int> SERIES_UNCERTAINTY_COLUMNS{2, 3, 4};
+
+////////////////////////////////////////////////////////////
+/// @struct FaultCountData
 /// @brief Complete statistical inputs for one estimator, context and physical parameter.
 ///
 /// Columns retain the collation conventions: k, mean, variance, lower/upper
 /// confidence bounds, and accepted-trial count for exact observations.
+///
+/// Collation writes one product per estimator and strength, `<estimator>_FaultCount.bin` in that strength's folder
+/// of the collated data (WriteFaultCountData()). Fault-count figures read only these products, never raw trials, so
+/// a missing product or a changed `ConfidenceLevel` requires collating again. For encodings that reject runs
+/// (CliNR and FourTwoTwoCode), the product also holds the modeled acceptance probability P(A|k)
+/// (PrepareAcceptanceProbabilityPlot()).
 ////////////////////////////////////////////////////////////
 struct FaultCountData {
     ////////////////////////////////////////////////////////////
@@ -49,8 +85,8 @@ struct FaultCountData {
     ////////////////////////////////////////////////////////////
     /// @brief k and normalized P(k) or P(k|A).
     ///
-    /// Rejecting collation conditions on the signed accepted mass, so non-stabilizer channels
-    /// can give negative P(k|A) entries; the entries still sum to one.
+    /// Encodings with a signed acceptance projection condition on the signed accepted mass, so
+    /// non-stabilizer channels can give negative P(k|A) entries; the entries sum to one.
     ////////////////////////////////////////////////////////////
     std::vector<std::vector<double>> probability;
 
@@ -65,22 +101,18 @@ struct FaultCountData {
     bool conditional = false;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Relative product path for a collation-proven shared fit; empty owns its fit.
-    ////////////////////////////////////////////////////////////
-    std::string fitSource = {};
-
-    ////////////////////////////////////////////////////////////
     /// @brief Full-support columns k, unconditional P(k), and fitted P(A|k).
     ///
     /// Empty for non-rejecting encodings. The acceptance model is a point
     /// estimate; its uncertainty is excluded from the logical confidence bands.
     ////////////////////////////////////////////////////////////
-    std::vector<std::vector<double>> acceptance = std::vector<std::vector<double>>(3);
+    std::vector<std::vector<double>> acceptance = std::vector<std::vector<double>>(FAULT_COUNT_ACCEPTANCE_COLUMNS);
 
     ////////////////////////////////////////////////////////////
     /// @brief Sampled columns k, accepted proposals, and attempted proposals.
     ////////////////////////////////////////////////////////////
-    std::vector<std::vector<double>> acceptanceObservations = std::vector<std::vector<double>>(3);
+    std::vector<std::vector<double>> acceptanceObservations =
+        std::vector<std::vector<double>>(FAULT_COUNT_ACCEPTANCE_OBSERVATION_COLUMNS);
 
     ////////////////////////////////////////////////////////////
     /// @brief Marks component probabilities averaged independently, so they cannot define a joint conditioning
@@ -103,29 +135,25 @@ std::vector<std::vector<double>> AverageAcceptanceDiagnostics(
     const std::vector<std::vector<std::vector<double>>>& tables);
 
 ////////////////////////////////////////////////////////////
-/// @brief Context-owned immutable shared fits, keyed by source and confidence level.
-///
-/// The mutex protects future registration only; readers never hold it during I/O.
-////////////////////////////////////////////////////////////
-using FaultCountFitCache = std::pair<
-    std::mutex,
-    std::map<std::pair<std::filesystem::path, double>, std::shared_future<std::vector<std::vector<double>>>>>;
-
-////////////////////////////////////////////////////////////
-/// @brief Atomically saves native-double tables with indexed column blocks.
+/// @brief Atomically saves native-double tables with indexed column blocks (WriteFileAtomically()).
 ///
 /// @param path Destination product; parent directories are created.
 /// @param data Statistical tables and confidence metadata.
-/// @throws std::runtime_error If a table is malformed or publication fails.
+/// @throws std::runtime_error If a table is malformed or the temporary file cannot be created or written.
+/// @throws std::filesystem::filesystem_error If the folder cannot be created or the temporary file cannot be renamed
+///         onto @p path.
 ////////////////////////////////////////////////////////////
 void WriteFaultCountData(const std::filesystem::path& path, const FaultCountData& data);
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks product presence and confidence metadata without loading numeric tables.
+/// @brief Checks that a product is present, complete and written for a confidence level, without loading its tables.
+///
+/// Reads the header and table dimensions and checks that they account for the file size exactly, so a truncated,
+/// padded or otherwise damaged product does not match.
 ///
 /// @param path Collated product to inspect.
 /// @param confidenceLevel Required confidence percentage.
-/// @return True when the product exists and its confidence metadata matches.
+/// @return True when the product is structurally complete and its confidence metadata matches.
 ////////////////////////////////////////////////////////////
 bool FaultCountDataMatches(const std::filesystem::path& path, double confidenceLevel);
 
@@ -139,15 +167,15 @@ bool FaultCountDataMatches(const std::filesystem::path& path, double confidenceL
 /// @param confidenceLevel Required confidence percentage; mismatches throw.
 /// @param range Fit interval, including its immediate boundary neighbors; absent loads all.
 /// @param readFit False loads only the small tables needed to choose a view interval.
-/// @param cache Optional context-scoped cache for shared fitted sources.
 /// @return Loaded exact, probability, and requested fitted tables.
+/// @throws std::runtime_error If the product is missing, written for another confidence level, or damaged.
+/// @throws std::invalid_argument If @p readFit holds, the fitted curve is nonempty and @p range is reversed.
 ////////////////////////////////////////////////////////////
 FaultCountData ReadFaultCountData(
     const std::filesystem::path& path,
     double confidenceLevel,
     std::optional<std::pair<double, double>> range = std::nullopt,
-    bool readFit = true,
-    FaultCountFitCache* cache = nullptr);
+    bool readFit = true);
 
 ////////////////////////////////////////////////////////////
 /// @brief Slices loaded fitted columns, retaining the immediate clipping neighbors.
@@ -155,6 +183,8 @@ FaultCountData ReadFaultCountData(
 /// @param fit Column-major fitted curve and uncertainty bounds.
 /// @param range Requested fault-count interval, including adjacent clipping points.
 /// @return Fitted columns restricted to the interval and its immediate neighbors.
+/// @throws std::invalid_argument If @p range is reversed.
+/// @throws std::runtime_error If the fitted columns differ in length.
 ////////////////////////////////////////////////////////////
 std::vector<std::vector<double>> SliceFaultCountFit(
     const std::vector<std::vector<double>>& fit,
@@ -163,12 +193,14 @@ std::vector<std::vector<double>> SliceFaultCountFit(
 ////////////////////////////////////////////////////////////
 /// @brief Reads only fitted columns, skipping exact/probability tables already loaded for plotting.
 ///
-/// Includes neighboring clipping points and follows at most one shared-fit reference.
+/// Includes neighboring clipping points.
 ///
-/// @param path Path of the artifact to read or write.
+/// @param path Collated product to read.
 /// @param confidenceLevel Required confidence percentage.
 /// @param range Requested fault-count interval, including adjacent clipping points.
 /// @return Requested fitted columns with neighboring clipping points.
+/// @throws std::runtime_error If the product is missing, written for another confidence level, or damaged.
+/// @throws std::invalid_argument If the fitted curve is nonempty and @p range is reversed.
 ////////////////////////////////////////////////////////////
 std::vector<std::vector<double>> ReadFaultCountFit(
     const std::filesystem::path& path,
@@ -195,18 +227,6 @@ void ComplementFaultCountExpectationSpace(std::vector<std::vector<double>>& seri
 std::vector<std::size_t> FaultCountGrid(const std::vector<std::vector<double>>& collatedSeries);
 
 ////////////////////////////////////////////////////////////
-/// @brief Returns whether all component plot series share the same fault-count grid.
-///
-/// @param seriesByComponent Plot series keyed by component circuit.
-/// @param componentsWithData Components expected to provide data.
-/// @return True when at least one listed component is present and all present components
-///         have the same nonempty grid. Missing components are skipped.
-////////////////////////////////////////////////////////////
-bool ComponentFaultCountGridsAlign(
-    const std::unordered_map<std::string, std::vector<std::vector<double>>>& seriesByComponent,
-    const std::vector<std::string>& componentsWithData);
-
-////////////////////////////////////////////////////////////
 /// @brief Returns whether composite fault-count plots may be averaged across components.
 ///
 /// Checks complete supports, exact/fit grids, conditioning and probability laws.
@@ -224,7 +244,7 @@ bool CanAggregateFaultCountAcrossComponents(const std::vector<FaultCountData>& c
 ///
 /// @param circuitConfig Parent circuit key.
 /// @param estimators Estimators to aggregate.
-/// @param confidenceLevel Confidence level used to reconstruct aggregate CIs.
+/// @param confidenceLevel Confidence level used to reconstruct aggregate confidence intervals.
 /// @param exactByEstimator Exact maps to update.
 /// @param fitByEstimator Fit maps to update.
 ////////////////////////////////////////////////////////////
@@ -237,24 +257,22 @@ void AggregateCompositeFaultCountMaps(
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<std::vector<double>>>>& fitByEstimator);
 
 ////////////////////////////////////////////////////////////
-/// @brief Reads one product and, if requested, one nonrecursive shared fitted source.
+/// @brief Reads one collated fault-count product.
 ///
-/// @param path Path of the artifact to read or write.
+/// @param path Collated product to read.
 /// @param confidenceLevel Required confidence percentage.
 /// @param range Requested fault-count interval, including adjacent clipping points.
 /// @param readFit Whether to load the fitted numeric columns.
-/// @param follow Whether to follow one shared-fit reference.
 /// @param readMetadata Whether to load exact and probability tables.
-/// @param cache Optional shared-fit cache; null disables reuse.
 /// @return Loaded fault-count tables and product metadata.
+/// @throws std::runtime_error If the product is missing, written for another confidence level, or damaged.
+/// @throws std::invalid_argument If @p range is reversed.
 ////////////////////////////////////////////////////////////
 FaultCountData ReadProduct(
     const std::filesystem::path& path,
     double confidenceLevel,
     std::optional<std::pair<double, double>> range,
     bool readFit,
-    bool follow,
-    bool readMetadata = true,
-    FaultCountFitCache* cache = nullptr);
+    bool readMetadata = true);
 
 #endif  // FAULT_COUNT_DATA_HPP

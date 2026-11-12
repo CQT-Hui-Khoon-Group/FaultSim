@@ -1,6 +1,7 @@
 ////////////////////////////////////////////////////////////
 /// @file test_decoding_performance.cpp
-/// @brief Performance benchmark for MWPM decoding on 3D detector lattices.
+/// @brief Performance benchmark for minimum-weight perfect matching (MWPM) decoding on three-dimensional (3D) detector
+///        lattices.
 ///
 /// Builds graphlike fault-event sets from nearest-neighbor 3D detector lattices,
 /// samples about 5% of detectors as defects, and measures average MWPM decode
@@ -39,7 +40,7 @@
 /// @param z Z coordinate.
 /// @return Detector keyed by the 3D coordinate at measurement cycle 0.
 ////////////////////////////////////////////////////////////
-Detector MakeMWPMLatticeDetector(std::uint64_t x, std::uint64_t y, std::uint64_t z) {
+static Detector MakeMWPMLatticeDetector(std::uint64_t x, std::uint64_t y, std::uint64_t z) {
   return Detector{
       {QubitCoordinates{static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y), static_cast<std::uint16_t>(z)},
        {0}}};
@@ -52,7 +53,7 @@ Detector MakeMWPMLatticeDetector(std::uint64_t x, std::uint64_t y, std::uint64_t
 /// @param latticeSize Number of sites per dimension.
 /// @return Detector corresponding to the flat index.
 ////////////////////////////////////////////////////////////
-Detector MakeMWPMLatticeDetectorFromIndex(std::uint64_t nodeIndex, std::uint64_t latticeSize) {
+static Detector MakeMWPMLatticeDetectorFromIndex(std::uint64_t nodeIndex, std::uint64_t latticeSize) {
   const std::uint64_t x = nodeIndex % latticeSize;
   const std::uint64_t y = (nodeIndex / latticeSize) % latticeSize;
   const std::uint64_t z = nodeIndex / (latticeSize * latticeSize);
@@ -66,7 +67,7 @@ Detector MakeMWPMLatticeDetectorFromIndex(std::uint64_t nodeIndex, std::uint64_t
 /// @param detectors Detectors flipped by the event outcome.
 /// @return Fault event with one conditional outcome and no logical flips.
 ////////////////////////////////////////////////////////////
-FaultEvent MakeMWPMLatticeFaultEvent(const std::string& operationType, const std::vector<Detector>& detectors) {
+static FaultEvent MakeMWPMLatticeFaultEvent(const std::string& operationType, const std::vector<Detector>& detectors) {
   FaultEvent faultEvent;
   faultEvent.faultOperationType = "X";
   faultEvent.circuitLocation = {0, operationType, {detectors.front().begin()->first}};
@@ -83,7 +84,7 @@ FaultEvent MakeMWPMLatticeFaultEvent(const std::string& operationType, const std
 /// @param latticeSize Number of detector sites per dimension.
 /// @return Fault events used to construct the MWPM graph.
 ////////////////////////////////////////////////////////////
-std::vector<FaultEvent> BuildMWPMLatticeFaultEvents(std::uint64_t latticeSize) {
+static std::vector<FaultEvent> BuildMWPMLatticeFaultEvents(std::uint64_t latticeSize) {
   const std::uint64_t nodeCount = latticeSize * latticeSize * latticeSize;
   std::vector<FaultEvent> faultEvents;
   faultEvents.reserve(3 * nodeCount + 6 * latticeSize * latticeSize);
@@ -121,7 +122,7 @@ std::vector<FaultEvent> BuildMWPMLatticeFaultEvents(std::uint64_t latticeSize) {
 /// @param rng Random-number generator.
 /// @return Sampled detector identities.
 ////////////////////////////////////////////////////////////
-std::vector<Detector> SampleMWPMLatticeDefects(
+static std::vector<Detector> SampleMWPMLatticeDefects(
     std::uint64_t latticeSize,
     std::uint64_t detectorCount,
     std::mt19937_64& rng) {
@@ -139,15 +140,13 @@ std::vector<Detector> SampleMWPMLatticeDefects(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Benchmark MWPM decode runtime on increasing 3D detector lattices.
+/// @brief Benchmarks MWPM decode runtime on increasing 3D detector lattices.
 ///
 /// For each lattice size, constructs a full nearest-neighbor 3D graph with
 /// surface boundary edges, decodes 100 random shots with about 5% detector
 /// activation, writes timing data, and renders a runtime plot.
 ////////////////////////////////////////////////////////////
 TEST(DecodingPerformance, BenchmarkMWPM3DLatticeScaling) {
-  ApplyTestPathRedirects();
-
   const bool verbose =
       ((std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) || (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr));
   const std::vector<std::uint64_t> latticeSizes = {3, 5, 7, 9, 11, 16, 25, 35, 45, 55};

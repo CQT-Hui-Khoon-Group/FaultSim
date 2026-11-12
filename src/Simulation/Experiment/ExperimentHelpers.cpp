@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file ExperimentHelpers.cpp
-/// @brief Internal helper routines used by Experiment implementation.
+/// @brief Trial storage, statistics and adaptive-search helpers shared by experiments, collation and replay.
 ///
 /// Collects trial persistence, fault-distribution and estimator utilities used
 /// by experiments. Compressed record access and reference-point reuse share
@@ -11,24 +11,65 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
+#include "ExperimentHelpers.hpp"
+
 #include <Simulation/Experiment/Experiment.hpp>
-#include <Simulation/Experiment/ExperimentHelpers.hpp>
 
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstring>
 #include <execution>
+#include <fcntl.h>
 #include <fstream>
+#include <iostream>
+#include <iterator>
 #include <limits>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <nlohmann/json.hpp>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <syncstream>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <tuple>
+#include <unistd.h>
 #include <zstd.h>
+
+////////////////////////////////////////////////////////////
+/// @brief Largest difference between a component's mean over shared proposals and its stored mean for the shared
+///        records to be used.
+////////////////////////////////////////////////////////////
+static constexpr double SHARED_COMPONENT_MEAN_TOLERANCE = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Compression level for accepted-trial and rejection-configuration frames.
+////////////////////////////////////////////////////////////
+static constexpr int ZSTANDARD_COMPRESSION_LEVEL = 9;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest import-cache identity file accepted, as a multiple of the expected identity length.
+////////////////////////////////////////////////////////////
+static constexpr std::uintmax_t IMPORT_CACHE_IDENTITY_SIZE_FACTOR = 6;
+
+////////////////////////////////////////////////////////////
+/// @brief Bytes allowed in an import-cache identity file beyond IMPORT_CACHE_IDENTITY_SIZE_FACTOR times the identity.
+////////////////////////////////////////////////////////////
+static constexpr std::uintmax_t IMPORT_CACHE_IDENTITY_SIZE_SLACK_BYTES = 4096;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative slack, scaled by max(1, |envelope|), before a log weight counts as above its rejection envelope.
+////////////////////////////////////////////////////////////
+static constexpr double IMPORT_REJECTION_ENVELOPE_TOLERANCE = 1e-10;
 
 std::optional<std::map<std::pair<std::string, std::string>, double>> ReadSharedComponentCovariance(
     const std::map<std::string, std::filesystem::path>& componentDirectories,
@@ -42,58 +83,67 @@ std::optional<std::map<std::pair<std::string, std::string>, double>> ReadSharedC
   std::map<std::string, double> counts;
   std::map<std::string, double> means;
   bool first = true;
-  for (const auto& [context, directory] : componentDirectories) {
-    std::ifstream membership(directory / TrialStorageFile(simulatorIdentifier, faultCount, "proposal_groups.jsonl"));
-    if (!membership) {
-      return std::nullopt;
-    }
-    std::vector<std::vector<Proposal>> contextGroups;
-    std::string line;
-    while (std::getline(membership, line)) {
-      contextGroups.push_back(nlohmann::json::parse(line).get<std::vector<Proposal>>());
-    }
-    if (first) {
-      groups = std::move(contextGroups);
-      first = false;
-    } else if (groups != contextGroups) {
-      return std::nullopt;
-    }
-    std::ifstream input(
-        directory / TrialStorageFile(simulatorIdentifier, faultCount, "data.bin.zst"), std::ios::binary);
-    if (!input) {
-      return std::nullopt;
-    }
-    std::vector<TrialData> trials;
-    while (ReadCompressedTrialDataBatch(input, trials)) {
-      for (const auto& trial : trials) {
-        if (trial.trialWeight != 1.0 ||
-            !accepted[context].emplace(trial.randomSeed, 1.0 - trial.trialExpectation).second) {
-          return std::nullopt;
-        }
-        means[context] += 1.0 - trial.trialExpectation;
-        counts[context] += 1.0;
+  try {
+    for (const auto& [context, directory] : componentDirectories) {
+      const auto proposalFile = directory / TrialStorageFile(simulatorIdentifier, faultCount, "proposal_groups.jsonl");
+      if (!std::filesystem::exists(proposalFile)) {
+        return std::nullopt;
+      }
+      const auto committed = GetCommittedStoredTrialLengths(directory, simulatorIdentifier, faultCount);
+      std::vector<std::vector<Proposal>> contextGroups;
+      try {
+        contextGroups = ReadCommittedProposalGroups(proposalFile, committed.proposalBytes);
+      } catch (const std::runtime_error&) {
+        DiscardDamagedStratumStatistics(
+            directory / TrialStorageFile(simulatorIdentifier, faultCount, "cumulative_stats.bin"));
+        return std::nullopt;
+      }
+      if (first) {
+        groups = std::move(contextGroups);
+        first = false;
+      } else if (groups != contextGroups) {
+        return std::nullopt;
+      }
+      bool consistent = true;
+      try {
+        ReadCommittedFrames<TrialData>(
+            directory / TrialStorageFile(simulatorIdentifier, faultCount, "data.bin.zst"),
+            committed.trialBytes,
+            [&](std::vector<TrialData>& trials) {
+              for (const auto& trial : trials) {
+                if (trial.trialWeight != 1.0 ||
+                    !accepted[context].emplace(trial.randomSeed, 1.0 - trial.trialExpectation).second) {
+                  consistent = false;
+                }
+                means[context] += 1.0 - trial.trialExpectation;
+                counts[context] += 1.0;
+              }
+            });
+        ReadCommittedFrames<RejectedTrialData>(
+            directory / TrialStorageFile(simulatorIdentifier, faultCount, "rejected_configurations.bin.zst"),
+            committed.rejectedBytes,
+            [&](std::vector<RejectedTrialData>& rows) {
+              for (const auto& row : rows) {
+                if (accepted[context].contains(row.randomSeed) || !rejected[context].insert(row.randomSeed).second) {
+                  consistent = false;
+                }
+              }
+            });
+      } catch (const std::runtime_error&) {
+        DiscardDamagedStratumStatistics(
+            directory / TrialStorageFile(simulatorIdentifier, faultCount, "cumulative_stats.bin"));
+        return std::nullopt;
+      }
+      if (!consistent || counts[context] < 2) {
+        return std::nullopt;
+      }
+      means[context] /= counts[context];
+      if (std::abs(means[context] - expectedMeans.at(context)) > SHARED_COMPONENT_MEAN_TOLERANCE) {
+        return std::nullopt;
       }
     }
-    if (counts[context] < 2) {
-      return std::nullopt;
-    }
-    means[context] /= counts[context];
-    if (std::abs(means[context] - expectedMeans.at(context)) > 1e-9) {
-      return std::nullopt;
-    }
-    std::ifstream rejectionInput(
-        directory / TrialStorageFile(simulatorIdentifier, faultCount, "rejected_configurations.bin.zst"),
-        std::ios::binary);
-    if (rejectionInput) {
-      std::vector<RejectedTrialData> rows;
-      while (ReadCompressedRejectedConfigurationBatch(rejectionInput, rows)) {
-        for (const auto& row : rows) {
-          if (accepted[context].contains(row.randomSeed) || !rejected[context].insert(row.randomSeed).second) {
-            return std::nullopt;
-          }
-        }
-      }
-    }
+  } catch (const std::runtime_error&) {
+    return std::nullopt;
   }
   if (groups.size() < 2) {
     return std::nullopt;
@@ -135,10 +185,6 @@ std::optional<std::map<std::pair<std::string, std::string>, double>> ReadSharedC
   return covariance;
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Compression level for accepted-trial and rejection-configuration frames.
-////////////////////////////////////////////////////////////
-constexpr int zstandardCompressionLevel = 9;
 
 void ExperimentHelpersAppendVarUint(std::vector<std::uint8_t>& payload, std::uint64_t value) {
   while (value >= 0x80) {
@@ -298,7 +344,7 @@ SampledFaultConfiguration ExperimentHelpersReadCompactFaultConfiguration(
 void ExperimentHelpersWriteCompressedPayload(std::ostream& out, const std::vector<std::uint8_t>& payload) {
   std::vector<std::uint8_t> compressed(ZSTD_compressBound(payload.size()));
   const std::size_t compressedSize =
-      ZSTD_compress(compressed.data(), compressed.size(), payload.data(), payload.size(), zstandardCompressionLevel);
+      ZSTD_compress(compressed.data(), compressed.size(), payload.data(), payload.size(), ZSTANDARD_COMPRESSION_LEVEL);
   if (ZSTD_isError(compressedSize)) {
     throw std::runtime_error("Zstandard compression failed: " + std::string(ZSTD_getErrorName(compressedSize)));
   }
@@ -360,6 +406,92 @@ std::filesystem::path TrialStorageFile(const std::string& backend, std::size_t f
     return std::to_string(faultCount) + "_" + suffix;
   }
   return std::filesystem::path("Direct") / ((suffix == "cumulative_stats.bin") ? suffix : "trials_" + suffix);
+}
+
+ExperimentFolderWriteLock::ExperimentFolderWriteLock(const std::filesystem::path& experimentFolder) {
+  const std::filesystem::path lockPath = experimentFolder / EXPERIMENT_WRITE_LOCK_FILENAME;
+  fileDescriptor =
+      ::open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
+  if (fileDescriptor < 0) {
+    throw std::runtime_error("Cannot open the write lock " + lockPath.string() + ": " + std::strerror(errno) + ".");
+  }
+  int result = 0;
+  do {
+    result = ::flock(fileDescriptor, LOCK_EX | LOCK_NB);
+  } while (result != 0 && errno == EINTR);
+  if (result == 0) {
+    return;
+  }
+  const int error = errno;
+  // Some network and cluster file systems reject flock; refusing to run there would block every simulation.
+  constexpr std::array unsupportedLockErrors{ENOLCK, ENOSYS, ENOTSUP, EOPNOTSUPP};
+  if (std::ranges::find(unsupportedLockErrors, error) != unsupportedLockErrors.end()) {
+    if (Verbose()) {
+      std::osyncstream(std::cerr) << "Note: the file system of " << experimentFolder.string()
+                                  << " does not support file locks, so another run writing it would go undetected.\n";
+    }
+    return;
+  }
+  ::close(fileDescriptor);
+  if (error == EWOULDBLOCK) {
+    throw std::runtime_error(
+        "Another FaultSim run is writing " + experimentFolder.string() +
+        "; wait for it to finish before writing the same experiment.");
+  }
+  throw std::runtime_error("Cannot lock " + lockPath.string() + ": " + std::strerror(error) + ".");
+}
+
+ExperimentFolderWriteLock::~ExperimentFolderWriteLock() {
+  ::close(fileDescriptor);
+}
+
+std::shared_ptr<ExperimentFolderWriteLock> AcquireExperimentFolderWriteLock(
+    const std::filesystem::path& experimentFolder) {
+  // A flock lock belongs to one open file, so a second open in this process would be refused by the first;
+  // experiments in one process therefore share a single lock per folder.
+  static std::mutex heldLocksMutex;
+  static std::map<std::filesystem::path, std::weak_ptr<ExperimentFolderWriteLock>> heldLocks;
+  std::filesystem::create_directories(experimentFolder);
+  const std::filesystem::path folder = std::filesystem::weakly_canonical(experimentFolder);
+  const std::lock_guard<std::mutex> lock(heldLocksMutex);
+  if (auto held = heldLocks[folder].lock()) {
+    return held;
+  }
+  auto acquired = std::make_shared<ExperimentFolderWriteLock>(folder);
+  heldLocks[folder] = acquired;
+  return acquired;
+}
+
+void ClearStoredExperimentRecords(const std::filesystem::path& experimentFolder) {
+  std::vector<std::filesystem::path> storedEntries;
+  for (const auto& entry : std::filesystem::directory_iterator(experimentFolder)) {
+    if (entry.path().filename() != EXPERIMENT_WRITE_LOCK_FILENAME) {
+      storedEntries.push_back(entry.path());
+    }
+  }
+  for (const auto& storedEntry : storedEntries) {
+    std::filesystem::remove_all(storedEntry);
+  }
+  if (Verbose()) {
+    std::osyncstream(std::cerr) << "Note: cleared the stored trials of " << experimentFolder.string()
+                                << ", which were made with a different replay setup.\n";
+  }
+}
+
+void RemoveStoredStratum(
+    const std::filesystem::path& directory,
+    const std::string& backend,
+    const std::size_t faultCount) {
+  for (const auto suffix :
+       {"data.bin.zst", "rejected_configurations.bin.zst", "proposal_groups.jsonl", "cumulative_stats.bin"}) {
+    const std::filesystem::path file = directory / TrialStorageFile(backend, faultCount, suffix);
+    std::filesystem::remove(file);
+    std::filesystem::remove(file.string() + ".diagram-index");
+  }
+  if (Verbose()) {
+    std::osyncstream(std::cerr) << "Note: deleted unreadable stored trials of stratum " << faultCount << " in "
+                                << directory.string() << "; the stratum starts fresh.\n";
+  }
 }
 
 void WriteCompressedTrialDataBatch(std::ostream& out, const std::vector<TrialData>& trialData) {
@@ -481,6 +613,233 @@ bool ReadCompressedRejectedConfigurationBatch(
   return true;
 }
 
+std::uintmax_t GetCompleteCompressedFrameLength(const std::filesystem::path& file, const std::uintmax_t limit) {
+  if (!std::filesystem::exists(file)) {
+    return 0;
+  }
+  std::ifstream input(file, std::ios::binary);
+  if (!input.is_open()) {
+    throw std::runtime_error("Cannot open stored trials: " + file.string());
+  }
+  const std::uintmax_t examinedBytes = std::min(limit, std::filesystem::file_size(file));
+  std::uintmax_t completeLength = 0;
+  std::uint64_t frameSize = 0;
+  while (examinedBytes - completeLength >= sizeof(frameSize)) {
+    input.seekg(static_cast<std::streamoff>(completeLength));
+    input.read(reinterpret_cast<char*>(&frameSize), sizeof(frameSize));
+    if (!input) {
+      throw std::runtime_error("Cannot read stored trials: " + file.string());
+    }
+    const std::uintmax_t remainingBytes = examinedBytes - completeLength - sizeof(frameSize);
+    if (frameSize == 0 || frameSize > remainingBytes) {
+      break;
+    }
+    completeLength += sizeof(frameSize) + frameSize;
+  }
+  return completeLength;
+}
+
+std::uintmax_t GetCompleteLineLength(const std::filesystem::path& file, const std::uintmax_t limit) {
+  if (!std::filesystem::exists(file)) {
+    return 0;
+  }
+  std::ifstream input(file, std::ios::binary);
+  if (!input.is_open()) {
+    throw std::runtime_error("Cannot open stored lines: " + file.string());
+  }
+  constexpr std::size_t scanBlockBytes = 4096;
+  std::array<char, scanBlockBytes> block{};
+  std::uintmax_t blockEnd = std::min(limit, std::filesystem::file_size(file));
+  while (blockEnd > 0) {
+    const std::uintmax_t blockBytes = std::min<std::uintmax_t>(blockEnd, block.size());
+    input.seekg(static_cast<std::streamoff>(blockEnd - blockBytes));
+    input.read(block.data(), static_cast<std::streamsize>(blockBytes));
+    if (!input) {
+      throw std::runtime_error("Cannot read stored lines: " + file.string());
+    }
+    for (std::uintmax_t index = blockBytes; index > 0; --index) {
+      if (block[index - 1] == '\n') {
+        return blockEnd - blockBytes + index;
+      }
+    }
+    blockEnd -= blockBytes;
+  }
+  return 0;
+}
+
+std::filesystem::path GetStratumFileBesideStatistics(
+    const std::filesystem::path& statisticsFile,
+    const std::string& suffix) {
+  const std::string statisticsName = "cumulative_stats.bin";
+  const std::string sampledStatisticsName = "_" + statisticsName;
+  const std::string name = statisticsFile.filename().string();
+  if (name == statisticsName) {
+    return statisticsFile.parent_path() / ("trials_" + suffix);
+  }
+  if (name.size() > sampledStatisticsName.size() && name.ends_with(sampledStatisticsName)) {
+    return statisticsFile.parent_path() / (name.substr(0, name.size() - statisticsName.size()) + suffix);
+  }
+  return {};
+}
+
+StoredTrialLengths GetCompleteStoredTrialLengths(
+    const std::filesystem::path& directory,
+    const std::string& backend,
+    const std::size_t faultCount) {
+  return {
+      GetCompleteCompressedFrameLength(directory / TrialStorageFile(backend, faultCount, "data.bin.zst")),
+      GetCompleteCompressedFrameLength(
+          directory / TrialStorageFile(backend, faultCount, "rejected_configurations.bin.zst")),
+      GetCompleteLineLength(directory / TrialStorageFile(backend, faultCount, "proposal_groups.jsonl"))};
+}
+
+std::filesystem::path GetStatisticsFileBesideStratumFile(const std::filesystem::path& stratumFile) {
+  const std::string directPrefix = "trials_";
+  const std::string name = stratumFile.filename().string();
+  if (name.starts_with(directPrefix)) {
+    return stratumFile.parent_path() / "cumulative_stats.bin";
+  }
+  const auto separator = name.find('_');
+  if (separator == std::string::npos || separator == 0 ||
+      !std::all_of(
+          name.begin(), name.begin() + separator, [](unsigned char character) { return std::isdigit(character); })) {
+    return {};
+  }
+  return stratumFile.parent_path() / (name.substr(0, separator) + "_cumulative_stats.bin");
+}
+
+StoredTrialLengths GetCommittedStoredTrialLengths(
+    const std::filesystem::path& directory,
+    const std::string& backend,
+    const std::size_t faultCount) {
+  return GetCommittedStoredTrialLengths(directory / TrialStorageFile(backend, faultCount, "cumulative_stats.bin"));
+}
+
+StoredTrialLengths GetCommittedStoredTrialLengths(const std::filesystem::path& statisticsFile) {
+  if (std::filesystem::exists(statisticsFile)) {
+    try {
+      StoredTrialLengths committedLengths;
+      ReadExperimentStatsFromFile(statisticsFile, &committedLengths);
+      return committedLengths;
+    } catch (const std::runtime_error&) {
+      // An unreadable statistics file commits nothing beyond the complete records.
+    }
+  }
+  return {
+      GetCompleteCompressedFrameLength(GetStratumFileBesideStatistics(statisticsFile, "data.bin.zst")),
+      GetCompleteCompressedFrameLength(
+          GetStratumFileBesideStatistics(statisticsFile, "rejected_configurations.bin.zst")),
+      GetCompleteLineLength(GetStratumFileBesideStatistics(statisticsFile, "proposal_groups.jsonl"))};
+}
+
+void DiscardDamagedStratumStatistics(const std::filesystem::path& statisticsFile) {
+  if (statisticsFile.empty()) {
+    return;
+  }
+  std::error_code ignored;
+  std::filesystem::remove(statisticsFile, ignored);
+}
+
+template <typename Record>
+void ReadCommittedFrames(
+    const std::filesystem::path& file,
+    const std::uint64_t committedBytes,
+    const std::function<void(std::vector<Record>&)>& consume) {
+  if (committedBytes == 0) {
+    return;
+  }
+  std::ifstream input(file, std::ios::binary);
+  if (!input.is_open()) {
+    throw std::runtime_error("Cannot open stored trials: " + file.string());
+  }
+  const auto Position = [&input] { return static_cast<std::uint64_t>(static_cast<std::streamoff>(input.tellg())); };
+  std::vector<Record> batch;
+  while (Position() < committedBytes) {
+    bool read = false;
+    if constexpr (std::is_same_v<Record, TrialData>) {
+      read = ReadCompressedTrialDataBatch(input, batch);
+    } else {
+      read = ReadCompressedRejectedConfigurationBatch(input, batch);
+    }
+    if (!read) {
+      break;
+    }
+    consume(batch);
+  }
+  if (Position() != committedBytes) {
+    throw std::runtime_error("Stored trials do not end at their committed length: " + file.string());
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @cond EXPLICIT_INSTANTIATIONS
+////////////////////////////////////////////////////////////
+template void ReadCommittedFrames<TrialData>(
+    const std::filesystem::path& file,
+    std::uint64_t committedBytes,
+    const std::function<void(std::vector<TrialData>&)>& consume);
+
+template void ReadCommittedFrames<RejectedTrialData>(
+    const std::filesystem::path& file,
+    std::uint64_t committedBytes,
+    const std::function<void(std::vector<RejectedTrialData>&)>& consume);
+
+////////////////////////////////////////////////////////////
+/// @endcond
+////////////////////////////////////////////////////////////
+
+std::vector<std::vector<std::map<std::string, std::uint64_t>>> ReadCommittedProposalGroups(
+    const std::filesystem::path& file,
+    const std::uint64_t committedBytes) {
+  std::vector<std::vector<std::map<std::string, std::uint64_t>>> groups;
+  if (committedBytes == 0) {
+    return groups;
+  }
+  std::ifstream input(file, std::ios::binary);
+  std::string committedLines(committedBytes, '\0');
+  input.read(committedLines.data(), static_cast<std::streamsize>(committedLines.size()));
+  if (!input) {
+    throw std::runtime_error("Stored proposal groups are shorter than their committed length: " + file.string());
+  }
+  std::istringstream lines(committedLines);
+  std::string line;
+  while (std::getline(lines, line)) {
+    try {
+      groups.push_back(nlohmann::json::parse(line).get<std::vector<std::map<std::string, std::uint64_t>>>());
+    } catch (const nlohmann::json::exception&) {
+      throw std::runtime_error("Stored proposal group does not parse: " + file.string());
+    }
+  }
+  return groups;
+}
+
+bool TrimStoredStratum(
+    const std::filesystem::path& directory,
+    const std::string& backend,
+    const std::size_t faultCount,
+    const StoredTrialLengths& committedLengths) {
+  const std::array<std::pair<const char*, std::uint64_t>, 3> files{{
+      {"data.bin.zst", committedLengths.trialBytes},
+      {"rejected_configurations.bin.zst", committedLengths.rejectedBytes},
+      {"proposal_groups.jsonl", committedLengths.proposalBytes},
+  }};
+  for (const auto& [suffix, committedBytes] : files) {
+    const auto file = directory / TrialStorageFile(backend, faultCount, suffix);
+    const std::uintmax_t fileBytes = (std::filesystem::exists(file) ? std::filesystem::file_size(file) : 0);
+    if (fileBytes < committedBytes) {
+      return false;
+    }
+    if (fileBytes > committedBytes) {
+      std::filesystem::resize_file(file, committedBytes);
+      if (Verbose()) {
+        std::osyncstream(std::cerr) << "Note: removed " << (fileBytes - committedBytes)
+                                    << " uncommitted bytes left by an interrupted run from " << file.string() << '\n';
+      }
+    }
+  }
+  return true;
+}
+
 void AccumulateExperimentStats(
     ExperimentStats& stats,
     const double trialWeight,
@@ -522,47 +881,130 @@ std::tuple<double, double, double, double> ComputeNISEstimators(const Experiment
 }
 
 void WriteExperimentStatsToFile(const std::filesystem::path& path, const ExperimentStats& data) {
-  std::ofstream fout(path, std::ios::binary);
-  if (!fout.is_open()) {
-    throw std::runtime_error("WriteExperimentStatsToFile - Failed to open file: " + path.string());
-  }
-
-  fout.write(reinterpret_cast<const char*>(&data.totalWeightSum), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&data.totalSqrWeightSum), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&data.totalWeightExpectSum), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&data.totalSqrWeightExpectSum), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&data.totalSqrWeightSqrExpectSum), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&data.totalNumTrials), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&data.totalExpectationSum), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&data.totalConfigurationAttempts), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&data.minimumTrialExpectation), sizeof(double));
-  fout.write(reinterpret_cast<const char*>(&data.maximumTrialExpectation), sizeof(double));
+  const std::array values{
+      data.totalWeightSum,
+      data.totalSqrWeightSum,
+      data.totalWeightExpectSum,
+      data.totalSqrWeightExpectSum,
+      data.totalSqrWeightSqrExpectSum,
+      data.totalNumTrials,
+      data.totalExpectationSum,
+      data.totalConfigurationAttempts,
+      data.minimumTrialExpectation,
+      data.maximumTrialExpectation};
+  const auto CurrentBytes = [&path](const std::string& suffix) -> std::uint64_t {
+    const auto file = GetStratumFileBesideStatistics(path, suffix);
+    return ((!file.empty() && std::filesystem::exists(file)) ? std::filesystem::file_size(file) : 0);
+  };
+  const StoredTrialLengths committedLengths{
+      CurrentBytes("data.bin.zst"),
+      CurrentBytes("rejected_configurations.bin.zst"),
+      CurrentBytes("proposal_groups.jsonl")};
+  WriteFileAtomically(path, [&](std::ostream& output) {
+    output.write(reinterpret_cast<const char*>(values.data()), sizeof(values));
+    output.write(reinterpret_cast<const char*>(&committedLengths), sizeof(committedLengths));
+  });
 }
 
-ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path) {
+ExperimentStats ReadExperimentStatsFromFile(const std::filesystem::path& path, StoredTrialLengths* committedLengths) {
   std::ifstream fin(path, std::ios::binary);
   if (!fin.is_open()) {
     throw std::runtime_error("ReadExperimentStatsFromFile - Failed to open file: " + path.string());
   }
 
-  constexpr std::uintmax_t currentStatsFileSize = 10 * sizeof(double);
-  const std::uintmax_t statsFileSize = std::filesystem::file_size(path);
-  if (statsFileSize != currentStatsFileSize) {
+  std::array<double, EXPERIMENT_STATS_VALUE_COUNT> values{};
+  StoredTrialLengths lengths;
+  if (std::filesystem::file_size(path) != sizeof(values) + sizeof(lengths)) {
     throw std::runtime_error("ReadExperimentStatsFromFile - Unexpected stats file size: " + path.string());
+  }
+  fin.read(reinterpret_cast<char*>(values.data()), sizeof(values));
+  fin.read(reinterpret_cast<char*>(&lengths), sizeof(lengths));
+  if (!fin) {
+    throw std::runtime_error("ReadExperimentStatsFromFile - Failed to read file: " + path.string());
   }
 
   ExperimentStats data;
-  fin.read(reinterpret_cast<char*>(&data.totalWeightSum), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&data.totalSqrWeightSum), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&data.totalWeightExpectSum), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&data.totalSqrWeightExpectSum), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&data.totalSqrWeightSqrExpectSum), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&data.totalNumTrials), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&data.totalExpectationSum), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&data.totalConfigurationAttempts), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&data.minimumTrialExpectation), sizeof(double));
-  fin.read(reinterpret_cast<char*>(&data.maximumTrialExpectation), sizeof(double));
+  data.totalWeightSum = values[0];
+  data.totalSqrWeightSum = values[1];
+  data.totalWeightExpectSum = values[2];
+  data.totalSqrWeightExpectSum = values[3];
+  data.totalSqrWeightSqrExpectSum = values[4];
+  data.totalNumTrials = values[5];
+  data.totalExpectationSum = values[6];
+  data.totalConfigurationAttempts = values[7];
+  data.minimumTrialExpectation = values[8];
+  data.maximumTrialExpectation = values[9];
+  if (committedLengths) {
+    *committedLengths = lengths;
+  }
   return data;
+}
+
+ExperimentStats RebuildExperimentStatsFromTrialFiles(
+    const std::filesystem::path& trialFile,
+    const std::filesystem::path& rejectedFile,
+    const StoredTrialLengths& lengths,
+    const bool tracksConfigurationAcceptance) {
+  ExperimentStats stats;
+  ReadCommittedFrames<TrialData>(trialFile, lengths.trialBytes, [&](std::vector<TrialData>& trials) {
+    for (const auto& trial : trials) {
+      AccumulateExperimentStats(
+          stats, trial.trialWeight, trial.trialExpectation, 1.0, tracksConfigurationAcceptance ? 1.0 : 0.0);
+    }
+  });
+  if (tracksConfigurationAcceptance) {
+    ReadCommittedFrames<RejectedTrialData>(
+        rejectedFile, lengths.rejectedBytes, [&](std::vector<RejectedTrialData>& configurations) {
+          stats.totalConfigurationAttempts += static_cast<double>(configurations.size());
+        });
+  }
+  return stats;
+}
+
+StoredStratum LoadStoredStratum(
+    const std::filesystem::path& directory,
+    const std::string& backend,
+    const std::size_t faultCount,
+    const bool tracksConfigurationAcceptance) {
+  const auto statisticsFile = directory / TrialStorageFile(backend, faultCount, "cumulative_stats.bin");
+  const auto trialFile = directory / TrialStorageFile(backend, faultCount, "data.bin.zst");
+  const auto rejectedFile = directory / TrialStorageFile(backend, faultCount, "rejected_configurations.bin.zst");
+  const auto proposalFile = directory / TrialStorageFile(backend, faultCount, "proposal_groups.jsonl");
+  StoredStratum stored;
+  try {
+    const bool statisticsExist = std::filesystem::exists(statisticsFile);
+    const auto ReadStatistics = [&]() -> std::optional<ExperimentStats> {
+      try {
+        return ReadExperimentStatsFromFile(statisticsFile, &stored.committedLengths);
+      } catch (const std::runtime_error&) {
+        return std::nullopt;
+      }
+    };
+    if (statisticsExist) {
+      if (const auto statistics = ReadStatistics()) {
+        const auto& committed = stored.committedLengths;
+        if (GetCompleteCompressedFrameLength(trialFile, committed.trialBytes) != committed.trialBytes ||
+            GetCompleteCompressedFrameLength(rejectedFile, committed.rejectedBytes) != committed.rejectedBytes ||
+            GetCompleteLineLength(proposalFile, committed.proposalBytes) != committed.proposalBytes) {
+          return StoredStratum{{}, {}, true};
+        }
+        stored.stats = *statistics;
+        return stored;
+      }
+    }
+    stored.committedLengths = GetCompleteStoredTrialLengths(directory, backend, faultCount);
+    stored.stats = RebuildExperimentStatsFromTrialFiles(
+        trialFile, rejectedFile, stored.committedLengths, tracksConfigurationAcceptance);
+    // Parsed only to find damage: the statistics do not count proposal groups.
+    ReadCommittedProposalGroups(proposalFile, stored.committedLengths.proposalBytes);
+    if (statisticsExist && Verbose()) {
+      std::osyncstream(std::cerr) << "Note: rebuilt unreadable " << statisticsFile.string()
+                                  << " from the stored trials; the next export rewrites it.\n";
+    }
+  } catch (const std::runtime_error&) {
+    return StoredStratum{{}, {}, true};
+  }
+  return stored;
 }
 
 ExperimentStats SumExperimentStats(const std::vector<ExperimentStats>& stats) {
@@ -612,59 +1054,36 @@ std::string GetTrialDataSourceState(
 void WriteStratifiedRejectionResults(
     const std::filesystem::path& filename,
     const std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>& allResults) {
-  if (!filename.parent_path().empty()) {
-    std::filesystem::create_directories(filename.parent_path());
-  }
-  const std::filesystem::path temporaryFile = filename.string() + ".tmp";
-  std::ofstream out(temporaryFile, std::ios::binary);
-  if (!out.is_open()) {
-    throw std::runtime_error("WriteStratifiedRejectionResults: Failed to open file for writing: " + filename.string());
-  }
+  WriteFileAtomically(filename, [&](std::ostream& out) {
+    std::size_t outerSize = allResults.size();
+    out.write(reinterpret_cast<const char*>(&outerSize), sizeof(std::size_t));
 
-  std::size_t outerSize = allResults.size();
-  out.write(reinterpret_cast<const char*>(&outerSize), sizeof(std::size_t));
+    for (const auto& [lane, faultCountMap] : allResults) {
+      const double targetChannelInfidelity = RepresentativeDouble(lane);
+      out.write(reinterpret_cast<const char*>(&targetChannelInfidelity), sizeof(double));
 
-  for (const auto& [lane, faultCountMap] : allResults) {
-    const double targetChannelInfidelity = RepresentativeDouble(lane);
-    out.write(reinterpret_cast<const char*>(&targetChannelInfidelity), sizeof(double));
+      std::size_t innerSize = faultCountMap.size();
+      out.write(reinterpret_cast<const char*>(&innerSize), sizeof(std::size_t));
 
-    std::size_t innerSize = faultCountMap.size();
-    out.write(reinterpret_cast<const char*>(&innerSize), sizeof(std::size_t));
-
-    for (const auto& [faultCount, stats] : faultCountMap) {
-      out.write(reinterpret_cast<const char*>(&faultCount), sizeof(std::size_t));
-      out.write(reinterpret_cast<const char*>(&stats.totalWeightSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&stats.totalSqrWeightSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&stats.totalWeightExpectSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&stats.totalSqrWeightExpectSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&stats.totalSqrWeightSqrExpectSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&stats.totalNumTrials), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&stats.totalExpectationSum), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&stats.totalConfigurationAttempts), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&stats.minimumTrialExpectation), sizeof(double));
-      out.write(reinterpret_cast<const char*>(&stats.maximumTrialExpectation), sizeof(double));
+      for (const auto& [faultCount, stats] : faultCountMap) {
+        out.write(reinterpret_cast<const char*>(&faultCount), sizeof(std::size_t));
+        out.write(reinterpret_cast<const char*>(&stats.totalWeightSum), sizeof(double));
+        out.write(reinterpret_cast<const char*>(&stats.totalSqrWeightSum), sizeof(double));
+        out.write(reinterpret_cast<const char*>(&stats.totalWeightExpectSum), sizeof(double));
+        out.write(reinterpret_cast<const char*>(&stats.totalSqrWeightExpectSum), sizeof(double));
+        out.write(reinterpret_cast<const char*>(&stats.totalSqrWeightSqrExpectSum), sizeof(double));
+        out.write(reinterpret_cast<const char*>(&stats.totalNumTrials), sizeof(double));
+        out.write(reinterpret_cast<const char*>(&stats.totalExpectationSum), sizeof(double));
+        out.write(reinterpret_cast<const char*>(&stats.totalConfigurationAttempts), sizeof(double));
+        out.write(reinterpret_cast<const char*>(&stats.minimumTrialExpectation), sizeof(double));
+        out.write(reinterpret_cast<const char*>(&stats.maximumTrialExpectation), sizeof(double));
+      }
     }
-  }
-  out.close();
-  if (!out) {
-    throw std::runtime_error("WriteStratifiedRejectionResults: failed to write " + temporaryFile.string());
-  }
-  std::filesystem::rename(temporaryFile, filename);
+  });
 }
 
 std::uint64_t CalculateImportCacheChecksum(std::istream& input) {
-  std::uint64_t checksum = 14695981039346656037ULL;
-  char buffer[65536];
-  while (input.read(buffer, sizeof(buffer)) || input.gcount()) {
-    for (std::streamsize index = 0; index < input.gcount(); ++index) {
-      checksum ^= static_cast<unsigned char>(buffer[index]);
-      checksum *= 1099511628211ULL;
-    }
-  }
-  if (input.bad() || !input.eof()) {
-    throw std::runtime_error("Cannot finish import-cache checksum.");
-  }
-  return checksum;
+  return HashFnv1a64(input);
 }
 
 std::optional<std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>> ReadMatchingImportCache(
@@ -677,12 +1096,13 @@ std::optional<std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>> Re
   if (!std::filesystem::exists(metadataPath) || !std::filesystem::exists(payloadPath)) {
     return std::nullopt;
   }
-  if (std::filesystem::file_size(metadataPath) > 6 * expectedIdentity.size() + 4096) {
+  if (std::filesystem::file_size(metadataPath) >
+      IMPORT_CACHE_IDENTITY_SIZE_FACTOR * expectedIdentity.size() + IMPORT_CACHE_IDENTITY_SIZE_SLACK_BYTES) {
     return std::nullopt;
   }
   std::ifstream metadataInput(metadataPath);
   if (!metadataInput) {
-    throw std::runtime_error("Cannot open import-cache metadata: " + metadataPath.string());
+    return std::nullopt;
   }
   nlohmann::json metadata;
   try {
@@ -692,15 +1112,12 @@ std::optional<std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>> Re
       return std::nullopt;
     }
   } catch (const nlohmann::json::exception&) {
-    if (metadataInput.bad()) {
-      throw std::runtime_error("Cannot read import-cache metadata.");
-    }
     return std::nullopt;
   }
   if (metadataInput.bad()) {
-    throw std::runtime_error("Cannot read import-cache metadata.");
+    return std::nullopt;
   }
-  constexpr std::uintmax_t recordSize = sizeof(std::size_t) + 10 * sizeof(double);
+  constexpr std::uintmax_t recordSize = sizeof(std::size_t) + EXPERIMENT_STATS_VALUE_COUNT * sizeof(double);
   constexpr std::uintmax_t targetHeaderSize = sizeof(double) + sizeof(std::size_t);
   const auto maximumSize = std::numeric_limits<std::uintmax_t>::max();
   if (faultCounts.size() > (maximumSize - targetHeaderSize) / recordSize) {
@@ -716,9 +1133,13 @@ std::optional<std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>> Re
   }
   std::ifstream input(payloadPath, std::ios::binary);
   if (!input) {
-    throw std::runtime_error("Cannot open import-cache payload: " + payloadPath.string());
+    return std::nullopt;
   }
-  if (CalculateImportCacheChecksum(input) != metadata.at("checksum").get<std::uint64_t>()) {
+  try {
+    if (CalculateImportCacheChecksum(input) != metadata.at("checksum").get<std::uint64_t>()) {
+      return std::nullopt;
+    }
+  } catch (const std::runtime_error&) {
     return std::nullopt;
   }
   input.clear();
@@ -734,7 +1155,7 @@ std::optional<std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>> Re
     input.read(reinterpret_cast<char*>(&target), sizeof(target));
     input.read(reinterpret_cast<char*>(&strata), sizeof(strata));
     // Bit tests remain valid under the release build's fast-math flags.
-    if ((std::bit_cast<std::uint64_t>(target) & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL ||
+    if ((std::bit_cast<std::uint64_t>(target) & DOUBLE_EXPONENT_FIELD) == DOUBLE_EXPONENT_FIELD ||
         target != RepresentativeDouble(lane) || strata != faultCounts.size()) {
       return std::nullopt;
     }
@@ -744,14 +1165,18 @@ std::optional<std::map<std::int64_t, std::map<std::size_t, ExperimentStats>>> Re
       if (storedFaultCount != faultCount) {
         return std::nullopt;
       }
-      input.seekg(10 * sizeof(double), std::ios::cur);
+      input.seekg(EXPERIMENT_STATS_VALUE_COUNT * sizeof(double), std::ios::cur);
     }
   }
   if (!input) {
-    throw std::runtime_error("Cannot read complete import-cache payload.");
+    return std::nullopt;
   }
   // Counts, ordered keys, length and checksum have been checked before the stratified parser runs.
-  return ReadStratifiedRejectionResults(payloadPath);
+  try {
+    return ReadStratifiedRejectionResults(payloadPath);
+  } catch (const std::runtime_error&) {
+    return std::nullopt;
+  }
 }
 
 void WriteImportCache(
@@ -784,48 +1209,44 @@ void WriteImportCache(
   do {
     staging = directory.string() + ".staging-" + std::to_string(random()) + "-" + std::to_string(random());
   } while (!std::filesystem::create_directory(staging));
-  const auto payload = staging / "results.bin";
-  WriteStratifiedRejectionResults(payload, results);
-  std::ifstream payloadInput(payload, std::ios::binary);
-  if (!payloadInput) {
-    throw std::runtime_error("Cannot verify written import-cache payload.");
-  }
-  const auto checksum = CalculateImportCacheChecksum(payloadInput);
-  std::ofstream metadataOutput(staging / "identity.json");
-  metadataOutput << nlohmann::json{{"identity", identity}, {"checksum", checksum}}.dump();
-  metadataOutput.flush();
-  if (!metadataOutput) {
-    throw std::runtime_error("Cannot write import-cache metadata.");
-  }
-  metadataOutput.close();
-  if (!metadataOutput || !ReadMatchingImportCache(staging, identity, targets, strata)) {
-    throw std::runtime_error("Cannot validate written import-cache entry.");
-  }
-  if (std::filesystem::exists(directory)) {
-    if (ReadMatchingImportCache(directory, identity, targets, strata)) {
-      return;
+  try {
+    const auto payload = staging / "results.bin";
+    WriteStratifiedRejectionResults(payload, results);
+    std::ifstream payloadInput(payload, std::ios::binary);
+    if (!payloadInput) {
+      throw std::runtime_error("Cannot verify written import-cache payload in " + staging.string() + ".");
     }
-    const auto metadataPath = directory / "identity.json";
-    if (std::filesystem::exists(metadataPath)) {
-      std::ifstream input(metadataPath);
-      if (!input) {
-        throw std::runtime_error("Cannot inspect existing import-cache identity.");
-      }
-      const auto previous = nlohmann::json::parse(input, nullptr, false);
-      if (input.bad()) {
-        throw std::runtime_error("Cannot read existing import-cache identity.");
-      }
-      if (previous.is_object() && previous.contains("identity") && previous["identity"] != identity) {
-        throw std::runtime_error("Import-cache identity collision; existing entry preserved.");
-      }
+    const auto checksum = CalculateImportCacheChecksum(payloadInput);
+    std::ofstream metadataOutput(staging / "identity.json");
+    metadataOutput << nlohmann::json{{"identity", identity}, {"checksum", checksum}}.dump();
+    metadataOutput.flush();
+    if (!metadataOutput) {
+      throw std::runtime_error("Cannot write import-cache metadata in " + staging.string() + ".");
     }
-    // Preserve unusable evidence in separate files.
-    std::filesystem::rename(directory, staging.string() + ".previous");
-  }
-  std::error_code error;
-  std::filesystem::rename(staging, directory, error);
-  if (error && !ReadMatchingImportCache(directory, identity, targets, strata)) {
-    throw std::filesystem::filesystem_error("Cannot publish import-cache entry", staging, directory, error);
+    metadataOutput.close();
+    if (!metadataOutput || !ReadMatchingImportCache(staging, identity, targets, strata)) {
+      throw std::runtime_error("Cannot validate written import-cache entry in " + staging.string() + ".");
+    }
+    if (std::filesystem::exists(directory)) {
+      if (ReadMatchingImportCache(directory, identity, targets, strata)) {
+        std::filesystem::remove_all(staging);
+        return;
+      }
+      std::filesystem::remove_all(directory);
+    }
+    std::error_code error;
+    std::filesystem::rename(staging, directory, error);
+    if (error) {
+      // Another process may have published the same entry first.
+      if (!ReadMatchingImportCache(directory, identity, targets, strata)) {
+        throw std::filesystem::filesystem_error("Cannot publish import-cache entry", staging, directory, error);
+      }
+      std::filesystem::remove_all(staging);
+    }
+  } catch (...) {
+    std::error_code ignored;
+    std::filesystem::remove_all(staging, ignored);
+    throw;
   }
 }
 
@@ -863,13 +1284,6 @@ bool StratifiedResultsFileMatchesStatsValueCount(
   return probe.tellg() == fileSize;
 }
 
-std::size_t StratifiedResultsStatsValueCount(const std::filesystem::path& filename) {
-  if (StratifiedResultsFileMatchesStatsValueCount(filename, 10)) {
-    return 10;
-  }
-  throw std::runtime_error("ReadStratifiedRejectionResults: Unexpected stats file size: " + filename.string());
-}
-
 std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRejectionResults(
     const std::filesystem::path& filename) {
   std::ifstream in(filename, std::ios::binary);
@@ -878,7 +1292,9 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRej
   }
 
   std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> allResults;
-  StratifiedResultsStatsValueCount(filename);
+  if (!StratifiedResultsFileMatchesStatsValueCount(filename, EXPERIMENT_STATS_VALUE_COUNT)) {
+    throw std::runtime_error("ReadStratifiedRejectionResults: Unexpected stats file size: " + filename.string());
+  }
 
   std::size_t outerSize = 0;
   in.read(reinterpret_cast<char*>(&outerSize), sizeof(std::size_t));
@@ -916,7 +1332,7 @@ std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> ReadStratifiedRej
 
 std::optional<double> ComputeUnweightedFidelity(const ExperimentStats& stats) {
   const auto IsFinite = [](double value) {
-    return (std::bit_cast<std::uint64_t>(value) & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL;
+    return (std::bit_cast<std::uint64_t>(value) & DOUBLE_EXPONENT_FIELD) != DOUBLE_EXPONENT_FIELD;
   };
   if (!IsFinite(stats.totalNumTrials) || stats.totalNumTrials <= 0.0 || !IsFinite(stats.totalExpectationSum)) {
     return std::nullopt;
@@ -929,7 +1345,7 @@ std::optional<double> ComputeUnweightedFidelity(const ExperimentStats& stats) {
   return std::clamp(mean, 0.0, 1.0);
 }
 
-int ClassifyFaultStratum(
+FaultStratumClassification ClassifyFaultStratum(
     const double mean,
     const double variance,
     const double idealLogicalSuccess,
@@ -943,66 +1359,49 @@ int ClassifyFaultStratum(
 
   const bool lowVariance = (variance < varianceTolerance);
   if (!std::isfinite(mean) || !std::isfinite(variance) || variance < 0.0 || mean < 0.0 || mean > 1.0) {
-    return 3;
+    return FaultStratumClassification::HIGH_VARIANCE;
   }
   if (canonicalEndpointOnly) {
     const bool nearZero = (std::abs(mean) <= ANCHOR_MEAN_MATCH_TOLERANCE);
     const bool nearHalf = (std::abs(mean - 0.5) <= ANCHOR_MEAN_MATCH_TOLERANCE);
     const bool nearOne = (std::abs(mean - 1.0) <= ANCHOR_MEAN_MATCH_TOLERANCE);
     if (lowVariance && (nearZero || nearOne)) {
-      return 1;
+      return FaultStratumClassification::PINNED;
     }
     if (lowVariance && nearHalf) {
-      return 2;
+      return FaultStratumClassification::PLATEAU;
     }
-    return 3;
+    return FaultStratumClassification::HIGH_VARIANCE;
   }
 
   const bool pinnedAtZeroOrOne = (mean < pinTolerance || mean > 1.0 - pinTolerance);
   const double halfWidth = NormalDistributionQuantile(confidenceLevel) * std::sqrt(variance);
   if (convergenceThreshold > 0.0 &&
       halfWidth <= convergenceThreshold * std::max(std::abs(mean), std::abs(1.0 - mean))) {
-    return pinnedAtZeroOrOne ? 1 : 2;
+    return pinnedAtZeroOrOne ? FaultStratumClassification::PINNED : FaultStratumClassification::PLATEAU;
   }
   if (lowVariance && pinnedAtZeroOrOne) {
-    return 1;
+    return FaultStratumClassification::PINNED;
   }
   if (!lowVariance && pinnedAtZeroOrOne) {
-    return 3;
+    return FaultStratumClassification::HIGH_VARIANCE;
   }
 
   const bool nearIdeal = (std::abs(mean - idealLogicalSuccess) < idealTolerance);
   if (lowVariance && nearIdeal) {
-    return 2;
+    return FaultStratumClassification::PLATEAU;
   }
 
   const double binomialScale = mean * (1.0 - mean);
   if (!pinnedAtZeroOrOne && binomialScale > 0.0 && variance > highVarianceFraction * binomialScale) {
-    return 3;
+    return FaultStratumClassification::HIGH_VARIANCE;
   }
 
   if (lowVariance && !pinnedAtZeroOrOne) {
-    return 2;
+    return FaultStratumClassification::PLATEAU;
   }
 
-  return 0;
-}
-
-double StratifiedMean(
-    const std::function<std::tuple<double, double>(std::size_t)>& predictor,
-    const std::vector<std::pair<std::size_t, double>>& faultDistribution) {
-  auto sortedFaultDistribution = faultDistribution;
-  std::sort(sortedFaultDistribution.begin(), sortedFaultDistribution.end(), [](const auto& left, const auto& right) {
-    return left.second > right.second;
-  });
-
-  double stratifiedMean = 0.0;
-  for (const auto& [faultCount, faultProbability] : sortedFaultDistribution) {
-    const auto [faultCountMean, faultCountVariance] = predictor(faultCount);
-    (void)(faultCountVariance);
-    stratifiedMean += faultCountMean * faultProbability;
-  }
-  return stratifiedMean;
+  return FaultStratumClassification::INFORMATIVE;
 }
 
 bool MeanMatchesAnchor(
@@ -1087,23 +1486,13 @@ std::pair<bool, std::size_t> SmallestMatchingFaultCountBelowHigh(
   return {found, smallestMatching};
 }
 
-void AccumulateTrialStats(
-    ExperimentStats& stats,
-    const double trialWeight,
-    const double trialExpectation,
-    const double trialCountContribution) {
-  AccumulateExperimentStats(stats, trialWeight, trialExpectation, trialCountContribution);
-}
-
 void AppendImportTrialBatch(
     std::vector<TrialData>& trialBatch,
-    const bool hasRejectTargets,
     const std::size_t rejectCount,
     const std::vector<double>& rejectTargets,
     const double& referanceNoiseParameter,
     const LocalizationBase& localization,
     const Noise& noise,
-    std::vector<double>& trialWeight,
     std::vector<double>& trialExpectation,
     std::vector<std::uint8_t>& configurationAccepted,
     std::vector<double>& referenceEventLogProbabilities,
@@ -1112,25 +1501,19 @@ void AppendImportTrialBatch(
   if (trialBatch.empty()) {
     return;
   }
-  const std::size_t baseRow = trialWeight.size();
+  const std::size_t baseRow = trialExpectation.size();
   const std::size_t batchRows = trialBatch.size();
-  trialWeight.resize(baseRow + batchRows);
   trialExpectation.resize(baseRow + batchRows);
   configurationAccepted.resize(baseRow + batchRows, 1);
-  if (hasRejectTargets) {
-    referenceEventLogProbabilities.resize(baseRow + batchRows);
-    targetEventLogProbabilitiesFlat.resize((baseRow + batchRows) * rejectCount);
-    targetTrialWeightsFlat.resize((baseRow + batchRows) * rejectCount);
-  }
+  referenceEventLogProbabilities.resize(baseRow + batchRows);
+  targetEventLogProbabilitiesFlat.resize((baseRow + batchRows) * rejectCount);
+  targetTrialWeightsFlat.resize((baseRow + batchRows) * rejectCount);
 
-  double referenceAllIdentityLogProbability = 1.0;
-  std::vector<double> targetAllIdentityLogProbabilities;
-  if (hasRejectTargets) {
-    referenceAllIdentityLogProbability = localization.GetAllIdentityLogProbability(noise, referanceNoiseParameter);
-    targetAllIdentityLogProbabilities.resize(rejectCount);
-    for (std::size_t j = 0; j < rejectCount; ++j) {
-      targetAllIdentityLogProbabilities[j] = localization.GetAllIdentityLogProbability(noise, rejectTargets[j]);
-    }
+  const double referenceAllIdentityLogProbability =
+      localization.GetAllIdentityLogProbability(noise, referanceNoiseParameter);
+  std::vector<double> targetAllIdentityLogProbabilities(rejectCount);
+  for (std::size_t j = 0; j < rejectCount; ++j) {
+    targetAllIdentityLogProbabilities[j] = localization.GetAllIdentityLogProbability(noise, rejectTargets[j]);
   }
 
   std::vector<std::size_t> rowIndex(batchRows);
@@ -1138,11 +1521,7 @@ void AppendImportTrialBatch(
   std::for_each(std::execution::par_unseq, rowIndex.begin(), rowIndex.end(), [&](const std::size_t localRow) {
     const std::size_t row = baseRow + localRow;
     const TrialData& trial = trialBatch[localRow];
-    trialWeight[row] = trial.trialWeight;
     trialExpectation[row] = trial.trialExpectation;
-    if (!hasRejectTargets) {
-      return;
-    }
     referenceEventLogProbabilities[row] =
         localization.GetEventLogProbability(noise, referanceNoiseParameter, trial, referenceAllIdentityLogProbability);
     for (std::size_t j = 0; j < rejectCount; ++j) {
@@ -1162,7 +1541,6 @@ void AppendImportRejectedConfigurationBatch(
     const double& referanceNoiseParameter,
     const LocalizationBase& localization,
     const Noise& noise,
-    std::vector<double>& trialWeight,
     std::vector<double>& trialExpectation,
     std::vector<std::uint8_t>& configurationAccepted,
     std::vector<double>& referenceEventLogProbabilities,
@@ -1171,9 +1549,8 @@ void AppendImportRejectedConfigurationBatch(
   if (configurationBatch.empty()) {
     return;
   }
-  const std::size_t baseRow = trialWeight.size();
+  const std::size_t baseRow = trialExpectation.size();
   const std::size_t batchRows = configurationBatch.size();
-  trialWeight.resize(baseRow + batchRows, 0.0);
   trialExpectation.resize(baseRow + batchRows, 0.0);
   configurationAccepted.resize(baseRow + batchRows, 0);
   referenceEventLogProbabilities.resize(baseRow + batchRows);
@@ -1222,7 +1599,8 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
     }
     for (std::size_t i = 0; i < rowCount; ++i) {
       const double logW = targetEventLogProbabilitiesFlat[i * rejectCount + j] - referenceEventLogProbabilities[i];
-      const double tolerance = 1e-10 * std::max(1.0, std::abs(logImportRejectionCutoffs[j]));
+      const double tolerance =
+          IMPORT_REJECTION_ENVELOPE_TOLERANCE * std::max(1.0, std::abs(logImportRejectionCutoffs[j]));
       if (std::isfinite(logW) &&
           (logImportRejectionCutoffs[j] == -std::numeric_limits<double>::infinity() ||
            logW > logImportRejectionCutoffs[j] + tolerance)) {
@@ -1234,14 +1612,12 @@ std::vector<ExperimentStats> AccumulateImportRejectionStats(
   std::vector<std::size_t> targetIndex(rejectCount);
   std::iota(targetIndex.begin(), targetIndex.end(), 0);
 
-  std::for_each(std::execution::par_unseq, targetIndex.begin(), targetIndex.end(), [&](const std::size_t j) {
+  // par, not par_unseq: iterations share a thread_local random generator, which unsequenced execution could interleave.
+  std::for_each(std::execution::par, targetIndex.begin(), targetIndex.end(), [&](const std::size_t j) {
     if (logImportRejectionCutoffs[j] == -std::numeric_limits<double>::infinity()) {
       return;
     }
 
-    ////////////////////////////////////////////////////////////
-    /// @brief Per-thread random stream for accepting reference records at target parameters.
-    ////////////////////////////////////////////////////////////
     thread_local std::mt19937_64 rng([] {
       std::random_device rd;
       return std::mt19937_64(rd());

@@ -5,8 +5,8 @@
 /// Implements the bounded stretched model for None, CliNR, repetition, Steane and surface
 /// codes, with likelihood-grid draws and a measured-strata fallback, a protected robust
 /// decay for FourTwoTwo whose uncertainty integrates the bounded likelihood and shared
-/// penalties without reusing a Gaussian fit covariance, and a strength-dependent model for
-/// unitary noise where nothing is corrected, sampled by Metropolis.
+/// penalties, and a strength-dependent model for unitary noise where nothing is corrected,
+/// sampled by Metropolis.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -31,6 +31,249 @@
 #include <stdexcept>
 #include <unordered_map>
 
+////////////////////////////////////////////////////////////
+/// @brief Exponential argument above which exp(-exp(log hazard)) underflows, so the curve equals its tail.
+////////////////////////////////////////////////////////////
+static constexpr double EXP_UNDERFLOW_ARGUMENT = 745.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Mean fault probability at which the protected model's weak-noise suppression ends, shared across channels
+///        and metrics.
+////////////////////////////////////////////////////////////
+static constexpr double PROTECTED_DENSITY_CROSSOVER = 0.3;
+
+////////////////////////////////////////////////////////////
+/// @brief Residual magnitude above which the protected Student-t loss uses its logarithmic form, so z * z cannot
+///        overflow.
+////////////////////////////////////////////////////////////
+static constexpr double PROTECTED_LARGE_RESIDUAL = 1e150;
+
+////////////////////////////////////////////////////////////
+/// @brief Width of the protected model's penalty on log(lambda) about its center.
+////////////////////////////////////////////////////////////
+static constexpr double PROTECTED_LOG_SCALE_PENALTY_WIDTH = 1.5;
+
+////////////////////////////////////////////////////////////
+/// @brief Center of the protected model's penalty on beta.
+////////////////////////////////////////////////////////////
+static constexpr double PROTECTED_BETA_PENALTY_CENTER = 1.5;
+
+////////////////////////////////////////////////////////////
+/// @brief Width of the protected model's penalty on beta.
+////////////////////////////////////////////////////////////
+static constexpr double PROTECTED_BETA_PENALTY_WIDTH = 0.75;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest protected-quadrature resolution accepted by GetProtectedFidelityParameterSamples().
+////////////////////////////////////////////////////////////
+static constexpr std::size_t PROTECTED_MINIMUM_QUADRATURE_RESOLUTION = 8;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest protected-quadrature resolution accepted by GetProtectedFidelityParameterSamples().
+////////////////////////////////////////////////////////////
+static constexpr std::size_t PROTECTED_MAXIMUM_QUADRATURE_RESOLUTION = 1024;
+
+////////////////////////////////////////////////////////////
+/// @brief Lower corner (log(lambda), beta) of the protected model's parameter box.
+////////////////////////////////////////////////////////////
+static constexpr std::array<double, 2> PROTECTED_PARAMETER_LOWER = {-5.0, 0.25};
+
+////////////////////////////////////////////////////////////
+/// @brief Upper corner (log(lambda), beta) of the protected model's parameter box.
+////////////////////////////////////////////////////////////
+static constexpr std::array<double, 2> PROTECTED_PARAMETER_UPPER = {10.0, 4.0};
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest mode-centered cell scale of the protected quadrature.
+////////////////////////////////////////////////////////////
+static constexpr double PROTECTED_MINIMUM_CELL_WIDTH = 1e-7;
+
+////////////////////////////////////////////////////////////
+/// @brief Starting beta values of the protected Levenberg-Marquardt fit.
+////////////////////////////////////////////////////////////
+static constexpr std::array<double, 2> PROTECTED_BETA_STARTS = {1.0, 2.5};
+
+////////////////////////////////////////////////////////////
+/// @brief Finite-difference step of the protected Levenberg-Marquardt fit.
+////////////////////////////////////////////////////////////
+static constexpr double PROTECTED_DIFFERENCE_STEP = 1e-5;
+
+////////////////////////////////////////////////////////////
+/// @brief Step-size stopping tolerance of the protected Levenberg-Marquardt fit.
+////////////////////////////////////////////////////////////
+static constexpr double PROTECTED_STEP_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Iteration limit of the protected Levenberg-Marquardt fit.
+////////////////////////////////////////////////////////////
+static constexpr int PROTECTED_MAXIMUM_ITERATIONS = 1000;
+
+////////////////////////////////////////////////////////////
+/// @brief ALGLIB (the numerical library) termination type of a Levenberg-Marquardt fit stopped by its iteration limit.
+////////////////////////////////////////////////////////////
+static constexpr int ALGLIB_ITERATION_LIMIT_TERMINATION = 5;
+
+////////////////////////////////////////////////////////////
+/// @brief Resolution of the first protected quadrature, refined until its summaries settle.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t PROTECTED_INITIAL_QUADRATURE_RESOLUTION = 64;
+
+////////////////////////////////////////////////////////////
+/// @brief Successive resolutions tried while refining the protected quadrature.
+////////////////////////////////////////////////////////////
+static constexpr std::array<std::size_t, 4> PROTECTED_REFINED_QUADRATURE_RESOLUTIONS = {128, 256, 512, 1024};
+
+////////////////////////////////////////////////////////////
+/// @brief Largest change of any summarized protected fidelity at which a quadrature refinement is accepted.
+////////////////////////////////////////////////////////////
+static constexpr double PROTECTED_QUADRATURE_REFINEMENT_TOLERANCE = 0.005;
+
+////////////////////////////////////////////////////////////
+/// @brief Tolerance on the correction order (t + 1)/alpha that keeps an order just above an integer at that integer.
+////////////////////////////////////////////////////////////
+static constexpr double FAULT_ORDER_TOLERANCE = 1e-3;
+
+////////////////////////////////////////////////////////////
+/// @brief Tolerance on (t + 1)/alpha in GetBoundedProtectedRange() that keeps an exponent slightly below one at m = t.
+////////////////////////////////////////////////////////////
+static constexpr double BOUNDED_RANGE_ORDER_TOLERANCE = 0.05;
+
+////////////////////////////////////////////////////////////
+/// @brief Decay scale lambda at the center of the bounded model's ridge.
+////////////////////////////////////////////////////////////
+static constexpr double BOUNDED_RIDGE_CENTER_SCALE = 3.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest damping, relative to the larger Hessian diagonal, added to each free coordinate of a Newton step.
+////////////////////////////////////////////////////////////
+static constexpr double BOUNDED_RELATIVE_DAMPING_FLOOR = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Damping of the first bounded Newton step.
+////////////////////////////////////////////////////////////
+static constexpr double BOUNDED_INITIAL_DAMPING = 1e-3;
+
+////////////////////////////////////////////////////////////
+/// @brief Factor by which the bounded minimizer raises damping after a rejected step.
+////////////////////////////////////////////////////////////
+static constexpr double BOUNDED_DAMPING_GROWTH = 10.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Factor by which the bounded minimizer lowers damping after an accepted step.
+////////////////////////////////////////////////////////////
+static constexpr double BOUNDED_DAMPING_REDUCTION = 0.1;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest damping the bounded minimizer lowers to.
+////////////////////////////////////////////////////////////
+static constexpr double BOUNDED_MINIMUM_DAMPING = 1e-15;
+
+////////////////////////////////////////////////////////////
+/// @brief Starting decay scales lambda of FitBoundedProblem().
+////////////////////////////////////////////////////////////
+static constexpr std::array<double, 3> BOUNDED_START_SCALES = {1.0, 4.0, 16.0};
+
+////////////////////////////////////////////////////////////
+/// @brief Starting stretch exponents beta of FitBoundedProblem().
+////////////////////////////////////////////////////////////
+static constexpr std::array<double, 2> BOUNDED_START_SHAPES = {1.0, 3.0};
+
+////////////////////////////////////////////////////////////
+/// @brief Largest decay scale lambda per circuit fault location N.
+////////////////////////////////////////////////////////////
+static constexpr double LARGEST_DECAY_SCALE_PER_LOCATION = 10.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest decay scale lambda of the bounded and strength-dependent fits.
+////////////////////////////////////////////////////////////
+static constexpr double SMALLEST_DECAY_SCALE = 0.05;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest stretch exponent beta of bounded fits without a slope cap.
+////////////////////////////////////////////////////////////
+static constexpr double BOUNDED_MINIMUM_SHAPE = 0.1;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest stretch exponent beta of the bounded and strength-dependent fits.
+////////////////////////////////////////////////////////////
+static constexpr double LARGEST_DECAY_SHAPE = 16.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Value mixed into the fit's draw seed for the measured-edge draws of a failing guarantee.
+////////////////////////////////////////////////////////////
+static constexpr std::uint32_t GUARANTEE_EDGE_SEED_SALT = 0x5bd1e995U;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest distance from one of a positive-point fault distribution's total probability.
+////////////////////////////////////////////////////////////
+static constexpr double FAULT_DISTRIBUTION_SUM_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest log c, the log of the strength-dependent model's real-error fraction per fault probability.
+////////////////////////////////////////////////////////////
+static constexpr double STRENGTH_DEPENDENT_MINIMUM_LOG_REAL_FRACTION_SCALE = -7.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest stretch exponent beta of the strength-dependent fit.
+////////////////////////////////////////////////////////////
+static constexpr double STRENGTH_DEPENDENT_MINIMUM_SHAPE = 0.5;
+
+////////////////////////////////////////////////////////////
+/// @brief Starting (log c, log lambda, log beta) of the strength-dependent Levenberg-Marquardt fit.
+////////////////////////////////////////////////////////////
+static constexpr std::array<std::array<double, 3>, 4> STRENGTH_DEPENDENT_STARTS = {
+    {{0.0, 0.0, 0.0}, {1.0, 1.0, 0.5}, {-1.0, 0.5, 1.0}, {2.0, 2.0, 0.0}}};
+
+////////////////////////////////////////////////////////////
+/// @brief Distance inside the parameter box at which strength-dependent starts are clipped.
+////////////////////////////////////////////////////////////
+static constexpr double STRENGTH_DEPENDENT_START_MARGIN = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Finite-difference step of the strength-dependent Levenberg-Marquardt fit.
+////////////////////////////////////////////////////////////
+static constexpr double STRENGTH_DEPENDENT_DIFFERENCE_STEP = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Step-size stopping tolerance of the strength-dependent Levenberg-Marquardt fit.
+////////////////////////////////////////////////////////////
+static constexpr double STRENGTH_DEPENDENT_STEP_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Iteration limit of the strength-dependent Levenberg-Marquardt fit.
+////////////////////////////////////////////////////////////
+static constexpr int STRENGTH_DEPENDENT_MAXIMUM_ITERATIONS = 2000;
+
+////////////////////////////////////////////////////////////
+/// @brief Initial random-walk Metropolis step of each strength-dependent parameter.
+////////////////////////////////////////////////////////////
+static constexpr double STRENGTH_DEPENDENT_INITIAL_STEP = 0.1;
+
+////////////////////////////////////////////////////////////
+/// @brief Metropolis steps per step-size update during the strength-dependent burn-in.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t STRENGTH_DEPENDENT_TUNING_WINDOW = 100;
+
+////////////////////////////////////////////////////////////
+/// @brief Acceptance rate the strength-dependent burn-in steers the Metropolis step toward.
+////////////////////////////////////////////////////////////
+static constexpr double STRENGTH_DEPENDENT_TARGET_ACCEPTANCE = 0.3;
+
+////////////////////////////////////////////////////////////
+/// @brief Numerator of the random-walk Metropolis proposal scale 2.4/sqrt(d) for d parameters.
+////////////////////////////////////////////////////////////
+static constexpr double METROPOLIS_OPTIMAL_SCALE = 2.4;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest tuned strength-dependent Metropolis step.
+////////////////////////////////////////////////////////////
+static constexpr double STRENGTH_DEPENDENT_MINIMUM_STEP = 1e-3;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest tuned strength-dependent Metropolis step.
+////////////////////////////////////////////////////////////
+static constexpr double STRENGTH_DEPENDENT_MAXIMUM_STEP = 2.0;
+
 double EvaluateProtectedFidelity(double k, double logScale, double beta, const ProtectedFidelityFitContext& context) {
   if (!std::isfinite(k) || k < 0.0 || !std::isfinite(logScale) || !std::isfinite(beta) || beta <= 0.0 ||
       !std::isfinite(context.idealFidelity) || context.idealFidelity < 0.0 || context.idealFidelity > 1.0 ||
@@ -44,12 +287,13 @@ double EvaluateProtectedFidelity(double k, double logScale, double beta, const P
     return context.idealFidelity;
   }
   const double deficit = std::max(0.0, (context.protectedFaultCount + 1.0) / context.scalingExponent - k);
-  // One density crossover is shared across channels and AVG/WRST metrics.
-  const double logSuppression = deficit * std::log(std::min(1.0, context.meanFaultProbability / 0.3));
+  // One density crossover is shared across channels and the average (AVG) and worst-case (WRST) metrics.
+  const double logSuppression =
+      deficit * std::log(std::min(1.0, context.meanFaultProbability / PROTECTED_DENSITY_CROSSOVER));
   const double excess = k - static_cast<double>(context.protectedFaultCount);
   const double logHazard =
       -beta * logScale + std::lgamma(excess + beta) - std::lgamma(excess) - std::lgamma(beta + 1.0) + logSuppression;
-  if (logHazard > std::log(745.0)) {
+  if (logHazard > std::log(EXP_UNDERFLOW_ARGUMENT)) {
     return context.asymptote;
   }
   return context.asymptote + (context.idealFidelity - context.asymptote) * std::exp(-std::exp(logHazard));
@@ -65,18 +309,19 @@ void ProtectedFidelityCallback(
     const double z = (EvaluateProtectedFidelity(k, parameters[0], parameters[1], fit) - mean) / error;
     // log1p retains small residuals; the large branch avoids overflowing z*z.
     const double loss =
-        ((std::abs(z) < 1e150) ? 5.0 * std::log1p(z * z / 4.0) : 10.0 * (std::log(std::abs(z)) - std::log(2.0)));
+        ((std::abs(z) < PROTECTED_LARGE_RESIDUAL) ? 5.0 * std::log1p(z * z / 4.0)
+                                                  : 10.0 * (std::log(std::abs(z)) - std::log(2.0)));
     residuals[i++] = std::copysign(std::sqrt(loss), z);
   }
-  residuals[i++] = (parameters[0] - fit.logScaleCenter) / 1.5;
-  residuals[i] = (parameters[1] - 1.5) / 0.75;
+  residuals[i++] = (parameters[0] - fit.logScaleCenter) / PROTECTED_LOG_SCALE_PENALTY_WIDTH;
+  residuals[i] = (parameters[1] - PROTECTED_BETA_PENALTY_CENTER) / PROTECTED_BETA_PENALTY_WIDTH;
 }
 
 std::vector<Eigen::Vector2d> GetProtectedFidelityParameterSamples(
     const ProtectedFidelityFitContext& context,
     const Eigen::Vector2d& mode,
     std::size_t resolution) {
-  if (resolution < 8 || resolution > 1024) {
+  if (resolution < PROTECTED_MINIMUM_QUADRATURE_RESOLUTION || resolution > PROTECTED_MAXIMUM_QUADRATURE_RESOLUTION) {
     throw std::invalid_argument("Protected fidelity quadrature: resolution outside [8,1024]");
   }
   alglib::real_1d_array parameters;
@@ -110,14 +355,14 @@ std::vector<Eigen::Vector2d> GetProtectedFidelityParameterSamples(
       (8 * step * step);
   // Curvature only places integration cells; it is not the uncertainty distribution.
   const double determinant = curvature(0, 0) * curvature(1, 1) - curvature(0, 1) * curvature(1, 0);
-  std::array<double, 2> widths = {1.5, 0.75};
+  std::array<double, 2> widths = {PROTECTED_LOG_SCALE_PENALTY_WIDTH, PROTECTED_BETA_PENALTY_WIDTH};
   if (curvature(0, 0) > 0 && curvature(1, 1) > 0 && determinant > 0) {
     widths = {std::sqrt(curvature(1, 1) / determinant), std::sqrt(curvature(0, 0) / determinant)};
   }
-  const std::array<double, 2> lower = {-5.0, 0.25}, upper = {10.0, 4.0};
+  const std::array<double, 2> lower = PROTECTED_PARAMETER_LOWER, upper = PROTECTED_PARAMETER_UPPER;
   std::array<std::vector<double>, 2> edges;
   for (int axis = 0; axis < 2; ++axis) {
-    const double width = std::clamp(widths[axis], 1e-7, upper[axis] - lower[axis]);
+    const double width = std::clamp(widths[axis], PROTECTED_MINIMUM_CELL_WIDTH, upper[axis] - lower[axis]);
     const double left = std::asinh((lower[axis] - mode[axis]) / width);
     const double right = std::asinh((upper[axis] - mode[axis]) / width);
     for (std::size_t i = 0; i <= resolution; ++i) {
@@ -168,8 +413,8 @@ std::vector<Eigen::Vector2d> GetProtectedFidelityParameterSamples(
     }
     const std::size_t begin = ((row == 0) ? 0 : rowEnds[row - 1]);
     const double before = ((begin == 0) ? 0.0 : logMasses[begin - 1]);
-    // Invert the marginal and conditional CDF separately. Flattened systematic
-    // resampling aliases the y grid (and can manufacture non-convergence).
+    // Invert the marginal and conditional cumulative distribution functions (CDFs) separately so the draws do not
+    // alias the y grid.
     double fraction = 0.0;
     double place = 0.5;
     for (std::size_t bits = i + 1; bits != 0; bits >>= 1, place *= 0.5) {
@@ -223,35 +468,37 @@ FidelityPredictor GetProtectedFidelityPredictor(const FidelityFitRequest& reques
   if (!std::isfinite(scaledOrder)) {
     throw std::invalid_argument("Protected fidelity fit: scaling exponent is numerically unresolved");
   }
-  // Reuse the existing 1e-3 order tolerance at near-integer scaling boundaries.
-  const double scaledPrefix = std::max<double>(protectedFaultCount, std::ceil(scaledOrder - 1e-3) - 1);
+  // The order tolerance, as in GetMinimumFitShift, keeps an order just above an integer at that integer.
+  const double scaledPrefix = std::max<double>(protectedFaultCount, std::ceil(scaledOrder - FAULT_ORDER_TOLERANCE) - 1);
   context.logScaleCenter = std::log(2.0 * (scaledPrefix + 1.0));
   for (const auto& [k, stats] : request.faultData) {
     const auto [mean, variance] = stats;
     if (k == 0 || !std::isfinite(mean) || !std::isfinite(variance) || variance < 0.0) {
       continue;
     }
-    context.observations.emplace_back(k, mean, std::sqrt(std::max(variance, FitVarianceFloor)));
+    context.observations.emplace_back(k, mean, std::sqrt(std::max(variance, FIT_VARIANCE_FLOOR)));
   }
   if (context.observations.empty()) {
     throw std::runtime_error("Protected fidelity fit: no finite observations for " + request.description);
   }
-  alglib::real_1d_array lower = "[-5,0.25]", upper = "[10,4]", parameters, residuals;
+  alglib::real_1d_array lower, upper, parameters, residuals;
+  lower.setcontent(2, PROTECTED_PARAMETER_LOWER.data());
+  upper.setcontent(2, PROTECTED_PARAMETER_UPPER.data());
   parameters.setlength(2);
   residuals.setlength(context.observations.size() + 2);
   Eigen::Vector2d mode;
   double best = std::numeric_limits<double>::infinity();
-  for (double beta : {1.0, 2.5}) {
-    parameters[0] = std::clamp(context.logScaleCenter, -5.0, 10.0);
+  for (double beta : PROTECTED_BETA_STARTS) {
+    parameters[0] = std::clamp(context.logScaleCenter, PROTECTED_PARAMETER_LOWER[0], PROTECTED_PARAMETER_UPPER[0]);
     parameters[1] = beta;
     alglib::minlmstate state;
     alglib::minlmreport report;
-    alglib::minlmcreatev(residuals.length(), parameters, 1e-5, state);
+    alglib::minlmcreatev(residuals.length(), parameters, PROTECTED_DIFFERENCE_STEP, state);
     alglib::minlmsetbc(state, lower, upper);
-    alglib::minlmsetcond(state, 1e-8, 1000);
+    alglib::minlmsetcond(state, PROTECTED_STEP_TOLERANCE, PROTECTED_MAXIMUM_ITERATIONS);
     alglib::minlmoptimize(state, ProtectedFidelityCallback, nullptr, &context);
     alglib::minlmresults(state, parameters, report);
-    if (report.terminationtype <= 0 || report.terminationtype == 5) {
+    if (report.terminationtype <= 0 || report.terminationtype == ALGLIB_ITERATION_LIMIT_TERMINATION) {
       continue;
     }
     ProtectedFidelityCallback(parameters, residuals, &context);
@@ -273,7 +520,7 @@ FidelityPredictor GetProtectedFidelityPredictor(const FidelityFitRequest& reques
   if (request.faultCounts.empty()) {
     return result;
   }
-  auto samples = GetProtectedFidelityParameterSamples(context, mode, 64);
+  auto samples = GetProtectedFidelityParameterSamples(context, mode, PROTECTED_INITIAL_QUADRATURE_RESOLUTION);
   const double tail = std::clamp((100.0 - request.confidenceLevel) / 200.0, 0.0, 0.5);
   const auto Summary = [&](const auto& draws, std::size_t k) {
     std::vector<double> values;
@@ -286,14 +533,14 @@ FidelityPredictor GetProtectedFidelityPredictor(const FidelityFitRequest& reques
         mean, values[std::floor(tail * (values.size() - 1))], values[std::ceil((1 - tail) * (values.size() - 1))]);
   };
   bool converged = false;
-  for (std::size_t resolution : {128, 256, 512, 1024}) {
+  for (std::size_t resolution : PROTECTED_REFINED_QUADRATURE_RESOLUTIONS) {
     auto refined = GetProtectedFidelityParameterSamples(context, mode, resolution);
     double difference = 0.0;
     for (std::size_t k : request.faultCounts) {
       difference = std::max(difference, (Summary(samples, k) - Summary(refined, k)).cwiseAbs().maxCoeff());
     }
     samples = std::move(refined);
-    if (difference < 0.005) {
+    if (difference < PROTECTED_QUADRATURE_REFINEMENT_TOLERANCE) {
       converged = true;
       break;
     }
@@ -323,7 +570,9 @@ std::size_t GetBoundedProtectedRange(std::size_t correctableFaultCount, double s
   if (!std::isfinite(scalingExponent) || !(scalingExponent > 0.0)) {
     return correctableFaultCount;
   }
-  const double range = std::ceil((static_cast<double>(correctableFaultCount) + 1.0) / scalingExponent - 0.05) - 1.0;
+  const double range =
+      std::ceil((static_cast<double>(correctableFaultCount) + 1.0) / scalingExponent - BOUNDED_RANGE_ORDER_TOLERANCE) -
+      1.0;
   return std::max(correctableFaultCount, static_cast<std::size_t>(std::max(range, 0.0)));
 }
 
@@ -335,7 +584,7 @@ bool GetStretchedHazard(
     Eigen::Matrix2d& hessian) {
   const double beta = std::exp(natural[1]);
   const double logHazard = beta * (std::log(x) - natural[0]);
-  if (logHazard > std::log(745.0)) {
+  if (logHazard > std::log(EXP_UNDERFLOW_ARGUMENT)) {
     return false;
   }
   hazard = std::exp(logHazard);
@@ -418,7 +667,7 @@ double EvaluateBoundedObjective(
         2.0 * coefficient * (fidelityGradient * fidelityGradient.transpose() + residual * fidelityHessian);
   }
   const double scale = std::log(10.0) * std::log(10.0);
-  Eigen::Vector2d offset = coordinates.natural - Eigen::Vector2d(std::log(3.0), 0.0);
+  Eigen::Vector2d offset = coordinates.natural - Eigen::Vector2d(std::log(BOUNDED_RIDGE_CENTER_SCALE), 0.0);
   if (problem.rateFixed) {
     offset[0] = 0.0;
   }
@@ -509,10 +758,11 @@ std::tuple<Eigen::Vector2d, double, bool> MinimizeBoundedObjective(
         system(coordinate, coordinate) = 1.0;
         rightHandSide[coordinate] = 0.0;
       } else {
-        system(coordinate, coordinate) +=
-            damping *
+        system(coordinate, coordinate) += damping *
             std::max(
-                {std::abs(hessian(coordinate, coordinate)), 1e-12 * hessianScale, std::numeric_limits<double>::min()});
+                                              {std::abs(hessian(coordinate, coordinate)),
+                                               BOUNDED_RELATIVE_DAMPING_FLOOR * hessianScale,
+                                               std::numeric_limits<double>::min()});
       }
     }
     const Eigen::LLT<Eigen::Matrix2d> decomposition(system);
@@ -521,13 +771,13 @@ std::tuple<Eigen::Vector2d, double, bool> MinimizeBoundedObjective(
     }
     return Eigen::Vector2d((parameters + decomposition.solve(rightHandSide)).cwiseMax(lower).cwiseMin(upper));
   };
-  double damping = 1e-3;
+  double damping = BOUNDED_INITIAL_DAMPING;
   for (std::size_t iteration = 0; iteration < maximumIterations && !Converged(); ++iteration) {
     bool accepted = false;
     while (!accepted && damping <= maximumDamping) {
       const auto candidate = Step(damping);
       if (!candidate) {
-        damping *= 10.0;
+        damping *= BOUNDED_DAMPING_GROWTH;
         continue;
       }
       if (*candidate == parameters) {
@@ -541,10 +791,10 @@ std::tuple<Eigen::Vector2d, double, bool> MinimizeBoundedObjective(
         objective = candidateObjective;
         gradient = candidateGradient;
         hessian = candidateHessian;
-        damping = std::max(0.1 * damping, 1e-15);
+        damping = std::max(BOUNDED_DAMPING_REDUCTION * damping, BOUNDED_MINIMUM_DAMPING);
         accepted = true;
       } else {
-        damping *= 10.0;
+        damping *= BOUNDED_DAMPING_GROWTH;
       }
     }
     if (!accepted) {
@@ -579,8 +829,8 @@ BoundedFit FitBoundedProblem(const BoundedFitProblem& problem) {
       Eigen::Vector2d::Constant(std::numeric_limits<double>::quiet_NaN()),
       std::numeric_limits<double>::infinity(),
       false};
-  for (const double scale : {1.0, 4.0, 16.0}) {
-    for (const double shape : {1.0, 3.0}) {
+  for (const double scale : BOUNDED_START_SCALES) {
+    for (const double shape : BOUNDED_START_SHAPES) {
       Eigen::Vector2d start(std::log(scale), std::log(shape));
       if (problem.capWidth > 0.0) {
         const double beta = std::clamp(shape, 1.0 + std::exp(problem.lower[1]), 1.0 + std::exp(problem.upper[1]));
@@ -644,7 +894,7 @@ std::vector<Eigen::Vector2d> SampleBoundedCoordinates(
     double capWidth,
     double likelihoodScale,
     std::size_t drawCount,
-    std::mt19937::result_type seed) {
+    std::uint64_t seed) {
   BoundedFitProblem problem = fit.problem;
   const double capSpread = std::log(BOUNDED_CAP_SPREAD);
   if (capWidth > 0.0) {
@@ -741,54 +991,52 @@ std::vector<Eigen::Vector2d> SampleBoundedCoordinates(
     }
   }
 
-  std::mt19937 rng(seed);
-  std::uniform_real_distribution<double> uniform(0.0, 1.0);
+  std::mt19937_64 rng(seed);
   std::vector<Eigen::Vector2d> draws;
   draws.reserve(drawCount);
   for (std::size_t draw = 0; draw < drawCount; ++draw) {
     const std::size_t pick = std::min<std::size_t>(
-        std::lower_bound(cumulative.begin(), cumulative.end(), uniform(rng) * total) - cumulative.begin(),
+        std::lower_bound(cumulative.begin(), cumulative.end(), DrawUnitInterval(rng) * total) - cumulative.begin(),
         cumulative.size() - 1);
     const auto& [grid, index] = cells[pick];
-    const double rateJitter = uniform(rng) - 0.5;
-    const double shapeJitter = uniform(rng) - 0.5;
+    const double rateJitter = DrawUnitInterval(rng) - 0.5;
+    const double shapeJitter = DrawUnitInterval(rng) - 0.5;
     draws.push_back(CellCentre(*grid, index) + Eigen::Vector2d(rateJitter, shapeJitter).cwiseProduct(grid->width));
   }
   return draws;
 }
 
-std::mt19937::result_type GetFitDrawSeed(const FidelityFitRequest& request) {
-  std::size_t seed = 0;
-  const auto Mix = [&seed](auto value) {
-    seed ^= std::hash<decltype(value)>{}(value) + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
-  };
+std::uint64_t GetFitDrawSeed(const FidelityFitRequest& request) {
+  std::uint64_t seed = FNV1A_64_OFFSET_BASIS;
+  const auto MixCount = [&seed](std::uint64_t value) { seed = HashFnv1a64Word(value, seed); };
+  const auto MixValue = [&seed](double value) { seed = HashFnv1a64Double(value, seed); };
   for (const auto& [k, stats] : request.faultData) {
-    Mix(k);
-    Mix(std::get<0>(stats));
-    Mix(std::get<1>(stats));
+    MixCount(k);
+    MixValue(std::get<0>(stats));
+    MixValue(std::get<1>(stats));
   }
   for (const auto& [k, weight] : request.faultCountFitWeights) {
-    Mix(k);
-    Mix(weight);
+    MixCount(k);
+    MixValue(weight);
   }
   for (const auto& [k, stratum] : request.strata) {
-    Mix(k);
-    Mix(stratum.runs);
-    Mix(stratum.exactAtIdeal);
+    MixCount(k);
+    MixValue(stratum.runs);
+    MixCount(stratum.exactAtIdeal ? 1 : 0);
   }
-  Mix(request.idealFidelity);
-  Mix(request.tailFidelity);
-  Mix(request.faultScalingExponent);
-  Mix(request.correctableFaultCount.value_or(std::numeric_limits<std::size_t>::max()));
-  Mix(request.faultLocationCount.value_or(0));
-  Mix(request.bootstrapDraws);
-  return static_cast<std::mt19937::result_type>(seed);
+  MixValue(request.idealFidelity);
+  MixValue(request.tailFidelity);
+  MixValue(request.faultScalingExponent);
+  MixCount(request.correctableFaultCount.value_or(std::numeric_limits<std::uint64_t>::max()));
+  MixCount(request.faultLocationCount.value_or(0));
+  MixCount(request.bootstrapDraws);
+  return seed;
 }
 
 double GetStratumStandardError(const FidelityFitRequest& request, std::size_t k, double variance) {
   const auto stratum = request.strata.find(k);
   const double runs = ((stratum == request.strata.end()) ? 0.0 : stratum->second.runs);
-  return std::sqrt(std::max(variance, (runs > 0.0) ? 1.0 / (runs * runs) : FitVarianceFloor));
+  return std::sqrt(std::max(variance, (runs > 0.0) ? 1.0 / (runs * runs) : FIT_VARIANCE_FLOOR));
 }
 
 std::map<std::size_t, double> GetRepresentedMass(
@@ -967,18 +1215,16 @@ FidelityPredictor GetMonotoneStrataPredictor(
   if (request.faultCounts.empty() || request.bootstrapDraws == 0 || counts.empty()) {
     return result;
   }
-  std::mt19937 rng(GetFitDrawSeed(request));
-  std::normal_distribution<double> unit(0.0, 1.0);
-  std::uniform_real_distribution<double> uniform(0.0, 1.0);
+  std::mt19937_64 rng(GetFitDrawSeed(request));
   auto draws = std::make_shared<std::vector<MonotoneStrataDraw>>();
   for (std::size_t draw = 0; draw < request.bootstrapDraws; ++draw) {
     std::vector<double> resampled(values.size());
     for (std::size_t i = 0; i < values.size(); ++i) {
-      resampled[i] = std::clamp(values[i] + deviations[i] * unit(rng), 0.0, ideal);
+      resampled[i] = std::clamp(values[i] + deviations[i] * DrawStandardNormal(rng), 0.0, ideal);
     }
     MonotoneStrataDraw sample{FitNonIncreasing(resampled, weights), std::vector<double>(counts.size() + 1)};
     for (auto& position : sample.between) {
-      position = uniform(rng);
+      position = DrawUnitInterval(rng);
     }
     draws->push_back(std::move(sample));
   }
@@ -1116,7 +1362,7 @@ FidelityPredictor FitBoundedStretchedModel(const FidelityFitRequest& request) {
     for (std::size_t row = 0; row < rows.size(); ++row) {
       problem.rows.push_back({rows[row][0], rows[row][1], weight / rows[row][2]});
     }
-    const double largestLogScale = std::log(10.0 * locations);
+    const double largestLogScale = std::log(LARGEST_DECAY_SCALE_PER_LOCATION * locations);
     if (capWidth > 0.0) {
       const double shape = static_cast<double>(correctable) + 2.0;
       const double ratio = (shape - 1.0) / shape;
@@ -1127,8 +1373,8 @@ FidelityPredictor FitBoundedStretchedModel(const FidelityFitRequest& request) {
           (rateFixed ? 0.0 : std::max(0.0, largestLogScale - std::log(capWidth) - largestLogPeakSlope)),
           std::log(static_cast<double>(correctable) + 1.0));
     } else {
-      problem.lower = Eigen::Vector2d(std::log(0.05), std::log(0.1));
-      problem.upper = Eigen::Vector2d(largestLogScale, std::log(16.0));
+      problem.lower = Eigen::Vector2d(std::log(SMALLEST_DECAY_SCALE), std::log(BOUNDED_MINIMUM_SHAPE));
+      problem.upper = Eigen::Vector2d(largestLogScale, std::log(LARGEST_DECAY_SHAPE));
     }
     return problem;
   };
@@ -1175,20 +1421,6 @@ FidelityPredictor FitBoundedStretchedModel(const FidelityFitRequest& request) {
   }
   result.reportsDrawMedian = constrained;
   result.parameterCIs = {{natural[0], 0.0}, {natural[1], 0.0}};
-  if (constrained) {
-    for (const double factor : {0.5, 2.0}) {
-      const BoundedFit alternative = FitWithCap(factor * capWidth);
-      if (std::isfinite(alternative.objective)) {
-        result.assumptionCurves.push_back(
-            BoundedCurve{
-                ideal,
-                tail,
-                origin,
-                held,
-                GetBoundedCoordinates(alternative.problem.capWidth, alternative.coordinates).natural});
-      }
-    }
-  }
   if (request.faultCounts.empty() || request.bootstrapDraws == 0) {
     return result;
   }
@@ -1228,7 +1460,7 @@ double GetCombinatorialFidelity(const BoundedCurve& curve, std::size_t k) {
   const double count = static_cast<double>(k);
   const double logHazard =
       -beta * curve.natural[0] + std::lgamma(count + 1.0) - std::lgamma(origin + 2.0) - std::lgamma(count - origin);
-  if (logHazard > std::log(745.0)) {
+  if (logHazard > std::log(EXP_UNDERFLOW_ARGUMENT)) {
     return curve.tail;
   }
   return std::clamp(curve.tail + (curve.ideal - curve.tail) * std::exp(-std::exp(logHazard)), 0.0, 1.0);
@@ -1264,7 +1496,7 @@ StrengthStrata PoolStrataAcrossStrengths(const std::vector<StrengthStrata>& stre
       const auto [mean, variance] = stats;
       const auto& [stratumRuns, constant] = dataSet.samples.at(k);
       const double floored =
-          std::max(variance, (stratumRuns > 0.0) ? 1.0 / (stratumRuns * stratumRuns) : FitVarianceFloor);
+          std::max(variance, (stratumRuns > 0.0) ? 1.0 / (stratumRuns * stratumRuns) : FIT_VARIANCE_FLOOR);
       weightedSums[k] += mean / floored;
       precisions[k] += 1.0 / floored;
       runs[k] += stratumRuns;
@@ -1342,19 +1574,16 @@ FidelityPredictor GetBoundedStretchedFidelityPredictor(const FidelityFitRequest&
     };
   };
   result.mean = WithMeasuredEdge(inner.mean);
-  for (auto& curve : result.assumptionCurves) {
-    curve = WithMeasuredEdge(curve);
-  }
   if (inner.sampleCount == 0) {
     return result;
   }
-  std::mt19937 rng(GetFitDrawSeed(request) ^ 0x5bd1e995U);
-  std::normal_distribution<double> unit(0.0, 1.0);
+  std::mt19937_64 rng(GetFitDrawSeed(request) ^ GUARANTEE_EDGE_SEED_SALT);
   auto edgeDraws = std::make_shared<std::vector<std::vector<double>>>();
   for (std::size_t draw = 0; draw < inner.sampleCount; ++draw) {
     std::vector<double> values(correctable + 1, ideal);
     for (std::size_t k = *failing; k <= correctable; ++k) {
-      values[k] = std::min(std::clamp(measured[k] + deviations[k] * unit(rng), 0.0, ideal), values[k - 1]);
+      values[k] =
+          std::min(std::clamp(measured[k] + deviations[k] * DrawStandardNormal(rng), 0.0, ideal), values[k - 1]);
     }
     edgeDraws->push_back(std::move(values));
   }
@@ -1398,7 +1627,7 @@ double GetFaultProbabilityScalingExponent(
       expectedFaultCount += faultCount * probability;
       probabilitySum += probability;
     }
-    if (!std::isfinite(expectedFaultCount) || std::abs(probabilitySum - 1.0) > 1e-8) {
+    if (!std::isfinite(expectedFaultCount) || std::abs(probabilitySum - 1.0) > FAULT_DISTRIBUTION_SUM_TOLERANCE) {
       throw std::runtime_error("GetFaultProbabilityScalingExponent: distribution must be normalized");
     }
     if (!(expectedFaultCount > 0.0)) {
@@ -1478,16 +1707,17 @@ double GetMinimumFitShift(std::optional<std::size_t> correctableFaultCount, doub
     return 0.0;
   }
   const double targetOrder = *correctableFaultCount + 1.0;
-  if (targetOrder * (1.0 - scalingExponent) <= 1e-3) {
+  if (targetOrder * (1.0 - scalingExponent) <= FAULT_ORDER_TOLERANCE) {
     return 0.0;
   }
   return std::max(0.0, std::ceil(targetOrder / scalingExponent) - targetOrder);
 }
 
 bool IsResolvedFidelityEndpoint(double mean, double variance, double confidenceLevel, double convergenceThreshold) {
-  // Inspect IEEE exponent bits because fast-math may assume std::isfinite is always true.
+  // Inspect the exponent bits of the IEEE 754 (Institute of Electrical and Electronics Engineers floating-point
+  // standard) encoding because fast-math may assume std::isfinite is always true.
   const auto IsFinite = [](double value) {
-    return (std::bit_cast<std::uint64_t>(value) & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL;
+    return (std::bit_cast<std::uint64_t>(value) & DOUBLE_EXPONENT_FIELD) != DOUBLE_EXPONENT_FIELD;
   };
   if (!IsFinite(mean) || mean < 0.0 || mean > 1.0 || !IsFinite(variance) || variance < 0.0) {
     return false;
@@ -1591,8 +1821,14 @@ std::vector<StrengthDependentPoint> FitStrengthDependentModel(
     throw std::invalid_argument(
         "FitStrengthDependentModel: needs a positive mean fault fraction and an observed stratum");
   }
-  const Eigen::Vector3d lower(-7.0, std::log(0.05), std::log(0.5));
-  const Eigen::Vector3d upper(-std::log(largestFraction), std::log(10.0 * locationCount), std::log(16.0));
+  const Eigen::Vector3d lower(
+      STRENGTH_DEPENDENT_MINIMUM_LOG_REAL_FRACTION_SCALE,
+      std::log(SMALLEST_DECAY_SCALE),
+      std::log(STRENGTH_DEPENDENT_MINIMUM_SHAPE));
+  const Eigen::Vector3d upper(
+      -std::log(largestFraction),
+      std::log(LARGEST_DECAY_SCALE_PER_LOCATION * locationCount),
+      std::log(LARGEST_DECAY_SHAPE));
 
   std::vector<double> logFactorial(largest + 1, 0.0);
   for (std::size_t k = 1; k <= largest; ++k) {
@@ -1672,20 +1908,18 @@ std::vector<StrengthDependentPoint> FitStrengthDependentModel(
   upperBounds.setcontent(3, upper.data());
   Eigen::Vector3d best = Eigen::Vector3d::Zero();
   double bestChiSquare = std::numeric_limits<double>::infinity();
-  for (const Eigen::Vector3d& start :
-       {Eigen::Vector3d(0.0, 0.0, 0.0),
-        Eigen::Vector3d(1.0, 1.0, 0.5),
-        Eigen::Vector3d(-1.0, 0.5, 1.0),
-        Eigen::Vector3d(2.0, 2.0, 0.0)}) {
-    const Eigen::Vector3d inside =
-        start.cwiseMax(lower + Eigen::Vector3d::Constant(1e-6)).cwiseMin(upper - Eigen::Vector3d::Constant(1e-6));
+  for (const std::array<double, 3>& startValues : STRENGTH_DEPENDENT_STARTS) {
+    const Eigen::Vector3d start(startValues[0], startValues[1], startValues[2]);
+    const Eigen::Vector3d inside = start.cwiseMax(lower + Eigen::Vector3d::Constant(STRENGTH_DEPENDENT_START_MARGIN))
+                                       .cwiseMin(upper - Eigen::Vector3d::Constant(STRENGTH_DEPENDENT_START_MARGIN));
     alglib::real_1d_array parameters;
     parameters.setcontent(3, inside.data());
     alglib::minlmstate state;
     alglib::minlmreport report;
-    alglib::minlmcreatev(static_cast<alglib::ae_int_t>(observationCount), parameters, 1e-6, state);
+    alglib::minlmcreatev(
+        static_cast<alglib::ae_int_t>(observationCount), parameters, STRENGTH_DEPENDENT_DIFFERENCE_STEP, state);
     alglib::minlmsetbc(state, lowerBounds, upperBounds);
-    alglib::minlmsetcond(state, 1e-10, 2000);
+    alglib::minlmsetcond(state, STRENGTH_DEPENDENT_STEP_TOLERANCE, STRENGTH_DEPENDENT_MAXIMUM_ITERATIONS);
     alglib::minlmoptimize(
         state,
         [](const alglib::real_1d_array& x, alglib::real_1d_array& fi, void* context) {
@@ -1708,10 +1942,8 @@ std::vector<StrengthDependentPoint> FitStrengthDependentModel(
     throw std::runtime_error("FitStrengthDependentModel: no optimizer start converged");
   }
 
-  std::size_t seed = 0x9e3779b97f4a7c15ULL;
-  const auto Mix = [&seed](double value) {
-    seed ^= std::hash<double>{}(value) + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
-  };
+  std::uint64_t seed = FNV1A_64_OFFSET_BASIS;
+  const auto Mix = [&seed](double value) { seed = HashFnv1a64Double(value, seed); };
   for (std::size_t strength = 0; strength < observations.size(); ++strength) {
     Mix(meanFractions[strength]);
     for (const auto& row : observations[strength]) {
@@ -1723,27 +1955,31 @@ std::vector<StrengthDependentPoint> FitStrengthDependentModel(
   Mix(ideal);
   Mix(tail);
   std::mt19937_64 rng(seed);
-  std::normal_distribution<double> unit(0.0, 1.0);
-  std::uniform_real_distribution<double> uniform(0.0, 1.0);
   Eigen::Vector3d current = best;
   double currentChiSquare = bestChiSquare;
-  Eigen::Vector3d step = Eigen::Vector3d::Constant(0.1);
+  Eigen::Vector3d step = Eigen::Vector3d::Constant(STRENGTH_DEPENDENT_INITIAL_STEP);
   std::vector<Eigen::Vector3d> recent;
   std::size_t accepted = 0;
   std::vector<Eigen::Vector3d> draws;
   const std::size_t total = STRENGTH_DEPENDENT_BURN_IN + STRENGTH_DEPENDENT_DRAWS * STRENGTH_DEPENDENT_THINNING;
   for (std::size_t iteration = 0; iteration < total; ++iteration) {
-    const Eigen::Vector3d proposal = current + step.cwiseProduct(Eigen::Vector3d(unit(rng), unit(rng), unit(rng)));
+    // Named draws fix their order; the evaluation order of constructor arguments differs between compilers.
+    const double firstStep = DrawStandardNormal(rng);
+    const double secondStep = DrawStandardNormal(rng);
+    const double thirdStep = DrawStandardNormal(rng);
+    const Eigen::Vector3d proposal = current + step.cwiseProduct(Eigen::Vector3d(firstStep, secondStep, thirdStep));
     const double proposalChiSquare = ChiSquare(proposal);
-    if (std::log(uniform(rng)) < -(proposalChiSquare - currentChiSquare) / 2.0) {
+    // 1 - u lies in (0, 1], so PortableLog never sees zero.
+    if (PortableLog(1.0 - DrawUnitInterval(rng)) < -(proposalChiSquare - currentChiSquare) / 2.0) {
       current = proposal;
       currentChiSquare = proposalChiSquare;
       ++accepted;
     }
     recent.push_back(current);
-    if (iteration < STRENGTH_DEPENDENT_BURN_IN && iteration % 100 == 99) {
-      const double rate = static_cast<double>(accepted) / 100.0;
-      step *= std::exp(rate - 0.3);
+    if (iteration < STRENGTH_DEPENDENT_BURN_IN &&
+        iteration % STRENGTH_DEPENDENT_TUNING_WINDOW == STRENGTH_DEPENDENT_TUNING_WINDOW - 1) {
+      const double rate = static_cast<double>(accepted) / static_cast<double>(STRENGTH_DEPENDENT_TUNING_WINDOW);
+      step *= std::exp(rate - STRENGTH_DEPENDENT_TARGET_ACCEPTANCE);
       Eigen::Vector3d average = Eigen::Vector3d::Zero();
       for (const auto& point : recent) {
         average += point;
@@ -1756,8 +1992,9 @@ std::vector<StrengthDependentPoint> FitStrengthDependentModel(
       spread = (spread / static_cast<double>(recent.size())).cwiseSqrt();
       for (int axis = 0; axis < 3; ++axis) {
         const double tuned =
-            ((spread[axis] > 0.0) ? 0.5 * step[axis] + 0.5 * 2.4 / std::sqrt(3.0) * spread[axis] : step[axis]);
-        step[axis] = std::clamp(tuned, 1e-3, 2.0);
+            ((spread[axis] > 0.0) ? 0.5 * step[axis] + 0.5 * METROPOLIS_OPTIMAL_SCALE / std::sqrt(3.0) * spread[axis]
+                                  : step[axis]);
+        step[axis] = std::clamp(tuned, STRENGTH_DEPENDENT_MINIMUM_STEP, STRENGTH_DEPENDENT_MAXIMUM_STEP);
       }
       accepted = 0;
       recent.clear();

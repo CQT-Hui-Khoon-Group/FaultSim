@@ -40,7 +40,8 @@
 ////////////////////////////////////////////////////////////
 TEST(StabilizerPreparedPerformance, RepeatedCircuitExecution) {
   for (const unsigned width : {5u, 20u, 35u}) {
-    const CircuitLayout layout = Random::GenerateRandomUniformCliffordCircuit(width, width * 2, true);
+    const CircuitLayout layout = Random::GenerateRandomUniformCliffordCircuit(
+        width, width * 2, true, DeriveSeed("StabilizerPreparedBenchmark|" + std::to_string(width)));
     StabilizerState initial(width, std::mt19937(9121));
     std::vector<QubitCoordinates> coordinates;
     for (unsigned q = 0; q < width; ++q) {
@@ -108,14 +109,14 @@ static std::size_t TestStabilizerPerformanceApproximateCircuitLayoutBytes(const 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Coerces a confidence-interval lower bound to a strictly positive finite value.
+/// @brief Coerces a confidence-interval (CI) lower bound to a strictly positive finite value.
 ///
 /// Gnuplot log-scaled plots require strictly positive y values; when variance is large relative to
-/// the mean, raw lower CIs can be non-positive and produce NaNs in log plots.
+/// the mean, raw lower CIs can be non-positive and produce not-a-number (NaN) values in log plots.
 ///
 /// @param lowerCI Raw lower confidence bound from normal approximation.
 /// @param mean Sample mean used as a scale reference when repairing non-finite or non-positive bounds.
-/// @param upperCI Raw upper CI; used to keep the adjusted lower edge below the upper edge when needed.
+/// @param upperCI Raw upper CI bound; used to keep the adjusted lower edge below the upper edge when needed.
 /// @return A finite strictly positive value suitable for gnuplot log axes.
 ////////////////////////////////////////////////////////////
 static double TestStabilizerPerformanceClampLowerForLogPlot(double lowerCI, double mean, double upperCI) {
@@ -135,6 +136,7 @@ static double TestStabilizerPerformanceClampLowerForLogPlot(double lowerCI, doub
 }
 
 ////////////////////////////////////////////////////////////
+/// @struct TestStabilizerPerformanceMeanAndCI
 /// @brief Sample mean, unbiased variance, and two-sided normal-approximation CI endpoints.
 ///
 /// Matches the aggregate benchmark statistics path used elsewhere in performance tests.
@@ -192,7 +194,7 @@ static TestStabilizerPerformanceMeanAndCI TestStabilizerPerformanceComputeMeanAn
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Benchmark the stabilizer simulator with random Clifford circuits
+/// @brief Benchmarks the stabilizer simulator with random Clifford circuits
 ///
 /// Tests qubit counts: 1, 5, 10, 50, 100
 /// For each qubit count:
@@ -203,8 +205,6 @@ static TestStabilizerPerformanceMeanAndCI TestStabilizerPerformanceComputeMeanAn
 ///   - Generates plot using gnuplot
 ////////////////////////////////////////////////////////////
 TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
-  ApplyTestPathRedirects();
-
   const bool verbose =
       ((std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) || (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr));
   // Qubit counts to test (large n: random n-qubit Cliffords produce many gates; memory grows quickly).
@@ -308,13 +308,6 @@ TEST(StabilizerPerformance, BenchmarkRandomCliffordCircuits) {
       std::cout << "  CircuitLayout memory (approx.): max " << maxCircuitBytes << " B among " << circuitsGenerated
                 << " generated circuits." << std::endl;
       std::cout << "  Completed " << allRuntimes.size() << " runs." << std::endl;
-    }
-
-    if (allRuntimes.empty()) {
-      if (verbose) {
-        std::cerr << "  Warning: No successful runs for " << numQubits << " qubits, skipping..." << std::endl;
-      }
-      continue;
     }
 
     TestStabilizerPerformanceMeanAndCI aggregate = TestStabilizerPerformanceComputeMeanAndCI(allRuntimes, zScore);

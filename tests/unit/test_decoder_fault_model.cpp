@@ -1,8 +1,8 @@
 ////////////////////////////////////////////////////////////
 /// @file test_decoder_fault_model.cpp
-/// @brief Equivalence and integration tests for fixed MWPM assumptions.
+/// @brief Equivalence and integration tests for the uniform minimum-weight perfect matching (MWPM) fault models.
 ///
-/// Compares full Clifford mixtures with compact priors, then checks joint
+/// Compares the full stabilizer-channel catalogue with its compact reduction, then checks joint
 /// detector/logical distributions and graphs using entangled calibration probes.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -16,23 +16,65 @@
 #include <Simulation/Encoding/ErrorCorrectionCodeBase.hpp>
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 #include <Simulation/Noise/Noise.hpp>
-#include <Simulation/Utility/Paths.hpp>
 #include <Simulation/Utility/Serialization.hpp>
 
 #include <Eigen/Eigenvalues>
 #include <cmath>
-#include <fstream>
 #include <gtest/gtest.h>
-#include <numeric>
 #include <test_paths.hpp>
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for a probability mass that sums to one up to rounding.
+////////////////////////////////////////////////////////////
+constexpr double MASS_ROUNDING_TOLERANCE = 2e-14;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance between quantities built from the full and from the compact uniform endpoint.
+////////////////////////////////////////////////////////////
+constexpr double COMPACT_ENDPOINT_TOLERANCE = 2e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance between circuit fault-outcome probabilities from the full and from the compact fault list.
+////////////////////////////////////////////////////////////
+constexpr double COMPACT_OUTCOME_TOLERANCE = 2e-11;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for mixture parameters and infidelities recovered by inverting the uniform mixture.
+////////////////////////////////////////////////////////////
+constexpr double MIXTURE_PARAMETER_TOLERANCE = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance between matching-edge weights from fault lists that differ only by rounding.
+////////////////////////////////////////////////////////////
+constexpr double EDGE_WEIGHT_TOLERANCE = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Projector-branch probability below which a calibration outcome is dropped.
+////////////////////////////////////////////////////////////
+constexpr double BRANCH_PROBABILITY_CUTOFF = 1e-14;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest norm counted as a real difference between two-qubit general and Pauli uniform mixtures.
+////////////////////////////////////////////////////////////
+constexpr double DISTINCT_PTM_THRESHOLD = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest norm counted as a nonzero nonunital column of the two-qubit compact uniform transfer matrix.
+////////////////////////////////////////////////////////////
+constexpr double NONUNITAL_COLUMN_THRESHOLD = 1e-5;
 
 ////////////////////////////////////////////////////////////
 /// @brief Builds the literal endpoint channel from operation priors.
 ///
 /// @param mode Uniform policy.
 /// @param arity Qubit count.
-/// @param full Use the complete catalogue oracle.
-/// @return Endpoint PTM.
+/// @param full Whether to use the complete catalogue oracle.
+/// @return Endpoint Pauli transfer matrix (PTM).
 ////////////////////////////////////////////////////////////
 static Eigen::MatrixXd UniformTestPtm(DecoderFaultModelMode mode, int arity, bool full) {
   const int dimension = 1 << (2 * arity);
@@ -45,14 +87,15 @@ static Eigen::MatrixXd UniformTestPtm(DecoderFaultModelMode mode, int arity, boo
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Reduction retains each reset and identity mass and matches both configured metrics.
+/// @brief Reduction keeps each reset probability and the full catalogue's endpoint channel, and the mixture parameter
+/// inverts both configured metrics.
 ////////////////////////////////////////////////////////////
 TEST(DecoderFaultModel, CatalogueReductionAndMetrics) {
   for (int arity : {1, 2}) {
     const int dimension = 1 << arity;
     const int count = ((arity == 1) ? 29 : 11549);
-    const auto full = DecoderUniformEndpoint(DecoderFaultModelMode::uniformGeneral, arity, true);
-    const auto compact = DecoderUniformEndpoint(DecoderFaultModelMode::uniformGeneral, arity);
+    const auto full = DecoderUniformEndpoint(DecoderFaultModelMode::UNIFORM_GENERAL, arity, true);
+    const auto compact = DecoderUniformEndpoint(DecoderFaultModelMode::UNIFORM_GENERAL, arity);
     ASSERT_EQ(full.size(), count + 1);
     ASSERT_EQ(compact.size(), (arity == 1) ? 10 : 46);
     for (const auto& [label, probability] : compact) {
@@ -60,51 +103,52 @@ TEST(DecoderFaultModel, CatalogueReductionAndMetrics) {
         EXPECT_DOUBLE_EQ(probability, full.at(label));
       }
     }
-    const auto original = UniformTestPtm(DecoderFaultModelMode::uniformGeneral, arity, true);
-    const auto reduced = UniformTestPtm(DecoderFaultModelMode::uniformGeneral, arity, false);
-    EXPECT_LT((original - reduced).cwiseAbs().maxCoeff(), 2e-12);
-    const auto pauli = UniformTestPtm(DecoderFaultModelMode::uniformPauli, arity, false);
+    const auto original = UniformTestPtm(DecoderFaultModelMode::UNIFORM_GENERAL, arity, true);
+    const auto reduced = UniformTestPtm(DecoderFaultModelMode::UNIFORM_GENERAL, arity, false);
+    EXPECT_LT((original - reduced).cwiseAbs().maxCoeff(), COMPACT_ENDPOINT_TOLERANCE);
+    const auto pauli = UniformTestPtm(DecoderFaultModelMode::UNIFORM_PAULI, arity, false);
     const Eigen::MatrixXd identity = Eigen::MatrixXd::Identity(reduced.rows(), reduced.cols());
     const auto matchedGeneral =
         (identity +
-         DecoderUniformMixtureParameter(DecoderFaultModelMode::uniformGeneral, arity, .05, "ChannelInfidelity(AVG)") *
+         DecoderUniformMixtureParameter(DecoderFaultModelMode::UNIFORM_GENERAL, arity, .05, "ChannelInfidelity(AVG)") *
              (reduced - identity))
             .eval();
     const auto matchedPauli =
         (identity +
-         DecoderUniformMixtureParameter(DecoderFaultModelMode::uniformPauli, arity, .05, "ChannelInfidelity(AVG)") *
+         DecoderUniformMixtureParameter(DecoderFaultModelMode::UNIFORM_PAULI, arity, .05, "ChannelInfidelity(AVG)") *
              (pauli - identity))
             .eval();
     if (arity == 1) {
-      EXPECT_LT((matchedGeneral - matchedPauli).norm(), 1e-12);
+      EXPECT_LT((matchedGeneral - matchedPauli).norm(), ROUNDING_TOLERANCE);
     } else {
-      EXPECT_GT((matchedGeneral - matchedPauli).norm(), 1e-6);
+      EXPECT_GT((matchedGeneral - matchedPauli).norm(), DISTINCT_PTM_THRESHOLD);
     }
     if (arity == 2) {
-      EXPECT_GT(reduced.block(1, 0, 15, 1).norm(), 1e-5);
+      EXPECT_GT(reduced.block(1, 0, 15, 1).norm(), NONUNITAL_COLUMN_THRESHOLD);
     }
-    for (auto mode : {DecoderFaultModelMode::uniformGeneral, DecoderFaultModelMode::uniformPauli}) {
+    for (auto mode : {DecoderFaultModelMode::UNIFORM_GENERAL, DecoderFaultModelMode::UNIFORM_PAULI}) {
       const auto ptm = UniformTestPtm(mode, arity, false);
       for (const std::string metric : {"ChannelInfidelity(AVG)", "ChannelInfidelity(WRST)"}) {
         const double endpoint =
             (metric.ends_with("(AVG)") ? (dimension * dimension - ptm.trace()) / (dimension * (dimension + 1.0))
                                        : CalculateChannelInfidelity(ptm));
         for (double q : {0.0, 1e-12, 1e-6, .001, .05, .4, 1.0}) {
-          EXPECT_NEAR(DecoderUniformMixtureParameter(mode, arity, q * endpoint, metric), q, 1e-9);
+          EXPECT_NEAR(
+              DecoderUniformMixtureParameter(mode, arity, q * endpoint, metric), q, MIXTURE_PARAMETER_TOLERANCE);
           const auto weights = DecoderUniformEndpoint(mode, arity);
           double mass = 1.0 - q;
           for (const auto& [label, weight] : weights) {
             EXPECT_GE(weight, 0.0);
             mass += q * weight;
           }
-          EXPECT_NEAR(mass, 1.0, 2e-14);
+          EXPECT_NEAR(mass, 1.0, MASS_ROUNDING_TOLERANCE);
           if (q == .4) {
             const Eigen::MatrixXd mixture = (1.0 - q) * Eigen::MatrixXd::Identity(ptm.rows(), ptm.cols()) + q * ptm;
             if (metric.ends_with("(WRST)")) {
-              EXPECT_NEAR(CalculateChannelInfidelity(mixture), q * endpoint, 1e-9);
+              EXPECT_NEAR(CalculateChannelInfidelity(mixture), q * endpoint, MIXTURE_PARAMETER_TOLERANCE);
             }
             Eigen::SelfAdjointEigenSolver<Eigen::MatrixXcd> spectrum(ConstructChoiFromPTM(mixture));
-            EXPECT_GT(spectrum.eigenvalues().minCoeff(), -1e-12);
+            EXPECT_GT(spectrum.eigenvalues().minCoeff(), -ROUNDING_TOLERANCE);
           }
         }
         EXPECT_THROW(DecoderUniformMixtureParameter(mode, arity, endpoint + .01, metric), std::invalid_argument);
@@ -121,11 +165,11 @@ TEST(DecoderFaultModel, CatalogueReductionAndMetrics) {
 ///
 /// @param arity Noisy register size; the reference register stays ideal.
 /// @param location Single localized site.
-/// @param full Enumerate the complete General catalogue.
+/// @param full Whether to enumerate the complete General catalogue.
 /// @return Tagged conditional calibration.
 ////////////////////////////////////////////////////////////
 static DecoderFaultCalibration BellProbeCalibration(int arity, const CircuitLocation& location, bool full) {
-  DecoderFaultCalibration result{DecoderFaultModelMode::uniformGeneral, {}, full};
+  DecoderFaultCalibration result{DecoderFaultModelMode::UNIFORM_GENERAL, {}, full};
   const auto paulis = GetOrderedPauliBasis(arity);
   const auto& matrices = GetStabilizerChannelPTMs(arity);
   std::vector<Eigen::MatrixXcd> projectors;
@@ -139,7 +183,7 @@ static DecoderFaultCalibration BellProbeCalibration(int arity, const CircuitLoca
     const auto choi = ConstructChoiFromPTM(matrices.at(label));
     for (std::size_t index = 0; index < projectors.size(); ++index) {
       const double probability = (choi * projectors[index]).trace().real();
-      if (probability < 1e-14) {
+      if (probability < BRANCH_PROBABILITY_CUTOFF) {
         continue;
       }
       FaultOutcome outcome;
@@ -196,14 +240,14 @@ TEST(DecoderFaultModel, BellDetectorGraphEquivalence) {
       const auto& second = b.front().outcomes[i];
       EXPECT_EQ(first.detectors, second.detectors);
       EXPECT_EQ(first.observables, second.observables);
-      EXPECT_NEAR(first.probability, second.probability, 2e-12);
+      EXPECT_NEAR(first.probability, second.probability, COMPACT_ENDPOINT_TOLERANCE);
       mass += first.probability;
     }
-    EXPECT_NEAR(mass, 1.0, 2e-12);
+    EXPECT_NEAR(mass, 1.0, COMPACT_ENDPOINT_TOLERANCE);
     MWPM original(full, noise);
     MWPM reduced(compact, noise);
     const int dimension = 1 << arity;
-    const auto endpoint = UniformTestPtm(DecoderFaultModelMode::uniformGeneral, arity, false);
+    const auto endpoint = UniformTestPtm(DecoderFaultModelMode::UNIFORM_GENERAL, arity, false);
     const double endpointInfidelity = (dimension * dimension - endpoint.trace()) / (dimension * (dimension + 1.0));
     for (double target : {.001, endpointInfidelity}) {
       noise.localization().UpdateNoiseParameter(target, 0);
@@ -230,7 +274,7 @@ TEST(DecoderFaultModel, BellDetectorGraphEquivalence) {
         for (std::size_t i = 0; i < left.edges.size(); ++i) {
           EXPECT_EQ(left.edges[i].first, right.edges[i].first);
           EXPECT_EQ(left.edges[i].second, right.edges[i].second);
-          EXPECT_NEAR(left.edges[i].weight, right.edges[i].weight, 1e-9);
+          EXPECT_NEAR(left.edges[i].weight, right.edges[i].weight, EDGE_WEIGHT_TOLERANCE);
           EXPECT_EQ(left.edges[i].selected, right.edges[i].selected);
           EXPECT_EQ(left.edges[i].operationLabels, right.edges[i].operationLabels);
           EXPECT_EQ(left.edges[i].syntheticBoundary, right.edges[i].syntheticBoundary);
@@ -257,7 +301,7 @@ TEST(DecoderFaultModel, BellDetectorGraphEquivalence) {
       ASSERT_EQ(left.edges.size(), 1);
       ASSERT_EQ(right.edges.size(), 1);
       EXPECT_LT(left.edges.front().weight, 0.0);
-      EXPECT_NEAR(left.edges.front().weight, right.edges.front().weight, 1e-9);
+      EXPECT_NEAR(left.edges.front().weight, right.edges.front().weight, EDGE_WEIGHT_TOLERANCE);
       EXPECT_EQ(left.edges.front().selected, right.edges.front().selected);
     }
     noise.localization().UpdateNoiseParameter(.0001, 0);
@@ -323,7 +367,7 @@ TEST(DecoderFaultModel, HeterogeneousLocalMetrics) {
   noise.localization().Initialize(encoding, noise);
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
   ASSERT_EQ(schedule.size(), 2);
-  for (auto mode : {DecoderFaultModelMode::uniformGeneral, DecoderFaultModelMode::uniformPauli}) {
+  for (auto mode : {DecoderFaultModelMode::UNIFORM_GENERAL, DecoderFaultModelMode::UNIFORM_PAULI}) {
     DecoderFaultCalibration calibration{mode, {}};
     std::vector<double> probabilities;
     double totalMass = 0.0;
@@ -356,7 +400,7 @@ TEST(DecoderFaultModel, HeterogeneousLocalMetrics) {
     for (const auto& edge : diagnostic.edges) {
       const auto site = diagnostic.detectors.at(edge.first).begin()->first.front();
       const double probability = probabilities.at(site) / totalMass;
-      EXPECT_NEAR(edge.weight, std::log((1.0 - probability) / probability), 1e-12);
+      EXPECT_NEAR(edge.weight, std::log((1.0 - probability) / probability), ROUNDING_TOLERANCE);
     }
     auto incomplete = calibration;
     incomplete.events.pop_back();
@@ -365,9 +409,10 @@ TEST(DecoderFaultModel, HeterogeneousLocalMetrics) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Aggregate memory contexts retain all uniform mode keys through lazy creation and refresh.
+/// @brief Aggregate and cross-readout memory runs return accepted trials for all three MWPM modes: six contexts for
+/// Memory(AVG) and one for Memory(+X|-Y).
 ////////////////////////////////////////////////////////////
-TEST(DecoderFaultModel, SixStateLazyContextsAndCrossReadout) {
+TEST(DecoderFaultModel, AggregateAndCrossReadoutContextsForAllModes) {
   for (const std::string scheme :
        {"RepetitionCode(X|3)", "RepetitionCode(Z|3)", "SteaneCode(1|1)", "RotatedSurfaceCode(3)"}) {
     for (const std::string context : {"Memory(AVG)", "Memory(+X|-Y)"}) {
@@ -396,7 +441,7 @@ TEST(DecoderFaultModel, SixStateLazyContextsAndCrossReadout) {
 ////////////////////////////////////////////////////////////
 TEST(DecoderFaultModel, EncodedLiteralCatalogueEquivalence) {
   for (int arity : {1, 2}) {
-    for (auto placement : {NoisePlacement::before, NoisePlacement::after}) {
+    for (auto placement : {NoisePlacement::BEFORE, NoisePlacement::AFTER}) {
       for (char axis : {'X', 'Y', 'Z'}) {
         for (bool positive : {false, true}) {
           for (char measured : {axis, (axis == 'X') ? 'Y' : 'X'}) {
@@ -425,15 +470,15 @@ TEST(DecoderFaultModel, EncodedLiteralCatalogueEquivalence) {
             });
             ASSERT_NE(site, schedule.end());
             const auto siteIndex = static_cast<std::size_t>(std::distance(schedule.begin(), site));
-            DecoderFaultCalibration full{DecoderFaultModelMode::uniformGeneral, {}, true};
-            DecoderFaultCalibration reduced{DecoderFaultModelMode::uniformGeneral, {}, false};
+            DecoderFaultCalibration full{DecoderFaultModelMode::UNIFORM_GENERAL, {}, true};
+            DecoderFaultCalibration reduced{DecoderFaultModelMode::UNIFORM_GENERAL, {}, false};
             const auto compact = DecoderUniformEndpoint(reduced.mode, arity);
             const auto& labels = GetSerializedFaultOperationLabelIndexMap();
             for (const auto& [label, weight] : DecoderUniformEndpoint(full.mode, arity, true)) {
               SampledFaultConfiguration configuration;
               auto& cycle = configuration[site->first.cycleIndex];
               auto& slot =
-                  ((noise.localization().GetEncodedLocalizedNoisePlacement(siteIndex) == NoisePlacement::before)
+                  ((noise.localization().GetEncodedLocalizedNoisePlacement(siteIndex) == NoisePlacement::BEFORE)
                        ? cycle.first
                        : cycle.second);
               slot.first.push_back(siteIndex);
@@ -454,7 +499,10 @@ TEST(DecoderFaultModel, EncodedLiteralCatalogueEquivalence) {
             for (std::size_t i = 0; i < first.front().outcomes.size(); ++i) {
               EXPECT_EQ(first.front().outcomes[i].detectors, second.front().outcomes[i].detectors);
               EXPECT_EQ(first.front().outcomes[i].observables, second.front().outcomes[i].observables);
-              EXPECT_NEAR(first.front().outcomes[i].probability, second.front().outcomes[i].probability, 2e-11);
+              EXPECT_NEAR(
+                  first.front().outcomes[i].probability,
+                  second.front().outcomes[i].probability,
+                  COMPACT_OUTCOME_TOLERANCE);
             }
           }
         }

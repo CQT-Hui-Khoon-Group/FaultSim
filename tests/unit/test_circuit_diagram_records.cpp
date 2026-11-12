@@ -4,7 +4,7 @@
 ///
 /// Exercises compressed-frame indexes, record counts and deterministic sampling.
 /// Quota tests cover independent accepted/rejected budgets, repeated stratum
-/// selection, exhausted sources and index corruption or publication failure.
+/// selection and exhausted sources; record tests cover index corruption and an unwritable index.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -23,6 +23,12 @@
 #include <sstream>
 #include <test_paths.hpp>
 #include <zstd.h>
+
+////////////////////////////////////////////////////////////
+/// @brief Permitted deviation, about five binomial standard deviations, of a stratum's count over 20,000 draws from
+///        10,000.
+////////////////////////////////////////////////////////////
+constexpr double STRATUM_COUNT_TOLERANCE = 350.0;
 
 ////////////////////////////////////////////////////////////
 /// @brief Each source receives its own context budget, with repeated selection of the same stratum.
@@ -59,11 +65,12 @@ TEST(DiagramQuotaTest, UniformStrataForIndependentSources) {
       first[source] += quotas[0][source];
     }
   }
-  EXPECT_NEAR(first[0], 10000, 350);
-  EXPECT_NEAR(first[1], 10000, 350);
+  EXPECT_NEAR(first[0], 10000, STRATUM_COUNT_TOLERANCE);
+  EXPECT_NEAR(first[1], 10000, STRATUM_COUNT_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
+/// @class DiagramRecordsTest
 /// @brief Owns isolated saved-record fixtures and restores logging after each test.
 ////////////////////////////////////////////////////////////
 class DiagramRecordsTest : public testing::Test {
@@ -370,13 +377,14 @@ TEST_F(DiagramRecordsTest, MalformedAndChecksumDamagedIndexesAreRebuilt) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Rejects truncated source data despite a previously valid index.
+/// @brief A cut-short final frame is ignored: selection uses only the complete first frame, not the old index.
 ////////////////////////////////////////////////////////////
-TEST_F(DiagramRecordsTest, TruncatedDataStillThrowsInsteadOfUsingOldCache) {
+TEST_F(DiagramRecordsTest, TruncatedFinalFrameIsIgnoredInsteadOfUsingOldCache) {
   Write({4, 8});
   ASSERT_EQ(Select(2).size(), 2U);
   std::filesystem::resize_file(file, std::filesystem::file_size(file) - 1);
-  EXPECT_THROW(Select(2), std::runtime_error);
+  EXPECT_EQ(Select(2).size(), 2U);
+  EXPECT_EQ(CountDiagramRecords(file, false), 4U);
 }
 
 ////////////////////////////////////////////////////////////

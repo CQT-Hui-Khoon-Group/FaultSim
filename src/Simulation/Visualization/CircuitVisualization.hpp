@@ -1,12 +1,13 @@
 ////////////////////////////////////////////////////////////
 /// @file CircuitVisualization.hpp
-/// @brief Circuit diagram layout, shared artwork, and spacetime figure/model export.
+/// @brief Circuit page composition, shared artwork, and spacetime figure/model export.
 ///
-/// Lays out conceptual and recorded circuits, builds reusable vector artwork,
-/// and assembles paginated PDFs. Native composition handles supported drawing
-/// commands while LaTeX renders symbols and complete fallback pages when needed.
-/// Compiled spacetime boundaries share one display mesh for PDF/PNG figures and
-/// self-contained USDA models, including ideal experiment endpoints.
+/// Builds conceptual noise labels and reusable vector artwork, and assembles
+/// generated circuit pages into paginated Portable Document Format (PDF) files. Native composition handles
+/// supported drawing commands while LaTeX renders symbols and complete fallback pages when needed.
+/// Compiled spacetime boundaries share one display mesh for PDF and Portable Network Graphics (PNG) figures and
+/// self-contained Universal Scene Description (USD) models in its text format (USDA),
+/// including ideal experiment endpoints.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -56,6 +57,15 @@ class Noise;
 struct CircuitDiagramDescription;
 
 ////////////////////////////////////////////////////////////
+/// @brief Opening line of every generated circuit picture, without its line feed.
+///
+/// The direct compositor accepts only pages that start with this coordinate system.
+////////////////////////////////////////////////////////////
+inline const std::string CIRCUIT_PICTURE_START =
+    "\\begin{tikzpicture}[x=1.1cm,y=-0.95cm,every node/.style={font=\\scriptsize,text=fsForeground},draw=fsForeground]";
+
+////////////////////////////////////////////////////////////
+/// @struct CircuitSpacetimeDefect
 /// @brief One boundary surface or twist worldline of a compiled spacetime schedule.
 ///
 /// Coordinates are physical layout x/y and physical circuit cycle. X/Z name the
@@ -118,8 +128,17 @@ void RebuildCircuitSpacetimeTwists(std::vector<CircuitSpacetimeDefect>& defects)
 /// windows or translucent ideal faces. Physical timing is preserved in normalized display
 /// units; empty input creates no files. Called by visualization only.
 ///
+/// Red X and blue Z sheets mark the detection-event parity each boundary absorbs, independently of the adjacent
+/// check's Pauli letter; magenta tubes follow twists and X/Z sheet junctions; yellow sheets mark H domain walls; a
+/// gray cap is a joint fidelity projector with mixed local axes. Ideal preparation and readout faces are
+/// translucent, while the memory body stays solid even under code-capacity noise. Ideal Y endpoints use diagonal
+/// twist pairing, a half domain wall and a mixed X/Z cap within the recorded ideal interval. Edges are measured in
+/// units of d spatially and d reference rounds temporally, one reference round being eight physical cycles. The
+/// view summarizes compiled stages, not individual detector trajectories. Supported macOS versions open the USDA
+/// model in Preview.
+///
 /// @param description Experiment boundaries, normalization, identifiers and endpoint policies.
-/// @param prefix Output path without extension; parent directory must exist.
+/// @param prefix Output path without extension; missing parent directories are created.
 /// @param darkMode Whether PDF/PNG use a dark background; USDA has no page background.
 /// @throws std::invalid_argument If a defect has an unsupported type or invalid vertices.
 /// @throws std::runtime_error If rendering or artifact publication fails.
@@ -130,6 +149,7 @@ void RenderCircuitSpacetime(
     bool darkMode);
 
 ////////////////////////////////////////////////////////////
+/// @struct CircuitSpacetimeTriangle
 /// @brief Camera-independent triangle shared by static and interactive exports.
 ///
 /// Coordinates are divided by code distance; time is additionally divided by
@@ -156,7 +176,7 @@ struct CircuitSpacetimeTriangle {
 /// @brief Builds windowed faces, perimeter outlines and twist tubes without a camera.
 ///
 /// Windows use equal perpendicular insets in distance-normalized model space,
-/// including on sloped faces. Narrow faces remain solid. Purple twist tubes are
+/// including on sloped faces. Narrow faces remain solid. Magenta twist tubes are
 /// wider than ordinary perimeter outlines in both figure and native-model export.
 /// Circular twist tubes meet at same-radius spherical joins, including across
 /// separate defect records; native exports interpolate their radial normals.
@@ -172,12 +192,13 @@ std::vector<CircuitSpacetimeTriangle> BuildCircuitSpacetimeMesh(const CircuitDia
 ////////////////////////////////////////////////////////////
 /// @brief Splits intersecting triangles and orders them back to front for vector drawing.
 ///
-/// Binary space partitioning handles crossing faces that centroid sorting cannot.
+/// Binary space partitioning splits crossing faces so every fragment has a consistent back-to-front order.
 /// Coplanar input order is retained and degenerate triangles are omitted.
 ///
 /// @param mesh Camera-independent triangles.
 /// @param viewDirection Direction toward the orthographic viewer.
 /// @return Ordered and potentially split triangles, retaining their colors.
+/// @throws std::invalid_argument If @p viewDirection is not finite or is zero, or a triangle is not finite.
 ////////////////////////////////////////////////////////////
 std::vector<CircuitSpacetimeTriangle> GetCircuitSpacetimeDrawOrder(
     const std::vector<CircuitSpacetimeTriangle>& mesh,
@@ -199,11 +220,6 @@ void WriteCircuitSpacetimeUsd(
     const std::filesystem::path& path);
 
 ////////////////////////////////////////////////////////////
-/// @brief One column of LaTeX cell strings in a Quantikz matrix; one entry per wire row.
-////////////////////////////////////////////////////////////
-using Column = std::vector<std::string>;
-
-////////////////////////////////////////////////////////////
 /// @brief Owns imported PDF documents for the duration of a rendering job.
 ////////////////////////////////////////////////////////////
 using NativeCircuitPdfDocument = std::unique_ptr<PopplerDocument, decltype(&g_object_unref)>;
@@ -219,6 +235,7 @@ using NativeCircuitPdfSurface = std::unique_ptr<cairo_surface_t, decltype(&cairo
 using NativeCircuitPdfContext = std::unique_ptr<cairo_t, decltype(&cairo_destroy)>;
 
 ////////////////////////////////////////////////////////////
+/// @struct NativeCircuitPdfAtlas
 /// @brief Immutable atlas bytes and TeX measurements shared by cached artwork.
 ///
 /// Sharing bytes keeps Cairo drawing state job-local.
@@ -236,6 +253,7 @@ struct NativeCircuitPdfAtlas {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct NativeCircuitPdfCachedArtwork
 /// @brief Identifies a symbol or complete fallback page within a shared atlas.
 ////////////////////////////////////////////////////////////
 struct NativeCircuitPdfCachedArtwork {
@@ -256,22 +274,6 @@ struct NativeCircuitPdfCachedArtwork {
 };
 
 ////////////////////////////////////////////////////////////
-/// @enum CircuitDiagramMode
-/// @brief Diagram mode for ExportCircuitDiagram.
-////////////////////////////////////////////////////////////
-enum class CircuitDiagramMode {
-  ////////////////////////////////////////////////////////////
-  /// Draw the encoded circuit with optional conceptual noise-site annotations.
-  ////////////////////////////////////////////////////////////
-  Conceptual,
-
-  ////////////////////////////////////////////////////////////
-  /// Draw supplied circuit batches and inserted faults, without measurement outcomes or conditional recovery.
-  ////////////////////////////////////////////////////////////
-  FaultTrial
-};
-
-////////////////////////////////////////////////////////////
 /// @struct ConceptualNoiseSite
 /// @brief One placement-aware conceptual noise annotation.
 ////////////////////////////////////////////////////////////
@@ -289,69 +291,15 @@ struct ConceptualNoiseSite {
     ////////////////////////////////////////////////////////////
     /// @brief Resolved placement relative to the ideal operation.
     ////////////////////////////////////////////////////////////
-    NoisePlacement placement = NoisePlacement::after;
+    NoisePlacement placement = NoisePlacement::AFTER;
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Parameters for ExportCircuitDiagram; callers supply output path(s).
-///
-/// Bundles the circuit data, export mode, optional fault sample, and conceptual
-/// noise labels needed to render a standalone Quantikz diagram.
-////////////////////////////////////////////////////////////
-struct CircuitDiagramExportParams {
-    ////////////////////////////////////////////////////////////
-    /// @brief Destination `.tex` file.
-    ////////////////////////////////////////////////////////////
-    std::filesystem::path outputTex;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Diagram rendering mode.
-    ////////////////////////////////////////////////////////////
-    CircuitDiagramMode mode = CircuitDiagramMode::Conceptual;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Whether to run `pdflatex` after writing the `.tex` file.
-    ////////////////////////////////////////////////////////////
-    bool tryCompilePdf = true;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Whether figures use black backgrounds and light neutral foregrounds.
-    ///
-    /// Colored series and highlights retain their colors; defaults to false.
-    ////////////////////////////////////////////////////////////
-    bool darkMode = false;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Encoded circuit batches, matching `EncodingBase::encodedCircuit`.
-    ////////////////////////////////////////////////////////////
-    const std::vector<std::vector<CircuitLayout>>* encodedCircuit = nullptr;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Ordered first arguments passed to successive simulator `Evolve` calls.
-    ////////////////////////////////////////////////////////////
-    std::vector<std::vector<CircuitLayout>> evolveBatches;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Fault map used when rendering one sampled trial.
-    ////////////////////////////////////////////////////////////
-    const SampledFaultConfiguration* faultConfiguration = nullptr;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Encoded localization schedule used for fault-trial labels.
-    ////////////////////////////////////////////////////////////
-    const std::vector<std::pair<CircuitLocation, uint8_t>>* encodedLocalizedSchedule = nullptr;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Optional conceptual noise labels keyed by circuit location.
-    ////////////////////////////////////////////////////////////
-    std::vector<ConceptualNoiseSite> conceptualNoiseSites;
-};
-
-////////////////////////////////////////////////////////////
+/// @struct QubitWireOrderLess
 /// @brief Strict weak ordering for diagram wire rows: higher-dimensional coordinates first,
 ///        then ascending coordinate values compared from the rightmost index to the leftmost.
 ///
-/// Used as the ordering predicate for the wire map so diagram exports remain
+/// Used as the ordering predicate for diagram wire sets so circuit pages remain
 /// deterministic across runs.
 ////////////////////////////////////////////////////////////
 struct QubitWireOrderLess {
@@ -363,45 +311,6 @@ struct QubitWireOrderLess {
     /// @return True if @p a should appear before @p b.
     ////////////////////////////////////////////////////////////
     bool operator()(const QubitCoordinates& a, const QubitCoordinates& b) const;
-};
-
-////////////////////////////////////////////////////////////
-/// @brief Resolved placement of an ideal-circuit gate within one Quantikz matrix column.
-///
-/// Two-qubit gates record both wire rows in `rowA`/`rowB`; single-qubit gates set both to
-/// the same wire. `spanMin`/`spanMax` capture the inclusive vertical span used during column
-/// packing to detect crossing controls/targets.
-////////////////////////////////////////////////////////////
-struct IdealPlacedOperation {
-    ////////////////////////////////////////////////////////////
-    /// @brief Operation label to render in the cell.
-    ////////////////////////////////////////////////////////////
-    std::string op;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief First wire row occupied by the operation.
-    ////////////////////////////////////////////////////////////
-    std::size_t rowA = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Second wire row for two-qubit operations, or `rowA` for one-qubit operations.
-    ////////////////////////////////////////////////////////////
-    std::size_t rowB = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Minimum occupied wire row in the operation's vertical span.
-    ////////////////////////////////////////////////////////////
-    std::size_t spanMin = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Maximum occupied wire row in the operation's vertical span.
-    ////////////////////////////////////////////////////////////
-    std::size_t spanMax = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Whether the operation spans two qubits.
-    ////////////////////////////////////////////////////////////
-    bool isTwoQubit = false;
 };
 
 ////////////////////////////////////////////////////////////
@@ -418,62 +327,6 @@ struct IdealPlacedOperation {
 std::vector<ConceptualNoiseSite> BuildConceptualNoiseSites(const Noise& noise);
 
 ////////////////////////////////////////////////////////////
-/// @brief Builds ordered Evolve batch list for ErrorCorrectionCodeBase style runs.
-///
-/// @param encoded Full encoded circuit for one unique layout index.
-/// @param noisyObservables Whether the last segment is observable-only Evolve.
-/// @return All encoded segments in their original order, with parallel layouts retained.
-////////////////////////////////////////////////////////////
-std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesErrorCorrectionCodeBase(
-    const std::vector<std::vector<CircuitLayout>>& encoded,
-    bool noisyObservables);
-
-////////////////////////////////////////////////////////////
-/// @brief Builds ordered Evolve batch list for None encoding (first parallel layout per segment).
-///
-/// @param encoded Full encoded circuit for one unique layout index.
-/// @param noisyInitalization Whether the first segment is noisy initialization.
-/// @param noisyObservables Whether the last segment is noisy observables.
-/// @return Vector of single-layout batches as in None::Run.
-////////////////////////////////////////////////////////////
-std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesNone(
-    const std::vector<std::vector<CircuitLayout>>& encoded,
-    bool noisyInitalization,
-    bool noisyObservables);
-
-////////////////////////////////////////////////////////////
-/// @brief Nominal CliNR Evolve batches (init + per-round bell/clifford/stab/tele/swap), no correction replay.
-///
-/// Matches the main-line block order, omitting rejection retries, conditional corrections,
-/// and trailing observable blocks. Each consumed segment must contain a layout.
-///
-/// @param encoded Full encoded circuit for one unique layout index.
-/// @param noisyInitalization Whether the first block is initialization.
-/// @param numSubcircuits Number of CliNR subcircuit rounds.
-/// @param swapCircuit Swap circuit appended after each round (same as encodedSwapCircuits entry).
-/// @return Ordered Evolve batch list.
-////////////////////////////////////////////////////////////
-std::vector<std::vector<CircuitLayout>> BuildEvolveBatchesCliNR(
-    const std::vector<std::vector<CircuitLayout>>& encoded,
-    bool noisyInitalization,
-    std::size_t numSubcircuits,
-    const CircuitLayout& swapCircuit);
-
-////////////////////////////////////////////////////////////
-/// @brief Writes a standalone Quantikz LaTeX file and optionally compiles to PDF.
-///
-/// Caller supplies outputTex; no RESULTS_PATH or LOGGING_PATH logic here.
-/// FaultTrial mode exports whenever the caller supplies valid parameters (not gated on Verbose()).
-/// Supplied layouts and faults contain no measurement outcomes; use RenderCircuitTrace() for recorded execution.
-/// Returns without writing if the encoded-circuit pointer is null, no batches/wires are
-/// available, or the output stream cannot be opened. Fault-trial mode requires explicit
-/// evolve batches and a compatible localization schedule for any supplied faults.
-///
-/// @param params Export mode, paths, circuit data, fault map, and evolve batches.
-////////////////////////////////////////////////////////////
-void ExportCircuitDiagram(const CircuitDiagramExportParams& params);
-
-////////////////////////////////////////////////////////////
 /// @brief Escapes minimal LaTeX special characters in a label string.
 ///
 /// @param s Raw label text (may contain LaTeX special characters).
@@ -483,222 +336,12 @@ void ExportCircuitDiagram(const CircuitDiagramExportParams& params);
 std::string EscapeLatex(const std::string& s);
 
 ////////////////////////////////////////////////////////////
-/// @brief Formats qubit coordinates as a parenthesized, comma-separated wire label.
-///
-/// @param q Coordinate tuple identifying a wire.
-/// @return LaTeX math-mode string such as `$(1,2)$`.
-////////////////////////////////////////////////////////////
-std::string QubitLabel(const QubitCoordinates& q);
-
-////////////////////////////////////////////////////////////
-/// @brief Collects all qubit coordinates referenced in evolve batches, ordered for diagram rows.
-///
-/// @param batches Ordered list of Evolve argument batches.
-/// @return Unique qubit coordinates ordered by `QubitWireOrderLess` (top-to-bottom in the diagram).
-////////////////////////////////////////////////////////////
-std::vector<QubitCoordinates> CollectSortedQubits(const std::vector<std::vector<CircuitLayout>>& batches);
-
-////////////////////////////////////////////////////////////
-/// @brief Maps qubit coordinates to row index in the diagram.
-///
-/// @param sorted Wires in display order.
-/// @return Lookup from qubit coordinates to zero-based diagram row.
-////////////////////////////////////////////////////////////
-std::map<QubitCoordinates, std::size_t> WireRowMap(const std::vector<QubitCoordinates>& sorted);
-
-////////////////////////////////////////////////////////////
-/// @brief Merges instruction cycles at depth `depth` across parallel layouts in one batch.
-///
-/// @param batch Parallel layouts that share a single Evolve invocation.
-/// @param depth Cycle index within each layout to merge.
-/// @return Aggregated cycle whose qubit lists concatenate matching ops across layouts.
-////////////////////////////////////////////////////////////
-InstructionCycle MergeAtDepth(const std::vector<CircuitLayout>& batch, std::size_t depth);
-
-////////////////////////////////////////////////////////////
 /// @brief Maximum depth across layouts in a batch.
 ///
 /// @param batch Parallel layouts in one Evolve invocation.
 /// @return Largest `layout.size()` across `batch` (0 when empty).
 ////////////////////////////////////////////////////////////
 std::size_t MaxDepth(const std::vector<CircuitLayout>& batch);
-
-////////////////////////////////////////////////////////////
-/// @brief Estimates visible label characters by stripping basic LaTeX command syntax.
-///
-/// Used to size Quantikz nodes proportionally to their rendered text width. LaTeX commands
-/// (`\foo`), grouping braces, and sub/superscript markers do not count toward visible width.
-///
-/// @param s LaTeX label content (math-mode body).
-/// @return Approximate count of visible characters (always at least 1).
-////////////////////////////////////////////////////////////
-int ApproximateVisibleLatexChars(const std::string& s);
-
-////////////////////////////////////////////////////////////
-/// @brief Builds Quantikz `\gate` prefix with data-driven width to prevent text overflow.
-///
-/// @param label Visible LaTeX label whose text width informs the cell width.
-/// @param styleName Optional Quantikz style name (empty leaves the default style).
-/// @param baseWidthEm Minimum cell width in `em` units.
-/// @param heightEm Cell height in `em` units.
-/// @return The opening `\gate[...][w em][h em]` token (caller appends the body).
-////////////////////////////////////////////////////////////
-std::string GatePrefixWithAdaptiveWidth(
-    const std::string& label,
-    const std::string& styleName,
-    double baseWidthEm,
-    double heightEm);
-
-////////////////////////////////////////////////////////////
-/// @brief Returns the math-mode body used to render an ideal gate name (escaped where needed).
-///
-/// @param op Operation name from the circuit cycle (e.g. `"H"`, `"CNOT"`, `"Mx"`).
-/// @return LaTeX body suitable to wrap inside a Quantikz `\gate{...}`.
-////////////////////////////////////////////////////////////
-std::string IdealGateBody(const std::string& op);
-
-////////////////////////////////////////////////////////////
-/// @brief Builds one diagram column of fault operations for a given noisy index and slot.
-///
-/// @param noisyIdx Accumulated cycle index across the supplied evolve batches.
-/// @param slot 0 for before-cycle faults; any other value selects after-cycle faults.
-/// @param faults Sampled fault configuration to render.
-/// @param encodedLocalizedSchedule Localization schedule used to recover operation locations;
-///        stored schedule and label indices must be valid.
-/// @param wireRow Lookup from qubit coordinates to diagram row.
-/// @param numWires Number of wires in the diagram (column height).
-/// @return One Quantikz column populated with fault gate cells; quiet wires elsewhere.
-////////////////////////////////////////////////////////////
-Column MakeFaultColumn(
-    std::uint64_t noisyIdx,
-    int slot,
-    const SampledFaultConfiguration& faults,
-    const std::vector<std::pair<CircuitLocation, uint8_t>>& encodedLocalizedSchedule,
-    const std::map<QubitCoordinates, std::size_t>& wireRow,
-    std::size_t numWires);
-
-////////////////////////////////////////////////////////////
-/// @brief Resolves an `InstructionCycle` into placement-ready `IdealPlacedOperation` records.
-///
-/// Two-qubit operations are split into pairs and skipped when either endpoint is missing
-/// from `wireRow`. Operations are emitted in deterministic op-name order.
-///
-/// @param cycle Single circuit cycle (op -> qubit list).
-/// @param wireRow Lookup from qubit coordinates to diagram row.
-/// @return Flat list of placements; empty when the cycle is empty or all qubits are unmapped.
-////////////////////////////////////////////////////////////
-std::vector<IdealPlacedOperation> FlattenCycleOperations(
-    const InstructionCycle& cycle,
-    const std::map<QubitCoordinates, std::size_t>& wireRow);
-
-////////////////////////////////////////////////////////////
-/// @brief True when inclusive ranges `[loA,hiA]` and `[loB,hiB]` overlap.
-///
-/// @param loA Low bound of range A.
-/// @param hiA High bound of range A.
-/// @param loB Low bound of range B.
-/// @param hiB High bound of range B.
-/// @return True when the two inclusive integer ranges share at least one value.
-////////////////////////////////////////////////////////////
-bool OverlapsRange(std::size_t loA, std::size_t hiA, std::size_t loB, std::size_t hiB);
-
-////////////////////////////////////////////////////////////
-/// @brief Determines whether `gate` can be placed in a partially packed column without conflict.
-///
-/// Conflict rules: rows already occupied are unavailable; two-qubit spans must not overlap;
-/// a single-qubit gate cannot land inside another two-qubit span (and vice versa).
-///
-/// @param gate Candidate placement.
-/// @param columnOps Existing placements in the column under consideration.
-/// @param occupiedRows Bitmap (size = numWires) of rows already used in this column.
-/// @return True when `gate` may be added without disturbing existing entries.
-////////////////////////////////////////////////////////////
-bool CanPlaceWithoutConflict(
-    const IdealPlacedOperation& gate,
-    const std::vector<IdealPlacedOperation>& columnOps,
-    const std::vector<char>& occupiedRows);
-
-////////////////////////////////////////////////////////////
-/// @brief Renders a packed list of placements into one Quantikz matrix column.
-///
-/// Recognises CNOT/CX, SWAP, CY, CZ as connector-bearing gates; falls back to labelled boxes
-/// for other two-qubit ops. Single-qubit gates render as labelled boxes on `rowA`.
-///
-/// @param columnOps Placements to render in this column (pre-checked for conflicts).
-/// @param numWires Number of wires (column height).
-/// @return One column of Quantikz cell strings (`\qw ` on unused rows).
-////////////////////////////////////////////////////////////
-Column RenderIdealColumn(const std::vector<IdealPlacedOperation>& columnOps, std::size_t numWires);
-
-////////////////////////////////////////////////////////////
-/// @brief Greedy-packs the gates of one cycle into one or more matrix columns.
-///
-/// Each gate goes into the first existing column that has no conflict; otherwise a new column
-/// opens. Empty cycles yield a single quiet-wire column so timeline indexing stays aligned.
-///
-/// @param cycle Single circuit cycle (op -> qubit list).
-/// @param wireRow Lookup from qubit coordinates to diagram row.
-/// @param numWires Number of wires (column height).
-/// @return One or more rendered Quantikz columns covering the cycle.
-////////////////////////////////////////////////////////////
-std::vector<Column> MakeIdealColumns(
-    const InstructionCycle& cycle,
-    const std::map<QubitCoordinates, std::size_t>& wireRow,
-    std::size_t numWires);
-
-////////////////////////////////////////////////////////////
-/// @brief Builds one column with conceptual noise as zig-zag-outlined operator gates,
-///        filtered by resolved placement.
-///
-/// @param globalTime Diagram timestep being rendered (matches `CircuitLocation::cycleIndex`).
-/// @param sites Conceptual noise sites accumulated across the run.
-/// @param wireRow Lookup from qubit coordinates to diagram row.
-/// @param numWires Number of wires (column height).
-/// @param placement Placement to include in the generated column.
-/// @return One Quantikz column with `fsnoisechannel` cells where matching sites apply.
-////////////////////////////////////////////////////////////
-Column MakeConceptualNoiseColumn(
-    std::uint64_t globalTime,
-    const std::vector<ConceptualNoiseSite>& sites,
-    const std::map<QubitCoordinates, std::size_t>& wireRow,
-    std::size_t numWires,
-    NoisePlacement placement);
-
-////////////////////////////////////////////////////////////
-/// @brief True if the column places a conceptual noise (`fsnoisechannel`) gate; plain wire returns false.
-///
-/// @param col Column to inspect.
-/// @return True when at least one cell embeds the `fsnoisechannel` style marker.
-////////////////////////////////////////////////////////////
-bool ColumnHasConceptualNoise(const Column& col);
-
-////////////////////////////////////////////////////////////
-/// @brief True when every cell is a plain quantum wire (no gates, faults, or noise).
-///
-/// @param col Column to inspect.
-/// @return True iff every entry equals the literal `\qw ` cell.
-////////////////////////////////////////////////////////////
-bool ColumnIsQuietWireOnly(const Column& col);
-
-////////////////////////////////////////////////////////////
-/// @brief Appends official Quantikz `\slice` on the given column's top wire (must be followed by another matrix
-/// column).
-///
-/// @param sliceColumn Nonempty column to mutate, typically the final ideal/noise/fault column of a timestep.
-/// @param sliceLabelAfterTimestep Unused; the appended slice has no label.
-////////////////////////////////////////////////////////////
-void AppendSliceToColumn(Column& sliceColumn, std::uint64_t sliceLabelAfterTimestep);
-
-////////////////////////////////////////////////////////////
-/// @brief Compiles TeX in logging-directory scratch and publishes a successful PDF.
-///
-/// Invokes pdflatex twice, resolving input assets from the source directory.
-/// Failed compilation retains its diagnostic log beside the source; scratch files are removed.
-///
-/// @param texPath Path to the standalone `.tex` file to compile.
-/// @return 0 when a fresh PDF was successfully compiled and published; non-zero otherwise.
-////////////////////////////////////////////////////////////
-int TryPdflatex(const std::filesystem::path& texPath);
 
 ////////////////////////////////////////////////////////////
 /// @brief Canonicalizes generated gate-node identifiers without changing page content or order.
@@ -714,7 +357,7 @@ std::string NormalizeCircuitPage(std::string_view page);
 /// @brief Writes a standalone page batch, reusing TikZ artwork for repeated symbols.
 ///
 /// Numeric circuit pages and generated classical-control routes use direct vector
-/// placement. Pages containing scopes or unsupported syntax retain their TikZ source.
+/// placement. Pages containing unknown scopes or unsupported syntax retain their TikZ source.
 ///
 /// Page views borrow the caller's batch source, which must remain alive until this call returns.
 ///
@@ -722,6 +365,7 @@ std::string NormalizeCircuitPage(std::string_view page);
 /// @param header Shared document preamble, including the document start.
 /// @param pages Complete generated TikZ pictures in output order.
 /// @return Number of pages using direct vector composition.
+/// @throws std::invalid_argument If a page has a coordinate that matches the numeric syntax but is not a finite number.
 ////////////////////////////////////////////////////////////
 std::size_t WriteCircuitPdfBatch(
     std::ostream& out,
@@ -741,6 +385,11 @@ std::size_t WriteCircuitPdfBatch(
 /// @param generated Optional in-memory copy of pages.tex, avoiding a filesystem round trip.
 /// @param published Optional notification after each output PDF is atomically published.
 /// @return False when the batch has no natively composable pages.
+/// @throws std::invalid_argument If an output lists no pages.
+/// @throws std::runtime_error If pages.tex cannot be read, a symbol definition is incomplete or lacks its identifier,
+///         a page uses an unknown symbol, an output names a missing page, the symbol atlas cannot be written or
+///         compiled, an atlas measurement is not a number followed by pt, an output PDF cannot be published, or the
+///         resolved measurements cannot be written.
 ////////////////////////////////////////////////////////////
 bool RenderNativeCircuitBatch(
     const std::filesystem::path& directory,
@@ -749,7 +398,8 @@ bool RenderNativeCircuitBatch(
     const std::function<void(std::size_t)>& published = {});
 
 ////////////////////////////////////////////////////////////
-/// @brief Matches PGF's fixed-point coordinate multiplication in TeX points.
+/// @brief Matches the fixed-point coordinate multiplication of the Portable Graphics Format (PGF) layer beneath TikZ
+///        in TeX points.
 ///
 /// These scaled-point basis lengths are TeX's 1.1cm and -0.95cm. A different
 /// picture coordinate system is deliberately rejected by the fast path.
@@ -757,11 +407,12 @@ bool RenderNativeCircuitBatch(
 /// @param value Numeric coordinate in the generated TikZ coordinate system.
 /// @param horizontal True selects the horizontal scale; false selects the vertical scale.
 /// @return Converted coordinate in TeX points.
+/// @throws std::invalid_argument If @p value is not a finite floating-point number.
 ////////////////////////////////////////////////////////////
 double CircuitPdfCoordinate(const std::string& value, bool horizontal);
 
 ////////////////////////////////////////////////////////////
-/// @brief Emits PGF's fixed-step zigzag for the generated axis-aligned fault enclosure.
+/// @brief Emits the PGF fixed-step zigzag for the generated axis-aligned fault enclosure.
 ///
 /// Integer scaled points preserve PGF's quarter/half-step positions and
 /// continuous phase across corners, including the final center segment.
@@ -777,29 +428,24 @@ void CircuitPdfWriteFaultOutline(std::ostream& out, double width, double height)
 ///
 /// The original source remains the fallback for every unrecognized construct;
 /// unknown scopes stay in TikZ. Named anchors and the recovery flowchart use exact TikZ artwork.
+/// A coordinate made of digits, minus signs and decimal points that is not a number, such as `1.2.3`, throws instead.
 /// The source view borrows page text for this call without copying a batch slice.
 ///
 /// @param source Borrowed generated TikZ page source.
 /// @param symbols Shared symbol registry, extended for newly encountered artwork.
-/// @return Native composition commands, or unchanged source for unsupported syntax.
+/// @return Native composition commands, or an empty string when the page keeps its TikZ source.
+/// @throws std::invalid_argument If a coordinate matches the numeric syntax but is not a finite number.
 ////////////////////////////////////////////////////////////
 std::string CircuitPdfComposePage(
     std::string_view source,
     std::map<std::pair<std::string, std::string>, std::size_t>& symbols);
 
 ////////////////////////////////////////////////////////////
-/// @brief Quotes a renderer working directory for the shell.
-///
-/// @param path Working-directory path to quote.
-/// @return Safely shell-quoted path.
-////////////////////////////////////////////////////////////
-std::string NativeCircuitPdfQuote(const std::filesystem::path& path);
-
-////////////////////////////////////////////////////////////
 /// @brief Reads generated artifacts in one request, avoiding many small external-drive reads.
 ///
 /// @param path Artifact to read in full.
 /// @return Complete file bytes.
+/// @throws std::runtime_error If @p path cannot be opened or read.
 ////////////////////////////////////////////////////////////
 std::string NativeCircuitPdfReadFile(const std::filesystem::path& path);
 
@@ -808,6 +454,7 @@ std::string NativeCircuitPdfReadFile(const std::filesystem::path& path);
 ///
 /// @param contents Complete PDF document bytes.
 /// @return Owned job-local Poppler document.
+/// @throws std::runtime_error If Poppler cannot import @p contents.
 ////////////////////////////////////////////////////////////
 NativeCircuitPdfDocument NativeCircuitPdfOpenPdf(const std::string& contents);
 
@@ -817,6 +464,7 @@ NativeCircuitPdfDocument NativeCircuitPdfOpenPdf(const std::string& contents);
 /// @param document Source Poppler document.
 /// @param index Zero-based page index.
 /// @return Owned Cairo recording surface containing vector page artwork.
+/// @throws std::runtime_error If @p index is not a page of @p document or the page cannot be rendered.
 ////////////////////////////////////////////////////////////
 NativeCircuitPdfSurface NativeCircuitPdfArtwork(PopplerDocument* document, std::size_t index);
 
@@ -825,6 +473,7 @@ NativeCircuitPdfSurface NativeCircuitPdfArtwork(PopplerDocument* document, std::
 ///
 /// @param surface Cairo surface being inspected or written.
 /// @return Recording-surface bounds in PDF points.
+/// @throws std::runtime_error If @p surface has no recorded bounds.
 ////////////////////////////////////////////////////////////
 cairo_rectangle_t NativeCircuitPdfBounds(cairo_surface_t* surface);
 
@@ -833,8 +482,8 @@ cairo_rectangle_t NativeCircuitPdfBounds(cairo_surface_t* surface);
 ///
 /// @param surface Cairo surface being inspected or written.
 /// @param context Job-local Cairo drawing context.
-/// @param width Width in TeX points.
-/// @param height Height in TeX points.
+/// @param width Width in PDF points.
+/// @param height Height in PDF points.
 /// @param dark Whether to use dark-theme colors.
 ////////////////////////////////////////////////////////////
 void NativeCircuitPdfBeginPage(cairo_surface_t* surface, cairo_t* context, double width, double height, bool dark);
@@ -853,6 +502,7 @@ void NativeCircuitPdfPaint(cairo_t* context, cairo_surface_t* artwork, double x,
 /// @brief Finalizes output and rejects write failures.
 ///
 /// @param surface Cairo surface being inspected or written.
+/// @throws std::runtime_error If @p surface reports an error after finishing.
 ////////////////////////////////////////////////////////////
 void NativeCircuitPdfFinish(cairo_surface_t* surface);
 
@@ -861,6 +511,7 @@ void NativeCircuitPdfFinish(cairo_surface_t* surface);
 ///
 /// @param command Generated command with balanced brace-delimited arguments.
 /// @return Arguments in source order, without their enclosing braces.
+/// @throws std::runtime_error If an argument's braces are unbalanced.
 ////////////////////////////////////////////////////////////
 std::vector<std::string> NativeCircuitPdfArguments(const std::string& command);
 
@@ -872,6 +523,7 @@ std::vector<std::string> NativeCircuitPdfArguments(const std::string& command);
 /// @param expression Generated dimension expression to evaluate.
 /// @param metrics Measured symbol anchors and dimensions in TeX points.
 /// @return Resolved dimension in TeX points.
+/// @throws std::runtime_error If an anchor name is unterminated or a term is not a number followed by pt.
 ////////////////////////////////////////////////////////////
 double NativeCircuitPdfDimension(const std::string& expression, const std::map<std::string, double>& metrics);
 
@@ -881,6 +533,7 @@ double NativeCircuitPdfDimension(const std::string& expression, const std::map<s
 /// @param text Generated path expression to resolve.
 /// @param metrics Measured symbol anchors and dimensions in TeX points.
 /// @return Path with measured dimension expressions replaced by numeric coordinates.
+/// @throws std::runtime_error If a coordinate expression has no closing brace.
 ////////////////////////////////////////////////////////////
 std::string NativeCircuitPdfResolvePath(std::string text, const std::map<std::string, double>& metrics);
 
@@ -891,6 +544,7 @@ std::string NativeCircuitPdfResolvePath(std::string text, const std::map<std::st
 /// @param color Generated stroke-color identifier.
 /// @param path Restricted straight-line PDF path commands.
 /// @param dark Whether to use dark-theme colors.
+/// @throws std::runtime_error If a path token is neither a supported operator nor a finite number.
 ////////////////////////////////////////////////////////////
 void NativeCircuitPdfStroke(cairo_t* context, const std::string& color, std::string path, bool dark);
 

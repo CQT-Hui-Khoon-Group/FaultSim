@@ -1,8 +1,8 @@
 ////////////////////////////////////////////////////////////
 /// @file DataIO.hpp
-/// @brief Circuit-layout persistence, tabular I/O, interpolation, and aggregation helpers.
+/// @brief Atomic file replacement, circuit-layout persistence, tabular I/O, interpolation, and aggregation helpers.
 ///
-/// Provides binary circuit-layout storage and column-oriented numeric text I/O.
+/// Provides atomic replacement of written files, binary circuit-layout storage and column-oriented numeric text I/O.
 /// Interpolation and aggregation helpers operate on the persisted result tables
 /// used by experiment collation and plotting.
 ///
@@ -18,21 +18,50 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
+#include <ostream>
 #include <string>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
 
 ////////////////////////////////////////////////////////////
+/// @brief Returns a hidden temporary path in the folder of @p filePath that no other writer will choose.
+///
+/// The name is the final file name behind a leading dot, followed by `.tmp-` and 96 random bits from
+/// std::random_device, so concurrent processes and threads never share it.
+///
+/// @param filePath Final file the temporary file will become.
+/// @return Unused sibling path.
+////////////////////////////////////////////////////////////
+std::filesystem::path UniqueSiblingPath(const std::filesystem::path& filePath);
+
+////////////////////////////////////////////////////////////
+/// @brief Replaces a file so readers see either its previous contents or the complete new ones.
+///
+/// Writes to a temporary file from UniqueSiblingPath() in the destination folder, checks the stream after writing
+/// and after closing, then renames the temporary file onto @p path. The temporary file is removed when any step
+/// fails, including an exception from @p write.
+///
+/// @param path Destination file; its folder is created when missing.
+/// @param write Writes the complete file contents to the binary stream it receives; exceptions it throws propagate.
+/// @throws std::runtime_error If the temporary file cannot be created, written or closed; the message names @p path.
+/// @throws std::filesystem::filesystem_error If the folder cannot be created or the rename fails.
+////////////////////////////////////////////////////////////
+void WriteFileAtomically(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write);
+
+////////////////////////////////////////////////////////////
 /// @brief Saves the circuit layout to a binary file.
 ///
-/// Writes native size_t counts for cycles, operation entries, label bytes, qubits,
+/// Writes native uint64_t counts for cycles, operation entries, label bytes, qubits,
 /// and coordinate dimensions, followed by the corresponding label bytes and native
-/// uint16_t coordinates. Operation entries follow map iteration order. Creates parent
-/// directories and replaces the destination; write failures after opening are not checked.
+/// uint16_t coordinates. Operation entries follow the ordered map's label order, so equal layouts give
+/// identical bytes. Replaces the destination atomically (WriteFileAtomically()), creating parent directories.
 ///
 /// @param circuitLayout Circuit layout to serialize.
 /// @param filePath Destination binary file path.
+/// @throws std::runtime_error If the file cannot be written.
+/// @throws std::filesystem::filesystem_error If the folder cannot be created or the rename fails.
 ////////////////////////////////////////////////////////////
 void SaveCircuitLayout(const CircuitLayout& circuitLayout, const std::filesystem::path& filePath);
 
@@ -40,22 +69,29 @@ void SaveCircuitLayout(const CircuitLayout& circuitLayout, const std::filesystem
 /// @brief Loads a previously saved circuit layout from file.
 ///
 /// Uses SaveCircuitLayout()'s native binary format. Every count is checked against
-/// the remaining bytes before allocation, and truncated primitive reads fail.
+/// the remaining bytes before allocation; truncated reads, a label repeated within one cycle and trailing bytes
+/// fail.
 ///
 /// @param filePath Source binary file path.
 /// @return Deserialized circuit layout.
-/// @throws std::runtime_error If opening fails, a count is invalid, or the file is truncated.
+/// @throws std::runtime_error If opening fails, a count is invalid, a label repeats within a cycle, the file is
+///         truncated, or bytes follow the layout.
 ////////////////////////////////////////////////////////////
 CircuitLayout LoadCircuitLayout(const std::filesystem::path& filePath);
 
 ////////////////////////////////////////////////////////////
 /// @brief Writes columnar data to a text file.
 ///
-/// Writes tab-separated rows with round-trip double precision, replacing the destination.
-/// Empty columns input leaves the file untouched; unequal column lengths throw.
+/// Writes tab-separated rows with round-trip double precision, replacing the destination atomically
+/// (WriteFileAtomically()) and creating its folder. Empty columns input leaves the file untouched; unequal column
+/// lengths throw.
 ///
 /// @param filename Destination text file path.
 /// @param columns Column-major data matrix to write.
+/// @throws std::runtime_error If the columns differ in length, the temporary file cannot be created or written, or
+///         a value cannot be formatted.
+/// @throws std::filesystem::filesystem_error If the folder cannot be created or the temporary file cannot be renamed
+///         onto @p filename.
 ////////////////////////////////////////////////////////////
 void WriteData(const std::filesystem::path& filename, const std::vector<std::vector<double>>& columns);
 
@@ -78,6 +114,8 @@ std::string FormatLogGroupedPointColumns(const std::vector<double>& points, int 
 ///
 /// @param filename Source text file path.
 /// @return Column-major data matrix.
+/// @throws std::runtime_error If the file cannot be opened, a token is not a valid number, or a row's width differs
+///         from the first nonempty row.
 ////////////////////////////////////////////////////////////
 std::vector<std::vector<double>> ReadData(const std::filesystem::path& filename);
 
@@ -86,7 +124,7 @@ std::vector<std::vector<double>> ReadData(const std::filesystem::path& filename)
 ///
 /// Coordinates in the same QuantizeDouble lane return the stored row unchanged,
 /// including singleton files. Other targets require two bracketing rows and use
-/// linear interpolation independently for the mean, variance, and CI endpoints.
+/// linear interpolation independently for the mean, variance, and confidence-interval (CI) endpoints.
 /// Rows are examined in file order; the first matching row or consecutive bracket wins.
 ///
 /// @param filename Source text data file.
@@ -118,6 +156,8 @@ EstimatorStats InterpolateFromFile(
 /// @param componentResults Component id to columnar data matrix.
 /// @param context Context prefix for validation errors.
 /// @return Component matrices filtered to sorted shared x-values.
+/// @throws std::invalid_argument If @p componentResults is empty, a component has fewer than two columns, no
+///         x-values, columns of different lengths or a repeated x-value, or no x-value is shared by every component.
 ////////////////////////////////////////////////////////////
 std::unordered_map<std::string, std::vector<std::vector<double>>> RestrictComponentResultsToCommonXGrid(
     const std::unordered_map<std::string, std::vector<std::vector<double>>>& componentResults,
@@ -130,7 +170,7 @@ std::unordered_map<std::string, std::vector<std::vector<double>>> RestrictCompon
 /// @param numDataVectors Number of columns in the data matrix.
 /// @param label Human-readable column label used in error messages.
 /// @param context Caller label used as the error-message prefix.
-/// @throws std::invalid_argument if @p column is less than -1, points at x/mean columns,
+/// @throws std::invalid_argument If @p column is less than -1, points at x/mean columns,
 ///         or is outside the available column range.
 ////////////////////////////////////////////////////////////
 void ValidateUncertaintyColumn(
@@ -158,6 +198,8 @@ void ValidateUncertaintyColumn(
 /// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct
 ///        aggregate confidence intervals.
 /// @return Averaged matrix with propagated uncertainty columns when requested.
+/// @throws std::invalid_argument If @p perKeyData is empty, the component matrices are empty or differ in shape,
+///         or only one of the lower-CI and upper-CI columns is given.
 ////////////////////////////////////////////////////////////
 std::vector<std::vector<double>> UniformAverageKeyedDataVectors(
     const std::unordered_map<std::string, std::vector<std::vector<double>>>& perKeyData,

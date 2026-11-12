@@ -10,7 +10,7 @@
 ///   4. Times 100 trials of the Pauli-frame walk that applies the same errors via
 ///      `ToggleX/Y/Z` and the same Cliffords via `ApplyInstructionCycle`.
 ///   5. Stops the qubit-count sweep after the first N where either simulator's
-///      mean runtime crosses 0.1 s, then emits data and a Gnuplot PNG.
+///      mean runtime crosses 0.1 s, then emits data and a Gnuplot Portable Network Graphics (PNG) plot.
 /// The benchmark compares runtime only. Final states can differ because inlined tableau
 /// errors follow operation-map iteration order and frame errors precede each ideal cycle.
 ///
@@ -44,6 +44,7 @@
 #include <visualization_test_theme.hpp>
 
 ////////////////////////////////////////////////////////////
+/// @struct TestPauliFramePerformanceMeanAndCI
 /// @brief Runtime sample mean, sample variance, and a normal confidence interval for the mean.
 ////////////////////////////////////////////////////////////
 struct TestPauliFramePerformanceMeanAndCI {
@@ -69,7 +70,7 @@ struct TestPauliFramePerformanceMeanAndCI {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Compute the mean, sample variance, and two-sided normal-approximation CI.
+/// @brief Computes the mean, sample variance, and two-sided normal-approximation confidence interval (CI).
 ///
 /// @param samples Per-trial runtime samples (seconds).
 /// @param zScore Quantile of the standard normal for the desired confidence level.
@@ -97,9 +98,9 @@ static TestPauliFramePerformanceMeanAndCI TestPauliFramePerformanceComputeMeanAn
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Coerce the lower CI bound to a strictly positive, finite value.
+/// @brief Coerces the lower CI bound to a strictly positive, finite value.
 ///
-/// Gnuplot's log y-scale rejects zero or negative band edges (yields NaN); this
+/// Gnuplot's log y-scale rejects zero or negative band edges, which yield not-a-number (NaN) results; this
 /// matches the clamp used in the stabilizer benchmark so the filledcurves call
 /// remains well-defined when the CI half-width exceeds the mean.
 ///
@@ -125,6 +126,7 @@ static double TestPauliFramePerformanceClampLowerForLogPlot(double lowerCI, doub
 }
 
 ////////////////////////////////////////////////////////////
+/// @struct TestPauliFramePerformanceFaultLocation
 /// @brief Single-qubit Pauli fault assigned to a benchmark circuit cycle.
 ////////////////////////////////////////////////////////////
 struct TestPauliFramePerformanceFaultLocation {
@@ -145,7 +147,7 @@ struct TestPauliFramePerformanceFaultLocation {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Sample @p numFaults Pauli error locations spread over the circuit.
+/// @brief Samples @p numFaults Pauli error locations spread over the circuit.
 ///
 /// Locations are drawn uniformly with replacement over `(cycle, qubit)` pairs in the
 /// supplied @p baseline circuit; each is assigned a uniform random Pauli letter from
@@ -155,7 +157,7 @@ struct TestPauliFramePerformanceFaultLocation {
 /// @param baseline Generated random Clifford circuit.
 /// @param numQubits Number of qubits the circuit acts on.
 /// @param numFaults Total number of Pauli errors to inject.
-/// @param seed PRNG seed used for both location and Pauli-letter sampling.
+/// @param seed Pseudorandom number generator (PRNG) seed used for both location and Pauli-letter sampling.
 /// @return Sampled fault locations in unspecified order.
 ////////////////////////////////////////////////////////////
 static std::vector<TestPauliFramePerformanceFaultLocation> TestPauliFramePerformanceSampleFaultLocations(
@@ -188,14 +190,14 @@ static std::vector<TestPauliFramePerformanceFaultLocation> TestPauliFramePerform
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build a deep copy of @p baseline with Pauli errors inlined as gates.
+/// @brief Builds a deep copy of @p baseline with Pauli errors inlined as gates.
 ///
 /// Each fault is appended into the matching cycle's `InstructionCycle` under the
 /// key `"X"`, `"Y"`, or `"Z"`, so `StabilizerState::Evolve` applies it as a
 /// Clifford gate during the same cycle.
 ///
 /// @param baseline Baseline Clifford circuit (unchanged).
-/// @param faults Faults sampled by `SampleFaultLocations`.
+/// @param faults Faults sampled by `TestPauliFramePerformanceSampleFaultLocations`.
 /// @return Augmented circuit with the same number of cycles as @p baseline.
 ////////////////////////////////////////////////////////////
 static CircuitLayout TestPauliFramePerformanceBuildAugmentedCircuit(
@@ -215,10 +217,10 @@ static CircuitLayout TestPauliFramePerformanceBuildAugmentedCircuit(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Group fault locations by cycle index for the Pauli-frame walk.
+/// @brief Groups fault locations by cycle index for the Pauli-frame walk.
 ///
 /// @param baseline Baseline Clifford circuit (used only for size).
-/// @param faults Faults sampled by `SampleFaultLocations`.
+/// @param faults Faults sampled by `TestPauliFramePerformanceSampleFaultLocations`.
 /// @return Per-cycle fault lists; the outer vector has size `baseline.size()`.
 ////////////////////////////////////////////////////////////
 static std::vector<std::vector<TestPauliFramePerformanceFaultLocation>> TestPauliFramePerformanceBucketFaultsByCycle(
@@ -235,15 +237,13 @@ static std::vector<std::vector<TestPauliFramePerformanceFaultLocation>> TestPaul
 }
 
 ////////////////////////////////////////////////////////////
-/// @test Benchmark tableau simulation with inserted Paulis vs. Pauli-frame propagation.
+/// @brief Benchmarks tableau simulation with inserted Paulis against Pauli-frame propagation.
 ///
 /// Runs 100 parallel trials per qubit count for both simulators using a shared
 /// circuit and shared fault set, sweeps N along a doubling sequence, and stops
 /// after the first row where either simulator's mean runtime reaches 0.1 s.
 ////////////////////////////////////////////////////////////
 TEST(PauliFramePerformance, BenchmarkVsTableauWithPauliErrors) {
-  ApplyTestPathRedirects();
-
   const bool verbose =
       ((std::getenv("FAULTSIM_TEST_DEBUG") != nullptr) || (std::getenv("FAULTSIM_PERF_VERBOSE") != nullptr));
 
@@ -281,7 +281,8 @@ TEST(PauliFramePerformance, BenchmarkVsTableauWithPauliErrors) {
 
     CircuitLayout baseline;
     try {
-      baseline = Random::GenerateRandomUniformCliffordCircuit(numQubits, numQubits, false);
+      baseline = Random::GenerateRandomUniformCliffordCircuit(
+          numQubits, numQubits, false, DeriveSeed("PauliFrameBenchmark|" + std::to_string(numQubits)));
     } catch (const std::exception& e) {
       if (verbose) {
         std::cerr << "  Warning: Failed to generate circuit for " << numQubits << " qubits: " << e.what() << std::endl;

@@ -3,8 +3,8 @@
 /// @brief Standalone sampling, construction, optimization, and scheduling of Cliffords.
 ///
 /// Samples Bravyi-Maslov canonical layers and expands them directly into H/S/CX
-/// operations, without tableau resynthesis or Python. The optional optimizer
-/// cancels dependency-adjacent self-inverse pairs; it is not a general transpiler.
+/// operations. The optional optimizer cancels dependency-adjacent self-inverse
+/// pairs; it is not a general transpiler.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -21,7 +21,6 @@
 #include <cstdint>
 #include <limits>
 #include <numeric>
-#include <optional>
 #include <random>
 #include <stdexcept>
 #include <utility>
@@ -94,7 +93,7 @@ struct BravyiMaslovLayers {
     std::vector<std::uint64_t> gamma1;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Constrained first-block CNOT matrix; bit (j,i), j > i, enables CX(i,j).
+    /// @brief Constrained first-block controlled-NOT (CNOT) matrix; bit (j,i), j > i, enables CX(i,j).
     ////////////////////////////////////////////////////////////
     std::vector<std::uint64_t> delta1;
 
@@ -122,23 +121,26 @@ struct BravyiMaslovLayers {
 ////////////////////////////////////////////////////////////
 /// @brief Samples Clifford parameters using the Bravyi-Maslov quantum-Mallows law.
 ///
+/// Consumes the raw bits of a std::mt19937_64 engine seeded with @p seed, whose output the C++ standard fixes, so a
+/// seed gives the same layers with every standard library.
+///
 /// @param numQubits Register width in [1, UINT32_MAX], also representable as size_t.
-/// @param seed Reproducible native seed; omission draws seed entropy from random_device.
+/// @param seed Engine seed; configured circuits pass DeriveSeed() of their identifier.
 /// @return Packed sampling parameters, including all Pauli choices.
-/// @note Uses ascending ranks and destination-to-source permutations; see README.
-///       Uniformity is modulo global phase. Native seeds are not NumPy-compatible.
-/// @throws std::invalid_argument For an unsupported width.
-/// @throws std::length_error For unrepresentable matrix storage sizes.
+/// @throws std::invalid_argument If @p numQubits is zero or not representable as both size_t and uint32_t.
+/// @throws std::length_error If the packed matrix storage size is not representable.
+/// @note Uses ascending ranks and destination-to-source permutations.
+///       Uniformity is modulo global phase.
 ////////////////////////////////////////////////////////////
-BravyiMaslovLayers SampleBravyiMaslovLayers(std::uint64_t numQubits, std::optional<std::uint64_t> seed = std::nullopt);
+BravyiMaslovLayers SampleBravyiMaslovLayers(std::uint64_t numQubits, std::uint64_t seed);
 
 ////////////////////////////////////////////////////////////
 /// @brief Expands retained layers into the complete, unoptimized H/S/CX sequence.
 ///
 /// @param layers Packed data satisfying the constraints documented by BravyiMaslovLayers.
 /// @return Full H/S/CX sequence: Borel 2, Paulis, permutation, Hadamards, Borel 1.
-/// @throws std::invalid_argument For malformed or inconsistent layer data.
-/// @throws std::length_error For unrepresentable matrix storage sizes.
+/// @throws std::invalid_argument If the layer data is malformed or inconsistent.
+/// @throws std::length_error If the packed matrix storage size is not representable.
 /// @note Within each Borel block, CNOTs are emitted in increasing-control order,
 ///       followed by CZ gates expanded as H-CX-H, then diagonal S gates. Paulis
 ///       and permutation swaps are also expanded into the same H/S/CX basis.
@@ -146,16 +148,16 @@ BravyiMaslovLayers SampleBravyiMaslovLayers(std::uint64_t numQubits, std::option
 std::vector<QuantumOperation> ConstructCliffordCircuit(const BravyiMaslovLayers& layers);
 
 ////////////////////////////////////////////////////////////
-/// @brief Applies the native H/S/CX cancellation pass in place.
+/// @brief Applies the H/S/CX cancellation pass in place.
 ///
 /// @param numQubits Register width in [1, UINT32_MAX], including untouched qubits.
 /// @param operations Ordered H/S/CX operations; compacted in place at level 1.
 /// @param optimizationLevel 0 validates and preserves all operations; 1 cancels HH
 ///        and identical oriented CX/CX pairs adjacent on all their participating wires.
-/// @throws std::invalid_argument For invalid width, operations, or optimization level.
+/// @throws std::invalid_argument If the width or an operation is invalid, or @p optimizationLevel is not 0 or 1.
 /// @note Intervening operations on disjoint wires do not prevent cancellation.
 ///       This does not simplify SSSS, commute gates sharing a wire, or perform
-///       general Clifford synthesis; the levels do not imply Qiskit equivalence.
+///       general Clifford synthesis.
 ////////////////////////////////////////////////////////////
 void OptimizeCliffordCircuit(
     std::uint64_t numQubits,
@@ -170,26 +172,26 @@ void OptimizeCliffordCircuit(
 /// @return Layout with H/S/CX labels and canonical flat qubit coordinates. No
 ///         identities, padding, or width metadata are added; empty input returns
 ///         an empty layout. Gates in one cycle have disjoint qubit support.
-/// @throws std::invalid_argument For invalid width, operations, or qubit indices.
+/// @throws std::invalid_argument If the width, an operation or a qubit index is invalid.
 ////////////////////////////////////////////////////////////
 CircuitLayout AssignExecutionCycles(std::uint64_t numQubits, const std::vector<QuantumOperation>& operations);
 
 ////////////////////////////////////////////////////////////
-/// @brief Samples and builds a full native Clifford circuit layout.
+/// @brief Samples and builds a full Clifford circuit layout.
 ///
 /// @param numQubits Register width in [1, UINT32_MAX]; retain it separately because
 ///        the layout may omit untouched qubits or be entirely empty.
-/// @param optimizationLevel 0 or 1, defaulting to 1.
-/// @param seed Optional native seed; omitted means a newly randomly seeded sample.
+/// @param optimizationLevel 0 or 1.
+/// @param seed Engine seed passed to SampleBravyiMaslovLayers(); the same seed gives the same layout.
 /// @return Dependency-respecting H/S/CX layout, without preparation, readout, or noise.
-/// @throws std::invalid_argument For unsupported width or optimization level.
-/// @throws std::length_error For unrepresentable matrix storage sizes.
+/// @throws std::invalid_argument If the width is unsupported or @p optimizationLevel is not 0 or 1.
+/// @throws std::length_error If the packed matrix storage size is not representable.
 /// @see SampleBravyiMaslovLayers, ConstructCliffordCircuit, OptimizeCliffordCircuit, AssignExecutionCycles
 ////////////////////////////////////////////////////////////
 CircuitLayout GenerateCliffordUnitaryCircuit(
     std::uint64_t numQubits,
-    unsigned int optimizationLevel = 1,
-    std::optional<std::uint64_t> seed = std::nullopt);
+    unsigned int optimizationLevel,
+    std::uint64_t seed);
 
 ////////////////////////////////////////////////////////////
 /// @brief Validates and converts the declared register width for native indexing.
@@ -212,7 +214,7 @@ std::size_t CliffordUnitaryCircuitGenerationWordsPerRow(std::size_t n);
 /// @brief Checks the storage size of an n-row packed matrix.
 ///
 /// @param n Validated positive register width and row count.
-/// @param stride Positive number of words per row, obtained from WordsPerRow.
+/// @param stride Positive number of words per row, obtained from CliffordUnitaryCircuitGenerationWordsPerRow.
 /// @return Total word count n*stride.
 /// @throws std::length_error If the word count exceeds vector storage limits.
 ////////////////////////////////////////////////////////////
@@ -268,13 +270,6 @@ void CliffordUnitaryCircuitGenerationSetMatrixBit(
     bool value);
 
 ////////////////////////////////////////////////////////////
-/// @brief Obtains a seed when the caller has not supplied one.
-///
-/// @return Two random_device draws combined using 32 bits from each draw.
-////////////////////////////////////////////////////////////
-std::uint64_t CliffordUnitaryCircuitGenerationRandomSeed();
-
-////////////////////////////////////////////////////////////
 /// @brief Tests the canonical first-block restriction on a gamma off-diagonal bit.
 ///
 /// @param layers Valid-width Hadamard bits and destination-to-source permutation.
@@ -300,7 +295,7 @@ bool CliffordUnitaryCircuitGenerationAllowsDelta1(const BravyiMaslovLayers& laye
 /// @param bits Packed vector or matrix words.
 /// @param n Number of meaningful bits per row.
 /// @param rows One for a bit vector, or n for a matrix.
-/// @param stride WordsPerRow(n); rows*stride must already be representable.
+/// @param stride CliffordUnitaryCircuitGenerationWordsPerRow(n); rows*stride must already be representable.
 /// @throws std::invalid_argument If dimensions differ or a padding bit is nonzero.
 ////////////////////////////////////////////////////////////
 void CliffordUnitaryCircuitGenerationValidatePacked(
@@ -323,8 +318,8 @@ void CliffordUnitaryCircuitGenerationValidateLayers(const BravyiMaslovLayers& la
 ///
 /// @param numQubits Declared positive register width.
 /// @param operations Ordered gates; an empty sequence is valid.
-/// @throws std::invalid_argument For unsupported widths or gates, out-of-range
-///         indices, incorrect arities, or a CX with equal control and target.
+/// @throws std::invalid_argument If the width or a gate is unsupported, an index is out of range, an arity is
+///         incorrect, or a CX has equal control and target.
 ////////////////////////////////////////////////////////////
 void CliffordUnitaryCircuitGenerationValidateOperations(
     std::uint64_t numQubits,

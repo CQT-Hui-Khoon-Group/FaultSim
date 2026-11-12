@@ -38,6 +38,7 @@
 #include <future>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <random>
 #include <set>
 #include <sstream>
@@ -46,7 +47,7 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// @brief Absolute CI half-width accepted regardless of the relative-precision criterion.
+/// @brief Absolute confidence-interval (CI) half-width accepted regardless of the relative-precision criterion.
 ////////////////////////////////////////////////////////////
 inline constexpr double ABSOLUTE_CI_NEAR_ZERO_CEILING = 1e-12;
 
@@ -72,10 +73,8 @@ using ModelDataResult = std::tuple<
 /// @class Experiment
 /// @brief Represents a configured fault-simulation experiment.
 ///
-/// The Experiment class represents a configured circuit experiment
-/// that can be used for simulation in the FaultSim program.
-/// It handles encoding the quantum state, running the simulation with a given number of faults,
-/// and provides methods to get a range of faults from minimum to maximum noise strengths.
+/// Runs trial batches for one circuit, encoding, noise model and simulator; checks convergence, chooses
+/// fault counts, stores and imports trials, and fits fault-count models.
 ////////////////////////////////////////////////////////////
 class Experiment {
   public:
@@ -103,9 +102,9 @@ class Experiment {
     ///        endpoint/bisection search clamped to that window when interpolate is true.
     /// @param minFaultCount Inclusive minimum fault count when @p useFaultCountRange is true.
     /// @param maxFaultCount Inclusive maximum fault count when @p useFaultCountRange is true.
-    /// @param confidenceLevel Two-sided confidence level (0-100) for mass thresholds and MC CIs.
+    /// @param confidenceLevel Two-sided confidence level (0-100) for the mass-mode fault-count threshold.
     /// @param noisePlacement Configured placement for noise around ordinary operations.
-    /// @param decompositionApproximationTolerance Relative PTM allowance for
+    /// @param decompositionApproximationTolerance Relative Pauli transfer matrix (PTM) allowance for
     ///        stabilizer-channel quasi-distribution approximation.
     ////////////////////////////////////////////////////////////
     Experiment(
@@ -124,7 +123,7 @@ class Experiment {
         const std::size_t minFaultCount = 1,
         const std::size_t maxFaultCount = 100,
         const double confidenceLevel = 95.0,
-        NoisePlacement noisePlacement = NoisePlacement::after,
+        NoisePlacement noisePlacement = NoisePlacement::AFTER,
         double decompositionApproximationTolerance = 0.0);
 
     ////////////////////////////////////////////////////////////
@@ -135,13 +134,12 @@ class Experiment {
     /// be collected. Rejection-capable encodings may internally attempt additional fault configurations;
     /// all acceptances and rejections are retained, including extra acceptances from shared proposals.
     /// Ordered proposal/context seeds preserve paired run membership in the exported sidecar.
-    /// Both batch containers are replaced when worker results are gathered. Completed worker
-    /// records transfer ownership to the batch, preserving decoder/circuit grouping and merge order.
+    /// The accepted, rejected and proposal-seed batches are replaced when worker results are gathered.
     ///
     /// @param batchSize Number of encoding runs to execute.
     /// @param parallel Indicator for parallel execution (if true) or serial execution (if false).
     /// @param maxWorkers Upper bound on parallel workers, each holding its own circuit and decoder copy;
-    ///        0 uses one fewer than the hardware threads.
+    ///        0 uses one fewer than the cores this process may use.
     /// @throws std::invalid_argument If @p batchSize is zero.
     ////////////////////////////////////////////////////////////
     void Run(std::size_t batchSize, bool parallel, std::size_t maxWorkers = 0);
@@ -204,6 +202,8 @@ class Experiment {
     ///
     /// @param noiseParameter The configured physical noise-parameter value.
     /// @param faultCount The number of faults being simulated.
+    /// @throws std::invalid_argument If interpolation with @c useFaultCountRange leaves no fault count to search
+    ///         in a circuit with fault locations (RequireNonEmptyFaultCountRange()).
     ////////////////////////////////////////////////////////////
     void UpdateNoiseParameter(double noiseParameter, std::size_t faultCount);
 
@@ -226,7 +226,7 @@ class Experiment {
     ///   simulation starting at the first non-ideal fault count.
     /// - Mass mode: highest-mass non-ideal @c k until conditional non-ideal mass reaches
     ///   @c confidenceLevel / 100, taking the union required by assigned output targets
-    ///   when rejection sampling uses an off-grid reference.
+    ///   when rejection sampling is enabled.
     /// - Interpolate mode: @c {kLow, kHigh}; @c kLow starts at the first non-ideal
     ///   fault count and is clamped by @c UseFaultCountRange when enabled. @c kHigh is
     ///   GetAdaptiveHighFaultCount().
@@ -235,6 +235,8 @@ class Experiment {
     /// @param convergenceThreshold Tail tolerance for a rejecting encoding's @c kHigh; zero keeps
     ///        the fully faulted endpoint.
     /// @return Sorted set of fault counts to run.
+    /// @throws std::invalid_argument If @c useFaultCountRange is set and no fault count lies between the lowest
+    ///         sampled count and @c min(MaxFaultCount, fault locations) (RequireNonEmptyFaultCountRange()).
     ////////////////////////////////////////////////////////////
     std::set<std::size_t> GetRelevantFaultCounts(double noiseParameter, double convergenceThreshold = 0.0) const;
 
@@ -287,20 +289,35 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Persists the most recently collected simulation batch.
     ///
-    /// Saves ReplaySetup once per experiment, then appends seeded accepted and rejected
-    /// records using TrialStorageFile(): fault-count files for sampled faults, Direct/ for
-    /// direct channels. One compressed frame is written per non-empty in-memory batch.
-    /// Zero-weight accepted records are removed before writing. The method also appends
-    /// sufficient statistics to @c batchStatistics and clears the rejected
-    /// configuration batch after persistence. Accepted @c batchData remains available until the
-    /// next Run() call replaces it.
+    /// Before its first write to an experiment folder, takes that folder's write lock
+    /// (AcquireExperimentFolderWriteLock()), kept until this experiment is destroyed. When the folder's saved replay
+    /// setup does not match what that folder's trials depend on (EncodingBase::ReplaySetupMatches() for the folder's
+    /// circuit context), or cannot be read, the folder's stored trials are deleted (ClearStoredExperimentRecords())
+    /// before anything is appended. Loading ran without the lock, so the strata loaded in that folder are then read
+    /// again; where another run committed a batch meanwhile, its totals replace the loaded ones in @c batchStatistics
+    /// and its committed lengths replace the loaded lengths, while the batch being exported is still added on top.
+    /// Saves ReplaySetup once per directory, and again only if its @c setup.json is missing; a compatible saved setup
+    /// is kept. The first append to a stratum cuts its files back to the committed lengths of the counted statistics
+    /// (TrimStoredStratum()), loading them here when loading did not cover the stratum; a stratum found damaged, then
+    /// or by a later load, is deleted instead (RemoveStoredStratum()) and starts fresh. Then appends seeded accepted
+    /// and rejected records using TrialStorageFile(): fault-count files for sampled faults, Direct/ for direct
+    /// channels. One compressed frame is written per non-empty in-memory batch;
+    /// when an append or closing a file fails, the files are cut back to their previous sizes. The method also appends
+    /// sufficient statistics to @c batchStatistics and, last, replaces the stratum's statistics file atomically with
+    /// their sum and the files' new lengths (WriteExperimentStatsToFile()), which commits the batch. It clears the
+    /// rejected configuration batch after persistence. Accepted @c batchData remains available until the next Run()
+    /// call replaces it.
+    ///
+    /// @throws std::runtime_error If another process is writing an experiment folder, or the trial data cannot be
+    ///         written.
     ////////////////////////////////////////////////////////////
     void Export();
 
     ////////////////////////////////////////////////////////////
     /// @brief Checks whether batch statistics have converged for the active fault stratum.
     ///
-    /// For each enabled estimator in @p estimators (`IS`, `NIS`, `RIS`), compares the relative
+    /// For each enabled estimator in @p estimators (`IS` importance sampling, `NIS` normalized importance sampling,
+    /// `RIS` regression importance sampling), compares the relative
     /// confidence-interval half-width, scaled by the larger absolute mean/complement
     /// for conditional fault-count observations (the smaller for direct backends), to
     /// @p convergenceThreshold. An absolute-width exception, stable cumulative moments, or
@@ -311,11 +328,17 @@ class Experiment {
     /// threshold commits a probe without requiring precision; this is not evidence of
     /// statistical convergence.
     ///
-    /// @param convergenceThreshold Maximum relative CI width (0 skips checking).
+    /// For rejecting encodings, a stratum with attempts but no accepted trial is an acceptance-only stratum: it
+    /// stops when AcceptanceOnlyStratumIsNegligible() holds (or a probe is committed), is recorded as an
+    /// acceptance-only fault count rather than an estimator result, and otherwise keeps sampling.
+    ///
+    /// @param convergenceThreshold Maximum relative CI half-width (0 skips checking).
     /// @param confidenceLevel Two-sided confidence level for estimator CIs.
     /// @param estimators Enabled estimators (`IS`, `NIS`, `RIS`, or a combination).
     /// @return Whether all evaluated strata may stop (or a zero-threshold probe is committed),
     ///         plus progress statistics. Missing decoder statistics are skipped.
+    /// @throws std::invalid_argument If @p estimators enables none of IS (importance sampling), NIS (normalized
+    ///         importance sampling) and RIS (regression importance sampling).
     ////////////////////////////////////////////////////////////
     std::pair<bool, ProgressStats> Converged(
         double convergenceThreshold,
@@ -328,14 +351,9 @@ class Experiment {
     /// None, CliNR, repetition, Steane and surface codes use the bounded stretched model
     /// (GetBoundedStretchedFidelityPredictor()); FourTwoTwo uses its protected robust decay, fitted to several
     /// strengths together only when every location keeps fixed fault-type ratios (HasFixedFaultTypeRatios()). The left
-    /// asymptote is the circuit ideal for @p circuitConfig.
-    /// Fits remain constituent-specific, including parameter-dependent channels.
-    /// Curve samples retain their common sample index across fault counts during projection.
-    /// Fitted-grid percentile selection operates on copies so it does not reorder those samples.
-    /// Reported values are the nominal fit, or the draws' median when the predictor reports it (coherent bounded fits).
-    /// Bands are the draws' quantiles, widened only to contain the reported value; no other width is added.
-    /// Acceptance-conditioned probabilities are fixed point estimates. Only logical-fidelity
-    /// fit uncertainty is propagated; acceptance-model uncertainty is excluded.
+    /// asymptote is the circuit ideal for @p circuitConfig. Reported values are the nominal fit, or the draws' median
+    /// when the predictor reports it (coherent bounded fits); bands are the draws' quantiles, widened only to contain
+    /// the reported value. Only fit uncertainty is propagated; acceptance-conditioned probabilities stay fixed.
     ///
     /// @param faultData        faultCount -> {mean , variance}.
     /// @param confidenceLevel  two-sided confidence level (0 < level < 100).
@@ -371,32 +389,17 @@ class Experiment {
     ///        order, per physical-metric key (only for keys with more than one draw).
     /// @param measuredStrataPoints When non-null, receives the physical-metric keys whose curve came from the measured
     ///        strata because they contradicted the fault-count model (FidelityPredictor::measuredStrataFallback).
-    /// @param guaranteeFailsAt When non-null, lowered to the first fault count within the code-distance guarantee
-    ///        whose sampled stratum had a logical failure (FidelityPredictor::guaranteeFailsAt), if any.
-    ///
     /// @return
-    ///     - Logical estimator statistics keyed by quantized physical-metric value. Each value
-    ///       contains the reported fidelity, the draws' sample variance, and potentially asymmetric
-    ///       quantile bounds. With no uncertainty source available, variance is zero and bounds
-    ///       equal the nominal mean.
-    ///     - Parameter CIs: @c {log(lambda), log(beta)} for the bounded stretched model, each as
-    ///       @c {value, half-width} from the draws' quantiles.
-    ///     - Fit series: @c {k, mean, variance, lower, upper} for @c *_Data_Fit.txt (empty if
-    ///       @p faultCounts is empty). Bands come from the predictor's paired draws; the variance
-    ///       column is reconstructed from the exported CI half-width so downstream component
-    ///       aggregation can combine bands. A missing explicit endpoint never borrows a smaller-k
-    ///       observation. All models fit the configured estimator observations; the input data are
-    ///       not modified.
-    ///       FourTwoTwo instead uses a protected robust decay with the unconditional density,
-    ///       a supported-zero or assumed-0.5 asymptote, and bounded two-dimensional
-    ///       likelihood/penalty quadrature. Its parameter order is log(lambda), beta;
-    ///       intervals are conditional on that model and its shared penalties, without Gaussian
-    ///       covariance or endpoint bootstrap intervals. No synthetic endpoint row is added.
-    ///       Joint parameter samples retain the same index across all evaluated fault counts.
-    ///
-    /// @throws std::runtime_error If optimization fails or scaling metadata are invalid. Also thrown
-    ///        when assumeEndpoint has no explicit endpoint, or a selected endpoint has no observation
-    ///        or verified assumption.
+    ///     - Logical estimator statistics keyed by quantized physical-metric value: the reported fidelity, the
+    ///       draws' sample variance and quantile bounds; without draws, variance is zero and bounds equal the mean.
+    ///     - Parameter CIs as @c {value, half-width} from the draws' quantiles, ordered @c {log(lambda), log(beta)}
+    ///       for the bounded stretched model and @c {log(lambda), beta} for FourTwoTwo.
+    ///     - Fit series: @c {k, mean, variance, lower, upper} for @c *_Data_Fit.txt (empty if @p faultCounts is
+    ///       empty); the variance column is reconstructed from the CI half-width.
+    /// @throws std::invalid_argument If FourTwoTwo receives several strengths without fixed fault-type ratios, or
+    ///         its protected fit receives assumeEndpoint without an explicit endpoint.
+    /// @throws std::runtime_error If optimization fails or scaling metadata are invalid, or the bounded stretched
+    ///         fit receives assumeEndpoint without an explicit endpoint.
     ////////////////////////////////////////////////////////////
     ModelDataResult ModelData(
         const std::map<std::size_t, std::tuple<double, double>>& faultData,
@@ -414,8 +417,7 @@ class Experiment {
         std::optional<double> meanFaultProbability = std::nullopt,
         const std::map<std::size_t, std::pair<double, std::optional<double>>>& stratumSamples = {},
         std::map<std::int64_t, std::vector<double>>* logicalDraws = nullptr,
-        std::set<std::int64_t>* measuredStrataPoints = nullptr,
-        std::optional<std::size_t>* guaranteeFailsAt = nullptr) const;
+        std::set<std::int64_t>* measuredStrataPoints = nullptr) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns fault counts that still need simulation for the active noise parameter.
@@ -431,12 +433,10 @@ class Experiment {
     ///   until a match or a noise-limited interior tail, and bisects unresolved transition brackets. Sampling
     ///   stops early when a confidence-bounded tail lies within one percentage point of an
     ///   established constant endpoint plateau.
-    ///   Normal stops require four observed strata beyond the correction/scaling prefix;
-    ///   zero-variance observations count, while analytical ideal points do not. Missing
-    ///   observations are requested from the lowest eligible unsampled count. A constant
-    ///   ideal curve or exhausted range may terminate earlier. A noise-limited interior
-    ///   still passes through the same four-observation minimum before stopping.
-    ///   Covariance rank is validated during collation and never forces tail sampling.
+    ///   Every stop, including a noise-limited interior, requires four observed strata beyond the
+    ///   correction/scaling prefix; zero-variance observations count, while analytical ideal points do not.
+    ///   Missing observations are requested from the lowest eligible unsampled count; only an exhausted
+    ///   fault-count range ends a curve with fewer observations.
     ///   Max-@c k endpoints that fail the configured precision criterion are matched as
     ///   fixed 0.5 endpoints; resolved anchors retain their measured variances.
     ///
@@ -450,9 +450,9 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Returns experiment data paths keyed by canonical decoder identifier.
     ///
-    /// Uses the experiment's circuit, encoding, noise, simulator, and configured decoders, plus NATIVE.
-    /// Keys use canonical identifiers: MWPM(Adaptive) becomes MWPM; uniform modes retain their arguments.
-    /// Path components are filesystem-safe (e.g. MWPM_UniformGeneral_).
+    /// Uses the experiment's circuit, encoding, noise, simulator, and configured decoders.
+    /// Keys use canonical identifiers: the minimum-weight perfect matching (MWPM) decoder's MWPM(Adaptive) becomes
+    /// MWPM; uniform modes retain their arguments. Path components are filesystem-safe (e.g. MWPM_UniformGeneral_).
     ///
     /// @return Map from decoder identifier to relative path under @c DATA_PATH / @c RESULTS_PATH.
     ////////////////////////////////////////////////////////////
@@ -462,7 +462,10 @@ class Experiment {
     /// @brief Constructs the filesystem path to a specific experiment's data.
     ///
     /// Assembles a path under @c DATA_PATH or @c RESULTS_PATH from circuit, encoding, noise,
-    /// simulator backend, and decoder identifiers.
+    /// simulator backend, and decoder identifiers. The filesystem-safe levels are, in order: circuit, encoding,
+    /// noise cache identifier, physical metric, `NoisePlacement`, placement, simulator and decoder. Beneath it in
+    /// @c DATA_PATH, `ReplaySetup/` holds the saved replay setup and each strength folder holds the trial files
+    /// that TrialStorageFile() names.
     ///
     /// @param circuitConfig Circuit configuration string.
     /// @param encodingScheme Encoding scheme identifier.
@@ -483,7 +486,7 @@ class Experiment {
         const std::string& physicalMetric,
         const std::string& simulatorIdentifier,
         const std::string& decoderName,
-        NoisePlacement noisePlacement = NoisePlacement::after,
+        NoisePlacement noisePlacement = NoisePlacement::AFTER,
         double decompositionApproximationTolerance = 0.0,
         const std::string& loadedNoiseIdentity = "");
 
@@ -591,10 +594,17 @@ class Experiment {
     /// applies rejection sampling with a bound for each fault-count stratum, and accumulates
     /// target weights with saved reference-calibrated decoder expectations. Appends missing target/stratum
     /// entries to independently validated caches. Each entry checks exact strengths, effective
-    /// localization and source contents. The returned map contains only the requested targets and strata.
+    /// localization and source contents. Strata read from their source files in this call are checked again
+    /// against those files before new entries are written. Only the committed part of each stored file is read
+    /// (StoredTrialLengths); without a readable statistics file, the complete frames count as committed. When the
+    /// stored records of a stratum cannot be read or decoded, its rejection targets get empty statistics and its
+    /// always-accept targets keep the stored totals when those loaded; nothing about that stratum is cached or
+    /// recorded as a collation source, and its statistics file is discarded (DiscardDamagedStratumStatistics()) so the
+    /// next load finds the damage and the next export restarts the stratum. The returned map contains only the
+    /// requested targets and strata.
     ///
     /// @note Changes to rejection, target weighting, or import-statistics semantics require clearing
-    /// affected ImportCache entries, per-reference `<reference>_data.bin`, `.sources` and `<reference>_timestamp.bin`
+    /// affected ImportCache entries, per-reference `<reference>_data.bin` and `.sources`
     /// under CollatedData, together with dependent point models and aggregate products. Source
     /// freshness checks detect input changes, not changes to this implementation. Reuse raw trials
     /// only when their original generating distributions and recorded expectations remain applicable.
@@ -607,6 +617,8 @@ class Experiment {
     ///                                Compressed frames are decoded whole; no trials are generated.
     /// @param showProgress             Whether to display progress while importing and resampling trials.
     /// @return Statistics keyed first by quantized target noise parameter and then by fault count.
+    /// @throws std::runtime_error If @p decoder has no experiment path, @p relevantFaultCounts is empty, a source file
+    ///         changes during the import, or the source metadata cannot be written.
     ////////////////////////////////////////////////////////////
     std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> Import(
         const double& referanceNoiseParameter,
@@ -618,6 +630,7 @@ class Experiment {
 
     ////////////////////////////////////////////////////////////
     /// @brief Identifies analysis settings and the effective context for one projected point.
+    ///
     /// @param noiseParameters Reference and target parameters used by this point.
     /// @return Settings and localization identity controlling the fitted projection.
     ////////////////////////////////////////////////////////////
@@ -625,29 +638,28 @@ class Experiment {
 
   private:
     ////////////////////////////////////////////////////////////
-    /// @brief Builds the request, effective-context and source-content cache identity.
+    /// @brief Builds the request, effective-context and source-content cache identity of each stratum for one target.
     ///
-    /// Sorts and exactly deduplicates target bit representations; records native lanes as well.
-    /// Uses the source state computed once per stratum so additional targets share its file checksums.
-    /// Import verifies that state again before publication.
+    /// Builds the request and effective-localization fields once, then adds each stratum's number and source state.
+    /// Records the target's bit representation and its QuantizeDouble lane.
     ///
     /// @param referenceNoiseParameter Saved reference strength.
-    /// @param targetNoiseParameters Requested strengths; ordering and exact duplicates are immaterial.
-    /// @param relevantFaultCounts Complete set of requested strata.
+    /// @param targetNoiseParameter Requested strength.
     /// @param decoderIdentifier Normalized decoder identifying the source experiment.
-    /// @param sourceState Canonical source paths, metadata and content checksums for the requested stratum.
-    /// @return Deterministic complete identity, including effective localization import factors.
-    /// @throws std::runtime_error On unreadable inputs or invalid context.
-    /// @throws std::filesystem::filesystem_error On filesystem access failures.
+    /// @param sourceStates Canonical source paths, metadata and content checksums by stratum.
+    /// @return Deterministic complete identity of each stratum in @p sourceStates, including effective localization
+    ///         import factors.
+    /// @throws std::runtime_error If an input cannot be read or the context is invalid.
+    /// @throws std::filesystem::filesystem_error If a filesystem access fails.
     ////////////////////////////////////////////////////////////
-    std::string BuildImportCacheIdentity(
+    std::map<std::size_t, std::string> BuildImportCacheIdentities(
         double referenceNoiseParameter,
-        const std::vector<double>& targetNoiseParameters,
-        const std::set<std::size_t>& relevantFaultCounts,
+        double targetNoiseParameter,
         const std::string& decoderIdentifier,
-        const std::string& sourceState) const;
+        const std::map<std::size_t, std::string>& sourceStates) const;
 
     ////////////////////////////////////////////////////////////
+    /// @struct AdaptiveCurveState
     /// @brief Per-estimator/decoder/circuit interpolate-mode search state.
     ///
     /// Stores the endpoint classification, outstanding doubling probe, and transition
@@ -665,7 +677,7 @@ class Experiment {
         double anchorVariance = 0.0;
 
         ////////////////////////////////////////////////////////////
-        /// @brief Whether the high-fault anchor uses the fixed 0.5 assumption; false selects a resolved estimator.
+        /// @brief Whether the high-fault anchor is an assumed value rather than a measured estimate.
         ////////////////////////////////////////////////////////////
         bool assumedEndpoint = false;
 
@@ -727,14 +739,29 @@ class Experiment {
         const std::string& circuitIdentifier) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Gets the first stratum needing execution across configured constituents and decoders.
+    /// @brief Gets the first sampled fault count.
     ///
-    /// Always 1: strata within the code-distance guarantee are sampled, in quick simulation too, because the
-    /// guarantee holds only for fault-tolerant circuits. The fit holds them ideal only when every trial was ideal.
+    /// Always 1, in quick simulation too: the code-distance guarantee holds only for fault-tolerant circuits, so
+    /// single faults are measured rather than assumed ideal. The fit holds a sampled stratum within the guarantee
+    /// ideal only when every trial was ideal.
     ///
     /// @return Minimum positive sampled fault count; explicit zero handling is separate.
     ////////////////////////////////////////////////////////////
     std::size_t GetMinimumSampledFaultCount() const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Rejects a configured fault-count window that holds no fault count to sample.
+    ///
+    /// @param lowestFaultCount Lowest fault count the caller samples in the window.
+    /// @param highestFaultCount Highest fault count of the window: @c min(MaxFaultCount, fault locations).
+    /// @param faultLocationCount Number of fault locations in the circuit.
+    /// @throws std::invalid_argument If @p lowestFaultCount exceeds @p highestFaultCount; the message names
+    ///         MinFaultCount, MaxFaultCount and @p faultLocationCount.
+    ////////////////////////////////////////////////////////////
+    void RequireNonEmptyFaultCountRange(
+        std::size_t lowestFaultCount,
+        std::size_t highestFaultCount,
+        std::size_t faultLocationCount) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Records interpolate-mode endpoint shape after a max-@c k probe commits.
@@ -811,8 +838,8 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Writes current @c batchStatistics into @c convergedFaultCountResults.
     ///
-    /// For each enabled estimator, decoder, and circuit configuration, reduces the latest
-    /// batch accumulators to a @c (mean, variance) pair at the active @c faultCount and stores
+    /// For each enabled estimator, decoder, and circuit configuration, reduces the summed
+    /// @c batchStatistics records to a @c (mean, variance) pair at the active @c faultCount and stores
     /// it in @c convergedFaultCountResults. Used when a probe batch is committed before the
     /// stratum map already contains that fault count.
     ///
@@ -824,9 +851,12 @@ class Experiment {
     ////////////////////////////////////////////////////////////
     /// @brief Loads existing cumulative stats for the active noise/fault stratum.
     ///
-    /// All expected decoder/circuit stats files must exist and contain positive trial
-    /// totals. If any expected file is missing, unreadable, or empty, active batch
-    /// statistics are cleared and the run proceeds as a fresh convergence state.
+    /// Each decoder/circuit context is loaded on its own with LoadStoredStratum(): a readable statistics file supplies
+    /// the totals and committed lengths, and a missing or unreadable one is rebuilt by decoding the stored records.
+    /// Every loaded stratum is kept in @c loadedStrata for the next Export(). A context whose totals record neither
+    /// trials nor configuration attempts starts fresh; the others keep their totals as the first record of
+    /// @c batchStatistics, so the next Export() adds to them. A damaged context starts fresh, and the next Export()
+    /// deletes its stored files. Loading takes no write lock, so this method writes nothing itself.
     ////////////////////////////////////////////////////////////
     void LoadCumulativeStatsForActiveStratum();
 
@@ -947,7 +977,7 @@ class Experiment {
     std::size_t maxFaultCount = 100;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Two-sided confidence level (0-100) for mass thresholds and @c ModelData MC CIs.
+    /// @brief Two-sided confidence level (0-100) for the mass-mode threshold in GetRelevantFaultCounts().
     ///
     /// Also forwarded from @c [DataProcessing] @c ConfidenceLevel at construction.
     ////////////////////////////////////////////////////////////
@@ -1001,9 +1031,67 @@ class Experiment {
     mutable std::size_t adaptiveHighK = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether the one-batch max-@c k endpoint probe has completed.
+    /// @brief Whether the max-@c k endpoint stratum has stopped and its endpoint state is recorded.
     ////////////////////////////////////////////////////////////
     mutable bool maxEndpointProbeCompleted = false;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief ReplaySetup directories that Export() has saved or checked for this experiment.
+    ////////////////////////////////////////////////////////////
+    std::set<std::filesystem::path> savedReplaySetupDirectories;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Write locks on the experiment folders Export() has written, keyed by folder.
+    ///
+    /// Export() takes a folder's lock before its first write there; the lock is held until this experiment is
+    /// destroyed. Import, collation and replay take none. Import, collation and circuit-diagram replay delete the
+    /// statistics file of a stratum whose committed records fail to decode (DiscardDamagedStratumStatistics()), so the
+    /// next Export() finds the damage and restarts that stratum; replay also writes and deletes the regenerable
+    /// `.diagram-index` sidecars in strength folders. Otherwise they only read. Copies of this experiment
+    /// share the same locks, and the process keeps a folder locked until the last experiment holding it is destroyed.
+    /// Worker circuits hold no locks.
+    ////////////////////////////////////////////////////////////
+    std::map<std::filesystem::path, std::shared_ptr<ExperimentFolderWriteLock>> experimentFolderWriteLocks;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Accepted-trial files whose stratum Export() has cleared of interrupted appends, keyed by file.
+    ////////////////////////////////////////////////////////////
+    std::set<std::filesystem::path> repairedTrialFiles;
+
+    ////////////////////////////////////////////////////////////
+    /// @struct LoadedStratum
+    /// @brief One stratum as LoadCumulativeStatsForActiveStratum() loaded it, without the folder's write lock.
+    ////////////////////////////////////////////////////////////
+    struct LoadedStratum {
+        ////////////////////////////////////////////////////////////
+        /// @brief Experiment folder holding the stratum.
+        ////////////////////////////////////////////////////////////
+        std::filesystem::path experimentFolder;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Strength directory holding the stratum.
+        ////////////////////////////////////////////////////////////
+        std::filesystem::path stratumDirectory;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Fault count of the stratum; zero for direct backends.
+        ////////////////////////////////////////////////////////////
+        std::size_t faultCount = 0;
+
+        ////////////////////////////////////////////////////////////
+        /// @brief Statistics, committed lengths and damaged flag as loaded.
+        ////////////////////////////////////////////////////////////
+        StoredStratum stored;
+    };
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Strata loaded since their last append, keyed by accepted-trial file.
+    ///
+    /// Export() re-reads the entries of a folder right after taking its write lock and adopts any batch another run
+    /// committed meanwhile; it trims a stratum to the committed lengths recorded here, or deletes and restarts it when
+    /// it is damaged. An entry is removed once its stratum has been prepared for appending.
+    ////////////////////////////////////////////////////////////
+    std::map<std::filesystem::path, LoadedStratum> loadedStrata;
 
     ////////////////////////////////////////////////////////////
     /// @brief Grants the experiment test fixture access to private sampling state.

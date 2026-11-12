@@ -27,20 +27,18 @@
 ////////////////////////////////////////////////////////////
 /// @brief Memory composite mode that selects one worst-case state for the full curve.
 ////////////////////////////////////////////////////////////
-const std::string MEMORY_WRST = "WRST";
+inline const std::string MEMORY_WRST = "WRST";
 
 ////////////////////////////////////////////////////////////
 /// @brief Memory composite mode that averages component curves.
 ////////////////////////////////////////////////////////////
-const std::string MEMORY_AVG = "AVG";
+inline const std::string MEMORY_AVG = "AVG";
 
 ////////////////////////////////////////////////////////////
 /// @class Memory
-/// @brief Represents a quantum error correction circuit with memory for simulation.
+/// @brief One-qubit memory circuit that prepares a Pauli eigenstate, idles, and measures a Pauli observable.
 ///
-/// The Memory class represents a quantum error correction circuit with memory
-/// that can be used for simulation in the FaultSim program. It inherits from the
-/// CircuitBase class and sets the specific member variables for memory-based circuits.
+/// Composite arguments WRST (worst case) and AVG (average) expand into the components that AggregateData combines.
 ////////////////////////////////////////////////////////////
 class Memory : public CircuitBase {
   public:
@@ -58,9 +56,10 @@ class Memory : public CircuitBase {
     /// @param simulatorIdentifier Quantum simulator backend identifier.
     /// @param quickSimulation Whether to use decoding/encoding shortcuts that preserve the expected results.
     /// @param noisePlacement Placement used for ordinary noisy operations.
-    /// @param decompositionApproximationTolerance Relative PTM allowance for
+    /// @param decompositionApproximationTolerance Relative Pauli transfer matrix (PTM) allowance for
     ///        stabilizer-channel quasi-distribution approximation.
-    /// @throws std::invalid_argument If circuitIdentifier contains invalid input states.
+    /// @throws std::invalid_argument If circuitIdentifier contains invalid input states, or a composite has noisy
+    ///         logical preparation or readout.
     ////////////////////////////////////////////////////////////
     Memory(
         const std::string& circuitIdentifier,
@@ -71,7 +70,7 @@ class Memory : public CircuitBase {
         const std::vector<std::string>& decoderNames,
         const std::string& simulatorIdentifier,
         const bool quickSimulation,
-        NoisePlacement noisePlacement = NoisePlacement::after,
+        NoisePlacement noisePlacement = NoisePlacement::AFTER,
         double decompositionApproximationTolerance = 0.0);
 
     ////////////////////////////////////////////////////////////
@@ -84,7 +83,7 @@ class Memory : public CircuitBase {
     /// @param circuitArgs The string inside Memory(...), expected to be a state preparation and
     ///        measurement specification.
     /// @return A normalized canonical string, e.g., "+X|-Z".
-    /// @throws std::invalid_argument if the input is not in the correct format or invalid states.
+    /// @throws std::invalid_argument If the argument is malformed or names an invalid Pauli eigenstate.
     ////////////////////////////////////////////////////////////
     static std::string NormalizeArgumentFormat(const std::string& circuitArgs);
 
@@ -112,10 +111,6 @@ class Memory : public CircuitBase {
     ////////////////////////////////////////////////////////////
     /// @brief True if logical preparation (cycle 0) or terminal measurement (cycle 2) is noisy for this Memory row.
     ///
-    /// Parses `inputState` / `projectionState` from the inner Memory arguments, maps them through
-    /// `INITIALIZATION_OPERATIONS` / `OBSERVABLE_OPERATIONS`, and queries `IsNoisyOperation` at cycle 0 and cycle 2
-    /// on logical coordinate `{0, 0}` for the single-qubit Memory template layout.
-    ///
     /// @param circuitArgs Argument string inside `Memory(...)`.
     /// @param noise Noise model for localization queries.
     /// @return True if logical initialization or terminal measurement is noisy.
@@ -123,11 +118,12 @@ class Memory : public CircuitBase {
     static bool HasSPAMErrors(const std::string& circuitArgs, Noise& noise);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Merge hint for Memory composites: current implementation always returns true.
+    /// @brief Merge hint for Memory composites; always returns true.
     ///
     /// @param circuitArgs String inside `Memory(...)`.
-    /// @param noise Unused by the current implementation; kept for a uniform API with other circuit types.
-    /// @return Always `true` so multi-component Memory configs may remain merged when SPAM checks pass.
+    /// @param noise Unused; present for a uniform application programming interface (API) with other circuit types.
+    /// @return Always `true` so multi-component Memory configs may remain merged when state preparation and
+    ///         measurement (SPAM) checks pass.
     ////////////////////////////////////////////////////////////
     static bool ComponentsShareCircuitBody(const std::string& circuitArgs, Noise& noise);
 
@@ -144,14 +140,20 @@ class Memory : public CircuitBase {
     ///
     /// Restricts the inputs to their exactly shared x-values before combining them.
     /// Column 1 is logical infidelity. When a weighted component has two or more draws at an x-value, the
-    /// aggregate's variance and interval come from combining the draws draw by draw with the same weights;
-    /// a component with no full set of draws enters every draw as its own value. AVG then reports the
-    /// median of the combined draws with their quantile interval; WRST keeps its value and widens the
-    /// quantile interval to contain it. Otherwise supplied joint
-    /// covariance propagates through the fixed weights, and absent covariance uses a Cauchy-Schwarz
-    /// variance bound; those intervals are symmetric normal intervals clipped to [0,1], and CI-only
-    /// inputs use their half-width to infer variance. Uncertainty in selecting the worst-case state is
-    /// not included.
+    /// aggregate's variance and interval come from combining the i-th draws of every component with the same
+    /// weights. Each component's draws come from its own resampling. Separately simulated components are
+    /// independent, so their draws are combined in their stored order. Jointly simulated components share their
+    /// sampled faults and their errors are positively correlated, so their draws are paired by rank instead:
+    /// each component's draws are sorted, in descending order for a negative weight, so every weighted term rises
+    /// with i. Among all pairings of the draws, this one maximizes the variance of the combined draws; it
+    /// reproduces the Cauchy-Schwarz bound when the components' draws differ only in location and scale. A
+    /// component with no full set of draws enters every combined draw as its own value. AVG then reports the
+    /// median of the combined draws with their quantile interval; WRST keeps its value and widens the quantile
+    /// interval to contain it.
+    /// Otherwise supplied joint covariance propagates through the fixed weights, and absent covariance uses a
+    /// Cauchy-Schwarz variance bound; those intervals are symmetric normal intervals clipped to [0,1], and inputs
+    /// with only a confidence interval (CI) use its half-width to infer variance. Uncertainty in selecting the
+    /// worst-case state is not included.
     ///
     /// @param circuitArgs Argument string indicating composite behavior ("WRST", "AVG").
     /// @param componentResults A map from circuit config strings to matrices
@@ -161,7 +163,13 @@ class Memory : public CircuitBase {
     /// @param confidenceLevel Confidence level used to decompose CI-only inputs and reconstruct CIs.
     /// @param componentCovariances Optional covariance of component estimates at each x-value.
     /// @param componentDraws Optional resampled component estimates (logical infidelity) at each x-value.
+    /// @param jointlySimulated Whether the components were simulated together, sharing their sampled faults
+    ///        (Circuit::ResolveCompositeCircuitConfigurations() keeps the composite whole); selects rank pairing
+    ///        of @p componentDraws.
     /// @return A single aggregated result matrix.
+    /// @throws std::invalid_argument If @p componentResults is empty or its matrices differ in shape, several
+    ///         components are given with a mode other than WRST or AVG, a WRST component lacks aligned x and y
+    ///         columns, or only one of the lower and upper CI columns is given.
     /// @throws std::runtime_error If optimization fails for worst-case weighting.
     ////////////////////////////////////////////////////////////
     static std::vector<std::vector<double>> AggregateData(
@@ -170,7 +178,8 @@ class Memory : public CircuitBase {
         std::tuple<int, int, int> uncertaintyColumns = std::tuple<int, int, int>{-1, -1, -1},
         double confidenceLevel = 95.0,
         const ComponentCovariances* componentCovariances = nullptr,
-        const ComponentDraws* componentDraws = nullptr);
+        const ComponentDraws* componentDraws = nullptr,
+        bool jointlySimulated = false);
 
     ////////////////////////////////////////////////////////////
     /// @brief Selects the physical metric point used to define the Memory(WRST) state.
@@ -182,6 +191,9 @@ class Memory : public CircuitBase {
     /// @param alignedComponentResults Component result matrices already restricted to a common x-grid.
     /// @param relativeTolerance Minimum relative spread required to select a nontrivial reference point.
     /// @return Index of the selected physical metric row.
+    /// @throws std::invalid_argument If @p alignedComponentResults or its physical metric grid is empty,
+    ///         @p relativeTolerance is negative, or a component has fewer than two columns or columns of another
+    ///         length.
     ////////////////////////////////////////////////////////////
     static std::size_t SelectWorstCaseReferencePhysicalMetricIndex(
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& alignedComponentResults,
@@ -196,6 +208,8 @@ class Memory : public CircuitBase {
     ///        other than 1 are treated as nonnegative: values below -1e-10 are rejected
     ///        and smaller roundoff negatives are clamped to zero.
     /// @return Matrix indexed by input-state row and projection-state column.
+    /// @throws std::invalid_argument If @p alignedComponentResults is empty, a state-pair component is missing,
+    ///         @p valueColumn or @p physicalMetricIndex is out of range, or a value outside column 1 is below -1e-10.
     ////////////////////////////////////////////////////////////
     static Eigen::MatrixXd BuildMemoryPairMatrixAtPhysicalMetricIndex(
         const std::unordered_map<std::string, std::vector<std::vector<double>>>& alignedComponentResults,
@@ -203,50 +217,16 @@ class Memory : public CircuitBase {
         std::size_t valueColumn);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Computes finite signed decomposition coefficient bounds for variance minimization.
-    ///
-    /// @param feasibleCoefficients Coefficients of a feasible signed decomposition.
-    /// @param varianceMatrix Pairwise variance matrix used by the quadratic objective.
-    /// @return Per-coefficient finite bounds large enough to contain the feasible point.
-    ////////////////////////////////////////////////////////////
-    static Eigen::VectorXd ComputeVarianceCoefficientBounds(
-        const Eigen::VectorXd& feasibleCoefficients,
-        const Eigen::MatrixXd& varianceMatrix);
-
-    ////////////////////////////////////////////////////////////
     /// @brief Solves for the pure state with worst logical infidelity at a reference point.
     ///
     /// @param infidelityMatrix Memory pair matrix of logical infidelities.
     /// @return Six signed projector coefficients in +X,-X,+Y,-Y,+Z,-Z order.
     ///         Each opposite-state pair sums to 1/3; its difference is a Bloch coordinate.
+    /// @throws std::invalid_argument If @p infidelityMatrix is not 6x6.
+    /// @throws std::runtime_error If a call to the SCIP (Solving Constraint Integer Programs) solver fails, it
+    ///         returns no solution, or its solution is neither optimal nor within the absolute gap target.
     ////////////////////////////////////////////////////////////
     static Eigen::VectorXd SolveWorstInfidelityStateWithScip(const Eigen::MatrixXd& infidelityMatrix);
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Chooses the minimum-variance state among all states preserving the worst infidelity.
-    ///
-    /// @param referenceInfidelityMatrix Memory pair infidelity matrix at the reference point.
-    /// @param referenceVarianceMatrix Memory pair variance matrix at the reference point.
-    /// @param worstInfidelity Target worst-case infidelity that must be preserved.
-    /// @return Six signed projector coefficients in +X,-X,+Y,-Y,+Z,-Z order,
-    ///         with each opposite-state pair summing to 1/3.
-    ////////////////////////////////////////////////////////////
-    static Eigen::VectorXd SolveLowestVarianceWorstStateWithScip(
-        const Eigen::MatrixXd& referenceInfidelityMatrix,
-        const Eigen::MatrixXd& referenceVarianceMatrix,
-        double worstInfidelity);
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Chooses the minimum-variance decomposition of an already selected pure state.
-    ///
-    /// @param selectedStateCoefficients Six signed projector coefficients of the chosen
-    ///        state, ordered +X,-X,+Y,-Y,+Z,-Z. Pair differences fix its Bloch vector.
-    /// @param varianceMatrix Memory pair variance matrix used by the decomposition objective.
-    /// @return Signed decomposition coefficients over the six Pauli eigenstate projectors.
-    ////////////////////////////////////////////////////////////
-    static Eigen::VectorXd SolveMinimumVarianceDecompositionWithScip(
-        const Eigen::VectorXd& selectedStateCoefficients,
-        const Eigen::MatrixXd& varianceMatrix);
 
     ////////////////////////////////////////////////////////////
     /// @brief Creates a clone of the CircuitBase object.

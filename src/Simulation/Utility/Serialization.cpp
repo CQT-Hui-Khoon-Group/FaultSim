@@ -10,8 +10,9 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
+#include "Serialization.hpp"
+
 #include <Simulation/Utility/Operations.hpp>
-#include <Simulation/Utility/Serialization.hpp>
 #include <Simulation/Utility/Strings.hpp>
 
 #include <algorithm>
@@ -24,6 +25,11 @@
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+////////////////////////////////////////////////////////////
+/// @brief Number of labels reserved for the fault-operation label table; a capacity hint only.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t FAULT_OPERATION_LABEL_TABLE_RESERVE = 12000;
 
 void WriteVarUint(std::ostream& out, std::uint64_t value) {
   while (value >= 0x80U) {
@@ -193,7 +199,7 @@ std::vector<std::string> BuildSerializedFaultOperationLabelTable() {
   const std::array<std::string, 4> pauliGroup = {"I", "X", "Y", "Z"};
 
   std::vector<std::string> labels;
-  labels.reserve(12000);
+  labels.reserve(FAULT_OPERATION_LABEL_TABLE_RESERVE);
 
   for (const auto& clifford : SQ_CLIFFORD_OPERATIONS) {
     labels.push_back(clifford);
@@ -270,9 +276,6 @@ std::vector<std::string> BuildSerializedFaultOperationLabelTable() {
 }
 
 const std::vector<std::string>& GetSerializedFaultOperationLabelTable() {
-  ////////////////////////////////////////////////////////////
-  /// @brief Shared sorted operation-label table defining serialized fault label indices.
-  ////////////////////////////////////////////////////////////
   static const std::vector<std::string> labels = BuildSerializedFaultOperationLabelTable();
   return labels;
 }
@@ -287,9 +290,6 @@ std::unordered_map<std::string, std::uint16_t> BuildSerializedStringIndexMap(con
 }
 
 const std::unordered_map<std::string, std::uint16_t>& GetSerializedFaultOperationLabelIndexMap() {
-  ////////////////////////////////////////////////////////////
-  /// @brief Shared reverse lookup from operation labels to their serialized indices.
-  ////////////////////////////////////////////////////////////
   static const std::unordered_map<std::string, std::uint16_t> indices =
       BuildSerializedStringIndexMap(GetSerializedFaultOperationLabelTable());
   return indices;

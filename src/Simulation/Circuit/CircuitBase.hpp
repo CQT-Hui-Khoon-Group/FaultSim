@@ -58,10 +58,9 @@ class CircuitBase {
     /// @param physicalMetric Physical metric represented by values in @p noiseRange.
     /// @param encodingScheme The encoding scheme for the logical qubits.
     /// @param decoderNames The list of decoderNames to be used in the simulation.
-    /// @param simulatorIdentifier Registered quantum-simulator backend identifier forwarded to encoding setup.
     /// @param quickSimulation Whether to use decoding/encoding shortcuts that preserve the expected results.
     /// @param noisePlacement Placement used for ordinary noisy operations.
-    /// @param decompositionApproximationTolerance Relative PTM allowance for
+    /// @param decompositionApproximationTolerance Relative Pauli transfer matrix (PTM) allowance for
     ///        stabilizer-channel quasi-distribution approximation.
     ////////////////////////////////////////////////////////////
     CircuitBase(
@@ -71,9 +70,8 @@ class CircuitBase {
         const std::string& physicalMetric,
         const std::string& encodingScheme,
         const std::vector<std::string>& decoderNames,
-        const std::string& simulatorIdentifier,
         const bool quickSimulation,
-        NoisePlacement noisePlacement = NoisePlacement::after,
+        NoisePlacement noisePlacement = NoisePlacement::AFTER,
         double decompositionApproximationTolerance = 0.0);
 
     ////////////////////////////////////////////////////////////
@@ -88,7 +86,8 @@ class CircuitBase {
     /// @brief Sets up the circuit with the given configuration.
     ///
     /// Calls `encoding().Initialize` with the supplied layouts and logical-noise flags, then initializes
-    /// localization and decoding (when supported). Circuit rendering is a separate post-processing operation.
+    /// localization, drops the configured channel-infidelity points from the first unreachable one upward, and
+    /// initializes decoding (when supported). Circuit rendering is a separate post-processing operation.
     ///
     /// @param circuitLayouts Per-component logical layouts keyed by component identifiers.
     /// @param initalStateObservableConfigs Map from initialization labels to `(observable, component id)` rows; must be
@@ -99,6 +98,7 @@ class CircuitBase {
     /// @param declaredLogicalQubitCount Optional positive flat-register width forwarded to encoding
     ///        initialization. Includes untouched qubits without padding the supplied logical layouts.
     ///        Omission retains support-based inference; see EncodingBase::Initialize for coordinate rules.
+    /// @throws std::runtime_error If the range has several points and none of them is reachable.
     ////////////////////////////////////////////////////////////
     void Setup(
         const std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
@@ -172,7 +172,7 @@ class CircuitBase {
     virtual std::unordered_map<std::string, double> CalculateIdealCircuitObservableExpectation() const;
 
     ////////////////////////////////////////////////////////////
-    /// The circuit layout identifier string.
+    /// @brief The circuit layout identifier string.
     ////////////////////////////////////////////////////////////
     std::string circuitIdentifier;
 
@@ -185,28 +185,28 @@ class CircuitBase {
     std::string filesystemCircuitIdentifier;
 
     ////////////////////////////////////////////////////////////
-    /// Flag indicating whether quick simulation heuristics are enabled.
+    /// @brief Flag indicating whether quick simulation heuristics are enabled.
     ////////////////////////////////////////////////////////////
     bool quickSimulation;
 
     ////////////////////////////////////////////////////////////
-    /// Cached @c GetIdealCircuitObservableExpectation (written in @c Setup).
+    /// @brief Cached @c GetIdealCircuitObservableExpectation (written in @c Setup).
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double> idealCircuitObservableExpectation;
 
   public:
     ////////////////////////////////////////////////////////////
-    /// Integrated noise component used by the circuit.
+    /// @brief Integrated noise component used by the circuit.
     ////////////////////////////////////////////////////////////
     Noise noise;
 
     ////////////////////////////////////////////////////////////
-    /// Encoding component applied to the circuit.
+    /// @brief Encoding component applied to the circuit.
     ////////////////////////////////////////////////////////////
     Encoding encoding;
 
     ////////////////////////////////////////////////////////////
-    /// Decoding component managing decoder backends.
+    /// @brief Decoding component managing decoder backends.
     ////////////////////////////////////////////////////////////
     Decoding decoding;
 };

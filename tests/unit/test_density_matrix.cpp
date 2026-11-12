@@ -1,10 +1,11 @@
 ////////////////////////////////////////////////////////////
 /// @file test_density_matrix.cpp
-/// @brief Unit tests for the QuEST-backed DensityMatrix simulator.
+/// @brief Unit tests for the DensityMatrix simulator backed by the Quantum Exact Simulation Toolkit (QuEST).
 ///
 /// Parametrized gate and inverse-readout sweeps cover one through three qubits.
 /// Additional cases check Bell correlations, conditioned resets, and measurement-noise placement.
-/// Fixed-seed multilayer Clifford sweeps check tableau signs and explicit coordinate mappings.
+/// Fixed-seed multilayer Clifford sweeps check tableau signs; a separate case checks a nonconsecutive backend
+/// qubit mapping.
 /// Independent asymmetric-channel and native-gate oracles are shared in test_simulator.cpp.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -20,7 +21,6 @@
 #include <Simulation/Simulator/StateVector.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
-#include <cmath>
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <quest.h>
@@ -29,7 +29,18 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// @brief QuEST density-matrix fixture with a seeded construction RNG.
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values whose computation accumulates rounding over many floating-point operations.
+////////////////////////////////////////////////////////////
+constexpr double ACCUMULATED_ROUNDING_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @class DensityMatrixTest
+/// @brief QuEST density-matrix fixture with a seeded random engine.
 ////////////////////////////////////////////////////////////
 class DensityMatrixTest : public ::testing::Test {
   protected:
@@ -40,7 +51,7 @@ class DensityMatrixTest : public ::testing::Test {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Build consecutive register coordinates without constructing a quantum state.
+/// @brief Builds consecutive register coordinates without constructing a quantum state.
 ///
 /// @param numQubits Number of consecutive qubit coordinates to build.
 /// @return Vector containing coordinates `{0}` through `{numQubits - 1}`.
@@ -142,7 +153,7 @@ static void InitializeDensityMatrixMeasurementNoise(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Hand-built Clifford body (no Qiskit): @c H, optional @c CNOT, optional @c S.
+/// @brief Hand-built Clifford body: @c H, optional @c CNOT, optional @c S.
 ///
 /// @param registerQubits Register coordinates used by the generated gates.
 /// @return Circuit body containing a small deterministic Clifford sequence.
@@ -160,7 +171,7 @@ static CircuitLayout BuildManualCliffordBody(const std::vector<QubitCoordinates>
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify construction.
+/// @brief Verifies construction.
 ////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, Construction) {
   DensityMatrix state(1, rng);
@@ -168,7 +179,7 @@ TEST_F(DensityMatrixTest, Construction) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify identity body then mz readout.
+/// @brief Verifies identity body then mz readout.
 ////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, IdentityBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
@@ -185,7 +196,7 @@ TEST_F(DensityMatrixTest, IdentityBodyThenMzReadout) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify manual Clifford body then mz readout.
+/// @brief Verifies manual Clifford body then mz readout.
 ////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, ManualCliffordBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
@@ -200,7 +211,7 @@ TEST_F(DensityMatrixTest, ManualCliffordBodyThenMzReadout) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify Clifford unitary body then mz readout.
+/// @brief Verifies Clifford unitary body then mz readout.
 ////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, CliffordUnitaryBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
@@ -215,7 +226,7 @@ TEST_F(DensityMatrixTest, CliffordUnitaryBodyThenMzReadout) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify Clifford mz readout matches state vector.
+/// @brief Verifies Clifford mz readout matches state vector.
 ////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, CliffordMzReadoutMatchesStateVector) {
   if (!isQuESTEnvInit()) {
@@ -246,7 +257,7 @@ TEST_F(DensityMatrixTest, CliffordMzReadoutMatchesStateVector) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify Bell state mz outcomes valid.
+/// @brief Verifies Bell state mz outcomes valid.
 ////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, BellStateMzOutcomesValid) {
   auto ExpectCorrelatedPauliOutcomes = [](const std::vector<std::int8_t>& outcomes) {
@@ -279,12 +290,13 @@ TEST_F(DensityMatrixTest, PeekPauliExpectationUsesBackendQubitIds) {
   const PauliOperator z0{false, {{{27}, 'Z'}}};
   const PauliOperator z1{false, {{{9}, 'Z'}}};
 
-  EXPECT_NEAR(dm.PeekPauliExpectation(z0), 1.0, 1e-12);
-  EXPECT_NEAR(dm.PeekPauliExpectation(z1), -1.0, 1e-12);
+  EXPECT_NEAR(dm.PeekPauliExpectation(z0), 1.0, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(dm.PeekPauliExpectation(z1), -1.0, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify apply operation records mz in measurement register.
+/// @brief MZ through ApplyOperation fills the caller's outcome map, and an MZ instruction cycle records its outcome in
+/// the measurement register.
 ////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, MzDispatchAndInstructionCycleRecordOutcomes) {
   if (!isQuESTEnvInit()) {
@@ -310,7 +322,7 @@ TEST_F(DensityMatrixTest, MzDispatchAndInstructionCycleRecordOutcomes) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify conditioned reset reports probabilities and preserves Bell branch.
+/// @brief Verifies conditioned reset reports probabilities and preserves Bell branch.
 ////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, ConditionedResetReportsProbabilitiesAndPreservesBellBranch) {
   for (const bool measuredOne : {false, true}) {
@@ -337,7 +349,7 @@ TEST_F(DensityMatrixTest, ConditionedResetReportsProbabilitiesAndPreservesBellBr
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify applies measurement noise before ideal measurement.
+/// @brief Verifies applies measurement noise before ideal measurement.
 ////////////////////////////////////////////////////////////
 TEST_F(DensityMatrixTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
   if (!isQuESTEnvInit()) {
@@ -345,9 +357,9 @@ TEST_F(DensityMatrixTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
   }
   const QubitCoordinates qubit{{0}};
   const CircuitLayout measurementLayout = BuildDensityMatrixMzMeasurementLayout(qubit);
-  for (const NoisePlacement placement : {NoisePlacement::before, NoisePlacement::after}) {
+  for (const NoisePlacement placement : {NoisePlacement::BEFORE, NoisePlacement::AFTER}) {
     Noise noise("Unitary(X)[CircuitLevel]", {1.0, 1.0, 1}, "ChannelInfidelity(WRST)", placement);
-    Encoding encoding("None", "DensityMatrix");
+    Encoding encoding("None");
     InitializeDensityMatrixMeasurementNoise(noise, encoding, measurementLayout);
 
     DensityMatrix state(1, rng);
@@ -366,34 +378,34 @@ TEST_F(DensityMatrixTest, AppliesMeasurementNoiseBeforeIdealMeasurement) {
 class DensityMatrixNQubitsTest : public DensityMatrixTest, public ::testing::WithParamInterface<int> {};
 
 ////////////////////////////////////////////////////////////
-/// @brief Check signed Bloch components after each dispatched gate and preserve spectator qubits.
+/// @brief Checks signed Bloch components after each dispatched gate and preserves spectator qubits.
 ////////////////////////////////////////////////////////////
 TEST_P(DensityMatrixNQubitsTest, SingleQubitCliffordDispatchMatchesBlochVector) {
   const std::size_t numQubits = GetParam();
   DensityMatrix dm(numQubits, rng);
   std::unordered_map<std::uint64_t, std::int8_t> meas;
-  const auto expectBloch = [&](double x, double y, double z) {
-    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'X'}}}), x, 1e-12);
-    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'Y'}}}), y, 1e-12);
-    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'Z'}}}), z, 1e-12);
+  const auto ExpectBloch = [&](double x, double y, double z) {
+    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'X'}}}), x, ROUNDING_TOLERANCE);
+    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'Y'}}}), y, ROUNDING_TOLERANCE);
+    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'Z'}}}), z, ROUNDING_TOLERANCE);
   };
-  expectBloch(0, 0, 1);
+  ExpectBloch(0, 0, 1);
   dm.ApplyOperation("H", {0}, meas);
-  expectBloch(1, 0, 0);
+  ExpectBloch(1, 0, 0);
   dm.ApplyOperation("S", {0}, meas);
-  expectBloch(0, 1, 0);
+  ExpectBloch(0, 1, 0);
   dm.ApplyOperation("X", {0}, meas);
-  expectBloch(0, -1, 0);
+  ExpectBloch(0, -1, 0);
   dm.ApplyOperation("Z", {0}, meas);
-  expectBloch(0, 1, 0);
+  ExpectBloch(0, 1, 0);
   dm.ApplyOperation("St", {0}, meas);
   dm.ApplyOperation("H", {0}, meas);
-  expectBloch(0, 0, 1);
+  ExpectBloch(0, 0, 1);
   dm.ApplyOperation("MZ", {0}, meas);
   ASSERT_TRUE(meas.contains(0));
   EXPECT_EQ(meas.at(0), 1);
   for (std::uint16_t q = 1; q < numQubits; ++q) {
-    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{q}, 'Z'}}}), 1, 1e-12);
+    EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{q}, 'Z'}}}), 1, ROUNDING_TOLERANCE);
   }
 }
 
@@ -414,15 +426,15 @@ TEST_P(DensityMatrixTwoQubitGateTest, CnotAndCzProduceSignedBellCorrelations) {
   const PauliOperator xx{false, {{{0}, 'X'}, {{1}, 'X'}}};
   const PauliOperator yy{false, {{{0}, 'Y'}, {{1}, 'Y'}}};
   const PauliOperator zz{false, {{{0}, 'Z'}, {{1}, 'Z'}}};
-  EXPECT_NEAR(dm.PeekPauliExpectation(PauliOperator{false, {}}), 1, 1e-12);
-  EXPECT_NEAR(dm.PeekPauliExpectation(xx), 1, 1e-12);
-  EXPECT_NEAR(dm.PeekPauliExpectation(yy), -1, 1e-12);
-  EXPECT_NEAR(dm.PeekPauliExpectation(zz), 1, 1e-12);
-  EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'Z'}}}), 0, 1e-12);
+  EXPECT_NEAR(dm.PeekPauliExpectation(PauliOperator{false, {}}), 1, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(dm.PeekPauliExpectation(xx), 1, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(dm.PeekPauliExpectation(yy), -1, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(dm.PeekPauliExpectation(zz), 1, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(dm.PeekPauliExpectation({false, {{{0}, 'Z'}}}), 0, ROUNDING_TOLERANCE);
   dm.ApplyOperation("CZ", {0, 1}, meas);
-  EXPECT_NEAR(dm.PeekPauliExpectation(xx), -1, 1e-12);
-  EXPECT_NEAR(dm.PeekPauliExpectation(yy), 1, 1e-12);
-  EXPECT_NEAR(dm.PeekPauliExpectation(zz), 1, 1e-12);
+  EXPECT_NEAR(dm.PeekPauliExpectation(xx), -1, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(dm.PeekPauliExpectation(yy), 1, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(dm.PeekPauliExpectation(zz), 1, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -444,13 +456,14 @@ TEST_P(DensityMatrixNQubitsTest, RandomCliffordEvolveMatchesTableauStabilizers) 
     const auto generators = reference.GetStabilizerGenerators();
     ASSERT_EQ(generators.size(), n);
     for (const auto& generator : generators) {
-      EXPECT_NEAR(dm.PeekPauliExpectation({false, generator.second}), generator.first ? -1 : 1, 1e-10);
+      EXPECT_NEAR(
+          dm.PeekPauliExpectation({false, generator.second}), generator.first ? -1 : 1, ACCUMULATED_ROUNDING_TOLERANCE);
     }
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify manual Clifford Body Then Mz Readout.
+/// @brief Verifies manual Clifford Body Then Mz Readout.
 ////////////////////////////////////////////////////////////
 TEST_P(DensityMatrixNQubitsTest, ManualCliffordBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
@@ -465,7 +478,7 @@ TEST_P(DensityMatrixNQubitsTest, ManualCliffordBodyThenMzReadout) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify Clifford body then mz readout.
+/// @brief Verifies Clifford body then mz readout.
 ////////////////////////////////////////////////////////////
 TEST_P(DensityMatrixNQubitsTest, CliffordBodyThenMzReadout) {
   if (!isQuESTEnvInit()) {
@@ -480,11 +493,11 @@ TEST_P(DensityMatrixNQubitsTest, CliffordBodyThenMzReadout) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Register the explicit qubit-count cases for the parameterized simulator tests.
+/// @brief Registers the explicit qubit-count cases for the parameterized simulator tests.
 ////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(N1Through3, DensityMatrixNQubitsTest, ::testing::Values(1, 2, 3));
 
 ////////////////////////////////////////////////////////////
-/// @brief Register two-qubit gate cases only for supported register widths.
+/// @brief Registers two-qubit gate cases only for supported register widths.
 ////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(N2Through3, DensityMatrixTwoQubitGateTest, ::testing::Values(2, 3));

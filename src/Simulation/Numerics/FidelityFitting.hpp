@@ -37,7 +37,7 @@
 /// Empirical variances and plotted observation intervals remain unchanged. Assumed
 /// endpoints anchor the objective separately and contribute no empirical information.
 ////////////////////////////////////////////////////////////
-inline constexpr double FitVarianceFloor = 1e-10;
+inline constexpr double FIT_VARIANCE_FLOOR = 1e-10;
 
 ////////////////////////////////////////////////////////////
 /// @brief Estimates how expected fault count scales with channel infidelity.
@@ -58,9 +58,9 @@ double GetFaultProbabilityScalingExponent(
 ////////////////////////////////////////////////////////////
 /// @brief Gets the structural shift imposed by correction order and fault-probability scaling.
 ///
-/// The same lower bound defines the fitted ideal prefix and which observed strata
-/// count toward the stopping minimum; the first executed fault count is separate. It does
-/// not depend on fitted sensitivity or QuickSimulation.
+/// Sets which observed strata count toward the adaptive stopping minimum; the first executed
+/// fault count is separate. The fitted models set their protected ranges themselves (for example
+/// GetBoundedProtectedRange). It does not depend on fitted sensitivity or QuickSimulation.
 ///
 /// @param correctableFaultCount Noise-aware correction guarantee, absent when unavailable.
 /// @param scalingExponent Nonnegative exponent of fault probability versus channel infidelity.
@@ -77,7 +77,7 @@ double GetMinimumFitShift(std::optional<std::size_t> correctableFaultCount, doub
 /// @param mean Point estimate.
 /// @param lowerCI Lower confidence bound.
 /// @param upperCI Upper confidence bound.
-/// @throws std::runtime_error if the band is malformed.
+/// @throws std::runtime_error If a value is nonfinite, the bounds are out of order, or the band excludes the mean.
 ////////////////////////////////////////////////////////////
 void ValidateConfidenceBandContainsMean(
     const std::string& context,
@@ -89,7 +89,7 @@ void ValidateConfidenceBandContainsMean(
 ////////////////////////////////////////////////////////////
 /// @brief Tests whether a physical fidelity endpoint satisfies absolute or relative precision.
 ///
-/// Accepts the endpoint when its confidence-interval half-width is at most the
+/// Accepts the endpoint when its confidence-interval (CI) half-width is at most the
 /// configured threshold, either directly or after relative scaling.
 /// A zero threshold accepts only zero-width intervals.
 /// Stability or stalled sampling alone does not establish endpoint precision.
@@ -103,6 +103,7 @@ void ValidateConfidenceBandContainsMean(
 bool IsResolvedFidelityEndpoint(double mean, double variance, double confidenceLevel, double convergenceThreshold);
 
 ////////////////////////////////////////////////////////////
+/// @struct FidelityFitRequest
 /// @brief Inputs for one constituent's estimator fit; never a composite observation set.
 ///
 /// Separates observed statistics from structural assumptions and the requested
@@ -168,8 +169,9 @@ struct FidelityFitRequest {
     /// @brief Marks a verified undefined endpoint observation for the encoding's 0.5 policy.
     ///
     /// Requires an explicit endpoint count. False leaves selection to the observed
-    /// endpoint's precision. None/CliNR ignore this assumption; protected fitting
-    /// uses a 0.5 asymptote without inserting a synthetic observation.
+    /// endpoint's precision. The bounded stretched model drops the endpoint row when its
+    /// tail L is positive and otherwise ignores the mark; protected fitting uses a 0.5
+    /// asymptote without inserting a synthetic observation.
     ////////////////////////////////////////////////////////////
     bool assumeEndpoint = false;
 
@@ -186,6 +188,7 @@ struct FidelityFitRequest {
     std::optional<std::size_t> faultLocationCount;
 
     ////////////////////////////////////////////////////////////
+    /// @struct StratumSummary
     /// @brief Per-stratum sample summary used by the bounded stretched model.
     ////////////////////////////////////////////////////////////
     struct StratumSummary {
@@ -215,7 +218,8 @@ struct FidelityFitRequest {
     ////////////////////////////////////////////////////////////
     /// @brief Coherent onset scale kappa and its spread factor; absent leaves the fitted coherent rise.
     ///
-    /// Sets the six-state average onset 1 - F(2t + 2) = (kappa / N)^(t + 1) of coherent bounded fits.
+    /// Sets the onset F0 - F(2t + 2) = (F0 - L)(1 - exp(-(kappa / N)^(t + 1) / COHERENT_ONSET_SATURATION)) of
+    /// coherent bounded fits.
     ////////////////////////////////////////////////////////////
     std::optional<std::pair<double, double>> coherentOnsetScale;
 
@@ -233,6 +237,7 @@ struct FidelityFitRequest {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct FidelityPredictor
 /// @brief Owned predictor callbacks with jointly paired parameter uncertainty.
 ///
 /// Captured fit state outlives the request. A common draw index identifies the same
@@ -266,14 +271,6 @@ struct FidelityPredictor {
     std::vector<std::tuple<double, double>> parameterCIs;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Nominal curves under alternative structural assumptions (sensitivity only).
-    ///
-    /// The bounded stretched model fills these with its fit at half and twice the slope-cap
-    /// strength when the cap applies; empty otherwise. They are not part of any uncertainty band.
-    ////////////////////////////////////////////////////////////
-    std::vector<std::function<double(std::size_t)>> assumptionCurves;
-
-    ////////////////////////////////////////////////////////////
     /// @brief Whether the curve and its draws come from the measured strata.
     ///
     /// Set when the strata contradicted the bounded stretched model; the band then spans the values the data allow.
@@ -283,21 +280,24 @@ struct FidelityPredictor {
     ////////////////////////////////////////////////////////////
     /// @brief Whether the reported value is the median of the draws rather than the nominal curve.
     ///
-    /// Set for coherent bounded fits: their nominal curve sits at the assumed slope cap, and the draws average the
-    /// cap's scale, so the median carries that uncertainty.
+    /// Set for coherent bounded fits: their nominal curve sits at the assumed slope cap or onset scale, and the
+    /// draws average that scale, so the median carries that uncertainty.
     ////////////////////////////////////////////////////////////
     bool reportsDrawMedian = false;
 
     ////////////////////////////////////////////////////////////
     /// @brief First fault count within the code-distance guarantee whose sampled stratum had a logical failure.
     ///
-    /// Set when the guarantee did not hold (a circuit that is not fault tolerant for the noise localization). Strata
+    /// Set when a sampled stratum within the guarantee has logical failures. Strata
     /// up to the guarantee then keep their measured values and the decay beyond it starts from the measured F(t).
+    /// When a stratum from this count up to t has no usable observation, the curve is instead refitted with t
+    /// lowered to one below this count.
     ////////////////////////////////////////////////////////////
     std::optional<std::size_t> guaranteeFailsAt;
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct ProtectedFidelityFitContext
 /// @brief Numerical state for the protected robust model, independent of noise identifiers.
 ///
 /// Observations retain their estimator means and variances, and every observation counts equally in the fit;
@@ -384,6 +384,8 @@ void ProtectedFidelityCallback(
 /// @param mode Nominal bounded log-scale and shape parameters.
 /// @param resolution Number of intervals per axis in each global and mode-centered grid.
 /// @return Equally weighted paired parameter draws in log-scale, beta order.
+/// @throws std::invalid_argument If @p resolution is outside [8, 1024].
+/// @throws std::runtime_error If the integrated likelihood mass is nonfinite or not positive.
 ////////////////////////////////////////////////////////////
 std::vector<Eigen::Vector2d> GetProtectedFidelityParameterSamples(
     const ProtectedFidelityFitContext& context,
@@ -393,8 +395,7 @@ std::vector<Eigen::Vector2d> GetProtectedFidelityParameterSamples(
 ////////////////////////////////////////////////////////////
 /// @brief Fits protected conditional fidelity with common robust constraints and paired uncertainty.
 ///
-/// Constants and rules are shared across channels. This effective model is not a
-/// direct-backend inverse reconstruction and does not guarantee accuracy for every noise.
+/// Constants and rules are shared across channels.
 ///
 /// @param request Estimator observations, each counted equally, and raw density metadata.
 /// @param protectedFaultCount Circuit faults harmless conditional on acceptance.
@@ -559,7 +560,7 @@ struct BoundedFit {
 
 ////////////////////////////////////////////////////////////
 /// @struct BoundedCurve
-/// @brief Bounded stretched curve F(k) shared by the nominal fit, its draws and assumption curves.
+/// @brief Bounded stretched curve F(k) shared by the nominal fit and its draws.
 ////////////////////////////////////////////////////////////
 struct BoundedCurve {
     ////////////////////////////////////////////////////////////
@@ -770,7 +771,7 @@ double GetBoundedProjectedGradient(
 /// @brief Minimizes the bounded objective by projected damped Newton from one start, then a short polish.
 ///
 /// Converges when the projected gradient is at most 1e-6 max(1, f) and the last accepted step lowered f by at most
-/// 1e-12 max(1, f), or when no step lowers f.
+/// 1e-12 max(1, f). When no step lowers f the search stops, and convergence rests on the gradient test alone.
 ///
 /// @param problem Fit rows, constants and coordinate box.
 /// @param start Starting coordinates; clipped to the box.
@@ -823,7 +824,8 @@ BoundedCellGrid EvaluateBoundedCellGrid(
 /// @param capWidth Slope-cap width, or zero.
 /// @param likelihoodScale Factor n with chi-square = n * objective.
 /// @param drawCount Number of draws.
-/// @param seed Random seed.
+/// @param seed Seed of the std::mt19937_64 engine; the uniform values come from DrawUnitInterval(), so they do not
+///        depend on the standard library, while the cell weights use std::exp and std::log.
 /// @return Drawn optimizer coordinates.
 ////////////////////////////////////////////////////////////
 std::vector<Eigen::Vector2d> SampleBoundedCoordinates(
@@ -831,18 +833,22 @@ std::vector<Eigen::Vector2d> SampleBoundedCoordinates(
     double capWidth,
     double likelihoodScale,
     std::size_t drawCount,
-    std::mt19937::result_type seed);
+    std::uint64_t seed);
 
 ////////////////////////////////////////////////////////////
 /// @brief Seeds a fit's uncertainty draws from its inputs.
 ///
 /// Identical inputs give identical draws, so composite memories built from states that share fault samples count
-/// them as one measurement.
+/// them as one measurement. The seed is a 64-bit FNV-1a (Fowler-Noll-Vo) hash of the exact values: counts as
+/// unsigned 64-bit integers (HashFnv1a64Word()) and doubles as bit patterns with -0.0 taken as 0.0
+/// (HashFnv1a64Double()), so it is the same on every platform. The fault data, fit weights and strata are hashed
+/// in order, then the ideal and tail fidelities, the fault scaling exponent, the correctable fault count (the
+/// largest 64-bit value when absent), the fault-location count (zero when absent) and the draw count.
 ///
 /// @param request Fit inputs.
-/// @return Random seed.
+/// @return Seed for the std::mt19937_64 engines of the fit's uncertainty draws.
 ////////////////////////////////////////////////////////////
-std::mt19937::result_type GetFitDrawSeed(const FidelityFitRequest& request);
+std::uint64_t GetFitDrawSeed(const FidelityFitRequest& request);
 
 ////////////////////////////////////////////////////////////
 /// @brief Standard error of a measured stratum: its variance floored at 1/n^2 for n runs.
@@ -916,9 +922,9 @@ std::function<double(std::size_t)> GetMonotoneInterpolant(std::vector<double> x,
 ///
 /// Fault counts k <= @p held are @p ideal with zero variance. Beyond them the strata, clipped to [0, ideal], get the
 /// closest non-increasing values weighted by represented mass over variance, joined by a monotone cubic. Each draw
-/// resamples the strata within their standard errors and refits them; counts between two strata take one shared
-/// value between theirs, and counts beyond the last take one between the last and the model tail L, or the last when
-/// L is not below it.
+/// resamples each stratum by the square root of its unfloored variance and refits them; counts between two strata
+/// take one shared value between theirs, and counts beyond the last take one between the last and the model tail L,
+/// or the last when L is not below it.
 ///
 /// @param faultData Measured strata.
 /// @param ideal Ideal fidelity F0.
@@ -945,13 +951,14 @@ FidelityPredictor GetMonotoneStrataPredictor(
 /// coherent fit's signed strata beyond m cancel and stay unresolved, so it keeps the capped rate. Coherent fits keep
 /// the fitted rate at m + 1 and rise above it with the number of fault combinations (GetCombinatorialFidelity), for
 /// the nominal curve and every draw, and report the median of their draws. With L > 0, an assumed endpoint row is
-/// dropped. A coherent fit with coherentOnsetScale (kappa, s) keeps F0 through 2t + 1 and takes its rate at 2t + 2
-/// from the onset (F0 - L)(1 - exp(-(kappa / N)^(t + 1) / COHERENT_ONSET_SATURATION)) in place of the cap; its draws
-/// spread kappa uniformly in log over [kappa / s, kappa s]. When every measured stratum, including the fully faulted
+/// dropped. A coherent fit with coherentOnsetScale (kappa, s) fits no strata: it keeps F0 through
+/// max(2t + 1, exact prefix), sets beta = 1, and takes its rate at 2t + 2 from the onset
+/// (F0 - L)(1 - exp(-(kappa / N)^(t + 1) / COHERENT_ONSET_SATURATION)) in place of the cap; its draws space
+/// kappa evenly in log over [kappa / s, kappa s]. When every measured stratum, including the fully faulted
 /// one (k = N), is exactly F0, the curve is F0 at every k: a non-increasing F(k) admits no other curve.
 ///
 /// @param request Observations, P(k) mass, stratum summaries, N, t, alpha, diagonal flag, tail and draw count.
-/// @return Owned nominal predictor, paired draws and assumption curves.
+/// @return Owned nominal predictor and paired draws.
 /// @throws std::invalid_argument If N or the ideal or tail fidelity is invalid.
 /// @throws std::runtime_error If the nominal optimization does not converge, or assumeEndpoint has no explicit
 ///         endpoint count.
@@ -976,10 +983,12 @@ std::optional<std::size_t> FindFailingGuaranteedStratum(const FidelityFitRequest
 /// fits (FitBoundedStretchedModel). Measured strata
 /// that contradict the curve replace it (GetMonotoneStrataPredictor). When a stratum within the code-distance
 /// guarantee fails (FindFailingGuaranteedStratum), the strata up to t keep their measured values, drawn within their
-/// errors, and the decay beyond t starts from the measured F(t).
+/// errors, and the decay beyond t starts from the measured F(t). If any stratum from the failing count up to t has
+/// no usable observation (missing, nonfinite, or with negative variance), the model is instead refitted with t
+/// lowered to one below the failing count.
 ///
 /// @param request Observations, P(k) mass, stratum summaries, N, t, alpha, diagonal flag, tail and draw count.
-/// @return Owned nominal predictor, paired draws and assumption curves.
+/// @return Owned nominal predictor and paired draws.
 /// @throws std::invalid_argument If N or the ideal or tail fidelity is invalid.
 /// @throws std::runtime_error If the nominal optimization does not converge, or assumeEndpoint has no explicit
 ///         endpoint count.
@@ -1122,4 +1131,4 @@ std::vector<StrengthDependentPoint> FitStrengthDependentModel(
     double confidenceLevel,
     const std::vector<std::size_t>& faultCounts);
 
-#endif
+#endif  // FIDELITY_FITTING_HPP

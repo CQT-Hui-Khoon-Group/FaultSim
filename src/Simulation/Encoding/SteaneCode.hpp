@@ -30,22 +30,22 @@
 ////////////////////////////////////////////////////////////
 /// @brief Sentinel round index used for Steane initialization syndrome data.
 ////////////////////////////////////////////////////////////
-constexpr int STEANE_INIT_SYNDROME_ROUND_INDEX = -1;
+inline constexpr int STEANE_INIT_SYNDROME_ROUND_INDEX = -1;
 
 ////////////////////////////////////////////////////////////
 /// @brief Number of data qubits in one Steane code block.
 ////////////////////////////////////////////////////////////
-constexpr std::size_t STEANE_DATA_QUBIT_COUNT = 7;
+inline constexpr std::size_t STEANE_DATA_QUBIT_COUNT = 7;
 
 ////////////////////////////////////////////////////////////
 /// @brief Number of X or Z parity checks in one Steane syndrome round.
 ////////////////////////////////////////////////////////////
-constexpr std::size_t STEANE_CHECK_COUNT = 3;
+inline constexpr std::size_t STEANE_CHECK_COUNT = 3;
 
 ////////////////////////////////////////////////////////////
 /// @brief Data-qubit support of each Steane weight-four parity check.
 ////////////////////////////////////////////////////////////
-constexpr std::array<std::array<std::size_t, 4>, STEANE_CHECK_COUNT> STEANE_CHECK_DATA_INDICES = {{
+inline constexpr std::array<std::array<std::size_t, 4>, STEANE_CHECK_COUNT> STEANE_CHECK_DATA_INDICES = {{
     {0, 3, 5, 6},
     {1, 3, 4, 6},
     {2, 3, 4, 5},
@@ -56,6 +56,7 @@ class Decoding;
 class Simulator;
 
 ////////////////////////////////////////////////////////////
+/// @struct SteaneSyndromeMeasurementRecord
 /// @brief Metadata for one Steane stabilizer measurement used as a detector.
 ///
 /// Body rounds extract Z checks then X checks; initialization order depends on
@@ -78,7 +79,9 @@ struct SteaneSyndromeMeasurementRecord {
     std::size_t checkIndex = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Syndrome round index (0 .. effective rounds - 1).
+    /// @brief Syndrome round index within its encoded operation (0 .. effective rounds - 1).
+    ///
+    /// Initialization records use @c STEANE_INIT_SYNDROME_ROUND_INDEX.
     ////////////////////////////////////////////////////////////
     int roundIndex = 0;
 
@@ -114,6 +117,7 @@ struct SteaneSyndromeMeasurementRecord {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct SteanePauliString
 /// @brief Seven-qubit Pauli operator for Steane stabilizer conjugation.
 ///
 /// Qubit @f$i@f$ is active in the Pauli @c X (@c Z) component when bit @f$i@f$ is set in
@@ -121,12 +125,12 @@ struct SteaneSyndromeMeasurementRecord {
 ////////////////////////////////////////////////////////////
 struct SteanePauliString {
     ////////////////////////////////////////////////////////////
-    /// @brief Bit mask of @c X components on data qubits 0..6 (LSB = qubit 0).
+    /// @brief Bit mask of @c X components on data qubits 0..6 (least significant bit = qubit 0).
     ////////////////////////////////////////////////////////////
     std::uint8_t x = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Bit mask of @c Z components on data qubits 0..6 (LSB = qubit 0).
+    /// @brief Bit mask of @c Z components on data qubits 0..6 (least significant bit = qubit 0).
     ////////////////////////////////////////////////////////////
     std::uint8_t z = 0;
 
@@ -173,16 +177,6 @@ struct SteanePauliString {
     /// @return @c true if equal to @c SteaneZCheck(checkIndex) (sign not compared).
     ////////////////////////////////////////////////////////////
     bool MatchesSteaneZCheck(std::size_t checkIndex) const;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Conjugates this operator under @c CNOT(control, target) on data lines 0..6.
-    ///
-    /// Updates @c x/@c z and flips @c sign when control @c X and target @c Z both act.
-    ///
-    /// @param control Control data-qubit index (0..6).
-    /// @param target Target data-qubit index (0..6).
-    ////////////////////////////////////////////////////////////
-    void ConjugateCNOT(int control, int target);
 };
 
 ////////////////////////////////////////////////////////////
@@ -226,9 +220,8 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// (defaults @c 1|3 when empty). Example identifier: @c SteaneCode(1|3).
     ///
     /// @param encodingArgs Text inside the SteaneCode parentheses.
-    /// @param simulatorIdentifier Quantum simulator backend identifier (see Simulator).
     ////////////////////////////////////////////////////////////
-    SteaneCode(const std::string& encodingArgs, const std::string& simulatorIdentifier = "StabilizerState");
+    SteaneCode(const std::string& encodingArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Virtual destructor for the SteaneCode class.
@@ -243,6 +236,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ///
     /// @param encodingArgs Raw argument string inside @c SteaneCode(...).
     /// @return Canonical @c "frequency|rounds" string.
+    /// @throws std::invalid_argument If @p encodingArgs is nonempty and does not have exactly two fields.
     ////////////////////////////////////////////////////////////
     static std::string NormalizeArgumentFormat(const std::string& encodingArgs);
 
@@ -250,7 +244,8 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @brief Builds the encoded circuit batches and ideal observable readout layouts.
     ///
     /// Populates @c encodedCircuit, @c encodedQubitCount, syndrome detectors, and
-    /// @c encodedIdealObservableCircuits. Resets syndrome bookkeeping each call.
+    /// @c encodedIdealObservableCircuits. Rebuilds body syndrome records and Pauli frames each call;
+    /// existing initialization-round records are kept.
     ///
     /// @param noise Selects syndrome round count and absolute versus round-difference detectors.
     ////////////////////////////////////////////////////////////
@@ -269,16 +264,17 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Prepares the encoded stabilizer state for a logical initialization.
     ///
-    /// Resets each data block, measures CSS checks, and applies projection corrections.
+    /// Resets each data block, measures Calderbank-Shor-Steane (CSS) checks, and applies projection corrections.
     /// Y preparation starts from an X product state and ends with transversal St.
     /// Replaces initialization syndrome records and updates the expected frame.
     /// A fixed ideal-preparation seed preserves measurements and cycle offsets on reload;
     /// noisy executions retain their independent per-trial seeds.
     ///
     /// @param initializationState Pauli eigenstate label per logical coordinate.
-    /// @param noise Passed to syndrome builders; ideal preparation uses one round of each type.
+    /// @param noise Unused; ideal preparation uses one round of each check type.
     /// @param simulatorIdentifier Backend used to materialize the ideal encoded state.
     /// @return Simulator holding the encoded ideal register for this initialization.
+    /// @throws std::invalid_argument If a preparation axis is not X, Y or Z.
     ////////////////////////////////////////////////////////////
     Simulator EncodeState(
         const PauliEigenstate& initializationState,
@@ -366,18 +362,6 @@ class SteaneCode : public ErrorCorrectionCodeBase {
         const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Measured parity signs for the CSS initialization syndrome round (@c roundIndex @c -1).
-    ///
-    /// Order is three Z-check parities then three X-check parities (@f$\pm 1@f$).
-    ///
-    /// @param state Simulator after @c EncodeState or the noisy initialization circuit.
-    /// @param logicalBlockId Logical block index.
-    /// @return Six measured initialization signs; missing records leave zero entries.
-    ////////////////////////////////////////////////////////////
-    std::array<std::int8_t, 6> ReadInitializationSyndromeParitySigns(const Simulator& state, std::size_t logicalBlockId)
-        const;
-
-    ////////////////////////////////////////////////////////////
     /// @brief Returns predicted initialization signs for the first logical block.
     ///
     /// Checks that the ideal state exists but does not measure it. Missing records
@@ -385,6 +369,8 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ///
     /// @param initializationState Logical preparation label used during @c Initialize.
     /// @return Six predicted signs in Z-then-X check order.
+    /// @throws std::runtime_error If no ideal state exists for @p initializationState or the encoding has no logical
+    ///         qubits.
     ////////////////////////////////////////////////////////////
     std::array<std::int8_t, 6> ReadIdealInitializationSyndromeParitySigns(
         const PauliEigenstate& initializationState) const;
@@ -412,7 +398,10 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     void ResolveFaultOutcomeLogicalMeasurements(Simulator& state, const PauliEigenstate& initialization) const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Resolves diagnostic detector identities to their bound syndrome-measurement cycles.
+    /// @brief Fills each diagnostic detector row's measurement cycle, syndrome round, and check support.
+    ///
+    /// Native decoder rows are rebuilt from the body syndrome records. Rows with no measurement cycle and no flip whose
+    /// only edges are unselected synthetic boundary edges are dropped from the diagnostic copy.
     ///
     /// @param trace Recorded execution, measurements, and decoder diagnostics.
     ////////////////////////////////////////////////////////////
@@ -422,7 +411,8 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @brief Maps an unsigned logical observable using the inverse-body frame.
     ///
     /// Resets the mutable frame to the saved body frame, applies inverse-body updates,
-    /// and lifts each factor onto data coordinates. The input global sign is ignored.
+    /// and lifts each factor onto data coordinates. During fault-outcome extraction it returns
+    /// @c BuildReadoutObservable instead. The input global sign is ignored.
     ///
     /// @param observable Logical observable using logical-qubit coordinates.
     /// @return Encoded Pauli representative on the seven-qubit Steane blocks.
@@ -448,6 +438,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param referenceInitialization Expected logical eigenstate signs.
     /// @return Logical coordinates with one anticommuting Pauli tag on disagreement.
     /// Uses Hamming-recovered destructive readout or the signed physical logical Pauli.
+    /// @throws std::runtime_error If a logical Pauli without destructive readout is not deterministic.
     ////////////////////////////////////////////////////////////
     QubitPauliCorrections ExtractObservableFlips(const Simulator& state, const PauliEigenstate& referenceInitialization)
         const override;
@@ -465,6 +456,8 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param logicalCycleIndex Body cycle index for error-correction cadence.
     /// @param noise Localization policy for syndrome round count.
     /// @return One or more encoded @c CircuitLayout batches for this operation.
+    /// @throws std::invalid_argument If a two-qubit operation has an odd number of logical qubits or the operation is
+    ///         not supported.
     ////////////////////////////////////////////////////////////
     std::vector<CircuitLayout> EncodeLogicalOperation(
         const std::string& logicalOperation,
@@ -505,7 +498,6 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param syndromeType @c "Z" or @c "X" check label.
     /// @param dataQubits Four data qubits in the parity support.
     /// @param ancillaryQubits Four ancillas for the check.
-    /// @param noise Unused; RGHZ4 remains an atomic layout operation.
     /// @param logicalBlockId Logical block index.
     /// @param checkIndex Parity-check index (0..2).
     /// @param roundIndex Syndrome round index.
@@ -516,7 +508,6 @@ class SteaneCode : public ErrorCorrectionCodeBase {
         const std::string& syndromeType,
         const std::vector<QubitCoordinates>& dataQubits,
         const std::vector<QubitCoordinates>& ancillaryQubits,
-        const Noise& noise,
         std::size_t logicalBlockId,
         std::size_t checkIndex,
         int roundIndex,
@@ -526,7 +517,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @brief Builds the full syndrome extraction schedule for one logical block.
     ///
     /// @param logicalQubitID Logical block index.
-    /// @param noise Localization policy for round count and ancilla prep.
+    /// @param noise Localization policy for the syndrome round count.
     /// @return Aggregated layout for all checks and rounds on the block.
     ////////////////////////////////////////////////////////////
     CircuitLayout ConstructSyndromeExtractionCircuit(std::size_t logicalQubitID, const Noise& noise);
@@ -535,8 +526,9 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @brief Maps a logical Clifford to its physical transversal representative.
     ///
     /// The logical Y convention makes transversal conjugation complex-conjugate
-    /// the physical single-qubit Clifford. This mapping applies only to logical
-    /// body/inverse compilation, never to physical preparation or readout gates.
+    /// the physical single-qubit Clifford: logical S uses transversal physical St, and logical St uses S. The
+    /// two-qubit CY and XCY instead add a control-block Pauli correction (EncodeTwoQubitOperation()). This mapping
+    /// applies only to logical body/inverse compilation, never to physical preparation or readout gates.
     ///
     /// @param logicalOperation Logical single-qubit Clifford label.
     /// @return Physical Clifford label with the requested logical action.
@@ -569,13 +561,9 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ///
     /// @param measurementOperation Physical measurement primitive (@c MX, @c MY, @c MZ).
     /// @param logicalQubitID Logical block index.
-    /// @param logicalCycleIndex Body cycle index (reserved).
     /// @return Measurement layout on data qubits.
     ////////////////////////////////////////////////////////////
-    CircuitLayout EncodeMeasurement(
-        const std::string& measurementOperation,
-        std::size_t logicalQubitID,
-        std::size_t logicalCycleIndex);
+    CircuitLayout EncodeMeasurement(const std::string& measurementOperation, std::size_t logicalQubitID);
 
     ////////////////////////////////////////////////////////////
     /// @brief Encodes an ideal logical Clifford layout without adding syndrome rounds.
@@ -585,6 +573,8 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ///
     /// @param logicalCircuitLayout Logical Clifford layout to map onto data qubits.
     /// @return Transversal Steane data-qubit implementation of @p logicalCircuitLayout.
+    /// @throws std::invalid_argument If the layout contains a measurement, reset or empty operation, a two-qubit
+    ///         operation with an odd target count, or an operation that is neither a one- nor a two-qubit Clifford.
     ////////////////////////////////////////////////////////////
     CircuitLayout EncodeIdealLogicalCircuit(const CircuitLayout& logicalCircuitLayout) const;
 
@@ -593,21 +583,16 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ///
     /// @param resetOperation Initialization primitive (@c RX, @c RZ, etc.).
     /// @param logicalQubitID Logical block index.
-    /// @param logicalCycleIndex Body cycle index (reserved).
-    /// @param noise Localization policy for ancilla preparation in syndrome rounds.
     /// @return Initialization layout: product state, projection syndrome, tracking syndrome, optional gate.
+    /// @throws std::invalid_argument If @p resetOperation is not a supported reset or maps to an axis other than X, Y
+    ///         or Z.
     ////////////////////////////////////////////////////////////
-    CircuitLayout EncodeReset(
-        const std::string& resetOperation,
-        std::size_t logicalQubitID,
-        std::size_t logicalCycleIndex,
-        const Noise& noise);
+    CircuitLayout EncodeReset(const std::string& resetOperation, std::size_t logicalQubitID);
 
     ////////////////////////////////////////////////////////////
     /// @brief One syndrome-extraction round for a single stabilizer type.
     ///
     /// @param logicalQubitID Logical block index.
-    /// @param noise Localization policy for ancilla preparation.
     /// @param syndromeType @c 'X' or @c 'Z' check label.
     /// @param roundIndex Syndrome round index (initialization uses @c -1).
     /// @param registerDetectors When false, layout only (detectors already registered).
@@ -615,7 +600,6 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     CircuitLayout ConstructStabilizerTypeSyndromeCircuit(
         std::size_t logicalQubitID,
-        const Noise& noise,
         char syndromeType,
         int roundIndex,
         bool registerDetectors = true);
@@ -653,7 +637,10 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Appends a syndrome record to the detector registry.
     ///
-    /// @param record Completed syndrome measurement metadata.
+    /// Initialization records get predicted sign +1; body records get the next body ordinal and the block's current
+    /// expected sign.
+    ///
+    /// @param record Completed syndrome measurement metadata; its prediction fields are filled in here.
     ////////////////////////////////////////////////////////////
     void RegisterSyndromeDetector(SteaneSyndromeMeasurementRecord& record);
 
@@ -671,6 +658,8 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param state Encoded register immediately after an initialization syndrome round.
     /// @param logicalBlockId Logical block index.
     /// @param stabilizerType Stabilizer type just measured (@c X or @c Z).
+    /// @throws std::runtime_error If fewer than three measurement rounds after the block's last assigned
+    ///         initialization cycle contain all of its ancillas.
     ////////////////////////////////////////////////////////////
     void AssignInitializationSyndromeSimulatorCycles(
         const Simulator& state,
@@ -686,10 +675,11 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     void ClearInitializationSyndromeRecords();
 
     ////////////////////////////////////////////////////////////
-    /// @brief Updates the Pauli frame after transversal logical Cliffords.
+    /// @brief Updates the Pauli frame after transversal logical @c H and controlled-NOT (@c CNOT) gates.
     ///
-    /// @param logicalOperation Logical gate name (@c H, @c CNOT, ...).
+    /// @param logicalOperation Logical gate name; only @c H and @c CNOT change the frame here.
     /// @param logicalBlockIds Block indices acted on by the gate.
+    /// @throws std::invalid_argument If @p logicalOperation is CNOT and @p logicalBlockIds has odd length.
     ////////////////////////////////////////////////////////////
     void UpdatePredictedSyndromeFrameForLogicalOperation(
         const std::string& logicalOperation,
@@ -698,8 +688,8 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Updates expected stabilizer eigenvalue signs after single-block logical Cliffords.
     ///
-    /// CNOT expected signs are refreshed directly from the updated Pauli frame in
-    /// @c ApplyLogicalCircuitFrameUpdates.
+    /// For @c S and @c St, also updates the Z frame before reading signs from it. CNOT expected signs
+    /// are refreshed directly from the updated Pauli frame in @c ApplyLogicalCircuitFrameUpdates.
     ///
     /// @param logicalOperation Logical gate name (@c H, @c S, or @c St).
     /// @param logicalBlockIds Block indices acted on by the gate.
@@ -715,6 +705,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param syndromeType @c X or @c Z check type.
     /// @param checkIndex Steane check index (0..2).
     /// @return +1 or -1.
+    /// @throws std::invalid_argument If @p syndromeType is not X or Z.
     ////////////////////////////////////////////////////////////
     std::int8_t GetExpectedSyndromeSign(std::size_t logicalBlockId, char syndromeType, std::size_t checkIndex) const;
 
@@ -725,6 +716,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param syndromeType @c X or @c Z check type.
     /// @param checkIndex Steane check index (0..2).
     /// @return +1 or -1 eigenvalue sign expected in the measurement register.
+    /// @throws std::invalid_argument If @p syndromeType is not X or Z.
     ////////////////////////////////////////////////////////////
     std::int8_t PredictedSignFromFrame(std::size_t logicalBlockId, char syndromeType, std::size_t checkIndex) const;
 
@@ -859,17 +851,13 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     std::uint64_t GetBodySyndromeMeasurementCycleOffset() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief When true, body detectors compare consecutive syndrome rounds.
-    ////////////////////////////////////////////////////////////
-    bool useRoundToRoundSyndromeDetectors = false;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief When true, syndrome detectors use absolute measured-vs-expected signs.
+    /// @brief When true, syndrome detectors use absolute measured-vs-expected signs; when false, body detectors
+    ///        compare consecutive syndrome rounds.
     ////////////////////////////////////////////////////////////
     bool phenomenologicalAbsoluteSyndromeDetectors = false;
 
     ////////////////////////////////////////////////////////////
-    /// @brief When true, skip terminal data-vs-frame detector checks.
+    /// @brief When true, terminal data-vs-frame detector checks are skipped.
     ////////////////////////////////////////////////////////////
     bool skipTerminalDetectorComparison = false;
 
@@ -907,6 +895,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param frameX Per-data-qubit @c X frame bits.
     /// @param frameZ Per-data-qubit @c Z frame bits.
     /// @return Seven-qubit Pauli string before coordinate lifting.
+    /// @throws std::invalid_argument If @p letter is not X, Y or Z.
     ////////////////////////////////////////////////////////////
     SteanePauliString AssembleTransversalPauliWithFrame(
         char letter,
@@ -934,6 +923,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param logicalQubit Logical qubit coordinate whose block is read out.
     /// @param letter Logical Pauli axis (@c 'X', @c 'Y', or @c 'Z').
     /// @return Signed physical Pauli operator on that block's seven data qubits.
+    /// @throws std::invalid_argument If @p letter is not X, Y or Z.
     ////////////////////////////////////////////////////////////
     PauliOperator BuildReadoutLogicalPauli(const QubitCoordinates& logicalQubit, char letter) const;
 
@@ -1011,8 +1001,8 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Reads a signed Pauli expectation without changing simulator state.
     ///
-    /// Calls @c Simulator::PeekPauliExpectation on the unsigned Pauli support and
-    /// reapplies the sign stored in @p pauli.
+    /// Calls @c Simulator::PeekPauliExpectation, which ignores the stored sign, and applies the sign
+    /// stored in @p pauli.
     ///
     /// @param state Simulator state to inspect.
     /// @param pauli Signed physical Pauli operator.
@@ -1065,9 +1055,7 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Appends transversal destructive measurement primitives for one logical block.
     ///
-    /// Maps @p axis through @c SINGLE_QUBIT_BASIS_TO_MEASUREMENT_PRIMITIVE and appends all
-    /// @p dataQubits to that primitive's qubit list in @p measurementCycle (used when building
-    /// ideal observable circuits in @c EncodeCircuit).
+    /// Used when building ideal observable circuits in @c EncodeCircuit.
     ///
     /// @param measurementCycle Instruction cycle being assembled for the final readout layer.
     /// @param dataQubits Seven physical data qubits for one logical block (from @c GetDataQubits).
@@ -1088,15 +1076,15 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     /// @param state Simulator after destructive logical measurement has been executed.
     /// @param logicalBlockId Logical block index (encoded in qubit coordinate component 1).
     /// @return Seven measurement bits indexed by Steane data qubit 0..6.
-    /// @throws std::runtime_error if the register is empty or no full data round exists.
+    /// @throws std::runtime_error If the register is empty or no full data round exists.
     ////////////////////////////////////////////////////////////
     std::array<int, 7> ReadDataMeasurementBits(const Simulator& state, std::size_t logicalBlockId) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Logical Pauli eigenvalue sign from the latest destructive data measurement.
     ///
-    /// Optionally applies @c HammingCorrectSteaneDataMeasurementBits, then XORs all seven bits
-    /// to obtain the logical parity. When @p applyHammingCorrection is true and @p axis is
+    /// Optionally applies @c HammingCorrectSteaneDataMeasurementBits, then takes the exclusive OR (XOR) of all seven
+    /// bits to obtain the logical parity. When @p applyHammingCorrection is true and @p axis is
     /// @c 'Y', the sign is negated to match the Steane Y-readout convention used elsewhere.
     ///
     /// @param state Simulator after destructive logical measurement.
@@ -1114,10 +1102,9 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Logical Pauli sign after syndrome corrections are applied to measured bits.
     ///
-    /// Toggles measured bits that anticommute with the readout axis under each Pauli letter in
-    /// @p syndromeCorrections (same rules as @c ReadLogicalMeasurementOutcome), then optionally
-    /// Hamming-corrects and forms the global parity sign. Used when comparing decoded outcomes
-    /// to ideal references after native syndrome recovery.
+    /// Toggles each measured bit whose correction letter in @p syndromeCorrections anticommutes with the readout axis,
+    /// then applies the optional Hamming correction and Y sign convention of @c ReadLogicalMeasurementOutcome.
+    /// Used when comparing decoded outcomes to ideal references after native syndrome recovery.
     ///
     /// @param state Simulator after destructive logical measurement.
     /// @param logicalBlockId Logical block index.
@@ -1147,6 +1134,12 @@ class SteaneCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     std::unordered_map<PauliOperator, std::vector<std::pair<double, PauliOperator>>, ProjectHash<PauliOperator>>
         recoveredPauliExpansionCache;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Encoded ideal inverse of the logical body, which carries native fidelity-readout corrections back
+    ///        through the body; EncodeCircuit() builds it when ideal observables include a fidelity readout.
+    ////////////////////////////////////////////////////////////
+    CircuitLayout encodedIdealInverseBody;
 };
 
 ////////////////////////////////////////////////////////////
@@ -1182,17 +1175,6 @@ Detector FindLastSteaneSyndromeDetector(
     std::size_t logicalBlockId,
     char syndromeType,
     std::size_t checkIndex);
-
-////////////////////////////////////////////////////////////
-/// @brief Three-bit Steane parity syndrome from destructive data-qubit outcomes.
-///
-/// Each bit is the XOR parity of @c measurementBits over one weight-4 check support
-/// (@c STEANE_CHECK_DATA_INDICES).
-///
-/// @param measurementBits Seven data measurement outcomes as 0/1 bits (index 0..6).
-/// @return Parity-check bits in Steane check order.
-////////////////////////////////////////////////////////////
-std::array<int, 3> SteaneParitySyndromeFromDataBits(const std::array<int, 7>& measurementBits);
 
 ////////////////////////////////////////////////////////////
 /// @brief Three-bit Steane parity syndrome from seven integer-valued bits.
@@ -1306,4 +1288,4 @@ bool PauliOperatorsAnticommute(const PauliOperator& left, const PauliOperator& r
 ////////////////////////////////////////////////////////////
 double ClampNear(double value, double lower, double upper);
 
-#endif
+#endif  // STEANE_CODE_HPP

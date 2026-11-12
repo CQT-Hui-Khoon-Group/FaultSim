@@ -1,9 +1,10 @@
 ////////////////////////////////////////////////////////////
 /// @file NonunitaryWithUnitaryKraus.cpp
-/// @brief Implements a random-unitary CPTP channel with configurable branch probabilities.
+/// @brief Implements a random-unitary completely positive and trace-preserving (CPTP) channel with configurable
+///        branch probabilities.
 ///
-/// This file implements identifier normalization, indexed random-axis
-/// persistence, ensemble-scoped invalidation, and one- and two-qubit Kraus
+/// This file implements identifier normalization, identifier-derived random-axis
+/// generation, ensemble-scoped cache clearing, and one- and two-qubit Kraus
 /// construction for @c NonunitaryWithUnitaryKraus.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -16,9 +17,19 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
-#include <fstream>
 #include <limits>
 #include <random>
+
+////////////////////////////////////////////////////////////
+/// @brief Multiple of machine epsilon within which a first-branch probability equals the uniform probability and is
+///        omitted from the identifier.
+////////////////////////////////////////////////////////////
+static constexpr double UNIFORM_PROBABILITY_EPSILON_MULTIPLE = 32.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Character capacity of the buffer that holds a formatted probability.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t PROBABILITY_FORMAT_BUFFER_SIZE = 128;
 
 NonunitaryWithUnitaryKraus::NonunitaryWithUnitaryKraus(
     const std::string& channelArgs,
@@ -28,7 +39,8 @@ NonunitaryWithUnitaryKraus::NonunitaryWithUnitaryKraus(
           noiseRange) {
   const std::string normalizedArgs = NormalizeArgumentFormat(channelArgs);
   ParseArgs(normalizedArgs);
-  SetRandomAxes();
+  ClearRequestedFamilyCaches(GetBaseIdentifier());
+  GenerateRandomAxes();
 }
 
 std::string NonunitaryWithUnitaryKraus::NormalizeArgumentFormat(const std::string& channelArgs) {
@@ -57,7 +69,7 @@ std::string NonunitaryWithUnitaryKraus::NormalizeArgumentFormat(const std::strin
   }
 
   const double uniformProbability = 1.0 / static_cast<double>(count);
-  const double uniformTolerance = 32.0 * std::numeric_limits<double>::epsilon();
+  const double uniformTolerance = UNIFORM_PROBABILITY_EPSILON_MULTIPLE * std::numeric_limits<double>::epsilon();
   if (std::abs(q - uniformProbability) <= uniformTolerance) {
     return baseArgs;
   }
@@ -80,107 +92,31 @@ void NonunitaryWithUnitaryKraus::ParseArgs(const std::string& channelArgs) {
   }
 }
 
-void NonunitaryWithUnitaryKraus::SetRandomAxes() {
-  const std::string baseArgs = std::to_string(numKrausOperators) + "|" + std::to_string(identifier);
-  const std::string seedIdentifier = ConstructParameterizedIdentifier("NonunitaryWithUnitaryKraus", baseArgs);
-  const std::filesystem::path seedDirectory =
-      GetChannelDir() / ConstructParameterizedIdentifier("NonunitaryWithUnitaryKraus", baseArgs, "()", true);
-  const std::filesystem::path seedFile = seedDirectory / "RandomAxes.bin";
-
-  if (ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false)) ||
-      ShouldInvalidateDataCache("Channel", seedIdentifier)) {
-    InvalidateEnsembleCaches();
-  }
-
-  if (std::filesystem::exists(seedFile)) {
-    LoadRandomAxesFromFile(seedFile);
-    return;
-  }
-
-  std::filesystem::create_directories(seedDirectory);
-  GenerateRandomAxes();
-  SaveRandomAxesToFile(seedFile);
+std::string NonunitaryWithUnitaryKraus::GetBaseIdentifier() const {
+  return ConstructParameterizedIdentifier(
+      "NonunitaryWithUnitaryKraus", std::to_string(numKrausOperators) + "|" + std::to_string(identifier));
 }
 
 void NonunitaryWithUnitaryKraus::GenerateRandomAxes() {
-  std::random_device randomDevice;
-  std::mt19937 generator(randomDevice());
-  std::normal_distribution<double> normalDistribution(0.0, 1.0);
+  std::mt19937_64 engine(DeriveSeed(GetBaseIdentifier()));
 
   randomAxes.clear();
   randomAxes.reserve(numKrausOperators);
   while (randomAxes.size() < numKrausOperators) {
-    Eigen::Vector3d axis(normalDistribution(generator), normalDistribution(generator), normalDistribution(generator));
+    Eigen::Vector3d axis;
+    for (Eigen::Index component = 0; component < axis.size(); ++component) {
+      axis(component) = DrawStandardNormal(engine);
+    }
     const double norm = axis.norm();
-    if (norm <= 1e-12) {
+    if (norm <= MINIMUM_AXIS_NORM) {
       continue;
     }
     randomAxes.push_back(axis / norm);
   }
 }
 
-void NonunitaryWithUnitaryKraus::SaveRandomAxesToFile(const std::filesystem::path& filePath) const {
-  std::ofstream file(filePath, std::ios::binary | std::ios::trunc);
-  if (!file) {
-    throw std::runtime_error("NonunitaryWithUnitaryKraus::SaveRandomAxesToFile: unable to open " + filePath.string());
-  }
-
-  const std::uint64_t count =
-      CheckedIntegerCast<std::uint64_t>(randomAxes.size(), "NonunitaryWithUnitaryKraus axis count");
-  file.write(reinterpret_cast<const char*>(&count), sizeof(count));
-  for (const Eigen::Vector3d& axis : randomAxes) {
-    for (Eigen::Index component = 0; component < axis.size(); ++component) {
-      const double value = axis(component);
-      file.write(reinterpret_cast<const char*>(&value), sizeof(value));
-    }
-  }
-  if (!file) {
-    throw std::runtime_error(
-        "NonunitaryWithUnitaryKraus::SaveRandomAxesToFile: failed while writing " + filePath.string());
-  }
-}
-
-void NonunitaryWithUnitaryKraus::LoadRandomAxesFromFile(const std::filesystem::path& filePath) {
-  std::ifstream file(filePath, std::ios::binary);
-  if (!file) {
-    throw std::runtime_error("NonunitaryWithUnitaryKraus::LoadRandomAxesFromFile: unable to open " + filePath.string());
-  }
-
-  std::uint64_t storedCount = 0;
-  file.read(reinterpret_cast<char*>(&storedCount), sizeof(storedCount));
-  if (!file || storedCount != numKrausOperators) {
-    throw std::runtime_error("NonunitaryWithUnitaryKraus::LoadRandomAxesFromFile: invalid axis count.");
-  }
-
-  randomAxes.clear();
-  randomAxes.reserve(numKrausOperators);
-  for (std::size_t axisIndex = 0; axisIndex < numKrausOperators; ++axisIndex) {
-    Eigen::Vector3d axis;
-    for (Eigen::Index component = 0; component < axis.size(); ++component) {
-      double value = 0.0;
-      file.read(reinterpret_cast<char*>(&value), sizeof(value));
-      axis(component) = value;
-    }
-    const double norm = axis.norm();
-    if (!file || !ChannelBaseIsFiniteChannelDouble(norm) || std::abs(norm - 1.0) > 1e-10) {
-      throw std::runtime_error("NonunitaryWithUnitaryKraus::LoadRandomAxesFromFile: invalid axis data.");
-    }
-    randomAxes.push_back(axis);
-  }
-
-  char trailingByte = 0;
-  if (file.read(&trailingByte, 1) || !file.eof()) {
-    throw std::runtime_error("NonunitaryWithUnitaryKraus::LoadRandomAxesFromFile: unexpected trailing data.");
-  }
-}
-
-void NonunitaryWithUnitaryKraus::InvalidateEnsembleCaches() const {
-  const std::string baseArgs = std::to_string(numKrausOperators) + "|" + std::to_string(identifier);
-  ClearSeedFamilyCaches(ConstructParameterizedIdentifier("NonunitaryWithUnitaryKraus", baseArgs));
-}
-
 std::string NonunitaryWithUnitaryKraus::FormatProbability(double value) {
-  char buffer[128];
+  char buffer[PROBABILITY_FORMAT_BUFFER_SIZE];
   const auto result = std::to_chars(std::begin(buffer), std::end(buffer), value, std::chars_format::general);
   if (result.ec != std::errc{}) {
     throw std::runtime_error("NonunitaryWithUnitaryKraus::FormatProbability: failed to format probability.");
@@ -200,7 +136,7 @@ std::vector<Eigen::MatrixXcd> NonunitaryWithUnitaryKraus::GenerateKrausOperators
         "NonunitaryWithUnitaryKraus::GenerateKrausOperators: only one- and two-qubit channels are supported.");
   }
   if (randomAxes.size() != numKrausOperators || probabilities.size() != numKrausOperators) {
-    throw std::runtime_error("NonunitaryWithUnitaryKraus::GenerateKrausOperators: channel seed is not initialized.");
+    throw std::runtime_error("NonunitaryWithUnitaryKraus::GenerateKrausOperators: random axes are not initialized.");
   }
 
   const Eigen::Index dimension = Eigen::Index{1} << numQubits;

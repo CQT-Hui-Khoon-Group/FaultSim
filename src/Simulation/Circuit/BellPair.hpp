@@ -2,6 +2,9 @@
 /// @file BellPair.hpp
 /// @brief Two-qubit Bell preparation with implicit fidelity or explicit Pauli readout.
 ///
+/// Declares the BellPair circuit, which parses its target and readout and builds one logical layout. Encoding,
+/// noise and readout evaluation stay with the shared circuit components.
+///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
@@ -31,7 +34,7 @@
 class BellPair : public CircuitBase {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Construct one Bell preparation and its requested readout.
+    /// @brief Constructs one Bell preparation and its requested readout.
     ///
     /// @param circuitIdentifier BellPair(target) or BellPair(target|P), where target is
     ///        Phi+, Phi-, Psi+ or Psi-, and P is XX, YY or ZZ. Bare BellPair and
@@ -42,9 +45,9 @@ class BellPair : public CircuitBase {
     /// @param encodingScheme Encoding applied to both logical qubits.
     /// @param decoderNames Requested decoders.
     /// @param simulatorIdentifier Simulator backend identifier.
-    /// @param quickSimulation Enable existing encoding/decoding shortcuts that preserve expected results.
+    /// @param quickSimulation Whether to enable encoding/decoding shortcuts that preserve expected results.
     /// @param noisePlacement Placement used for ordinary noisy operations.
-    /// @param decompositionApproximationTolerance Relative PTM allowance for
+    /// @param decompositionApproximationTolerance Relative Pauli transfer matrix (PTM) allowance for
     ///        stabilizer-channel quasi-distribution approximation.
     /// @throws std::invalid_argument If the target or explicit readout is invalid.
     ////////////////////////////////////////////////////////////
@@ -57,23 +60,23 @@ class BellPair : public CircuitBase {
         const std::vector<std::string>& decoderNames,
         const std::string& simulatorIdentifier,
         bool quickSimulation,
-        NoisePlacement noisePlacement = NoisePlacement::after,
+        NoisePlacement noisePlacement = NoisePlacement::AFTER,
         double decompositionApproximationTolerance = 0.0);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Validate arguments, defaulting an empty string to Phi+.
+    /// @brief Validates arguments, defaulting an empty string to Phi+.
     ///
     /// Trims field whitespace; names are case-sensitive. Fidelity requires omission
     /// of the readout: an explicit Fidelity token or empty field after a pipe is invalid.
     ///
     /// @param args String inside BellPair(...), containing a target and optional |XX, |YY or |ZZ.
     /// @return Canonical inner arguments, without the BellPair(...) wrapper.
-    /// @throws std::invalid_argument For unknown targets, empty explicit readouts or extra fields.
+    /// @throws std::invalid_argument If the target is unknown or the text after a pipe is not XX, YY or ZZ.
     ////////////////////////////////////////////////////////////
     static std::string NormalizeArgumentFormat(const std::string& args);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Return the single normalized component identifier.
+    /// @brief Returns the single normalized component identifier.
     ///
     /// @param args String inside BellPair(...), validated by NormalizeArgumentFormat.
     /// @return One-element vector containing the complete canonical BellPair(...) identifier.
@@ -82,7 +85,7 @@ class BellPair : public CircuitBase {
     static std::vector<std::string> GetComponentCircuitConfigurations(const std::string& args);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Count the two logical wires and H/CNOT body gates, excluding SPAM.
+    /// @brief Counts the two logical wires and H/CNOT body gates, excluding state preparation and measurement (SPAM).
     ///
     /// @param args String inside BellPair(...), validated by NormalizeArgumentFormat.
     /// @return Pair {2, 2}: logical qubit count, then nonidentity logical body gate count.
@@ -91,7 +94,7 @@ class BellPair : public CircuitBase {
     static std::pair<std::size_t, std::size_t> GetLogicalQubitAndGateCount(const std::string& args);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Query the selected signed Z preparations and terminal readout axis.
+    /// @brief Queries the selected signed Z preparations and terminal readout axis.
     ///
     /// Checks both wires at logical-template cycles 0 (preparation) and 3 (readout),
     /// not encoded-circuit indices. Fidelity uses Z; explicit readout uses its Pauli axis.
@@ -105,7 +108,7 @@ class BellPair : public CircuitBase {
     static bool HasSPAMErrors(const std::string& args, Noise& noise);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Clone the configured circuit and its owned execution components.
+    /// @brief Clones the configured circuit and its owned execution components.
     ///
     /// @return Independent circuit copy.
     ////////////////////////////////////////////////////////////

@@ -6,7 +6,7 @@
 /// including Pauli Transfer Matrix computations, Choi matrix constructions, Kraus operator
 /// manipulations and coherent Pauli expansions, stabilizer channel calculations, distributions, and channel
 /// infidelity calculations. Fidelity optimization callbacks receive the Kraus
-/// operators defining the channel.
+/// operators defining the channel. MILP denotes a mixed-integer linear program.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -24,9 +24,488 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <string_view>
 #include <tuple>
 
 #include "ChannelBase.hpp"
+
+////////////////////////////////////////////////////////////
+/// @brief Frobenius-norm tolerance on the Kraus completeness residual @f$\sum_k K_k^\dagger K_k - I@f$.
+////////////////////////////////////////////////////////////
+static constexpr double KRAUS_COMPLETENESS_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest coherent Pauli expansion checked for Clifford or output-stabilizer structure (all 16 two-qubit
+///        Pauli strings).
+////////////////////////////////////////////////////////////
+static constexpr std::size_t MAXIMUM_CLASSIFIED_PAULI_TERMS = 16;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute cutoff used when pruning negligible distribution entries.
+////////////////////////////////////////////////////////////
+static constexpr double DISTRIBUTION_PRUNE_THRESHOLD = 1e-16;
+
+////////////////////////////////////////////////////////////
+/// @brief Multiplicative Pauli-transfer-matrix (PTM) distance band for the final dominant-channel weight.
+////////////////////////////////////////////////////////////
+static constexpr double PTM_DISTANCE_BAND_FACTOR = 10.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Nonidentity mass @f$1-c_I@f$ at or below which a distribution is treated as the identity channel.
+////////////////////////////////////////////////////////////
+static constexpr double NEGLIGIBLE_NONIDENTITY_WEIGHT = 1e-15;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative part of the Choi Hermiticity tolerance, scaled by the Choi Frobenius norm.
+////////////////////////////////////////////////////////////
+static constexpr double CHOI_HERMITICITY_RELATIVE_TOLERANCE = 1e-11;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute floor of the Choi Hermiticity tolerance.
+////////////////////////////////////////////////////////////
+static constexpr double CHOI_HERMITICITY_ABSOLUTE_TOLERANCE = 1e-14;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative part of the allowance for negative Choi eigenvalues, scaled by the matrix magnitude.
+////////////////////////////////////////////////////////////
+static constexpr double CHOI_POSITIVITY_RELATIVE_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute floor of the allowance for negative Choi eigenvalues.
+////////////////////////////////////////////////////////////
+static constexpr double CHOI_POSITIVITY_ABSOLUTE_TOLERANCE = 1e-14;
+
+////////////////////////////////////////////////////////////
+/// @brief Frobenius-norm tolerance on the Choi input partial trace differing from @f$I/d@f$.
+////////////////////////////////////////////////////////////
+static constexpr double CHOI_TRACE_PRESERVATION_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Multiple of machine epsilon allowed for floating-point roundoff in tolerance floors and zero tests.
+////////////////////////////////////////////////////////////
+static constexpr double ROUNDOFF_EPSILON_MULTIPLE = 64.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative deviation from the target worst-case (WRST) infidelity accepted when certifying an approximation.
+////////////////////////////////////////////////////////////
+static constexpr double INFIDELITY_CERTIFICATION_RELATIVE_TOLERANCE = 1e-3;
+
+////////////////////////////////////////////////////////////
+/// @brief Frobenius norm of the off-diagonal PTM entries at or below which a basis channel is Pauli-diagonal.
+////////////////////////////////////////////////////////////
+static constexpr double PAULI_DIAGONAL_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Left-component probabilities tried when searching two-label diluted stochastic mixtures.
+////////////////////////////////////////////////////////////
+static constexpr std::array<double, 9> STOCHASTIC_MIXTURE_WEIGHTS = {0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9};
+
+////////////////////////////////////////////////////////////
+/// @brief Iteration limit of SCS (Splitting Conic Solver) solves.
+////////////////////////////////////////////////////////////
+static constexpr scs_int SCS_MAXIMUM_ITERATIONS = 200000;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest supported qubit count of a GHZ (Greenberger-Horne-Zeilinger) preparation layout.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t MAXIMUM_GHZ_QUBITS = 9;
+
+////////////////////////////////////////////////////////////
+/// @brief Order of the single-qubit Clifford group modulo global phase.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t SINGLE_QUBIT_CLIFFORD_COUNT = 24;
+
+////////////////////////////////////////////////////////////
+/// @brief Order of the two-qubit Clifford group modulo global phase.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t TWO_QUBIT_CLIFFORD_COUNT = 11520;
+
+////////////////////////////////////////////////////////////
+/// @brief Number of single-qubit reset channels, one per Pauli eigenstate.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t SINGLE_QUBIT_RESET_CHANNEL_COUNT = 6;
+
+////////////////////////////////////////////////////////////
+/// @brief Number of two-qubit tensor-product reset channels in the stabilizer dictionary.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t TWO_QUBIT_RESET_CHANNEL_COUNT = 30;
+
+////////////////////////////////////////////////////////////
+/// @brief Multiple of the coefficient tolerance allowed when checking a Pauli reconstruction.
+////////////////////////////////////////////////////////////
+static constexpr double PAULI_RECONSTRUCTION_TOLERANCE_FACTOR = 10.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Magnitude below which a Clifford matrix entry is left out of the sparse conic constraints.
+////////////////////////////////////////////////////////////
+static constexpr double CLIFFORD_BASIS_ENTRY_CUTOFF = 1e-15;
+
+////////////////////////////////////////////////////////////
+/// @brief Choi eigenvalue below which no Kraus operator is formed.
+////////////////////////////////////////////////////////////
+static constexpr double KRAUS_EIGENVALUE_CUTOFF = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute roundoff allowed in each entry of a PTM's first row when checking trace preservation.
+////////////////////////////////////////////////////////////
+static constexpr double PTM_TRACE_PRESERVATION_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest exact-decomposition tolerance; smaller target infidelities lower it.
+////////////////////////////////////////////////////////////
+static constexpr double DECOMPOSITION_TOLERANCE_CEILING = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest approximate-decomposition tolerance; smaller target infidelities lower it.
+////////////////////////////////////////////////////////////
+static constexpr double APPROXIMATE_DECOMPOSITION_TOLERANCE_CEILING = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Ratio of the target infidelity to the decomposition tolerance it permits.
+////////////////////////////////////////////////////////////
+static constexpr double DECOMPOSITION_TOLERANCE_INFIDELITY_DIVISOR = 1000.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Squared Frobenius reconstruction error allowed for an exact decomposition.
+////////////////////////////////////////////////////////////
+static constexpr double DECOMPOSITION_SQUARED_FROBENIUS_TOLERANCE = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Floor of the normalization and solver-input roundoff tolerance of an exact decomposition.
+////////////////////////////////////////////////////////////
+static constexpr double DECOMPOSITION_VALIDATION_TOLERANCE_FLOOR = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Primal tolerance of the dense linear programs (LPs) solved by CLP, the linear-programming solver of the
+///        Computational Infrastructure for Operations Research (COIN-OR) project, and of their independent validation.
+////////////////////////////////////////////////////////////
+static constexpr double STANDARD_SOLVER_PRIMAL_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Multiple of the primal tolerance allowed on proxy-weight variable bounds when validating an LP solution.
+////////////////////////////////////////////////////////////
+static constexpr double PROXY_BOUND_VALIDATION_FACTOR = 4.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Basis size above which the dense decomposition LP is solved first with the dual simplex method.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t DUAL_SIMPLEX_CHANNEL_THRESHOLD = 256;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative reconstruction error allowed for the identity-normalized nonidentity part of a decomposition.
+////////////////////////////////////////////////////////////
+static constexpr double NORMALIZED_RECONSTRUCTION_TOLERANCE = 1e-7;
+
+////////////////////////////////////////////////////////////
+/// @brief Allowed multiplicative increase of conditional negativity when a search reduces support.
+////////////////////////////////////////////////////////////
+static constexpr double SPARSE_SUPPORT_NEGATIVITY_FACTOR = 1.05;
+
+////////////////////////////////////////////////////////////
+/// @brief Ratio of the decomposition tolerance to the feasibility tolerance handed to SCIP (Solving Constraint
+///        Integer Programs) and CLP.
+////////////////////////////////////////////////////////////
+static constexpr double SOLVER_FEASIBILITY_TOLERANCE_DIVISOR = 10.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute allowance on the proxy L1 bound when checking a sparse mixed-integer solution.
+////////////////////////////////////////////////////////////
+static constexpr double SPARSE_PROXY_L1_ALLOWANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Branch-and-bound node limit, across restarts, of the support-minimizing approximate search.
+///
+/// A work limit stops the search at the same point on every machine, so the returned distribution does not depend on
+/// machine speed. It allows about three minutes of the one-qubit search at a few milliseconds per node.
+////////////////////////////////////////////////////////////
+static constexpr long long SUPPORT_SEARCH_NODE_LIMIT = 30000;
+
+////////////////////////////////////////////////////////////
+/// @brief Simplex iteration limit of the continuous negativity-minimizing linear program solved with CLP.
+///
+/// A work limit gives the same result on every machine; it allows about ten seconds at the measured iteration rate.
+////////////////////////////////////////////////////////////
+static constexpr int NEGATIVITY_SEARCH_ITERATION_LIMIT = 1000000;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest nonidentity mass used to scale the homogeneous continuous approximate LP.
+////////////////////////////////////////////////////////////
+static constexpr double CONTINUOUS_SCALE_FLOOR = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Floor of the primal tolerance of the continuous approximate LP.
+////////////////////////////////////////////////////////////
+static constexpr double CONTINUOUS_PRIMAL_TOLERANCE_FLOOR = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest number of rounds of Choi negative-eigenvector cuts added to an approximate search.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t MAXIMUM_CHOI_CUT_WAVES = 32;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest weight of the approximate solution tried when blending it into the certified incumbent.
+////////////////////////////////////////////////////////////
+static constexpr double MINIMUM_INCUMBENT_BLEND_FRACTION = 1.0 / 4096.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Allowed multiplicative increase over minimum conditional negativity.
+////////////////////////////////////////////////////////////
+static constexpr double STABLE_DISTRIBUTION_NEGATIVITY_FACTOR = 1.05;
+
+////////////////////////////////////////////////////////////
+/// @brief Primal feasibility and independent-row rank tolerance for continuation.
+////////////////////////////////////////////////////////////
+static constexpr double STABLE_DISTRIBUTION_MINIMAX_PRIMAL_TOLERANCE = 1e-14;
+
+////////////////////////////////////////////////////////////
+/// @brief Conditional reconstruction tolerance used to validate the continuation solution.
+///
+/// Compact support can leave small residuals in equations omitted from the LP.
+/// The final channel reconstruction check uses RESTRICTED_DISTRIBUTION_VALIDATION_TOLERANCE instead.
+////////////////////////////////////////////////////////////
+static constexpr double STABLE_DISTRIBUTION_MINIMAX_RECONSTRUCTION_TOLERANCE = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Normalization and negativity tolerance used to validate the continuation solution.
+////////////////////////////////////////////////////////////
+static constexpr double STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE = 1e-7;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest number of distinct sign patterns tried by a sampling-envelope fit.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t MAXIMUM_SIGN_CHOICES = 3;
+
+////////////////////////////////////////////////////////////
+/// @brief Rank threshold selecting independent reconstruction rows in a sampling-envelope fit.
+////////////////////////////////////////////////////////////
+static constexpr double ENVELOPE_RANK_THRESHOLD = 1e-13;
+
+////////////////////////////////////////////////////////////
+/// @brief Negativity ceiling at or below which a sampling-envelope fit requires a nonnegative signed sum.
+////////////////////////////////////////////////////////////
+static constexpr double NONNEGATIVE_SIGNED_SUM_NEGATIVITY = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Primal tolerance of the sampling-envelope LP.
+////////////////////////////////////////////////////////////
+static constexpr double ENVELOPE_PRIMAL_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Successive reductions of the support-margin lower bound tried when the envelope LP has no solution.
+////////////////////////////////////////////////////////////
+static constexpr std::array<double, 5> SUPPORT_MARGIN_BACKOFFS = {1e-8, 1e-6, 1e-4, 1e-2, 1.0};
+
+////////////////////////////////////////////////////////////
+/// @brief Relative slack within which the distance fit keeps the optimal sampling envelope.
+////////////////////////////////////////////////////////////
+static constexpr double ENVELOPE_RETENTION_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Floor of the sampling-envelope entries that weight relative probability distances.
+////////////////////////////////////////////////////////////
+static constexpr double SAMPLING_ENVELOPE_WEIGHT_FLOOR = 1e-4;
+
+////////////////////////////////////////////////////////////
+/// @brief Primal tolerance of the final weighted-distance LP of a target envelope fit.
+////////////////////////////////////////////////////////////
+static constexpr double DISTANCE_FIT_PRIMAL_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Dual tolerance of the final weighted-distance LP of a target envelope fit.
+////////////////////////////////////////////////////////////
+static constexpr double DISTANCE_FIT_DUAL_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Iteration limit of the final weighted-distance LP of a target envelope fit.
+////////////////////////////////////////////////////////////
+static constexpr int DISTANCE_FIT_MAXIMUM_ITERATIONS = 2000;
+
+////////////////////////////////////////////////////////////
+/// @brief Fitted conditional probability below which an envelope-fit coefficient is set to zero.
+////////////////////////////////////////////////////////////
+static constexpr double ENVELOPE_PROBABILITY_CUTOFF = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative slack on the PTM-distance gamma band when validating an envelope fit.
+////////////////////////////////////////////////////////////
+static constexpr double ENVELOPE_GAMMA_RELATIVE_SLACK = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute slack on the negativity ceiling when validating an envelope fit.
+////////////////////////////////////////////////////////////
+static constexpr double ENVELOPE_NEGATIVITY_SLACK = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative tolerance within which two sign choices give tied sampling envelopes.
+////////////////////////////////////////////////////////////
+static constexpr double ENVELOPE_TIE_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute slack on the continuation proxy L1 ceiling.
+////////////////////////////////////////////////////////////
+static constexpr double CONTINUATION_PROXY_L1_SLACK = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Floor of the reference-coefficient magnitude that scales relative continuation deviations.
+////////////////////////////////////////////////////////////
+static constexpr double CONTINUATION_RELATIVE_SCALE_FLOOR = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Tolerance of the final normalization, reconstruction and sampling checks of a restricted distribution.
+////////////////////////////////////////////////////////////
+static constexpr double RESTRICTED_DISTRIBUTION_VALIDATION_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative distance from identity at or above which a channel residual is returned without projection.
+////////////////////////////////////////////////////////////
+static constexpr double RESIDUAL_PROJECTION_DISTANCE_LIMIT = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Multiple of machine epsilon, relative to the PTM norm, by which a residual projection may change it.
+////////////////////////////////////////////////////////////
+static constexpr double RESIDUAL_PROJECTION_ROUNDOFF_EPSILONS = 8.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Golden ratio; @f$\sin(\phi k)@f$ for k = 1, 2, ... gives a deterministic reference perturbation direction.
+////////////////////////////////////////////////////////////
+static constexpr double GOLDEN_RATIO = 1.618033988749895;
+
+////////////////////////////////////////////////////////////
+/// @brief Rank threshold of the decomposition that projects the perturbation direction onto the null space.
+////////////////////////////////////////////////////////////
+static constexpr double NULL_SPACE_RANK_THRESHOLD = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief L1 norm below which the projected perturbation direction is treated as zero.
+////////////////////////////////////////////////////////////
+static constexpr double MINIMUM_PERTURBATION_DIRECTION_NORM = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Number of bisection steps that locate the largest admissible reference perturbation.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t PERTURBATION_BISECTION_ITERATIONS = 40;
+
+////////////////////////////////////////////////////////////
+/// @brief Bisected admissible perturbation step above which half of that step is applied to the reference.
+////////////////////////////////////////////////////////////
+static constexpr double MINIMUM_PERTURBATION_STEP = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute slack on the negativity ceiling when accepting a perturbed reference.
+////////////////////////////////////////////////////////////
+static constexpr double PERTURBATION_NEGATIVITY_SLACK = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative distance from identity below which a restricted decomposition is solved on an amplified residual.
+////////////////////////////////////////////////////////////
+static constexpr double WEAK_CHANNEL_AMPLIFICATION_DISTANCE = 1e-5;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative distance from identity of the amplified weak-channel PTM.
+////////////////////////////////////////////////////////////
+static constexpr double AMPLIFIED_IDENTITY_DISTANCE = 1e-3;
+
+////////////////////////////////////////////////////////////
+/// @brief Target infidelity passed to the minimum-negativity solve of an amplified weak-channel PTM.
+////////////////////////////////////////////////////////////
+static constexpr double AMPLIFIED_SOLVE_INFIDELITY = 1e-3;
+
+////////////////////////////////////////////////////////////
+/// @brief Identity text, completed with the state dimension, whose DeriveSeed() seeds the random optimizer starts of
+///        the worst-case fidelity search.
+////////////////////////////////////////////////////////////
+static constexpr std::string_view WORST_CASE_FIDELITY_START_IDENTITY = "WorstCaseFidelityStarts";
+
+////////////////////////////////////////////////////////////
+/// @brief Number of random general states that start the worst-case fidelity search.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t WORST_CASE_FIDELITY_RANDOM_STARTS = 16;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute angle tolerance of each worst-case fidelity optimizer run.
+////////////////////////////////////////////////////////////
+static constexpr double WORST_CASE_FIDELITY_ANGLE_TOLERANCE = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance on the scaled objective of each worst-case fidelity optimizer run.
+////////////////////////////////////////////////////////////
+static constexpr double WORST_CASE_FIDELITY_OBJECTIVE_TOLERANCE = 1e-11;
+
+////////////////////////////////////////////////////////////
+/// @brief State amplitude at or below which a component sets no phase when converting a state to angles.
+////////////////////////////////////////////////////////////
+static constexpr double NEGLIGIBLE_STATE_AMPLITUDE = 1e-14;
+
+////////////////////////////////////////////////////////////
+/// @brief Remaining squared norm at or below which a polar angle is left at zero when converting a state to angles.
+////////////////////////////////////////////////////////////
+static constexpr double NEGLIGIBLE_REMAINING_NORM_SQUARED = 1e-28;
+
+////////////////////////////////////////////////////////////
+/// @brief Floor of the infidelity scale that divides the worst-case fidelity objective.
+////////////////////////////////////////////////////////////
+static constexpr double WORST_CASE_FIDELITY_OBJECTIVE_SCALE_FLOOR = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluation budget of the initial global worst-case fidelity search.
+////////////////////////////////////////////////////////////
+static constexpr int WORST_CASE_FIDELITY_GLOBAL_EVALUATIONS = 1000;
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluation budget of the global search repeated when local methods disagree.
+////////////////////////////////////////////////////////////
+static constexpr int WORST_CASE_FIDELITY_EXTENDED_GLOBAL_EVALUATIONS = 4000;
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluation budget of the first gradient refinement from each start.
+////////////////////////////////////////////////////////////
+static constexpr int WORST_CASE_FIDELITY_LOCAL_EVALUATIONS = 256;
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluation budget of a longer gradient refinement after a budget stop or the repeated global search.
+////////////////////////////////////////////////////////////
+static constexpr int WORST_CASE_FIDELITY_EXTENDED_LOCAL_EVALUATIONS = 1024;
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluation budget of the derivative-free fallback and of the gradient refinements after it and after
+///        polishing.
+////////////////////////////////////////////////////////////
+static constexpr int WORST_CASE_FIDELITY_FALLBACK_EVALUATIONS = 512;
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluation budget of the derivative-free polish of the best candidate.
+////////////////////////////////////////////////////////////
+static constexpr int WORST_CASE_FIDELITY_POLISH_EVALUATIONS = 1200;
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluation budget of the derivative-free polish after the repeated global search or a disagreement.
+////////////////////////////////////////////////////////////
+static constexpr int WORST_CASE_FIDELITY_EXTENDED_POLISH_EVALUATIONS = 2400;
+
+////////////////////////////////////////////////////////////
+/// @brief Evaluation budget of the gradient refinement run when the converged and best fidelities disagree.
+////////////////////////////////////////////////////////////
+static constexpr int WORST_CASE_FIDELITY_AGREEMENT_EVALUATIONS = 2048;
+
+////////////////////////////////////////////////////////////
+/// @brief Improvement by the polish, relative to the objective scale, that triggers the repeated global search.
+////////////////////////////////////////////////////////////
+static constexpr double WORST_CASE_FIDELITY_POLISH_DISAGREEMENT = 1e-7;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute floor of the agreement tolerance between the best and the best converged fidelity.
+////////////////////////////////////////////////////////////
+static constexpr double WORST_CASE_FIDELITY_AGREEMENT_ABSOLUTE_TOLERANCE = 2e-13;
+
+////////////////////////////////////////////////////////////
+/// @brief Agreement tolerance between the best and the best converged fidelity, relative to the objective scale.
+////////////////////////////////////////////////////////////
+static constexpr double WORST_CASE_FIDELITY_AGREEMENT_RELATIVE_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Magnitude of a negative average infidelity that is treated as roundoff and returned as zero.
+////////////////////////////////////////////////////////////
+static constexpr double AVERAGE_INFIDELITY_ROUNDOFF = 1e-12;
 
 void ValidateKrausOperators(const std::vector<Eigen::MatrixXcd>& operators, const std::size_t numQubits) {
   if (numQubits == 0 || numQubits >= std::numeric_limits<Eigen::Index>::digits) {
@@ -51,13 +530,13 @@ void ValidateKrausOperators(const std::vector<Eigen::MatrixXcd>& operators, cons
     completeness.noalias() += op.adjoint() * op;
   }
   const double residual = (completeness - Eigen::MatrixXcd::Identity(dimension, dimension)).norm();
-  if (!IsFiniteDistributionDouble(residual) || residual > 1e-10) {
+  if (!IsFiniteDistributionDouble(residual) || residual > KRAUS_COMPLETENESS_TOLERANCE) {
     throw std::runtime_error("ValidateKrausOperators: channel is not trace preserving");
   }
 }
 
 void ClassifyKrausPauliOperator(KrausPauliOperator& op, const std::size_t arity) {
-  if (op.terms.empty() || op.terms.size() > 16 || arity > 2) {
+  if (op.terms.empty() || op.terms.size() > MAXIMUM_CLASSIFIED_PAULI_TERMS || arity > 2) {
     return;
   }
   const std::array<std::complex<double>, 4> phase = {{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}};
@@ -73,19 +552,19 @@ void ClassifyKrausPauliOperator(KrausPauliOperator& op, const std::size_t arity)
     }
     weights.push_back(integerPhase[p]);
   }
-  const auto productPhase = [](std::size_t x, std::size_t z, std::size_t xx, std::size_t zz) {
+  const auto ProductPhase = [](std::size_t x, std::size_t z, std::size_t xx, std::size_t zz) {
     return (std::popcount(x & z) + std::popcount(xx & zz) - std::popcount((x ^ xx) & (z ^ zz)) +
             2 * std::popcount(z & xx)) &
         3;
   };
-  const auto conjugate = [&](std::size_t x, std::size_t z, bool inverse) {
+  const auto Conjugate = [&](std::size_t x, std::size_t z, bool inverse) {
     std::map<std::pair<std::size_t, std::size_t>, std::complex<int>> result;
     for (std::size_t a = 0; a < op.terms.size(); ++a) {
       const auto& left = op.terms[a];
-      const auto firstPhase = productPhase(left.x, left.z, x, z);
+      const auto firstPhase = ProductPhase(left.x, left.z, x, z);
       for (std::size_t b = 0; b < op.terms.size(); ++b) {
         const auto& right = op.terms[b];
-        const auto p = (firstPhase + productPhase(left.x ^ x, left.z ^ z, right.x, right.z)) & 3;
+        const auto p = (firstPhase + ProductPhase(left.x ^ x, left.z ^ z, right.x, right.z)) & 3;
         result[{left.x ^ x ^ right.x, left.z ^ z ^ right.z}] +=
             integerPhase[p] * (inverse ? std::conj(weights[a]) * weights[b] : weights[a] * std::conj(weights[b]));
       }
@@ -94,7 +573,7 @@ void ClassifyKrausPauliOperator(KrausPauliOperator& op, const std::size_t arity)
     return result;
   };
   const int count = static_cast<int>(op.terms.size());
-  const auto gram = conjugate(0, 0, false);
+  const auto gram = Conjugate(0, 0, false);
   const auto identity = gram.find({0, 0});
   if (identity == gram.end() || identity->second != std::complex<int>(count, 0)) {
     return;
@@ -112,7 +591,7 @@ void ClassifyKrausPauliOperator(KrausPauliOperator& op, const std::size_t arity)
   for (std::size_t q = 0; q < arity; ++q) {
     for (const bool z : {false, true}) {
       const auto bit = std::size_t{1} << (arity - 1 - q);
-      const auto image = conjugate(z ? 0 : bit, z ? bit : 0, true);
+      const auto image = Conjugate(z ? 0 : bit, z ? bit : 0, true);
       if (image.size() != 1 || image.begin()->second.imag() != 0 || std::abs(image.begin()->second.real()) != count) {
         op.inverseCliffordImages.clear();
         return;
@@ -157,16 +636,6 @@ KrausPauliExpansion ExpandKrausOperators(const std::vector<Eigen::MatrixXcd>& op
   return result;
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Absolute cutoff used when pruning negligible distribution entries.
-////////////////////////////////////////////////////////////
-constexpr double DISTRIBUTION_PRUNE_THRESHOLD = 1e-16;
-
-////////////////////////////////////////////////////////////
-/// @brief Multiplicative PTM-distance band for the final dominant-channel weight.
-////////////////////////////////////////////////////////////
-constexpr double PTM_DISTANCE_BAND_FACTOR = 10.0;
-
 bool IsFiniteDistributionDouble(double value) {
   constexpr std::uint64_t exponentMask = 0x7ff0000000000000ULL;
   return (std::bit_cast<std::uint64_t>(value) & exponentMask) != exponentMask;
@@ -192,7 +661,7 @@ double CalculateDistributionProxyNegativity(const std::unordered_map<std::string
   const auto identityIt = distribution.find("I");
   const double identityWeight = ((identityIt == distribution.end()) ? 0.0 : identityIt->second);
   const double gamma = 1.0 - identityWeight;
-  if (std::abs(gamma) <= 1e-15) {
+  if (std::abs(gamma) <= NEGLIGIBLE_NONIDENTITY_WEIGHT) {
     return 0.0;
   }
   double negativity = 0.0;
@@ -226,7 +695,7 @@ bool CertifyApproximateDistribution(
     }
     coefficientSum += coefficient;
   }
-  const double numericalTolerance = std::max(64.0 * std::numeric_limits<double>::epsilon(), 1e-12);
+  const double numericalTolerance = 1e-12;
   if (std::abs(coefficientSum - 1.0) > numericalTolerance) {
     return false;
   }
@@ -250,7 +719,8 @@ bool CertifyApproximateDistribution(
 
   const Eigen::MatrixXcd choi = ConstructChoiFromPTM(reconstructedPTM);
   const double hermiticityResidual = (choi - choi.adjoint()).norm();
-  if (hermiticityResidual > std::max(1e-14, 1e-11 * std::max(1.0, choi.norm()))) {
+  if (hermiticityResidual >
+      std::max(CHOI_HERMITICITY_ABSOLUTE_TOLERANCE, CHOI_HERMITICITY_RELATIVE_TOLERANCE * std::max(1.0, choi.norm()))) {
     return false;
   }
   const Eigen::MatrixXcd hermitianChoi = 0.5 * (choi + choi.adjoint());
@@ -258,7 +728,8 @@ bool CertifyApproximateDistribution(
   if (eigenSolver.info() != Eigen::Success) {
     return false;
   }
-  const double choiTolerance = std::max(1e-14, 1e-10 * std::max(1.0, choi.norm()));
+  const double choiTolerance =
+      std::max(CHOI_POSITIVITY_ABSOLUTE_TOLERANCE, CHOI_POSITIVITY_RELATIVE_TOLERANCE * std::max(1.0, choi.norm()));
   if (eigenSolver.eigenvalues().minCoeff() < -choiTolerance) {
     return false;
   }
@@ -279,7 +750,7 @@ bool CertifyApproximateDistribution(
   }
   const Eigen::MatrixXcd normalizedTraceTarget =
       Eigen::MatrixXcd::Identity(hilbertDimension, hilbertDimension) / static_cast<double>(hilbertDimension);
-  if ((inputPartialTrace - normalizedTraceTarget).norm() > 1e-10) {
+  if ((inputPartialTrace - normalizedTraceTarget).norm() > CHOI_TRACE_PRESERVATION_TOLERANCE) {
     return false;
   }
 
@@ -293,7 +764,8 @@ bool CertifyApproximateDistribution(
   for (const Eigen::MatrixXcd& kraus : krausOperators) {
     completeness += kraus.adjoint() * kraus;
   }
-  if ((completeness - Eigen::MatrixXcd::Identity(hilbertDimension, hilbertDimension)).norm() > 1e-10) {
+  if ((completeness - Eigen::MatrixXcd::Identity(hilbertDimension, hilbertDimension)).norm() >
+      KRAUS_COMPLETENESS_TOLERANCE) {
     return false;
   }
 
@@ -303,7 +775,9 @@ bool CertifyApproximateDistribution(
   } catch (const std::exception&) {
     return false;
   }
-  const double infidelityTolerance = std::max(64.0 * std::numeric_limits<double>::epsilon(), 1e-3 * targetInfidelity);
+  const double infidelityTolerance = std::max(
+      ROUNDOFF_EPSILON_MULTIPLE * std::numeric_limits<double>::epsilon(),
+      INFIDELITY_CERTIFICATION_RELATIVE_TOLERANCE * targetInfidelity);
   if (!IsFiniteDistributionDouble(achievedInfidelity) ||
       std::abs(achievedInfidelity - targetInfidelity) > infidelityTolerance) {
     return false;
@@ -348,7 +822,7 @@ std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticAp
     }
     Eigen::MatrixXd offDiagonalPTM = basisPTM;
     offDiagonalPTM.diagonal().setZero();
-    const bool isPauliDiagonal = (offDiagonalPTM.norm() <= 1e-12);
+    const bool isPauliDiagonal = (offDiagonalPTM.norm() <= PAULI_DIAGONAL_TOLERANCE);
     if (numQubits == 1 || isPauliDiagonal || exactIncumbent.contains(label)) {
       candidateLabels.push_back(label);
     }
@@ -404,7 +878,7 @@ std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticAp
   std::optional<std::unordered_map<std::string, double>> bestCandidate;
   double bestCandidateError = std::numeric_limits<double>::infinity();
   const double candidateErrorTieTolerance =
-      64.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, targetPTM.norm());
+      ROUNDOFF_EPSILON_MULTIPLE * std::numeric_limits<double>::epsilon() * std::max(1.0, targetPTM.norm());
   const auto IsStrictlyBetterCandidate = [&](double candidateError) {
     return !bestCandidate || candidateError < bestCandidateError - candidateErrorTieTolerance;
   };
@@ -429,13 +903,9 @@ std::optional<std::unordered_map<std::string, double>> FindCertifiedStochasticAp
     return bestCandidate;
   }
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Candidate left-component probabilities when searching two-label diluted mixtures.
-  ////////////////////////////////////////////////////////////
-  static constexpr std::array<double, 9> MIXTURE_WEIGHTS = {0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9};
   for (std::size_t leftIndex = 0; leftIndex < pairLabels.size(); ++leftIndex) {
     for (std::size_t rightIndex = leftIndex + 1; rightIndex < pairLabels.size(); ++rightIndex) {
-      for (const double leftWeight : MIXTURE_WEIGHTS) {
+      for (const double leftWeight : STOCHASTIC_MIXTURE_WEIGHTS) {
         const std::array<std::pair<std::string, double>, 2> components = {
             std::pair<std::string, double>{pairLabels[leftIndex], leftWeight},
             std::pair<std::string, double>{pairLabels[rightIndex], 1.0 - leftWeight}};
@@ -468,7 +938,7 @@ std::optional<std::unordered_map<std::string, double>> CalibrateApproximateDistr
     double approximationTolerance) {
   const double identityWeight = (candidate.contains("I") ? candidate.at("I") : 0.0);
   const double gamma = 1.0 - identityWeight;
-  if (!IsFiniteDistributionDouble(gamma) || gamma <= 1e-15) {
+  if (!IsFiniteDistributionDouble(gamma) || gamma <= NEGLIGIBLE_NONIDENTITY_WEIGHT) {
     return std::nullopt;
   }
 
@@ -599,7 +1069,7 @@ Eigen::VectorXd SolveConicProblemWithSCS(
   settings.eps_abs = solverTolerance;
   settings.eps_rel = solverTolerance;
   settings.eps_infeas = solverTolerance;
-  settings.max_iters = 200000;
+  settings.max_iters = SCS_MAXIMUM_ITERATIONS;
 
   std::vector<scs_float> primalSolution(problemData.n, 0.0);
   std::vector<scs_float> dualSolution(problemData.m, 0.0);
@@ -644,7 +1114,7 @@ const std::unordered_map<std::string, CircuitLayout>& GetStabilizerChannelCircui
 }
 
 CircuitLayout ConstructGHZCircuit(std::size_t n) {
-  if (n < 2 || n > 9) {
+  if (n < 2 || n > MAXIMUM_GHZ_QUBITS) {
     throw std::invalid_argument("ConstructGHZCircuit: n must be in [2, 9], got " + std::to_string(n));
   }
 
@@ -676,16 +1146,16 @@ CircuitLayout ConstructGHZCircuit(std::size_t n) {
 }
 
 const CircuitLayout& GetGhzCircuitLayout(std::size_t n) {
-  if (n < 2 || n > 9) {
+  if (n < 2 || n > MAXIMUM_GHZ_QUBITS) {
     throw std::invalid_argument("GetGhzCircuitLayout: n must be in [2, 9], got " + std::to_string(n));
   }
 
   ////////////////////////////////////////////////////////////
   /// @brief Shared GHZ preparation layouts indexed by qubit count minus two.
   ////////////////////////////////////////////////////////////
-  static const std::array<CircuitLayout, 8> ghzCircuitLayouts = [] {
-    std::array<CircuitLayout, 8> layouts{};
-    for (std::size_t qubitCount = 2; qubitCount <= 9; ++qubitCount) {
+  static const std::array<CircuitLayout, MAXIMUM_GHZ_QUBITS - 1> ghzCircuitLayouts = [] {
+    std::array<CircuitLayout, MAXIMUM_GHZ_QUBITS - 1> layouts{};
+    for (std::size_t qubitCount = 2; qubitCount <= MAXIMUM_GHZ_QUBITS; ++qubitCount) {
       layouts[qubitCount - 2] = ConstructGHZCircuit(qubitCount);
     }
     return layouts;
@@ -760,7 +1230,7 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetSingleQubitCliffordO
       }
     }
 
-    if (operators.size() != 24) {
+    if (operators.size() != SINGLE_QUBIT_CLIFFORD_COUNT) {
       throw std::runtime_error(
           "GetSingleQubitCliffordOperators: Clifford operator count is not correct. "
           "Expected 24, got " +
@@ -797,8 +1267,6 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetTwoQubitCliffordOper
             } else if (qubits[0][0] == 1 && qubits[1][0] == 0) {
               operatorMatrix = CNOT_10 * operatorMatrix;
             }
-          } else if (operationLabel == "iSWAP") {
-            operatorMatrix = I_SWAP * operatorMatrix;
           } else if (operationLabel == "SWAP") {
             operatorMatrix = SWAP * operatorMatrix;
           } else {
@@ -823,7 +1291,7 @@ const std::unordered_map<std::string, Eigen::MatrixXcd>& GetTwoQubitCliffordOper
       operators[operatorLabel] = operatorMatrix;
     }
 
-    if (operators.size() != 11520) {
+    if (operators.size() != TWO_QUBIT_CLIFFORD_COUNT) {
       throw std::runtime_error(
           "GetTwoQubitCliffordOperators: Clifford operator count is not correct. "
           "Expected 11520, got " +
@@ -1194,7 +1662,8 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
   for (const auto& [pauliLabel, coefficient] : pauliDecomposition) {
     reconstructedOperator += coefficient * pauliOperators.at(pauliLabel);
   }
-  if (!reconstructedOperator.isApprox(normalizedOperator, coefficientTolerance * 10.0)) {
+  if (!reconstructedOperator.isApprox(
+          normalizedOperator, coefficientTolerance * PAULI_RECONSTRUCTION_TOLERANCE_FACTOR)) {
     throw std::runtime_error("DecomposeOperatorInPauliBasis: Pauli reconstruction check failed.");
   }
 
@@ -1289,11 +1758,11 @@ std::pair<std::unordered_map<std::string, std::complex<double>>, double> Decompo
         const double basisReal = basisEntry.real();
         const double basisImag = basisEntry.imag();
 
-        if (std::abs(basisReal) >= 1e-15) {
+        if (std::abs(basisReal) >= CLIFFORD_BASIS_ENTRY_CUTOFF) {
           triplets.emplace_back(equalityRow, coefficientIndex, basisReal);
           triplets.emplace_back(equalityRow + 1, numCoefficients + coefficientIndex, basisReal);
         }
-        if (std::abs(basisImag) >= 1e-15) {
+        if (std::abs(basisImag) >= CLIFFORD_BASIS_ENTRY_CUTOFF) {
           triplets.emplace_back(equalityRow, numCoefficients + coefficientIndex, -basisImag);
           triplets.emplace_back(equalityRow + 1, coefficientIndex, basisImag);
         }
@@ -1430,11 +1899,11 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetSingleQubitStabilizer
     for (auto& [label, ptm] : ptms) {
       (void)label;
       ptm = ptm.unaryExpr([](double value) {
-        return (std::abs(value) <= 64.0 * std::numeric_limits<double>::epsilon()) ? 0.0 : value;
+        return (std::abs(value) <= ROUNDOFF_EPSILON_MULTIPLE * std::numeric_limits<double>::epsilon()) ? 0.0 : value;
       });
     }
 
-    if (ptms.size() != 24 + 6) {
+    if (ptms.size() != SINGLE_QUBIT_CLIFFORD_COUNT + SINGLE_QUBIT_RESET_CHANNEL_COUNT) {
       throw std::runtime_error(
           "GetSingleQubitStabilizerChannelPTMs: Single qubit stabilizer channel PTMs size is not correct. Expected 24 "
           "+ 6, got " +
@@ -1505,11 +1974,11 @@ const std::unordered_map<std::string, Eigen::MatrixXd>& GetTwoQubitStabilizerCha
     for (auto& [label, ptm] : ptms) {
       (void)label;
       ptm = ptm.unaryExpr([](double value) {
-        return (std::abs(value) <= 64.0 * std::numeric_limits<double>::epsilon()) ? 0.0 : value;
+        return (std::abs(value) <= ROUNDOFF_EPSILON_MULTIPLE * std::numeric_limits<double>::epsilon()) ? 0.0 : value;
       });
     }
 
-    if (ptms.size() != 11520 + 30) {
+    if (ptms.size() != TWO_QUBIT_CLIFFORD_COUNT + TWO_QUBIT_RESET_CHANNEL_COUNT) {
       throw std::runtime_error(
           "GetTwoQubitStabilizerChannelPTMs: Two qubit stabilizer channel PTMs size is not correct. Expected 11520 + "
           "30, got " +
@@ -1607,16 +2076,9 @@ std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(const Eigen::MatrixXcd& cho
   const double skewNorm = skewHermitian.norm();
   const double choiNorm = choi.norm();
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Relative tolerance for the Choi matrix's skew-Hermitian Frobenius norm.
-  ////////////////////////////////////////////////////////////
-  static constexpr double hermitianRelTol = 1e-11;
-
-  ////////////////////////////////////////////////////////////
-  /// @brief Absolute floor for the Choi Hermiticity tolerance.
-  ////////////////////////////////////////////////////////////
-  static constexpr double hermitianAbsTol = 1e-14;
-  const double hermitianThreshold = std::max(hermitianAbsTol, hermitianRelTol * std::max(choiNorm, hermitianAbsTol));
+  const double hermitianThreshold = std::max(
+      CHOI_HERMITICITY_ABSOLUTE_TOLERANCE,
+      CHOI_HERMITICITY_RELATIVE_TOLERANCE * std::max(choiNorm, CHOI_HERMITICITY_ABSOLUTE_TOLERANCE));
   if (skewNorm > hermitianThreshold) {
     throw std::invalid_argument(
         "ConstructKrausFromChoi: Choi matrix must be Hermitian within tolerance "
@@ -1635,16 +2097,8 @@ std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(const Eigen::MatrixXcd& cho
 
   const double maxAbsEigenvalue = eigenValues.cwiseAbs().maxCoeff();
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Relative allowance for negative eigenvalues of the dimension-scaled Hermitian Choi matrix.
-  ////////////////////////////////////////////////////////////
-  static constexpr double psdRelativeTol = 1e-10;
-
-  ////////////////////////////////////////////////////////////
-  /// @brief Absolute floor for the negative-eigenvalue allowance.
-  ////////////////////////////////////////////////////////////
-  static constexpr double psdAbsoluteTol = 1e-14;
-  const double psdFloor = -std::max(psdAbsoluteTol, psdRelativeTol * std::max(1.0, maxAbsEigenvalue));
+  const double psdFloor = -std::max(
+      CHOI_POSITIVITY_ABSOLUTE_TOLERANCE, CHOI_POSITIVITY_RELATIVE_TOLERANCE * std::max(1.0, maxAbsEigenvalue));
   const double minEigenvalue = eigenValues.minCoeff();
   if (minEigenvalue < psdFloor) {
     throw std::invalid_argument(
@@ -1657,7 +2111,7 @@ std::vector<Eigen::MatrixXcd> ConstructKrausFromChoi(const Eigen::MatrixXcd& cho
 
   for (Eigen::Index i = 0; i < eigenValues.size(); ++i) {
     const double lambda = eigenValues(i);
-    if (lambda < 1e-12) {
+    if (lambda < KRAUS_EIGENVALUE_CUTOFF) {
       continue;
     }
     double sqrtLambda = std::sqrt(lambda);
@@ -1699,12 +2153,12 @@ bool CheckChannelsFormBasis(const std::unordered_map<std::string, Eigen::MatrixX
       throw std::invalid_argument("CheckChannelsFormBasis: All PTMs must have the same dimension.");
     }
 
-    if (std::abs(channelPTM(0, 0) - 1.0) > 1e-10) {
+    if (std::abs(channelPTM(0, 0) - 1.0) > PTM_TRACE_PRESERVATION_TOLERANCE) {
       throw std::invalid_argument(
           "CheckChannelsFormBasis: Channel " + channelLabel + " is not trace-preserving (identity coefficient != 1).");
     }
     for (std::size_t j = 1; j < PTMDimension; ++j) {
-      if (std::abs(channelPTM(0, j)) > 1e-10) {
+      if (std::abs(channelPTM(0, j)) > PTM_TRACE_PRESERVATION_TOLERANCE) {
         throw std::invalid_argument(
             "CheckChannelsFormBasis: Channel " + channelLabel +
             " is not trace-preserving (non-identity coefficients in first row != 0).");
@@ -1725,7 +2179,6 @@ bool CheckChannelsFormBasis(const std::unordered_map<std::string, Eigen::MatrixX
 
   std::size_t col = 0;
   for (const auto& [channelLabel, channelPTM] : basisChannelPTMs) {
-    // Flatten full PTM in column-major order.
     Eigen::VectorXd componentVector = channelPTM.reshaped(PTMDimension * PTMDimension, 1);
     basisMatrix.col(col++) = componentVector;
   }
@@ -1733,7 +2186,6 @@ bool CheckChannelsFormBasis(const std::unordered_map<std::string, Eigen::MatrixX
   Eigen::FullPivLU<Eigen::MatrixXd> lu(basisMatrix);
   std::size_t rank = lu.rank() - 1;
 
-  // The channels form a basis if the rank equals the expected dimension
   return rank == expectedRank;
 }
 
@@ -1782,9 +2234,9 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
     const double targetInfidelity,
     const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs,
     bool forceIdentityDominantChannel) {
-  const double TOLERANCE = std::min(1e-10, targetInfidelity / 1000.0);
-  const double frobeniusTolerance = std::max(TOLERANCE, 1e-6);
-  const double validationTolerance = std::max(TOLERANCE, 1e-12);
+  const double TOLERANCE =
+      std::min(DECOMPOSITION_TOLERANCE_CEILING, targetInfidelity / DECOMPOSITION_TOLERANCE_INFIDELITY_DIVISOR);
+  const double validationTolerance = std::max(TOLERANCE, DECOMPOSITION_VALIDATION_TOLERANCE_FLOOR);
 
   std::size_t PTMDimension = channelPTM.rows();
   if (!std::has_single_bit(PTMDimension)) {
@@ -1792,13 +2244,13 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   }
   std::size_t numQubits = std::countr_zero(PTMDimension) / 2;
 
-  if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-10) {
+  if (std::fabs(channelPTM(0, 0) - 1.0) > PTM_TRACE_PRESERVATION_TOLERANCE) {
     throw std::invalid_argument(
         "CalculateChannelDistribution: Channel PTM is not trace-preserving. PTM(0,0) must be 1 : off by " +
         ToScientificString(std::fabs(channelPTM(0, 0) - 1.0)));
   }
   for (Eigen::Index col = 1; col < channelPTM.cols(); ++col) {
-    if (std::fabs(channelPTM(0, col)) > 1e-10) {
+    if (std::fabs(channelPTM(0, col)) > PTM_TRACE_PRESERVATION_TOLERANCE) {
       throw std::invalid_argument(
           "CalculateChannelDistribution: Channel PTM is not trace-preserving. First row must be [1, 0, ..., 0].");
     }
@@ -1852,7 +2304,8 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   Eigen::VectorXd deltaVector = channelVector - dominantVector;
   const double dominantChannelDistance = deltaVector.norm() / std::max(1.0, dominantVector.norm());
   const double alphaScale = ((dominantChannelDistance > 0.0) ? dominantChannelDistance : 1.0);
-  // Prevent sub-validation PTM roundoff from distorting CLP row scaling.
+  // Prevent sub-validation PTM roundoff from distorting the row scaling of CLP, the COIN-OR linear-programming
+  // (LP) solver.
   Eigen::VectorXd solverDeltaVector = deltaVector;
   for (Eigen::Index entryIndex = 0; entryIndex < solverDeltaVector.size(); ++entryIndex) {
     if (std::abs(deltaVector(entryIndex)) <= validationTolerance) {
@@ -1877,11 +2330,10 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   const int numIneqConst = (includeDominantChannel ? 2 : 0);
   const int numVars = 2 * numOptimizedChannels + 1;  // 2 vars per optimized channel + 1 for alpha
 
-  // Build equality constraint matrix for LP (including normalization constraint row)
   Eigen::MatrixXd eqA(numEqConst, numVars);
   Eigen::VectorXd eqB(numEqConst);
   eqB.head(numPTMEntries) = dominantVector;
-  eqB(numPTMEntries) = 1.0;  // Normalization constraint RHS
+  eqB(numPTMEntries) = 1.0;
 
   std::vector<double> obj(numVars, 1.0);
   obj[numVars - 1] = 0.0;
@@ -1945,7 +2397,6 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
     matrix.appendRow(rowVec);
   }
 
-  // Prepare bounds
   std::vector<double> rhs(eqB.data(), eqB.data() + eqB.size());
   std::vector<double> lowerBounds(numVars, 0.0);
   std::vector<double> upperBounds(numVars, COIN_DBL_MAX);
@@ -1965,9 +2416,8 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   }
 
   ClpSimplex model;
-  const double solverPrimalTolerance = std::max(TOLERANCE / 10000.0, 1e-8);
   model.setLogLevel(0);
-  model.setPrimalTolerance(solverPrimalTolerance);
+  model.setPrimalTolerance(STANDARD_SOLVER_PRIMAL_TOLERANCE);
   model.loadProblem(
       matrix, lowerBounds.data(), upperBounds.data(), obj.data(), rowLowerBounds.data(), rowUpperBounds.data());
 
@@ -1981,7 +2431,8 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
     }
     for (int variableIndex = 0; variableIndex < numVars; ++variableIndex) {
       const double boundValidationTolerance =
-          ((variableIndex == numVars - 1) ? solverPrimalTolerance : 4.0 * solverPrimalTolerance);
+          ((variableIndex == numVars - 1) ? STANDARD_SOLVER_PRIMAL_TOLERANCE
+                                          : PROXY_BOUND_VALIDATION_FACTOR * STANDARD_SOLVER_PRIMAL_TOLERANCE);
       if (!std::isfinite(candidate[variableIndex]) ||
           candidate[variableIndex] < lowerBounds[variableIndex] - boundValidationTolerance ||
           candidate[variableIndex] > upperBounds[variableIndex] + boundValidationTolerance) {
@@ -1996,7 +2447,7 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
     const double candidateGamma = alphaScale / candidate[numVars - 1];
     const double reconstructedEqualityResidual = candidateGamma * equalityResidual;
     if (!std::isfinite(equalityResidual) || !std::isfinite(reconstructedEqualityResidual) ||
-        reconstructedEqualityResidual > solverPrimalTolerance) {
+        reconstructedEqualityResidual > STANDARD_SOLVER_PRIMAL_TOLERANCE) {
       validationFailure = "equality residual=" + ToScientificString(equalityResidual) +
           " reconstructed=" + ToScientificString(reconstructedEqualityResidual);
       return false;
@@ -2006,8 +2457,9 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
       const double rowActivity = ineqA.row(rowIndex).dot(candidateSolution);
       const std::size_t constraintIndex =
           CheckedIntegerCast<std::size_t>(eqA.rows() + rowIndex, "CalculateChannelDistribution inequality row index");
-      if (!std::isfinite(rowActivity) || rowActivity < rowLowerBounds[constraintIndex] - solverPrimalTolerance ||
-          rowActivity > rowUpperBounds[constraintIndex] + solverPrimalTolerance) {
+      if (!std::isfinite(rowActivity) ||
+          rowActivity < rowLowerBounds[constraintIndex] - STANDARD_SOLVER_PRIMAL_TOLERANCE ||
+          rowActivity > rowUpperBounds[constraintIndex] + STANDARD_SOLVER_PRIMAL_TOLERANCE) {
         validationFailure =
             "inequality row=" + std::to_string(rowIndex) + " activity=" + ToScientificString(rowActivity);
         return false;
@@ -2016,7 +2468,7 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
     return true;
   };
 
-  const bool preferDualSimplex = (numChannels > 256);
+  const bool preferDualSimplex = (numChannels > DUAL_SIMPLEX_CHANNEL_THRESHOLD);
   if (preferDualSimplex) {
     model.dual();
   } else {
@@ -2033,7 +2485,8 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
   }
   for (const int scaling : {0, 1}) {
     if (validSolution &&
-        (model.status() == 0 || (!includeDominantChannel && dominantChannelDistance <= solverPrimalTolerance))) {
+        (model.status() == 0 ||
+         (!includeDominantChannel && dominantChannelDistance <= STANDARD_SOLVER_PRIMAL_TOLERANCE))) {
       break;
     }
     model.scaling(scaling);
@@ -2042,7 +2495,7 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
     validSolution = ValidateSolution();
   }
   const bool validatedWeakNoiseSolution =
-      (!includeDominantChannel && dominantChannelDistance <= solverPrimalTolerance && validSolution);
+      (!includeDominantChannel && dominantChannelDistance <= STANDARD_SOLVER_PRIMAL_TOLERANCE && validSolution);
   const bool solvedLinearProgram =
       ((model.status() == 0 && model.problemStatus() == 0 && validSolution) || validatedWeakNoiseSolution);
   std::unordered_map<std::string, double> distribution;
@@ -2069,9 +2522,10 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
       }
       if (finiteCoefficients && IsFiniteDistributionDouble(fallbackGamma) && fallbackGamma > 0.0 &&
           IsFiniteDistributionDouble(fallbackScaledAlpha) && IsFiniteDistributionDouble(normalizedError) &&
-          reconstructionError <= solverPrimalTolerance && normalizedError <= 1e-7 &&
-          fallbackScaledAlpha >= lowerBounds.back() - solverPrimalTolerance &&
-          fallbackScaledAlpha <= upperBounds.back() + solverPrimalTolerance) {
+          reconstructionError <= STANDARD_SOLVER_PRIMAL_TOLERANCE &&
+          normalizedError <= NORMALIZED_RECONSTRUCTION_TOLERANCE &&
+          fallbackScaledAlpha >= lowerBounds.back() - STANDARD_SOLVER_PRIMAL_TOLERANCE &&
+          fallbackScaledAlpha <= upperBounds.back() + STANDARD_SOLVER_PRIMAL_TOLERANCE) {
         distribution["I"] = 1.0 - fallbackGamma;
         index = 0;
         for (const auto& label : channelLabels) {
@@ -2131,11 +2585,12 @@ std::unordered_map<std::string, double> CalculateChannelDistribution(
     distributionMatrix += weight * relevantBasisChannelPTMs.at(channelLabel);
   }
   double frobeniusNorm = (channelPTM - distributionMatrix).array().square().sum();
-  if (frobeniusNorm > frobeniusTolerance) {
+  if (frobeniusNorm > DECOMPOSITION_SQUARED_FROBENIUS_TOLERANCE) {
     throw std::runtime_error(
         "CalculateChannelDistribution: Decomposition failed. "
         "squared_frobenius_error=" +
-        ToScientificString(frobeniusNorm) + ", allowed_threshold=" + ToScientificString(frobeniusTolerance) + ".");
+        ToScientificString(frobeniusNorm) +
+        ", allowed_threshold=" + ToScientificString(DECOMPOSITION_SQUARED_FROBENIUS_TOLERANCE) + ".");
   }
   return distribution;
 }
@@ -2145,10 +2600,9 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     const double targetInfidelity,
     const std::unordered_map<std::string, Eigen::MatrixXd>& basisChannelPTMs,
     bool forceIdentityDominantChannel) {
-  const double TOLERANCE = std::min(1e-10, targetInfidelity / 1000.0);
-  const double frobeniusTolerance = std::max(TOLERANCE, 1e-6);
-  const double validationTolerance = std::max(TOLERANCE, 1e-12);
-  const double standardSolverPrimalTolerance = std::max(TOLERANCE / 10000.0, 1e-8);
+  const double TOLERANCE =
+      std::min(DECOMPOSITION_TOLERANCE_CEILING, targetInfidelity / DECOMPOSITION_TOLERANCE_INFIDELITY_DIVISOR);
+  const double validationTolerance = std::max(TOLERANCE, DECOMPOSITION_VALIDATION_TOLERANCE_FLOOR);
 
   const std::size_t PTMDimension = channelPTM.rows();
   if (!std::has_single_bit(PTMDimension)) {
@@ -2156,14 +2610,14 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
   }
   const std::size_t numQubits = std::countr_zero(PTMDimension) / 2;
 
-  if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-10) {
+  if (std::fabs(channelPTM(0, 0) - 1.0) > PTM_TRACE_PRESERVATION_TOLERANCE) {
     throw std::invalid_argument(
         "CalculateSparseChannelDistribution: Channel PTM is not trace-preserving. "
         "PTM(0,0) must be 1 : off by " +
         ToScientificString(std::fabs(channelPTM(0, 0) - 1.0)));
   }
   for (Eigen::Index col = 1; col < channelPTM.cols(); ++col) {
-    if (std::fabs(channelPTM(0, col)) > 1e-10) {
+    if (std::fabs(channelPTM(0, col)) > PTM_TRACE_PRESERVATION_TOLERANCE) {
       throw std::invalid_argument(
           "CalculateSparseChannelDistribution: Channel PTM is not trace-preserving. "
           "First row must be [1, 0, ..., 0].");
@@ -2209,10 +2663,10 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     }
   }
 
-  const double endpointRoundoffTolerance = 64.0 * std::numeric_limits<double>::epsilon() *
+  const double endpointRoundoffTolerance = ROUNDOFF_EPSILON_MULTIPLE * std::numeric_limits<double>::epsilon() *
       std::max(1.0, std::max(channelPTM.cwiseAbs().maxCoeff(), nearestChannelPTM.cwiseAbs().maxCoeff()));
   const double basisEndpointEntryTolerance =
-      std::max(endpointRoundoffTolerance, targetInfidelity * standardSolverPrimalTolerance);
+      std::max(endpointRoundoffTolerance, targetInfidelity * STANDARD_SOLVER_PRIMAL_TOLERANCE);
   const double basisEndpointSquaredTolerance =
       basisEndpointEntryTolerance * basisEndpointEntryTolerance * static_cast<double>(numPTMEntries);
   const bool identityEndpointEligible = (nearestChannelLabel != "I" || targetInfidelity == 0.0);
@@ -2358,7 +2812,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
 
   ClpSimplex standardModel;
   standardModel.setLogLevel(0);
-  standardModel.setPrimalTolerance(standardSolverPrimalTolerance);
+  standardModel.setPrimalTolerance(STANDARD_SOLVER_PRIMAL_TOLERANCE);
   standardModel.loadProblem(
       standardMatrix,
       standardLowerBounds.data(),
@@ -2374,8 +2828,8 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     }
     for (int variableIndex = 0; variableIndex < standardNumVars; ++variableIndex) {
       if (!std::isfinite(candidate[variableIndex]) ||
-          candidate[variableIndex] < standardLowerBounds[variableIndex] - standardSolverPrimalTolerance ||
-          candidate[variableIndex] > standardUpperBounds[variableIndex] + standardSolverPrimalTolerance) {
+          candidate[variableIndex] < standardLowerBounds[variableIndex] - STANDARD_SOLVER_PRIMAL_TOLERANCE ||
+          candidate[variableIndex] > standardUpperBounds[variableIndex] + STANDARD_SOLVER_PRIMAL_TOLERANCE) {
         return false;
       }
     }
@@ -2385,7 +2839,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     const double candidateGamma = alphaScale / candidate[standardNumVars - 1];
     const double reconstructedEqualityResidual = candidateGamma * equalityResidual;
     if (!std::isfinite(equalityResidual) || !std::isfinite(reconstructedEqualityResidual) ||
-        reconstructedEqualityResidual > standardSolverPrimalTolerance) {
+        reconstructedEqualityResidual > STANDARD_SOLVER_PRIMAL_TOLERANCE) {
       return false;
     }
 
@@ -2394,8 +2848,8 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
       const std::size_t constraintIndex = CheckedIntegerCast<std::size_t>(
           standardEqA.rows() + rowIndex, "CalculateSparseChannelDistribution inequality row index");
       if (!std::isfinite(rowActivity) ||
-          rowActivity < standardRowLowerBounds[constraintIndex] - standardSolverPrimalTolerance ||
-          rowActivity > standardRowUpperBounds[constraintIndex] + standardSolverPrimalTolerance) {
+          rowActivity < standardRowLowerBounds[constraintIndex] - STANDARD_SOLVER_PRIMAL_TOLERANCE ||
+          rowActivity > standardRowUpperBounds[constraintIndex] + STANDARD_SOLVER_PRIMAL_TOLERANCE) {
         return false;
       }
     }
@@ -2409,7 +2863,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     validStandardSolution = ValidateStandardSolution();
   }
   const bool validatedWeakNoiseSolution =
-      (!includeDominantChannel && dominantChannelDistance <= standardSolverPrimalTolerance && validStandardSolution);
+      (!includeDominantChannel && dominantChannelDistance <= STANDARD_SOLVER_PRIMAL_TOLERANCE && validStandardSolution);
   if (!(standardModel.status() == 0 && standardModel.problemStatus() == 0 && validStandardSolution) &&
       !validatedWeakNoiseSolution) {
     throw std::runtime_error(
@@ -2429,7 +2883,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     standardProxyL1 += standardPositiveProxyWeights[channelIndex] + standardNegativeProxyWeights[channelIndex];
   }
   const double standardScaledAlpha = standardSolution[standardNumVars - 1];
-  const double sparseProxyL1UpperBound = 1.0 + 1.05 * std::max(0.0, standardProxyL1 - 1.0);
+  const double sparseProxyL1UpperBound = 1.0 + SPARSE_SUPPORT_NEGATIVITY_FACTOR * std::max(0.0, standardProxyL1 - 1.0);
 
   SCIP* scip = nullptr;
   SCIP_VAR* alphaVar = nullptr;
@@ -2483,7 +2937,8 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     RequireScipSuccess(SCIPsetObjsense(scip, SCIP_OBJSENSE_MINIMIZE), "setting the objective sense");
     RequireScipSuccess(SCIPsetIntParam(scip, "display/verblevel", 0), "silencing solver output");
     RequireScipSuccess(
-        SCIPsetRealParam(scip, "numerics/feastol", TOLERANCE / 10.0), "setting the feasibility tolerance");
+        SCIPsetRealParam(scip, "numerics/feastol", TOLERANCE / SOLVER_FEASIBILITY_TOLERANCE_DIVISOR),
+        "setting the feasibility tolerance");
 
     const double alphaLowerBound =
         ((!includeDominantChannel && dominantChannelDistance > 0.0)
@@ -2775,7 +3230,7 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
     }
     PruneDistributionByThreshold(distribution, DISTRIBUTION_PRUNE_THRESHOLD);
 
-    if (proxyL1 > sparseProxyL1UpperBound + std::max(TOLERANCE, 1e-8)) {
+    if (proxyL1 > sparseProxyL1UpperBound + SPARSE_PROXY_L1_ALLOWANCE) {
       throw std::runtime_error(
           "CalculateSparseChannelDistribution: MILP exceeded the proxy L1 bound. "
           "proxy_l1=" +
@@ -2798,11 +3253,12 @@ std::unordered_map<std::string, double> CalculateSparseChannelDistribution(
       distributionMatrix += weight * relevantBasisChannelPTMs.at(channelLabel);
     }
     const double frobeniusNorm = (channelPTM - distributionMatrix).array().square().sum();
-    if (frobeniusNorm > frobeniusTolerance) {
+    if (frobeniusNorm > DECOMPOSITION_SQUARED_FROBENIUS_TOLERANCE) {
       throw std::runtime_error(
           "CalculateSparseChannelDistribution: Decomposition failed. "
           "squared_frobenius_error=" +
-          ToScientificString(frobeniusNorm) + ", allowed_threshold=" + ToScientificString(frobeniusTolerance) + ".");
+          ToScientificString(frobeniusNorm) +
+          ", allowed_threshold=" + ToScientificString(DECOMPOSITION_SQUARED_FROBENIUS_TOLERANCE) + ".");
     }
 
     ReleaseScipState();
@@ -2821,8 +3277,11 @@ std::unordered_map<std::string, double> SolveApproximateChannelDistribution(
     const std::unordered_map<std::string, double>& standardDistribution,
     double maximumProxyNegativity,
     bool minimizeSupport) {
-  const double TOLERANCE =
-      std::max(64.0 * std::numeric_limits<double>::epsilon(), std::min(1e-8, std::max(0.0, targetInfidelity) / 1000.0));
+  const double TOLERANCE = std::max(
+      ROUNDOFF_EPSILON_MULTIPLE * std::numeric_limits<double>::epsilon(),
+      std::min(
+          APPROXIMATE_DECOMPOSITION_TOLERANCE_CEILING,
+          std::max(0.0, targetInfidelity) / DECOMPOSITION_TOLERANCE_INFIDELITY_DIVISOR));
   if (!IsFiniteDistributionDouble(approximationFraction) || approximationFraction < 0.0 ||
       approximationFraction > 1.0) {
     throw std::invalid_argument(
@@ -2840,14 +3299,14 @@ std::unordered_map<std::string, double> SolveApproximateChannelDistribution(
   }
   const std::size_t numQubits = std::countr_zero(PTMDimension) / 2;
 
-  if (std::fabs(channelPTM(0, 0) - 1.0) > 1e-10) {
+  if (std::fabs(channelPTM(0, 0) - 1.0) > PTM_TRACE_PRESERVATION_TOLERANCE) {
     throw std::invalid_argument(
         "CalculateSparseApproximateChannelDistribution: Channel PTM is not trace-preserving. "
         "PTM(0,0) must be 1 : off by " +
         ToScientificString(std::fabs(channelPTM(0, 0) - 1.0)));
   }
   for (Eigen::Index col = 1; col < channelPTM.cols(); ++col) {
-    if (std::fabs(channelPTM(0, col)) > 1e-10) {
+    if (std::fabs(channelPTM(0, col)) > PTM_TRACE_PRESERVATION_TOLERANCE) {
       throw std::invalid_argument(
           "CalculateSparseApproximateChannelDistribution: Channel PTM is not trace-preserving. "
           "First row must be [1, 0, ..., 0].");
@@ -2962,9 +3421,10 @@ std::unordered_map<std::string, double> SolveApproximateChannelDistribution(
     RequireScipSuccess(SCIPsetObjsense(scip, SCIP_OBJSENSE_MINIMIZE), "setting the objective sense");
     RequireScipSuccess(SCIPsetIntParam(scip, "display/verblevel", 0), "silencing solver output");
     RequireScipSuccess(
-        SCIPsetRealParam(scip, "numerics/feastol", TOLERANCE / 10.0), "setting the feasibility tolerance");
+        SCIPsetRealParam(scip, "numerics/feastol", TOLERANCE / SOLVER_FEASIBILITY_TOLERANCE_DIVISOR),
+        "setting the feasibility tolerance");
     RequireScipSuccess(
-        SCIPsetRealParam(scip, "limits/time", minimizeSupport ? 180.0 : 10.0), "setting the solve time limit");
+        SCIPsetLongintParam(scip, "limits/totalnodes", SUPPORT_SEARCH_NODE_LIMIT), "setting the node limit");
 
     weightVars.reserve(numChannels);
     absoluteWeightVars.reserve(numChannels);
@@ -3231,8 +3691,8 @@ std::unordered_map<std::string, double> SolveApproximateChannelDistribution(
     std::unique_ptr<ClpSimplex> continuousModel;
     std::vector<double> continuousOrigin;
     int reciprocalColumn = -1;
-    const double continuousScale =
-        std::max(1e-12, 1.0 - (standardDistribution.contains("I") ? standardDistribution.at("I") : 0.0));
+    const double continuousScale = std::max(
+        CONTINUOUS_SCALE_FLOOR, 1.0 - (standardDistribution.contains("I") ? standardDistribution.at("I") : 0.0));
     if (!minimizeSupport) {
       const int variableCount = SCIPgetNOrigVars(scip);
       reciprocalColumn = variableCount;
@@ -3307,15 +3767,15 @@ std::unordered_map<std::string, double> SolveApproximateChannelDistribution(
       }
       continuousModel = std::make_unique<ClpSimplex>();
       continuousModel->setLogLevel(0);
-      continuousModel->setMaximumWallSeconds(10.0);
-      continuousModel->setPrimalTolerance(std::max(1e-10, TOLERANCE / 10.0));
+      continuousModel->setMaximumIterations(NEGATIVITY_SEARCH_ITERATION_LIMIT);
+      continuousModel->setPrimalTolerance(
+          std::max(CONTINUOUS_PRIMAL_TOLERANCE_FLOOR, TOLERANCE / SOLVER_FEASIBILITY_TOLERANCE_DIVISOR));
       continuousModel->loadProblem(
           matrix, lower.data(), upper.data(), objective.data(), rowLower.data(), rowUpper.data());
     }
     std::unordered_map<std::string, double> distribution;
     std::size_t activeSupportCount = 0;
     bool choiCertified = false;
-    constexpr std::size_t MAXIMUM_CHOI_CUT_WAVES = 32;
     for (std::size_t cutWave = 0; cutWave <= MAXIMUM_CHOI_CUT_WAVES; ++cutWave) {
       SCIP_SOL* bestSolution = nullptr;
       if (continuousModel) {
@@ -3358,7 +3818,8 @@ std::unordered_map<std::string, double> SolveApproximateChannelDistribution(
       if (choiEigenSolver.info() != Eigen::Success) {
         break;
       }
-      const double choiCutTolerance = std::max(1e-14, 1e-10 * std::max(1.0, candidateChoi.norm()));
+      const double choiCutTolerance = std::max(
+          CHOI_POSITIVITY_ABSOLUTE_TOLERANCE, CHOI_POSITIVITY_RELATIVE_TOLERANCE * std::max(1.0, candidateChoi.norm()));
       Eigen::Index minimumEigenvalueIndex = 0;
       const double minimumEigenvalue = choiEigenSolver.eigenvalues().minCoeff(&minimumEigenvalueIndex);
       if (minimumEigenvalue >= -choiCutTolerance) {
@@ -3472,7 +3933,7 @@ std::unordered_map<std::string, double> SolveApproximateChannelDistribution(
               channelPTM,
               targetInfidelity,
               approximationFraction)) {
-        for (double fraction = 0.5; fraction >= 1.0 / 4096.0; fraction *= 0.5) {
+        for (double fraction = 0.5; fraction >= MINIMUM_INCUMBENT_BLEND_FRACTION; fraction *= 0.5) {
           auto blended = standardDistribution;
           for (auto& [label, weight] : blended) {
             weight *= 1.0 - fraction;
@@ -3573,8 +4034,9 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
     return best;
   }
   const auto exact = CalculateChannelDistribution(channelPTM, targetInfidelity, basisChannelPTMs);
-  const double bound =
-      std::min(CalculateDistributionProxyNegativity(exact), 1.05 * CalculateDistributionProxyNegativity(best));
+  const double bound = std::min(
+      CalculateDistributionProxyNegativity(exact),
+      SPARSE_SUPPORT_NEGATIVITY_FACTOR * CalculateDistributionProxyNegativity(best));
   auto sparse = SolveApproximateChannelDistribution(
       channelPTM, targetInfidelity, approximationFraction, basisChannelPTMs, best, bound, true);
   const std::size_t numQubits = std::countr_zero(static_cast<std::size_t>(channelPTM.rows())) / 2;
@@ -3583,29 +4045,6 @@ std::unordered_map<std::string, double> CalculateSparseApproximateChannelDistrib
       ? sparse
       : best;
 }
-
-////////////////////////////////////////////////////////////
-/// @brief Allowed multiplicative increase over minimum conditional negativity.
-////////////////////////////////////////////////////////////
-constexpr double STABLE_DISTRIBUTION_NEGATIVITY_FACTOR = 1.05;
-
-////////////////////////////////////////////////////////////
-/// @brief Primal feasibility and independent-row rank tolerance for continuation.
-////////////////////////////////////////////////////////////
-constexpr double STABLE_DISTRIBUTION_MINIMAX_PRIMAL_TOLERANCE = 1e-14;
-
-////////////////////////////////////////////////////////////
-/// @brief Conditional reconstruction tolerance used to validate the continuation solution.
-///
-/// Compact support can leave small residuals in equations omitted from the LP.
-/// The final channel reconstruction check remains separate and unchanged.
-////////////////////////////////////////////////////////////
-constexpr double STABLE_DISTRIBUTION_MINIMAX_RECONSTRUCTION_TOLERANCE = 1e-6;
-
-////////////////////////////////////////////////////////////
-/// @brief Normalization and negativity tolerance used to validate the continuation solution.
-////////////////////////////////////////////////////////////
-constexpr double STABLE_DISTRIBUTION_MINIMAX_VALIDATION_TOLERANCE = 1e-7;
 
 std::optional<std::unordered_map<std::string, double>> FitSamplingEnvelope(
     const Eigen::MatrixXd& channelPTM,
@@ -3683,7 +4122,7 @@ std::optional<std::unordered_map<std::string, double>> FitSamplingEnvelope(
       }
       signs(i) = ((coefficient < 0.0) ? -1.0 : 1.0);
     }
-    if (signChoices.size() == 3) {
+    if (signChoices.size() == MAXIMUM_SIGN_CHOICES) {
       break;
     }
     if (std::none_of(signChoices.begin(), signChoices.end(), [&](const auto& existing) { return existing == signs; })) {
@@ -3700,7 +4139,7 @@ std::optional<std::unordered_map<std::string, double>> FitSamplingEnvelope(
     }
     equations.col(reciprocalIndex).head(channelPTM.size()) = -conditionalPTM.reshaped();
     Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(equations.leftCols(n).transpose());
-    qr.setThreshold(1e-13);
+    qr.setThreshold(ENVELOPE_RANK_THRESHOLD);
     const auto pivots = qr.colsPermutation().indices();
     CoinPackedMatrix matrix(false, 0, 0);
     matrix.setDimensions(0, n + 2);
@@ -3727,7 +4166,8 @@ std::optional<std::unordered_map<std::string, double>> FitSamplingEnvelope(
       normalization.insert(i, 1.0);
     }
     Append(normalization, 1.0, 1.0);
-    const double minimumSignedSum = ((maximumNegativity <= 1e-10) ? 1.0 : 1.0 / (1.0 + 2.0 * maximumNegativity));
+    const double minimumSignedSum =
+        ((maximumNegativity <= NONNEGATIVE_SIGNED_SUM_NEGATIVITY) ? 1.0 : 1.0 / (1.0 + 2.0 * maximumNegativity));
     CoinPackedVector signedSum;
     for (int i = 0; i < n; ++i) {
       signedSum.insert(i, signs(i));
@@ -3756,7 +4196,7 @@ std::optional<std::unordered_map<std::string, double>> FitSamplingEnvelope(
     objective[envelopeIndex] = (fitReference ? -1.0 : 1.0);
     ClpSimplex model;
     model.setLogLevel(0);
-    model.setPrimalTolerance(1e-12);
+    model.setPrimalTolerance(ENVELOPE_PRIMAL_TOLERANCE);
     model.loadProblem(matrix, lower.data(), upper.data(), objective.data(), rowLower.data(), rowUpper.data());
     model.dual();
     if (!model.isProvenOptimal()) {
@@ -3800,7 +4240,7 @@ std::optional<std::unordered_map<std::string, double>> FitSamplingEnvelope(
       model.setObjectiveCoefficient(marginIndex, 0.0);
       model.setObjectiveCoefficient(envelopeIndex, 1.0);
       bool envelopeSolved = false;
-      for (const double marginBackoff : {1e-8, 1e-6, 1e-4, 1e-2, 1.0}) {
+      for (const double marginBackoff : SUPPORT_MARGIN_BACKOFFS) {
         model.setColumnLower(marginIndex, std::max(0.0, supportMargin - marginBackoff));
         model.dual();
         if (!model.isProvenOptimal()) {
@@ -3817,20 +4257,27 @@ std::optional<std::unordered_map<std::string, double>> FitSamplingEnvelope(
       solution = Eigen::Map<const Eigen::VectorXd>(model.primalColumnSolution(), n + 2);
       const double optimalEnvelope =
           std::max(solution(envelopeIndex), AttainedRatio(model.primalColumnSolution(), true));
-      model.setColumnUpper(envelopeIndex, optimalEnvelope + 1e-8 * std::max(1.0, optimalEnvelope));
+      model.setColumnUpper(
+          envelopeIndex, optimalEnvelope + ENVELOPE_RETENTION_TOLERANCE * std::max(1.0, optimalEnvelope));
       model.setObjectiveCoefficient(envelopeIndex, 0.0);
       for (int i = 0; i < n; ++i) {
         const int deviationIndex = model.numberColumns();
-        model.addColumn(0, nullptr, nullptr, 0.0, COIN_DBL_MAX, 1.0 / std::max(1e-4, samplingEnvelope(i)));
+        model.addColumn(
+            0,
+            nullptr,
+            nullptr,
+            0.0,
+            COIN_DBL_MAX,
+            1.0 / std::max(SAMPLING_ENVELOPE_WEIGHT_FLOOR, samplingEnvelope(i)));
         const int columns[] = {i, deviationIndex};
         const double positive[] = {1.0, -1.0};
         const double negative[] = {-1.0, -1.0};
         model.addRow(2, columns, positive, -COIN_DBL_MAX, samplingEnvelope(i));
         model.addRow(2, columns, negative, -COIN_DBL_MAX, -samplingEnvelope(i));
       }
-      model.setPrimalTolerance(1e-10);
-      model.setDualTolerance(1e-8);
-      model.setMaximumIterations(2000);
+      model.setPrimalTolerance(DISTANCE_FIT_PRIMAL_TOLERANCE);
+      model.setDualTolerance(DISTANCE_FIT_DUAL_TOLERANCE);
+      model.setMaximumIterations(DISTANCE_FIT_MAXIMUM_ITERATIONS);
       model.dual();
       if (!model.isProvenOptimal()) {
         model.primal();
@@ -3845,7 +4292,7 @@ std::optional<std::unordered_map<std::string, double>> FitSamplingEnvelope(
     }
     Eigen::VectorXd probabilities = solution.head(n).cwiseMax(0.0);
     for (int i = 0; i < n; ++i) {
-      if (probabilities(i) < 1e-12) {
+      if (probabilities(i) < ENVELOPE_PROBABILITY_CUTOFF) {
         probabilities(i) = 0.0;
       }
     }
@@ -3857,11 +4304,12 @@ std::optional<std::unordered_map<std::string, double>> FitSamplingEnvelope(
       candidate[labels[i]] = gamma * proxy(i);
       reconstructed += gamma * proxy(i) * basis.at(labels[i]);
     }
-    if (!(fittedGamma > 0.0 && fittedGamma <= 1.0) || fittedGamma < minimumGamma * (1.0 - 1e-8) ||
-        fittedGamma > maximumGamma * (1.0 + 1e-8) ||
-        CalculateDistributionProxyNegativity(candidate) > maximumNegativity + 1e-8 ||
+    if (!(fittedGamma > 0.0 && fittedGamma <= 1.0) ||
+        fittedGamma < minimumGamma * (1.0 - ENVELOPE_GAMMA_RELATIVE_SLACK) ||
+        fittedGamma > maximumGamma * (1.0 + ENVELOPE_GAMMA_RELATIVE_SLACK) ||
+        CalculateDistributionProxyNegativity(candidate) > maximumNegativity + ENVELOPE_NEGATIVITY_SLACK ||
         (reconstructed - channelPTM).norm() / fittedGamma >
-            1e-7 * std::max(1.0, (basis.at("I") + residual / fittedGamma).norm())) {
+            NORMALIZED_RECONSTRUCTION_TOLERANCE * std::max(1.0, (basis.at("I") + residual / fittedGamma).norm())) {
       continue;
     }
     const double sum = probabilities.sum();
@@ -3877,9 +4325,10 @@ std::optional<std::unordered_map<std::string, double>> FitSamplingEnvelope(
         envelope = std::max(envelope, (denominator > 0.0) ? numerator / denominator : COIN_DBL_MAX);
       }
     }
-    const double distance =
-        ((probabilities - samplingEnvelope).array().abs() / samplingEnvelope.array().max(1e-4)).sum();
-    const double tieTolerance = (best ? 1e-8 * std::max(1.0, bestEnvelope) : 0.0);
+    const double distance = ((probabilities - samplingEnvelope).array().abs() /
+                             samplingEnvelope.array().max(SAMPLING_ENVELOPE_WEIGHT_FLOOR))
+                                .sum();
+    const double tieTolerance = (best ? ENVELOPE_TIE_TOLERANCE * std::max(1.0, bestEnvelope) : 0.0);
     if (envelope < COIN_DBL_MAX &&
         (!best || envelope < bestEnvelope - tieTolerance ||
          (!fitReference && std::abs(envelope - bestEnvelope) <= tieTolerance && distance < bestDistance))) {
@@ -3948,7 +4397,8 @@ std::unordered_map<std::string, double> ChannelCalculationsStabilizeRestrictedDi
     referenceProxyWeights(labelIndex) = referenceDistribution.at(label) / referenceGamma;
   }
   const double minimumProxyNegativity = CalculateDistributionProxyNegativity(minimumNegativityDistribution);
-  const double maximumProxyL1 = 1.0 + 2.0 * STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * minimumProxyNegativity + 1e-10;
+  const double maximumProxyL1 =
+      1.0 + 2.0 * STABLE_DISTRIBUTION_NEGATIVITY_FACTOR * minimumProxyNegativity + CONTINUATION_PROXY_L1_SLACK;
   if (auto fitted = FitSamplingEnvelope(
           channelPTM,
           minimumNegativityDistribution,
@@ -4014,7 +4464,7 @@ std::unordered_map<std::string, double> ChannelCalculationsStabilizeRestrictedDi
     AppendRow(negativeAbsoluteRow, -COIN_DBL_MAX, 0.0);
 
     const double referenceCoefficient = referenceProxyWeights(labelIndex);
-    const double relativeScale = std::max(std::abs(referenceCoefficient), 1e-12);
+    const double relativeScale = std::max(std::abs(referenceCoefficient), CONTINUATION_RELATIVE_SCALE_FLOOR);
     CoinPackedVector positiveDeviationRow;
     positiveDeviationRow.insert(labelIndex, 1.0);
     positiveDeviationRow.insert(maximumDeviationIndex, -relativeScale);
@@ -4131,7 +4581,8 @@ std::unordered_map<std::string, double> ChannelCalculationsStabilizeRestrictedDi
     coefficientSum += coefficient;
     reconstructedPTM += coefficient * restrictedBasis.at(label);
   }
-  if (std::abs(coefficientSum - 1.0) > 1e-8 || !reconstructedPTM.isApprox(channelPTM, 1e-8)) {
+  if (std::abs(coefficientSum - 1.0) > RESTRICTED_DISTRIBUTION_VALIDATION_TOLERANCE ||
+      !reconstructedPTM.isApprox(channelPTM, RESTRICTED_DISTRIBUTION_VALIDATION_TOLERANCE)) {
     throw std::runtime_error(
         "CalculateRestrictedChannelDistribution: restricted distribution changed the represented channel.");
   }
@@ -4145,7 +4596,7 @@ std::unordered_map<std::string, double> ChannelCalculationsStabilizeRestrictedDi
     }
     samplingSum += probability;
   }
-  if (std::abs(samplingSum - 1.0) > 1e-8) {
+  if (std::abs(samplingSum - 1.0) > RESTRICTED_DISTRIBUTION_VALIDATION_TOLERANCE) {
     throw std::runtime_error(
         "CalculateRestrictedChannelDistribution: restricted sampling distribution is not normalized.");
   }
@@ -4157,7 +4608,7 @@ Eigen::MatrixXd ProjectNumericalChannelResidual(
     const std::unordered_map<std::string, Eigen::MatrixXd>& basis) {
   const auto& identity = basis.at("I");
   const Eigen::MatrixXd delta = channelPTM - identity;
-  if (delta.norm() >= 1e-8 * std::max(1.0, identity.norm()) || basis.size() <= 1) {
+  if (delta.norm() >= RESIDUAL_PROJECTION_DISTANCE_LIMIT * std::max(1.0, identity.norm()) || basis.size() <= 1) {
     return delta;
   }
   Eigen::MatrixXd columns(channelPTM.size(), basis.size() - 1);
@@ -4168,8 +4619,8 @@ Eigen::MatrixXd ProjectNumericalChannelResidual(
     }
   }
   const Eigen::VectorXd projected = columns * columns.completeOrthogonalDecomposition().solve(delta.reshaped());
-  if ((projected - delta.reshaped()).norm() >
-      8.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, channelPTM.norm())) {
+  if ((projected - delta.reshaped()).norm() > RESIDUAL_PROJECTION_ROUNDOFF_EPSILONS *
+          std::numeric_limits<double>::epsilon() * std::max(1.0, channelPTM.norm())) {
     return delta;
   }
   return projected.reshaped(channelPTM.rows(), channelPTM.cols());
@@ -4198,13 +4649,13 @@ std::unordered_map<std::string, double> CalculateRestrictedReferenceChannelDistr
   Eigen::VectorXd direction(labels.size());
   for (std::size_t i = 0; i < labels.size(); ++i) {
     residualBasis.col(i) = (allowedBasis.at(labels[i]) - allowedBasis.at("I")).reshaped();
-    direction(i) = std::sin(1.618033988749895 * static_cast<double>(i + 1));
+    direction(i) = std::sin(GOLDEN_RATIO * static_cast<double>(i + 1));
   }
   auto decomposition = residualBasis.completeOrthogonalDecomposition();
-  decomposition.setThreshold(1e-12);
+  decomposition.setThreshold(NULL_SPACE_RANK_THRESHOLD);
   direction -= decomposition.solve(residualBasis * direction).eval();
   const double directionNorm = direction.lpNorm<1>();
-  if (directionNorm > 1e-10 && maximumProxyNegativity > 0.0) {
+  if (directionNorm > MINIMUM_PERTURBATION_DIRECTION_NORM && maximumProxyNegativity > 0.0) {
     direction /= directionNorm;
     const double initialGamma = 1.0 - initialDistribution.at("I");
     const double distance = (referencePTM - allowedBasis.at("I")).norm() / std::max(1.0, allowedBasis.at("I").norm());
@@ -4220,7 +4671,7 @@ std::unordered_map<std::string, double> CalculateRestrictedReferenceChannelDistr
     };
     double lower = 0.0;
     double upper = 1.0;
-    for (std::size_t iteration = 0; iteration < 40; ++iteration) {
+    for (std::size_t iteration = 0; iteration < PERTURBATION_BISECTION_ITERATIONS; ++iteration) {
       const double midpoint = 0.5 * (lower + upper);
       const auto candidate = Perturb(midpoint);
       const double gamma = 1.0 - candidate.at("I");
@@ -4232,16 +4683,16 @@ std::unordered_map<std::string, double> CalculateRestrictedReferenceChannelDistr
         upper = midpoint;
       }
     }
-    if (lower > 1e-10) {
+    if (lower > MINIMUM_PERTURBATION_STEP) {
       interior = Perturb(0.5 * lower);
     }
   }
   const double interiorGamma = 1.0 - interior.at("I");
   const auto reconstructed = ReconstructDistributionPTM(interior, allowedBasis, referencePTM.rows());
   if (!(interiorGamma > 0.0) ||
-      (reconstructed - referencePTM).norm() > 1e-7 * interiorGamma *
+      (reconstructed - referencePTM).norm() > NORMALIZED_RECONSTRUCTION_TOLERANCE * interiorGamma *
               std::max(1.0, ((referencePTM - (1.0 - interiorGamma) * allowedBasis.at("I")) / interiorGamma).norm()) ||
-      CalculateDistributionProxyNegativity(interior) > maximumProxyNegativity + 1e-10) {
+      CalculateDistributionProxyNegativity(interior) > maximumProxyNegativity + PERTURBATION_NEGATIVITY_SLACK) {
     interior = initialDistribution;
   }
   if (auto fitted = FitSamplingEnvelope(
@@ -4318,15 +4769,16 @@ std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
   try {
     const Eigen::MatrixXd& identityPTM = restrictedBasis.at("I");
     const double relativeIdentityDistance = (channelPTM - identityPTM).norm() / std::max(1.0, identityPTM.norm());
-    if (relativeIdentityDistance < 1e-5 && relativeIdentityDistance > 0.0) {
-      const double residualScale = 1e-3 / relativeIdentityDistance;
+    if (relativeIdentityDistance < WEAK_CHANNEL_AMPLIFICATION_DISTANCE && relativeIdentityDistance > 0.0) {
+      const double residualScale = AMPLIFIED_IDENTITY_DISTANCE / relativeIdentityDistance;
       Eigen::MatrixXd amplifiedPTM =
           identityPTM + residualScale * ProjectNumericalChannelResidual(channelPTM, restrictedBasis);
       amplifiedPTM(0, 0) = 1.0;
       for (Eigen::Index columnIndex = 1; columnIndex < amplifiedPTM.cols(); ++columnIndex) {
         amplifiedPTM(0, columnIndex) = 0.0;
       }
-      auto amplifiedMinimumDistribution = CalculateChannelDistribution(amplifiedPTM, 1e-3, restrictedBasis, true);
+      auto amplifiedMinimumDistribution =
+          CalculateChannelDistribution(amplifiedPTM, AMPLIFIED_SOLVE_INFIDELITY, restrictedBasis, true);
       amplifiedMinimumDistribution.try_emplace("I", 0.0);
       auto amplifiedDistribution = ChannelCalculationsStabilizeRestrictedDistributionByContinuation(
           amplifiedPTM, amplifiedMinimumDistribution, initialDistribution, restrictedBasis);
@@ -4342,7 +4794,7 @@ std::unordered_map<std::string, double> CalculateRestrictedChannelDistribution(
       for (const auto& [label, coefficient] : amplifiedDistribution) {
         reconstructedPTM += coefficient * restrictedBasis.at(label);
       }
-      if (!reconstructedPTM.isApprox(channelPTM, 1e-8)) {
+      if (!reconstructedPTM.isApprox(channelPTM, RESTRICTED_DISTRIBUTION_VALIDATION_TOLERANCE)) {
         throw std::runtime_error(
             "CalculateRestrictedChannelDistribution: normalized weak-noise solve failed reconstruction.");
       }
@@ -4385,7 +4837,6 @@ std::unordered_map<std::string, double> CalculateSamplingDistribution(
     }
   }
 
-  // Populate the final sampling distribution
   double alpha = (1 - identityWeight) / (absoluteNonIdentityWeightSum);
   for (const auto& [operation, weight] : quasiDistribution) {
     if (operation != "I") {
@@ -4411,7 +4862,6 @@ Eigen::MatrixXd ExtendChannel(const Eigen::MatrixXd& singleQubitChannelPTM, std:
 
   Eigen::MatrixXd extendedPTM = singleQubitChannelPTM;
 
-  // Apply tensor product (numQubits - 1) more times
   for (std::size_t i = 1; i < numQubits; ++i) {
     extendedPTM = Eigen::kroneckerProduct(extendedPTM, singleQubitChannelPTM).eval();
   }
@@ -4440,7 +4890,6 @@ std::vector<Eigen::MatrixXcd> ExtendChannel(
 
   std::vector<Eigen::MatrixXcd> extendedKrausOperators = singleQubitKrausOperators;
 
-  // Apply tensor product (numQubits - 1) more times
   for (std::size_t i = 1; i < numQubits; ++i) {
     std::vector<Eigen::MatrixXcd> currentKrausOperators = std::move(extendedKrausOperators);
     extendedKrausOperators.clear();
@@ -4532,8 +4981,8 @@ double CalculateChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOper
         optimizer.set_upper_bounds(upperBounds);
       }
       // Local angles can cross periodic seams; the pure state stays normalized.
-      optimizer.set_xtol_abs(1e-9);
-      optimizer.set_ftol_abs(1e-11);
+      optimizer.set_xtol_abs(WORST_CASE_FIDELITY_ANGLE_TOLERANCE);
+      optimizer.set_ftol_abs(WORST_CASE_FIDELITY_OBJECTIVE_TOLERANCE);
       optimizer.set_maxeval(maximumEvaluations);
       double objective;
       result = optimizer.optimize(angles, objective);
@@ -4543,7 +4992,7 @@ double CalculateChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOper
       result = nlopt::FAILURE;
     }
     // A budget stop or roundoff can leave a useful candidate without a
-    // convergence certificate. Re-evaluate it independently of NLopt's output.
+    // convergence certificate. Re-evaluate it independently of the NLopt optimization library's output.
     const double fidelity = RecordCandidate(angles);
     if (solver != nlopt::GN_DIRECT_L && result > 0 && result < nlopt::MAXEVAL_REACHED && std::isfinite(fidelity)) {
       lowestConvergedFidelity = std::min(lowestConvergedFidelity, fidelity);
@@ -4559,7 +5008,7 @@ double CalculateChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOper
 
     double globalPhase = 0.0;
     for (int component = 0; component < dimension; ++component) {
-      if (std::abs(state(component)) > 1e-14) {
+      if (std::abs(state(component)) > NEGLIGIBLE_STATE_AMPLITUDE) {
         globalPhase = std::arg(state(component));
         break;
       }
@@ -4570,14 +5019,14 @@ double CalculateChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOper
       for (int remaining = component; remaining < dimension; ++remaining) {
         remainingNormSquared += std::norm(state(remaining));
       }
-      if (remainingNormSquared > 1e-28) {
+      if (remainingNormSquared > NEGLIGIBLE_REMAINING_NORM_SQUARED) {
         const double magnitudeRatio =
             std::clamp(std::abs(state(component)) / std::sqrt(remainingNormSquared), 0.0, 1.0);
         angles[component] = 4.0 * std::acos(magnitudeRatio);
       }
 
       const int phasedComponent = component + 1;
-      if (std::abs(state(phasedComponent)) > 1e-14) {
+      if (std::abs(state(phasedComponent)) > NEGLIGIBLE_STATE_AMPLITUDE) {
         double phase = std::arg(state(phasedComponent)) - globalPhase;
         phase = std::fmod(phase, 2.0 * M_PI);
         if (phase < 0.0) {
@@ -4611,12 +5060,14 @@ double CalculateChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOper
     }
   }
 
-  std::mt19937 generator(190734U);
-  std::normal_distribution<double> normalDistribution(0.0, 1.0);
-  for (std::size_t sample = 0; sample < 16; ++sample) {
+  std::mt19937_64 engine(
+      DeriveSeed(std::string(WORST_CASE_FIDELITY_START_IDENTITY) + "(" + std::to_string(dimension) + ")"));
+  for (std::size_t sample = 0; sample < WORST_CASE_FIDELITY_RANDOM_STARTS; ++sample) {
     Eigen::VectorXcd generalState(dimension);
     for (int component = 0; component < dimension; ++component) {
-      generalState(component) = std::complex<double>(normalDistribution(generator), normalDistribution(generator));
+      const double real = DrawStandardNormal(engine);
+      const double imag = DrawStandardNormal(engine);
+      generalState(component) = std::complex<double>(real, imag);
     }
     localStarts.push_back(BuildAnglesFromState(generalState));
   }
@@ -4624,32 +5075,34 @@ double CalculateChannelInfidelity(const std::vector<Eigen::MatrixXcd>& krausOper
   for (const std::vector<double>& localStart : localStarts) {
     RecordCandidate(localStart);
   }
-  objectiveData.second = std::max(1e-8, 1.0 - lowestFidelity);
-  localStarts.push_back(RunOptimizer(nlopt::GN_DIRECT_L, initialAngles, 1000).first);
+  objectiveData.second = std::max(WORST_CASE_FIDELITY_OBJECTIVE_SCALE_FLOOR, 1.0 - lowestFidelity);
+  localStarts.push_back(RunOptimizer(nlopt::GN_DIRECT_L, initialAngles, WORST_CASE_FIDELITY_GLOBAL_EVALUATIONS).first);
   for (const auto& localStart : localStarts) {
-    auto result = RunOptimizer(nlopt::LD_SLSQP, localStart, 256);
+    auto result = RunOptimizer(nlopt::LD_SLSQP, localStart, WORST_CASE_FIDELITY_LOCAL_EVALUATIONS);
     if (result.second == nlopt::MAXEVAL_REACHED) {
-      result = RunOptimizer(nlopt::LD_SLSQP, result.first, 1024);
+      result = RunOptimizer(nlopt::LD_SLSQP, result.first, WORST_CASE_FIDELITY_EXTENDED_LOCAL_EVALUATIONS);
     }
     if (result.second < 0 || result.second == nlopt::MAXEVAL_REACHED) {
-      auto fallback = RunOptimizer(nlopt::LN_NELDERMEAD, result.first, 512);
-      RunOptimizer(nlopt::LD_SLSQP, fallback.first, 512);
+      auto fallback = RunOptimizer(nlopt::LN_NELDERMEAD, result.first, WORST_CASE_FIDELITY_FALLBACK_EVALUATIONS);
+      RunOptimizer(nlopt::LD_SLSQP, fallback.first, WORST_CASE_FIDELITY_FALLBACK_EVALUATIONS);
     }
   }
   const double beforePolish = lowestFidelity;
-  auto polish = RunOptimizer(nlopt::LN_NELDERMEAD, bestAngles, 1200);
-  RunOptimizer(nlopt::LD_SLSQP, polish.first, 512);
-  if (beforePolish - lowestFidelity > objectiveData.second * 1e-7) {
+  auto polish = RunOptimizer(nlopt::LN_NELDERMEAD, bestAngles, WORST_CASE_FIDELITY_POLISH_EVALUATIONS);
+  RunOptimizer(nlopt::LD_SLSQP, polish.first, WORST_CASE_FIDELITY_FALLBACK_EVALUATIONS);
+  if (beforePolish - lowestFidelity > objectiveData.second * WORST_CASE_FIDELITY_POLISH_DISAGREEMENT) {
     // Disagreement between independent local methods warrants more exploration.
-    auto global = RunOptimizer(nlopt::GN_DIRECT_L, initialAngles, 4000);
-    RunOptimizer(nlopt::LD_SLSQP, global.first, 1024);
-    RunOptimizer(nlopt::LN_NELDERMEAD, bestAngles, 2400);
+    auto global = RunOptimizer(nlopt::GN_DIRECT_L, initialAngles, WORST_CASE_FIDELITY_EXTENDED_GLOBAL_EVALUATIONS);
+    RunOptimizer(nlopt::LD_SLSQP, global.first, WORST_CASE_FIDELITY_EXTENDED_LOCAL_EVALUATIONS);
+    RunOptimizer(nlopt::LN_NELDERMEAD, bestAngles, WORST_CASE_FIDELITY_EXTENDED_POLISH_EVALUATIONS);
   }
 
-  const double agreementTolerance = std::max(2e-13, objectiveData.second * 1e-8);
+  const double agreementTolerance = std::max(
+      WORST_CASE_FIDELITY_AGREEMENT_ABSOLUTE_TOLERANCE,
+      objectiveData.second * WORST_CASE_FIDELITY_AGREEMENT_RELATIVE_TOLERANCE);
   if (lowestConvergedFidelity - lowestFidelity > agreementTolerance) {
-    RunOptimizer(nlopt::LD_SLSQP, bestAngles, 2048);
-    RunOptimizer(nlopt::LN_NELDERMEAD, bestAngles, 2400);
+    RunOptimizer(nlopt::LD_SLSQP, bestAngles, WORST_CASE_FIDELITY_AGREEMENT_EVALUATIONS);
+    RunOptimizer(nlopt::LN_NELDERMEAD, bestAngles, WORST_CASE_FIDELITY_EXTENDED_POLISH_EVALUATIONS);
   }
 
   if (!foundFiniteFidelity || lowestConvergedFidelity - lowestFidelity > agreementTolerance) {
@@ -4681,7 +5134,7 @@ double CalculateAverageChannelInfidelity(const std::vector<Eigen::MatrixXcd>& kr
   const double averageFidelity = (dimension + traceNormSum) / (dimension * (dimension + 1.0));
 
   const double averageInfidelity = 1.0 - averageFidelity;
-  if (averageInfidelity < 0.0 && std::abs(averageInfidelity) < 1e-12) {
+  if (averageInfidelity < 0.0 && std::abs(averageInfidelity) < AVERAGE_INFIDELITY_ROUNDOFF) {
     return 0.0;
   }
   return averageInfidelity;
@@ -4746,21 +5199,6 @@ double ObjectiveChannelFidelityKraus(const std::vector<double>& angles, std::vec
     }
   }
   return fidelity;
-}
-
-CompMatr1 BuildCompMatr1(const Eigen::MatrixXcd& matrix) {
-  if (matrix.rows() != 2 || matrix.cols() != 2) {
-    throw std::invalid_argument("BuildCompMatr1: matrix must be 2x2");
-  }
-  CompMatr1 out{};
-  out.numQubits = 1;
-  out.numRows = 2;
-  for (int row = 0; row < 2; row++) {
-    for (int col = 0; col < 2; col++) {
-      out.elems[row][col] = qcomp(matrix(row, col).real(), matrix(row, col).imag());
-    }
-  }
-  return out;
 }
 
 KrausMap ConvertEigenKrausOperatorsToQuestKrausMap(

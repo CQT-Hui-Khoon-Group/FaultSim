@@ -2,6 +2,10 @@
 /// @file test_stabilizer_channel_effect_map.cpp
 /// @brief Exhaustive state-conditioned mapping of stabilizer-channel effects.
 ///
+/// Holds one disabled diagnostic test that classifies how every one- and two-qubit stabilizer channel acts on the
+/// [[4,2,2]] code's logical Pauli eigenstates and writes the table to the test results folder. Its checks cover the
+/// fault-free preparation, the channel and placement counts, and the agreement of repeated reset-channel batches.
+///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
@@ -20,17 +24,19 @@
 #include <random>
 #include <set>
 #include <string>
+#include <test_paths.hpp>
 #include <utility>
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// @test Classifies all one- and two-qubit stabilizer channels by logical input state.
+/// @brief Classifies all one- and two-qubit stabilizer channels by logical input state.
 ///
 /// The diagnostic ideally prepares each replicated [[4,2,2]] logical Pauli
 /// eigenstate, inserts one channel at every data-qubit placement, and then performs
 /// ideal X- and Z-check extraction. Results retain the six logical input states but
 /// union over physical data locations. Reset channels use two deterministic sampling
-/// batches whose aggregate classifications must agree.
+/// batches whose aggregate classifications must agree. Running this test writes
+/// Testing/Results/stabilizer_channel_effect_map.tsv.
 ////////////////////////////////////////////////////////////
 TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoProbe) {
   const std::array<QubitCoordinates, 4> data = {
@@ -59,7 +65,7 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
        {"+Z", {'Z', true}},
        {"-Z", {'Z', false}}}};
 
-  const auto buildPreparation = [&](const char axis, const bool plusEigen) {
+  const auto BuildPreparation = [&](const char axis, const bool plusEigen) {
     CircuitLayout preparation;
     if (axis == 'Y') {
       preparation.push_back({{"H", {data[0]}}});
@@ -100,7 +106,7 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
   syndrome.push_back({{"H", {xAncilla}}});
   syndrome.push_back({{"MZ", {xAncilla, zAncilla}}});
 
-  const auto mapFaultLayout = [](const CircuitLayout& relativeLayout, const std::vector<QubitCoordinates>& targets) {
+  const auto MapFaultLayout = [](const CircuitLayout& relativeLayout, const std::vector<QubitCoordinates>& targets) {
     CircuitLayout mappedLayout = relativeLayout;
     for (InstructionCycle& cycle : mappedLayout) {
       for (auto& [operation, qubits] : cycle) {
@@ -116,7 +122,7 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
     return mappedLayout;
   };
 
-  const auto joinAxes = [](const std::set<char>& axes) {
+  const auto JoinAxes = [](const std::set<char>& axes) {
     if (axes.empty()) {
       return std::string("-");
     }
@@ -130,13 +136,13 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
     return result;
   };
 
-  const auto combineEffects = [](std::pair<std::set<char>, std::set<char>>& destination,
+  const auto CombineEffects = [](std::pair<std::set<char>, std::set<char>>& destination,
                                  const std::pair<std::set<char>, std::set<char>>& source) {
     destination.first.insert(source.first.begin(), source.first.end());
     destination.second.insert(source.second.begin(), source.second.end());
   };
 
-  const auto evaluatePlacement = [&](const CircuitLayout& preparation,
+  const auto EvaluatePlacement = [&](const CircuitLayout& preparation,
                                      const CircuitLayout& relativeFaultLayout,
                                      const std::vector<QubitCoordinates>& targets,
                                      const char logicalAxis,
@@ -144,7 +150,7 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
                                      const std::uint32_t seed) {
     Simulator state("StabilizerState", 6, std::mt19937(seed));
     state().Evolve({preparation});
-    state().Evolve({mapFaultLayout(relativeFaultLayout, targets)});
+    state().Evolve({MapFaultLayout(relativeFaultLayout, targets)});
     for (std::size_t cycleIndex = 0; cycleIndex + 1 < syndrome.size(); ++cycleIndex) {
       state().Evolve({CircuitLayout{syndrome[cycleIndex]}});
     }
@@ -170,7 +176,7 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
     (void)(stateLabel);
     const auto [axis, plusEigen] = stateDescription;
     Simulator clean("StabilizerState", 6, std::mt19937(1234));
-    clean().Evolve({buildPreparation(axis, plusEigen)});
+    clean().Evolve({BuildPreparation(axis, plusEigen)});
     for (std::size_t cycleIndex = 0; cycleIndex + 1 < syndrome.size(); ++cycleIndex) {
       clean().Evolve({CircuitLayout{syndrome[cycleIndex]}});
     }
@@ -222,7 +228,7 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
       for (std::size_t stateIndex = 0; stateIndex < logicalStates.size(); ++stateIndex) {
         const auto& [stateLabel, stateDescription] = logicalStates[stateIndex];
         const auto [logicalAxis, plusEigen] = stateDescription;
-        const CircuitLayout preparation = buildPreparation(logicalAxis, plusEigen);
+        const CircuitLayout preparation = BuildPreparation(logicalAxis, plusEigen);
         std::pair<std::set<char>, std::set<char>> firstBatch;
         std::pair<std::set<char>, std::set<char>> secondBatch;
 
@@ -230,13 +236,13 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
           for (std::size_t batchIndex = 0; batchIndex < 2; ++batchIndex) {
             const std::size_t sampleCount = (resetChannel ? samplesPerBatch : ((batchIndex == 0) ? 1U : 0U));
             for (std::size_t sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
-              std::uint64_t seed = 1469598103934665603ULL;
+              std::uint64_t seed = FNV1A_64_OFFSET_BASIS;
               const std::array<std::uint64_t, 6> seedParts = {
                   arity, labelIndex, stateIndex, placementIndex, batchIndex, sampleIndex};
               for (const std::uint64_t part : seedParts) {
-                seed ^= part + 0x9e3779b97f4a7c15ULL + (seed << 6U) + (seed >> 2U);
+                seed = HashFnv1a64(std::to_string(part) + ",", seed);
               }
-              const auto effects = evaluatePlacement(
+              const auto effects = EvaluatePlacement(
                   preparation,
                   faultLayout,
                   dataPlacements[placementIndex],
@@ -244,9 +250,9 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
                   plusEigen,
                   static_cast<std::uint32_t>(seed));
               if (batchIndex == 0) {
-                combineEffects(firstBatch, effects);
+                CombineEffects(firstBatch, effects);
               } else {
-                combineEffects(secondBatch, effects);
+                CombineEffects(secondBatch, effects);
               }
             }
           }
@@ -256,7 +262,7 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
           EXPECT_EQ(firstBatch, secondBatch) << "Reset-channel classification did not converge for " << arity
                                              << "Q:" << label << " initialized in " << stateLabel;
         }
-        combineEffects(firstBatch, secondBatch);
+        CombineEffects(firstBatch, secondBatch);
         channelStateEffects[{std::to_string(arity) + "Q:" + label, stateLabel}] = std::move(firstBatch);
       }
     }
@@ -284,8 +290,8 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
     EXPECT_EQ(channelStateEffects.at({"1Q:Z", stateLabel}).second, xLogicalOnly);
   }
 
-  const std::filesystem::path outputPath =
-      std::filesystem::path(__FILE__).parent_path().parent_path() / "reports" / "stabilizer_channel_effect_map.tsv";
+  const std::filesystem::path outputPath = GetTestResultsPath() / "stabilizer_channel_effect_map.tsv";
+  std::filesystem::create_directories(outputPath.parent_path());
   std::ofstream output(outputPath, std::ios::trunc);
   ASSERT_TRUE(output.is_open()) << "Unable to open " << outputPath;
   output << "channel_key\tinitial_logical_state\tstabilizer_check_axes\tlogical_operator_axes\teffect_class\n";
@@ -298,7 +304,7 @@ TEST(StabilizerChannelEffectMap, DISABLED_ExhaustiveStateConditionedFourTwoTwoPr
     } else if (effects.second.empty()) {
       effectClass = "check_only";
     }
-    output << key.first << '\t' << key.second << '\t' << joinAxes(effects.first) << '\t' << joinAxes(effects.second)
+    output << key.first << '\t' << key.second << '\t' << JoinAxes(effects.first) << '\t' << JoinAxes(effects.second)
            << '\t' << effectClass << '\n';
   }
   output.close();

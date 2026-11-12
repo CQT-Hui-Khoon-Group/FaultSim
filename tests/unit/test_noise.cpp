@@ -2,15 +2,10 @@
 /// @file test_noise.cpp
 /// @brief Tests for noise models and quantum channels in FaultSim.
 ///
-/// This test file checks the noise simulation infrastructure, including:
-/// - Noise class construction and parameter validation
-/// - Channel implementations (Depolarizing, AmplitudeDamping, Unitary, Nonunitary)
-/// - Noise range generation and mathematical properties
-/// - Parameter parsing and identifier generation
-/// - Edge cases and boundary conditions
-///
-/// The tests check construction, cache paths, distribution generation, and selected
-/// channel/localization interactions through public APIs.
+/// Covers Noise and Channel construction, identifiers, placement and decomposition tolerance; channel
+/// representation conversions; one- and two-qubit channel caches; file-configured noise and its validation; and
+/// localization event probabilities, sampling odds and cache resets. Range tests check that Noise returns its
+/// configured range.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -22,10 +17,8 @@
 #include <Simulation/Noise/Channel/ChannelBase.hpp>
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 #include <Simulation/Noise/Channel/Depolarizing.hpp>
-#include <Simulation/Noise/Channel/Nonunitary.hpp>
 #include <Simulation/Noise/Channel/NonunitaryWithFixedRatios.hpp>
 #include <Simulation/Noise/Channel/Unitary.hpp>
-#include <Simulation/Noise/Localization/Localization.hpp>
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
@@ -35,18 +28,47 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include <limits>
-#include <sstream>
+#include <string>
 #include <test_paths.hpp>
+#include <unordered_set>
+#include <utility>
 
 ////////////////////////////////////////////////////////////
-/// @brief RAII resource-directory redirection with fixture-directory cleanup.
+/// @brief Allowance for closed-form and computed values that agree up to accumulated rounding.
+////////////////////////////////////////////////////////////
+static constexpr double NOISE_TEST_EXACT_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Allowance for transfer, Choi and Kraus matrices built along different exact routes.
+////////////////////////////////////////////////////////////
+static constexpr double NOISE_TEST_MATRIX_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Allowance between a cached fault probability and the probability computed from the channel.
+////////////////////////////////////////////////////////////
+static constexpr double NOISE_TEST_FAULT_PROBABILITY_TOLERANCE = 1e-7;
+
+////////////////////////////////////////////////////////////
+/// @brief Allowance between an empirical selection rate and its exact value.
+////////////////////////////////////////////////////////////
+static constexpr double NOISE_TEST_SAMPLED_RATE_TOLERANCE = 0.05;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest difference that counts two exact selection rates as distinct.
+////////////////////////////////////////////////////////////
+static constexpr double NOISE_TEST_DISTINCT_RATE_THRESHOLD = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @class TestNoiseScopedResourcesPath
+/// @brief Points RESOURCES_PATH at an empty test directory for its scope, then restores it and removes the directory.
 ////////////////////////////////////////////////////////////
 class TestNoiseScopedResourcesPath {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Save the resource/cache settings and select this scope's test directory, clearing its existing contents.
+    /// @brief Saves the resource/cache settings and selects this scope's test directory, clearing its existing
+    ///        contents.
     ///
-    /// @param resourcesPath Isolated resource directory used by the fixture.
+    /// @param resourcesPath Isolated resource directory for this scope.
     ////////////////////////////////////////////////////////////
     explicit TestNoiseScopedResourcesPath(std::filesystem::path resourcesPath)
         : priorResourcesPath(RESOURCES_PATH), resourcesPath(std::move(resourcesPath)) {
@@ -56,7 +78,7 @@ class TestNoiseScopedResourcesPath {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Restore the saved resource/cache settings and remove this scope's fixture directory.
+    /// @brief Restores the saved resource/cache settings and removes this scope's fixture directory.
     ////////////////////////////////////////////////////////////
     ~TestNoiseScopedResourcesPath() {
       RESOURCES_PATH = priorResourcesPath;
@@ -76,17 +98,48 @@ class TestNoiseScopedResourcesPath {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Build the channel cache directory segment matching ChannelBase storage.
+/// @class TestNoiseScopedClearDataTargets
+/// @brief Sets CLEAR_DATA_TARGETS for its scope and restores the previous targets when the scope ends, also when an
+///        assertion returns early.
+////////////////////////////////////////////////////////////
+class TestNoiseScopedClearDataTargets {
+  public:
+    ////////////////////////////////////////////////////////////
+    /// @brief Saves the current targets and selects @p targets.
+    ///
+    /// @param targets Canonical clear-data targets for this scope.
+    ////////////////////////////////////////////////////////////
+    explicit TestNoiseScopedClearDataTargets(std::unordered_set<std::string> targets)
+        : priorTargets(CLEAR_DATA_TARGETS) {
+      CLEAR_DATA_TARGETS = std::move(targets);
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Restores the saved targets.
+    ////////////////////////////////////////////////////////////
+    ~TestNoiseScopedClearDataTargets() {
+      CLEAR_DATA_TARGETS = priorTargets;
+    }
+
+  private:
+    ////////////////////////////////////////////////////////////
+    /// @brief Targets restored when the scope ends.
+    ////////////////////////////////////////////////////////////
+    std::unordered_set<std::string> priorTargets;
+};
+
+////////////////////////////////////////////////////////////
+/// @brief Builds the channel cache directory segment matching ChannelBase storage.
 ///
 /// @param channelScheme Channel scheme string normalized by `Channel::ConstructChannelIdentifier`.
 /// @return Cache directory for the normalized channel identifier.
 ////////////////////////////////////////////////////////////
 static std::filesystem::path TestNoiseGetChannelCacheDirectory(const std::string& channelScheme) {
-  return GetChannelDir() / FilesystemPathSanitizer(Channel::ConstructChannelIdentifier(channelScheme, false));
+  return GetChannelDir() / SanitizeFilenameToken(Channel::ConstructChannelIdentifier(channelScheme, false));
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build the cached Kraus file path for a channel/infidelity/qubit count.
+/// @brief Builds the cached Kraus file path for a channel/infidelity/qubit count.
 ///
 /// @param channelScheme Channel scheme string used to select the cache directory.
 /// @param channelInfidelity Channel infidelity encoded into the cache filename.
@@ -102,7 +155,7 @@ static std::filesystem::path TestNoiseGetKrausCachePath(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build the cached PTM file path for a channel/infidelity/qubit count.
+/// @brief Builds the cached Pauli transfer matrix (PTM) file path for a channel/infidelity/qubit count.
 ///
 /// @param channelScheme Channel scheme string used to select the cache directory.
 /// @param channelInfidelity Channel infidelity encoded into the cache filename.
@@ -118,7 +171,7 @@ static std::filesystem::path TestNoiseGetPTMCachePath(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build the cached quasi-distribution path for a channel/infidelity/qubit count.
+/// @brief Builds the cached quasi-distribution path for a channel/infidelity/qubit count.
 ///
 /// @param channelScheme Channel scheme string used to select the cache directory.
 /// @param channelInfidelity Channel infidelity encoded into the cache filename.
@@ -134,7 +187,7 @@ static std::filesystem::path TestNoiseGetQuasiDistributionCachePath(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build the cached sampling-distribution path for a channel/infidelity/qubit count.
+/// @brief Builds the cached sampling-distribution path for a channel/infidelity/qubit count.
 ///
 /// @param channelScheme Channel scheme string used to select the cache directory.
 /// @param channelInfidelity Channel infidelity encoded into the cache filename.
@@ -167,6 +220,7 @@ static CircuitLayout TestNoiseBuildSingleOperationLayout(
 ///
 /// @param faultConfiguration Sampled fault configuration returned by localization.
 /// @return First encoded schedule index listed in the sampled fault configuration.
+/// @throws std::runtime_error If @p faultConfiguration lists no sampled fault.
 ////////////////////////////////////////////////////////////
 static std::size_t TestNoiseFirstSampledScheduleIndex(const SampledFaultConfiguration& faultConfiguration) {
   for (const auto& [cycleIndex, cycleFaultConfiguration] : faultConfiguration) {
@@ -204,54 +258,25 @@ static void TestNoiseAppendSampledFault(
 }
 
 ////////////////////////////////////////////////////////////
+/// @class NoiseTest
 /// @brief Test fixture for noise-related tests
 ///
-/// This fixture provides a controlled testing environment with:
-/// - Temporary directory creation for test configuration files
-/// - Standardized noise configuration setup
-/// - Proper cleanup to prevent test interference
-///
-/// Teardown removes fixture files. Channel caches and random channel generation are not reset
-/// by this fixture, so it does not guarantee a clean cache or reproducible random channels.
+/// Removes the noise files written by CreateNoiseFile after each test. Channel caches and random channel generation
+/// are not reset, so it does not guarantee a clean cache or reproducible random channels.
 ////////////////////////////////////////////////////////////
 class NoiseTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Initialize the per-test fixtures and test environment.
-    ////////////////////////////////////////////////////////////
-    void SetUp() override {
-      testDir = std::filesystem::temp_directory_path() / "FaultSimNoiseTest";
-      std::filesystem::create_directories(testDir);
-
-      CreateTestNoiseConfig();
-    }
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Release per-test fixtures and restore the saved test environment.
+    /// @brief Removes the noise files written by CreateNoiseFile.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      std::filesystem::remove_all(testDir);
       for (const auto& noisePath : createdNoiseFiles) {
         std::filesystem::remove(noisePath);
       }
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Creates a standardized test noise configuration
-    ///
-    /// This method generates a basic depolarizing noise configuration that serves
-    /// as a reference for testing. The configuration uses balanced X, Y, Z error
-    /// rates which is a common scenario in quantum error correction research.
-    ////////////////////////////////////////////////////////////
-    void CreateTestNoiseConfig() {
-      std::filesystem::path configPath = testDir / "test_noise_config.txt";
-      std::ofstream configFile(configPath);
-      configFile << "Depolarizing(X:1|Y:1|Z:1)\n";
-      configFile.close();
-    }
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Write a test noise configuration and register its path for fixture cleanup.
+    /// @brief Writes a test noise configuration and registers its path for fixture cleanup.
     ///
     /// @param filename Fixture filename.
     /// @param contents Complete configuration text.
@@ -264,28 +289,15 @@ class NoiseTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Directory holding per-test fixture files.
-    ////////////////////////////////////////////////////////////
-    std::filesystem::path testDir;
-
-    ////////////////////////////////////////////////////////////
     /// @brief Noise fixture paths retained for teardown cleanup.
     ////////////////////////////////////////////////////////////
     std::vector<std::string> createdNoiseFiles;
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for Noise class construction and core functionality
+/// @brief Noise constructs for each listed scheme and range and reports a nonempty identifier.
 ///
-/// This test checks that the Noise class can be constructed with various
-/// noise schemes and parameter ranges. It tests:
-/// - Multiple noise types (Depolarizing, AmplitudeDamping, Unitary, Nonunitary)
-/// - Various parameter ranges from very small (0.001) to full range (0.0-1.0)
-/// - Different configured resolution values
-/// The test validates its own input tuples; it does not test rejection of invalid ranges.
-///
-/// The test structure uses nested loops to systematically cover the parameter
-/// space, checking coverage of construction scenarios.
+/// Rejection of invalid ranges is not tested.
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, ConstructsConfiguredNoiseFamiliesAndRanges) {
   std::vector<std::string> noiseSchemes = {
@@ -305,13 +317,6 @@ TEST_F(NoiseTest, ConstructsConfiguredNoiseFamiliesAndRanges) {
 
   for (const auto& scheme : noiseSchemes) {
     for (const auto& range : testRanges) {
-      auto [min, max, resolution] = range;
-
-      EXPECT_GE(min, 0.0) << "Minimum noise value must be non-negative";
-      EXPECT_LE(max, 1.0) << "Maximum noise value must not exceed 1.0";
-      EXPECT_GT(resolution, 0) << "Resolution must be positive";
-      EXPECT_LE(min, max) << "Minimum must not exceed maximum";
-
       Noise noise(scheme, range);
       EXPECT_FALSE(noise.GetNoiseIdentifier().empty()) << "Noise identifier should not be empty for scheme: " << scheme;
     }
@@ -319,29 +324,30 @@ TEST_F(NoiseTest, ConstructsConfiguredNoiseFamiliesAndRanges) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify resolves configured placement with reset and measurement overrides.
+/// @brief Gates and identities take the configured noise placement, while resets always place noise after the
+/// operation and measurements always before it.
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, ResolvesConfiguredPlacementWithResetAndMeasurementOverrides) {
   const std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.01, 2};
-  Noise beforeNoise("Depolarizing[GateLevel]", noiseRange, "ChannelInfidelity(WRST)", NoisePlacement::before);
-  Noise afterNoise("Depolarizing[GateLevel]", noiseRange, "ChannelInfidelity(WRST)", NoisePlacement::after);
+  Noise beforeNoise("Depolarizing[GateLevel]", noiseRange, "ChannelInfidelity(WRST)", NoisePlacement::BEFORE);
+  Noise afterNoise("Depolarizing[GateLevel]", noiseRange, "ChannelInfidelity(WRST)", NoisePlacement::AFTER);
 
-  EXPECT_EQ(beforeNoise.GetConfiguredNoisePlacement(), NoisePlacement::before);
-  EXPECT_EQ(afterNoise.GetConfiguredNoisePlacement(), NoisePlacement::after);
+  EXPECT_EQ(beforeNoise.GetConfiguredNoisePlacement(), NoisePlacement::BEFORE);
+  EXPECT_EQ(afterNoise.GetConfiguredNoisePlacement(), NoisePlacement::AFTER);
   EXPECT_EQ(beforeNoise.GetNoisePlacementIdentifier(), "Before");
   EXPECT_EQ(afterNoise.GetNoisePlacementIdentifier(), "After");
 
   for (const std::string operation : {"H", "CNOT", "I"}) {
-    EXPECT_EQ(beforeNoise.ResolveNoisePlacement(operation), NoisePlacement::before);
-    EXPECT_EQ(afterNoise.ResolveNoisePlacement(operation), NoisePlacement::after);
+    EXPECT_EQ(beforeNoise.ResolveNoisePlacement(operation), NoisePlacement::BEFORE);
+    EXPECT_EQ(afterNoise.ResolveNoisePlacement(operation), NoisePlacement::AFTER);
   }
   for (const std::string operation : {"RX", "RY", "RZ", "R_X", "R_Y", "R_Z"}) {
-    EXPECT_EQ(beforeNoise.ResolveNoisePlacement(operation), NoisePlacement::after);
-    EXPECT_EQ(afterNoise.ResolveNoisePlacement(operation), NoisePlacement::after);
+    EXPECT_EQ(beforeNoise.ResolveNoisePlacement(operation), NoisePlacement::AFTER);
+    EXPECT_EQ(afterNoise.ResolveNoisePlacement(operation), NoisePlacement::AFTER);
   }
   for (const std::string operation : {"MX", "MY", "MZ"}) {
-    EXPECT_EQ(beforeNoise.ResolveNoisePlacement(operation), NoisePlacement::before);
-    EXPECT_EQ(afterNoise.ResolveNoisePlacement(operation), NoisePlacement::before);
+    EXPECT_EQ(beforeNoise.ResolveNoisePlacement(operation), NoisePlacement::BEFORE);
+    EXPECT_EQ(afterNoise.ResolveNoisePlacement(operation), NoisePlacement::BEFORE);
   }
 }
 
@@ -350,8 +356,8 @@ TEST_F(NoiseTest, ResolvesConfiguredPlacementWithResetAndMeasurementOverrides) {
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, DecompositionApproximationToleranceCacheIdentity) {
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
-  Noise exactNoise("Depolarizing[GateLevel]", noiseRange, "ChannelInfidelity(WRST)", NoisePlacement::after, 0.0);
-  Noise approximateNoise("Depolarizing[GateLevel]", noiseRange, "ChannelInfidelity(WRST)", NoisePlacement::after, 0.05);
+  Noise exactNoise("Depolarizing[GateLevel]", noiseRange, "ChannelInfidelity(WRST)", NoisePlacement::AFTER, 0.0);
+  Noise approximateNoise("Depolarizing[GateLevel]", noiseRange, "ChannelInfidelity(WRST)", NoisePlacement::AFTER, 0.05);
 
   EXPECT_EQ(exactNoise.GetNoiseIdentifier(), approximateNoise.GetNoiseIdentifier());
   EXPECT_EQ(exactNoise.GetNoiseCacheIdentifier(), exactNoise.GetNoiseIdentifier());
@@ -364,7 +370,7 @@ TEST_F(NoiseTest, DecompositionApproximationToleranceCacheIdentity) {
     const auto approximateConfigurationKraus = approximateNoise.GetChannel(0)().GetKrausOperators(1e-3, arity);
     ASSERT_EQ(exactKraus.size(), approximateConfigurationKraus.size());
     for (std::size_t index = 0; index < exactKraus.size(); ++index) {
-      EXPECT_TRUE(exactKraus[index].isApprox(approximateConfigurationKraus[index], 1e-12));
+      EXPECT_TRUE(exactKraus[index].isApprox(approximateConfigurationKraus[index], NOISE_TEST_EXACT_TOLERANCE));
     }
   }
 
@@ -372,7 +378,7 @@ TEST_F(NoiseTest, DecompositionApproximationToleranceCacheIdentity) {
        {-0.01, 1.01, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
     EXPECT_THROW(
         Noise(
-            "Depolarizing[GateLevel]", noiseRange, "ChannelInfidelity(WRST)", NoisePlacement::after, invalidTolerance),
+            "Depolarizing[GateLevel]", noiseRange, "ChannelInfidelity(WRST)", NoisePlacement::AFTER, invalidTolerance),
         std::invalid_argument);
     EXPECT_THROW(
         Noise::ConstructNoiseCacheIdentifier("Depolarizing[GateLevel]", invalidTolerance), std::invalid_argument);
@@ -380,15 +386,9 @@ TEST_F(NoiseTest, DecompositionApproximationToleranceCacheIdentity) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for noise identifier generation and uniqueness
+/// @brief Noise identifiers are nonempty, contain the scheme's type name and repeat across constructions.
 ///
-/// This test checks nonempty identifiers containing the requested type names. It validates:
-/// - Identifier generation for the listed noise types
-/// - Consistency across multiple construction calls
-/// Distinct schemes are not required to have distinct identifiers by these assertions.
-///
-/// The test is structured to catch both identifier generation bugs and
-/// parameter parsing issues that could affect noise model identification.
+/// Distinct schemes are not required to have distinct identifiers.
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, NoiseIdentifiersContainTypesAndAreRepeatable) {
   std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
@@ -435,16 +435,8 @@ TEST_F(NoiseTest, NoiseIdentifiersContainTypesAndAreRepeatable) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for Channel class construction and functionality
-///
-/// This test checks the Channel class hierarchy and ensures expected
-/// channel type handling. It tests:
-/// - Construction of the listed channel types and valid ranges
-/// - Error handling for invalid channel types
-/// - Identifier construction consistency
-///
-/// The test structure separates valid and invalid channel types to check
-/// both successful construction and expected error handling are tested.
+/// @brief Channels construct for each listed type and range with a nonempty identifier, and unknown types are
+///        rejected.
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, ConstructsKnownChannelsAndRejectsUnknownTypes) {
   std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
@@ -490,16 +482,7 @@ TEST_F(NoiseTest, ConstructsKnownChannelsAndRejectsUnknownTypes) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for channel identifier construction and parsing
-///
-/// This test checks the channel identifier system, checking that:
-/// - Basic channel names generate expected identifiers
-/// - Parameterized channels include their arguments in identifiers
-/// - Identifiers are consistent across multiple calls
-/// - Argument text is retained for the listed parameterized examples
-///
-/// The test structure separates basic channels from parameterized ones to
-/// test different parsing scenarios systematically.
+/// @brief Channel identifiers contain the channel type and argument text and repeat across calls.
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, ChannelIdentifiersPreserveArgumentsAndAreRepeatable) {
   std::vector<std::string> basicChannels = {
@@ -542,17 +525,10 @@ TEST_F(NoiseTest, ChannelIdentifiersPreserveArgumentsAndAreRepeatable) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for noise range validation and edge cases
+/// @brief Depolarizing channels construct for ordinary, single-point, two-point, high-resolution and very small
+///        ranges.
 ///
-/// This test checks successful channel construction for the following input ranges;
-/// its bounds assertions validate only the fixture values; constructor rejection is untested:
-/// - Valid ranges across different scales
-/// - Boundary conditions (0.0, 1.0, single points)
-/// - High-resolution scenarios
-/// - Very small ranges for precision testing
-///
-/// The test structure separates valid ranges from edge cases to check
-/// coverage of boundary conditions and normal operation.
+/// Constructor rejection is not tested.
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, DepolarizingAcceptsBoundaryAndSmallRangeTuples) {
   std::vector<std::tuple<double, double, std::size_t>> validRanges = {
@@ -561,12 +537,7 @@ TEST_F(NoiseTest, DepolarizingAcceptsBoundaryAndSmallRangeTuples) {
   for (const auto& range : validRanges) {
     auto [min, max, resolution] = range;
 
-    EXPECT_GE(min, 0.0) << "Minimum must be non-negative";
-    EXPECT_LE(max, 1.0) << "Maximum must not exceed 1.0";
-    EXPECT_GT(resolution, 0) << "Resolution must be positive";
-    EXPECT_LE(min, max) << "Minimum must not exceed maximum";
-
-    EXPECT_NO_THROW(Channel channel("Depolarizing", range); EXPECT_TRUE(true);)
+    EXPECT_NO_THROW(Channel channel("Depolarizing", range);)
         << "Should not throw for valid range: " << min << " to " << max << " with resolution " << resolution;
   }
 
@@ -580,28 +551,16 @@ TEST_F(NoiseTest, DepolarizingAcceptsBoundaryAndSmallRangeTuples) {
   for (const auto& range : edgeRanges) {
     auto [min, max, resolution] = range;
 
-    EXPECT_GE(min, 0.0) << "Edge case minimum must be non-negative";
-    EXPECT_LE(max, 1.0) << "Edge case maximum must not exceed 1.0";
-    EXPECT_GT(resolution, 0) << "Edge case resolution must be positive";
-    EXPECT_LE(min, max) << "Edge case minimum must not exceed maximum";
-
-    EXPECT_NO_THROW(Channel channel("Depolarizing", range); EXPECT_TRUE(true);)
+    EXPECT_NO_THROW(Channel channel("Depolarizing", range);)
         << "Should not throw for edge case range: " << min << " to " << max << " with resolution " << resolution;
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for channel parameter parsing and validation
+/// @brief The generic identifier parser extracts the type and argument text of Depolarizing, Unitary, Nonunitary and
+///        NonunitaryWithFixedRatios schemes.
 ///
-/// This test checks the parameter parsing system for different channel types.
-/// It tests:
-/// - Depolarizing channels with various parameter formats
-/// - Unitary channels with different rotation axes
-/// - Nonunitary channels with count and label parameters
-/// The generic identifier parser is exercised; channel constructors and invalid inputs are not.
-///
-/// The test structure groups channels by type to test parsing logic
-/// systematically and ensure parameter handling.
+/// Channel constructors and invalid inputs are not exercised.
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, GenericIdentifierParserExtractsChannelArguments) {
   std::vector<std::string> depolarizingFormats = {
@@ -625,9 +584,9 @@ TEST_F(NoiseTest, GenericIdentifierParserExtractsChannelArguments) {
       "Unitary(X)",
       "Unitary(Y)",
       "Unitary(Z)",
-      "Unitary(0)",  // Random-axis cache index 0
-      "Unitary(1)",  // Random-axis cache index 1
-      "Unitary(2)"  // Random-axis cache index 2
+      "Unitary(0)",  // Random-axis index 0
+      "Unitary(1)",  // Random-axis index 1
+      "Unitary(2)"  // Random-axis index 2
   };
 
   for (const auto& format : unitaryFormats) {
@@ -686,18 +645,9 @@ TEST_F(NoiseTest, GenericIdentifierParserExtractsChannelArguments) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for noise range mathematical properties and generation
-///
-/// This test constructs a linear grid locally from Noise's returned range tuple. It checks:
-/// - Range validation and bounds checking
-/// - Parameter generation for different resolutions
-/// - Mathematical consistency of generated parameters
-/// - Edge cases and boundary conditions
-///
-/// The test structure uses multiple range configurations to check
-/// mathematical validation across different scenarios.
+/// @brief Noise returns its configured range for ordinary, small and single-point ranges.
 ////////////////////////////////////////////////////////////
-TEST_F(NoiseTest, NoiseRangeGetterSupportsFiniteLocalLinearGrids) {
+TEST_F(NoiseTest, ReturnsConfiguredRange) {
   std::vector<std::tuple<double, double, std::size_t>> testRanges = {
       {0.001, 0.01, 5},
       {0.01, 0.1, 10},
@@ -706,47 +656,20 @@ TEST_F(NoiseTest, NoiseRangeGetterSupportsFiniteLocalLinearGrids) {
       {1e-6, 1e-3, 10},
       {0.5, 0.5, 1},  // Single point - boundary case
       {0.0, 0.1, 1},  // Single point at minimum boundary
-      {0.9, 1.0, 1}  // Single point at maximum boundary
+      {0.9, 1.0, 1}  // Single point at 0.9; range ends at the maximum boundary
   };
 
   for (const auto& range : testRanges) {
-    auto [min, max, resolution] = range;
-
-    EXPECT_GE(min, 0.0) << "Minimum must be non-negative";
-    EXPECT_LE(max, 1.0) << "Maximum must not exceed 1.0";
-    EXPECT_GT(resolution, 0) << "Resolution must be positive";
-    EXPECT_LE(min, max) << "Minimum must not exceed maximum";
-
     Noise noise("Depolarizing", range);
     EXPECT_EQ(noise.GetChannelInfidelityRange(), range);
-    auto [channelMin, channelMax, channelRes] = noise.GetChannelInfidelityRange();
-    std::vector<double> noiseParams;
-    if (channelRes > 1) {
-      double stepSize = (channelMax - channelMin) / (channelRes - 1);
-      for (std::size_t i = 0; i < channelRes; ++i) {
-        noiseParams.push_back(channelMin + i * stepSize);
-      }
-    } else {
-      noiseParams.push_back(channelMin);
-    }
-
-    // Check the locally constructed grid; localization coverage generation is not called.
-    EXPECT_FALSE(noiseParams.empty()) << "Should generate noise parameters for range: " << min << " to " << max;
-
-    for (double param : noiseParams) {
-      EXPECT_GE(param, 0.0) << "Noise parameter should be non-negative: " << param;
-      EXPECT_LE(param, 1.0) << "Noise parameter should not exceed 1.0: " << param;
-      EXPECT_TRUE(std::isfinite(param)) << "Noise parameter should be finite: " << param;
-    }
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for channel conversion sequence: Kraus to PTM to Choi to Kraus to Choi to PTM to Choi
+/// @brief Converting a depolarizing channel's Pauli transfer matrix (PTM) to a Choi matrix, to Kraus operators and
+/// back gives the same PTM and Choi matrices and the same action on a test state.
 ///
-/// This test checks the channel conversion sequence and its action on a test state.
-/// The PTM matrices should be the same and the Choi matrices should be the same.
-/// Kraus representations are nonunique, so operator-by-operator equality is not required.
+/// Kraus representations are not unique, so operator-by-operator equality is not required.
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, ChannelConversionSequence) {
   std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
@@ -772,153 +695,58 @@ TEST_F(NoiseTest, ChannelConversionSequence) {
 
   auto choi3 = ConstructChoiFromPTM(ptm2);
 
-  EXPECT_TRUE(ptm1.isApprox(ptm2, 1e-10)) << "PTM matrices should be the same after conversion sequence";
+  EXPECT_TRUE(ptm1.isApprox(ptm2, NOISE_TEST_MATRIX_TOLERANCE))
+      << "PTM matrices should be the same after conversion sequence";
 
-  EXPECT_TRUE(choi1.isApprox(choi2, 1e-10)) << "Choi matrices should be the same after conversion sequence";
-  EXPECT_TRUE(choi1.isApprox(choi3, 1e-10)) << "Choi matrices should be the same after conversion sequence";
+  EXPECT_TRUE(choi1.isApprox(choi2, NOISE_TEST_MATRIX_TOLERANCE))
+      << "Choi matrices should be the same after conversion sequence";
+  EXPECT_TRUE(choi1.isApprox(choi3, NOISE_TEST_MATRIX_TOLERANCE))
+      << "Choi matrices should be the same after conversion sequence";
 
   Eigen::MatrixXcd testState = (Eigen::MatrixXcd(2, 2) << 1, 0, 0, 0).finished();
   auto originalResult = ApplyChannel(originalKraus, testState);
   auto convertedResult = ApplyChannel(ptm2, testState);
-  EXPECT_TRUE(originalResult.isApprox(convertedResult, 1e-10))
+  EXPECT_TRUE(originalResult.isApprox(convertedResult, NOISE_TEST_MATRIX_TOLERANCE))
       << "Channel action should be preserved through conversion sequence";
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for noise resolution functionality and parameter generation
-///
-/// This test constructs linear grids locally from the configured range; it does not call
-/// the production noise-coverage generator. It checks:
-/// - Different resolution values from 1 to 1000
-/// - Parameter generation consistency
-/// - Step size calculations
-/// - Boundary condition handling
-///
-/// The test structure systematically tests resolution values to check
-/// parameter generation across different scales.
+/// @brief Noise returns its configured range for resolutions 1 to 1000.
 ////////////////////////////////////////////////////////////
-TEST_F(NoiseTest, ConfiguredResolutionsSupportLocalLinearGrids) {
+TEST_F(NoiseTest, ReturnsConfiguredResolution) {
   std::vector<std::size_t> testResolutions = {1, 2, 5, 10, 50, 100, 1000};
 
   for (std::size_t resolution : testResolutions) {
-    EXPECT_GT(resolution, 0) << "Resolution must be positive: " << resolution;
-
-    std::tuple<double, double, std::size_t> testRange = {0.001, 0.1, resolution};
-    auto [min, max, res] = testRange;
-    EXPECT_EQ(res, resolution) << "Resolution should match test value";
-
+    const std::tuple<double, double, std::size_t> testRange = {0.001, 0.1, resolution};
     Noise noise("Depolarizing", testRange);
-    EXPECT_EQ(noise.GetChannelInfidelityRange(), testRange);
-    auto [channelMin, channelMax, channelRes] = noise.GetChannelInfidelityRange();
-    std::vector<double> noiseParams;
-    if (channelRes > 1) {
-      double stepSize = (channelMax - channelMin) / (channelRes - 1);
-      for (std::size_t i = 0; i < channelRes; ++i) {
-        noiseParams.push_back(channelMin + i * stepSize);
-      }
-    } else {
-      noiseParams.push_back(channelMin);
-    }
-
-    EXPECT_FALSE(noiseParams.empty()) << "Should generate noise parameters for resolution: " << resolution;
-
-    for (double param : noiseParams) {
-      EXPECT_GE(param, 0.0) << "Noise parameter should be non-negative: " << param;
-      EXPECT_LE(param, 1.0) << "Noise parameter should not exceed 1.0: " << param;
-      EXPECT_TRUE(std::isfinite(param)) << "Noise parameter should be finite: " << param;
-    }
-
-    if (resolution > 1) {
-      double stepSize = (max - min) / (resolution - 1);
-      EXPECT_GT(stepSize, 0.0) << "Step size should be positive for resolution: " << resolution;
-
-      std::vector<double> generatedParams;
-      for (std::size_t i = 0; i < resolution; ++i) {
-        double param = min + i * stepSize;
-        generatedParams.push_back(param);
-      }
-
-      EXPECT_EQ(generatedParams.size(), resolution) << "Should generate correct number of parameters";
-      EXPECT_DOUBLE_EQ(generatedParams.front(), min) << "First parameter should match minimum";
-      EXPECT_DOUBLE_EQ(generatedParams.back(), max) << "Last parameter should match maximum";
-
-      for (std::size_t i = 1; i < generatedParams.size(); ++i) {
-        double actualStep = generatedParams[i] - generatedParams[i - 1];
-        EXPECT_NEAR(actualStep, stepSize, 1e-10) << "Step size should be consistent at index " << i;
-      }
-    } else {
-      std::vector<double> generatedParams = {min};
-      EXPECT_EQ(generatedParams.size(), 1) << "Should generate single parameter for resolution 1";
-      EXPECT_DOUBLE_EQ(generatedParams[0], min) << "Single parameter should match minimum";
-    }
+    EXPECT_EQ(noise.GetChannelInfidelityRange(), testRange) << "Resolution: " << resolution;
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for noise range bounds functionality and boundary conditions
-///
-/// This test validates fixture bounds and locally constructs linear grids from Noise's range
-/// when resolution exceeds one; single-point cases only check the input tuple. It covers:
-/// - Minimum and maximum boundary values (0.0, 1.0)
-/// - Near-boundary values for precision testing
-/// - Single-point ranges at various positions
-/// - Parameter generation at boundaries
-///
-/// The test structure focuses on boundary conditions to check
-/// handling of edge cases in noise parameter generation.
+/// @brief Noise returns its configured range for ranges that reach or approach 0 and 1.
 ////////////////////////////////////////////////////////////
-TEST_F(NoiseTest, BoundaryRangesSupportLocalLinearGrids) {
+TEST_F(NoiseTest, ReturnsConfiguredBoundaryRange) {
   std::vector<std::tuple<double, double, std::size_t>> testBounds = {
       {0.0, 0.1, 5},  // Min at 0.0 - minimum boundary
       {0.1, 1.0, 5},  // Max at 1.0 - maximum boundary
       {0.0, 1.0, 10},  // Full range including both boundaries
       {0.001, 0.999, 20},  // Near bounds - precision testing
       {1e-9, 1.0, 100},  // Very small min - extreme boundary
-      {0.0, 1.0 - 1e-9, 100},  // Very close to max - extreme boundary
-      {0.5, 0.5, 1},  // Single point in middle - boundary case
-      {0.0, 0.0, 1},  // Single point at min - boundary case
-      {1.0, 1.0, 1}  // Single point at max - boundary case
+      {0.0, 1.0 - 1e-9, 100}  // Very close to max - extreme boundary
   };
 
   for (const auto& bounds : testBounds) {
-    auto [min, max, resolution] = bounds;
-
-    EXPECT_GE(min, 0.0) << "Minimum must be non-negative: " << min;
-    EXPECT_LE(max, 1.0) << "Maximum must not exceed 1.0: " << max;
-    EXPECT_GT(resolution, 0) << "Resolution must be positive: " << resolution;
-    EXPECT_LE(min, max) << "Minimum must not exceed maximum: " << min << " vs " << max;
-
-    if (resolution > 1) {
-      Noise noise("Depolarizing", bounds);
-      EXPECT_EQ(noise.GetChannelInfidelityRange(), bounds);
-      auto [channelMin, channelMax, channelRes] = noise.GetChannelInfidelityRange();
-      std::vector<double> noiseParams;
-      if (channelRes > 1) {
-        double stepSize = (channelMax - channelMin) / (channelRes - 1);
-        for (std::size_t i = 0; i < channelRes; ++i) {
-          noiseParams.push_back(channelMin + i * stepSize);
-        }
-      } else {
-        noiseParams.push_back(channelMin);
-      }
-
-      EXPECT_FALSE(noiseParams.empty()) << "Should generate noise parameters for bounds: " << min << " to " << max;
-
-      for (double param : noiseParams) {
-        EXPECT_GE(param, 0.0) << "Noise parameter should be non-negative: " << param;
-        EXPECT_LE(param, 1.0) << "Noise parameter should not exceed 1.0: " << param;
-        EXPECT_TRUE(std::isfinite(param)) << "Noise parameter should be finite: " << param;
-      }
-    }
+    Noise noise("Depolarizing", bounds);
+    EXPECT_EQ(noise.GetChannelInfidelityRange(), bounds);
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for two-qubit amplitude damping Kraus/PTM generation and caching
+/// @brief Two-qubit amplitude-damping Kraus operators and Pauli transfer matrix (PTM) are valid and consistent, are
+/// saved to the two-qubit cache paths, and are reloaded exactly by a fresh channel.
 ///
-/// This test checks the exact two-qubit operator path through `Channel` and
-/// `ChannelBase` using amplitude damping as a representative non-Pauli channel.
-/// It checks:
+/// Amplitude damping stands for a channel that is not a Pauli channel. In detail:
 /// - `GetKrausOperators(..., 2)` returns valid 4x4 Kraus operators
 /// - the two-qubit Kraus set is trace preserving
 /// - `GetPauliTransferMatrix(..., 2)` returns a 16x16 PTM consistent with the Kraus set
@@ -944,13 +772,13 @@ TEST_F(NoiseTest, TwoQubitAmplitudeDampingKrausAndPTMAreCached) {
   for (const auto& kraus : krausOperators) {
     completeness += kraus.adjoint() * kraus;
   }
-  EXPECT_TRUE(completeness.isApprox(Eigen::MatrixXcd::Identity(4, 4), 1e-10))
+  EXPECT_TRUE(completeness.isApprox(Eigen::MatrixXcd::Identity(4, 4), NOISE_TEST_MATRIX_TOLERANCE))
       << "Two-qubit amplitude damping Kraus operators should form a trace-preserving channel";
 
   const auto channelPTM = channel().GetPauliTransferMatrix(testInfidelity, numQubits);
   ASSERT_EQ(channelPTM.rows(), 16) << "Two-qubit PTM should have 16 rows";
   ASSERT_EQ(channelPTM.cols(), 16) << "Two-qubit PTM should have 16 columns";
-  EXPECT_TRUE(channelPTM.isApprox(ComputePauliTransferMatrix(krausOperators), 1e-10))
+  EXPECT_TRUE(channelPTM.isApprox(ComputePauliTransferMatrix(krausOperators), NOISE_TEST_MATRIX_TOLERANCE))
       << "Stored/retrieved two-qubit PTM should match the PTM reconstructed from Kraus operators";
 
   const auto krausCachePath = TestNoiseGetKrausCachePath(channelScheme, testInfidelity, numQubits);
@@ -964,24 +792,24 @@ TEST_F(NoiseTest, TwoQubitAmplitudeDampingKrausAndPTMAreCached) {
   ASSERT_EQ(reloadedKraus.size(), krausOperators.size())
       << "Reloaded two-qubit Kraus cache should preserve operator count";
   for (std::size_t i = 0; i < krausOperators.size(); ++i) {
-    EXPECT_TRUE(reloadedKraus[i].isApprox(krausOperators[i], 1e-12))
+    EXPECT_TRUE(reloadedKraus[i].isApprox(krausOperators[i], NOISE_TEST_EXACT_TOLERANCE))
         << "Reloaded two-qubit Kraus operator should match the cached value";
   }
 
   const auto reloadedPTM = reloadedChannel().GetPauliTransferMatrix(testInfidelity, numQubits);
-  EXPECT_TRUE(reloadedPTM.isApprox(channelPTM, 1e-12)) << "Reloaded two-qubit PTM should match the cached value";
+  EXPECT_TRUE(reloadedPTM.isApprox(channelPTM, NOISE_TEST_EXACT_TOLERANCE))
+      << "Reloaded two-qubit PTM should match the cached value";
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for two-qubit depolarizing distributions and caching
+/// @brief The equal-ratio two-qubit depolarizing channel has the closed-form quasi-distribution over the 16
+/// two-qubit Pauli operators, and its exact and sampling distributions are saved and reloaded exactly.
 ///
-/// This test checks the distribution/caching path for two-qubit channels
-/// using the equal-ratio depolarizing channel, which has a simple closed-form
-/// quasi-distribution over the 16 two-qubit Pauli operators. It checks:
+/// In detail:
 /// - the quasi-distribution contains one identity term plus 15 non-identity terms
 /// - non-identity probabilities are uniform for the equal-ratio two-qubit channel
 /// - the sampling distribution is normalized and keyed consistently
-/// - exact and sampling distributions are saved to the 2q cache paths
+/// - exact and sampling distributions are saved to the two-qubit cache paths
 /// - a fresh `Channel` instance reloads both cached distributions exactly
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, TwoQubitDepolarizingDistributionsAreCachedSeparately) {
@@ -1007,11 +835,11 @@ TEST_F(NoiseTest, TwoQubitDepolarizingDistributionsAreCachedSeparately) {
     if (nonIdentityProbability < 0.0) {
       nonIdentityProbability = probability;
     } else {
-      EXPECT_NEAR(probability, nonIdentityProbability, 1e-12)
+      EXPECT_NEAR(probability, nonIdentityProbability, NOISE_TEST_EXACT_TOLERANCE)
           << "Equal-ratio two-qubit depolarizing should weight all non-identity Paulis equally";
     }
   }
-  EXPECT_NEAR(exactSum, 1.0, 1e-12) << "Two-qubit quasi-distribution should be normalized";
+  EXPECT_NEAR(exactSum, 1.0, NOISE_TEST_EXACT_TOLERANCE) << "Two-qubit quasi-distribution should be normalized";
 
   const auto& samplingDistribution = channel().GetSamplingDistribution(testInfidelity, numQubits);
   ASSERT_EQ(samplingDistribution.size(), quasiDistribution.size())
@@ -1022,7 +850,7 @@ TEST_F(NoiseTest, TwoQubitDepolarizingDistributionsAreCachedSeparately) {
         << "Sampling distribution should use the same two-qubit operation labels as the quasi-distribution";
     samplingSum += probability;
   }
-  EXPECT_NEAR(samplingSum, 1.0, 1e-12) << "Two-qubit sampling distribution should be normalized";
+  EXPECT_NEAR(samplingSum, 1.0, NOISE_TEST_EXACT_TOLERANCE) << "Two-qubit sampling distribution should be normalized";
 
   const auto exactCachePath = TestNoiseGetQuasiDistributionCachePath(channelScheme, testInfidelity, numQubits);
   const auto samplingCachePath = TestNoiseGetSamplingDistributionCachePath(channelScheme, testInfidelity, numQubits);
@@ -1043,9 +871,8 @@ TEST_F(NoiseTest, TwoQubitDepolarizingDistributionsAreCachedSeparately) {
 ////////////////////////////////////////////////////////////
 /// @brief Distinct quantized infidelities use distinct cache data files.
 ////////////////////////////////////////////////////////////
-TEST_F(NoiseTest, ChannelCacheDataFilenamesPreserveQuantizedInfidelityLanes) {
-  TestNoiseScopedResourcesPath scopedResources(
-      std::filesystem::temp_directory_path() / "FaultSimChannelCacheFilenameTest");
+TEST_F(NoiseTest, ChannelCachesSeparateDistinctQuantizedInfidelities) {
+  TestNoiseScopedResourcesPath scopedResources(GetTestScratchPath() / "FaultSimChannelCacheFilenameTest");
   const std::string channelScheme = "Unitary(Z)";
   const std::tuple<double, double, std::size_t> noiseRange = {1e-6, 1e-1, 5};
   const double firstInfidelity = 0.011560912813836;
@@ -1070,7 +897,7 @@ TEST_F(NoiseTest, ChannelCacheDataFilenamesPreserveQuantizedInfidelityLanes) {
     secondSamplingDistribution = channel().GetSamplingDistribution(secondInfidelity, 1);
   }
 
-  EXPECT_FALSE(firstPTM.isApprox(secondPTM, 1e-12));
+  EXPECT_FALSE(firstPTM.isApprox(secondPTM, NOISE_TEST_EXACT_TOLERANCE));
   EXPECT_NE(firstQuasiDistribution, secondQuasiDistribution);
   EXPECT_NE(firstSamplingDistribution, secondSamplingDistribution);
   EXPECT_TRUE(std::filesystem::exists(TestNoiseGetKrausCachePath(channelScheme, firstInfidelity, 1)));
@@ -1083,12 +910,14 @@ TEST_F(NoiseTest, ChannelCacheDataFilenamesPreserveQuantizedInfidelityLanes) {
   EXPECT_TRUE(std::filesystem::exists(TestNoiseGetSamplingDistributionCachePath(channelScheme, secondInfidelity, 1)));
 
   Channel reloadedChannel(channelScheme, noiseRange);
+  EXPECT_TRUE(ComputePauliTransferMatrix(reloadedChannel().GetKrausOperators(firstInfidelity, 1))
+                  .isApprox(firstPTM, NOISE_TEST_EXACT_TOLERANCE));
+  EXPECT_TRUE(ComputePauliTransferMatrix(reloadedChannel().GetKrausOperators(secondInfidelity, 1))
+                  .isApprox(secondPTM, NOISE_TEST_EXACT_TOLERANCE));
   EXPECT_TRUE(
-      ComputePauliTransferMatrix(reloadedChannel().GetKrausOperators(firstInfidelity, 1)).isApprox(firstPTM, 1e-12));
+      reloadedChannel().GetPauliTransferMatrix(firstInfidelity, 1).isApprox(firstPTM, NOISE_TEST_EXACT_TOLERANCE));
   EXPECT_TRUE(
-      ComputePauliTransferMatrix(reloadedChannel().GetKrausOperators(secondInfidelity, 1)).isApprox(secondPTM, 1e-12));
-  EXPECT_TRUE(reloadedChannel().GetPauliTransferMatrix(firstInfidelity, 1).isApprox(firstPTM, 1e-12));
-  EXPECT_TRUE(reloadedChannel().GetPauliTransferMatrix(secondInfidelity, 1).isApprox(secondPTM, 1e-12));
+      reloadedChannel().GetPauliTransferMatrix(secondInfidelity, 1).isApprox(secondPTM, NOISE_TEST_EXACT_TOLERANCE));
   EXPECT_EQ(reloadedChannel().GetQuasiDistribution(firstInfidelity, 1), firstQuasiDistribution);
   EXPECT_EQ(reloadedChannel().GetQuasiDistribution(secondInfidelity, 1), secondQuasiDistribution);
   EXPECT_EQ(reloadedChannel().GetSamplingDistribution(firstInfidelity, 1), firstSamplingDistribution);
@@ -1096,9 +925,10 @@ TEST_F(NoiseTest, ChannelCacheDataFilenamesPreserveQuantizedInfidelityLanes) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief AVG configuration permits distinct 1Q and 2Q WRST mappings.
+/// @brief With the average-infidelity metric ChannelInfidelity(AVG) and two-qubit channels, Noise constructs and
+///        resolves different one- and two-qubit worst-case (WRST) infidelities.
 ////////////////////////////////////////////////////////////
-TEST_F(NoiseTest, TwoQubitAverageMetricDoesNotRequireMatchingWrstMappings) {
+TEST_F(NoiseTest, AverageMetricResolvesDistinctOneAndTwoQubitWrstValues) {
   EXPECT_NO_THROW({
     Noise noise("AmplitudeDamping[GateLevel(1)]", {1e-5, 1e-2, 3}, "ChannelInfidelity(AVG)");
     EXPECT_TRUE(noise.UseTwoQubitChannels());
@@ -1110,7 +940,8 @@ TEST_F(NoiseTest, TwoQubitAverageMetricDoesNotRequireMatchingWrstMappings) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test file-configured noise parsing and unified channel registry behavior.
+/// @brief A noise file with two physical rules builds a registry of two channels and reads its flags, while inline
+/// noise holds one channel with relative metric values.
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, FileConfiguredNoiseBuildsUnifiedChannelRegistry) {
   const std::string noiseFile = CreateNoiseFile(
@@ -1165,7 +996,7 @@ TEST_F(NoiseTest, LocalizationSchedulesRemainStableAcrossSetupReload) {
     SCOPED_TRACE(scheme);
     Noise originalNoise(scheme, {0.001, 0.001, 1});
     Noise restoredNoise(scheme, {0.001, 0.001, 1});
-    Encoding original("None", "StabilizerState"), restored("None", "StabilizerState");
+    Encoding original("None"), restored("None");
     original().Initialize(
         {{"OrderedSchedule", layout}},
         {{PauliEigenstate{}, {{PauliOperator{false, {}}, "OrderedSchedule"}}}},
@@ -1175,8 +1006,8 @@ TEST_F(NoiseTest, LocalizationSchedulesRemainStableAcrossSetupReload) {
         "StabilizerState",
         5);
     originalNoise.localization().Initialize(original, originalNoise);
-    const auto setup = GetTestResultsPath() / "OrderedLocalization" / FilesystemPathSanitizer(scheme);
-    original().SaveReplaySetup(setup);
+    const auto setup = GetTestResultsPath() / "OrderedLocalization" / SanitizeFilenameToken(scheme);
+    original().SaveReplaySetup(setup, "OrderedSchedule");
     restored().LoadReplaySetup(setup, restoredNoise, "StabilizerState");
     restoredNoise.localization().Initialize(restored, restoredNoise);
     EXPECT_EQ(
@@ -1194,7 +1025,7 @@ TEST_F(NoiseTest, LocalizationSchedulesRemainStableAcrossSetupReload) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test that invalid file-backed noise configs are rejected.
+/// @brief A noise file without the physicalNoise array is rejected with std::invalid_argument.
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, FileConfiguredNoiseRejectsInvalidSchema) {
   const std::string invalidNoiseFile = CreateNoiseFile(
@@ -1219,7 +1050,8 @@ TEST_F(NoiseTest, FileConfiguredNoiseRejectsInvalidSchema) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test that recorded channel identity is used in event-probability evaluation.
+/// @brief The probability of a sampled fault configuration uses the channel recorded at each location, with and
+/// without a precomputed all-identity log probability.
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, EventProbabilityUsesRecordedChannelIdentity) {
   const std::string noiseFile = CreateNoiseFile(
@@ -1277,12 +1109,12 @@ TEST_F(NoiseTest, EventProbabilityUsesRecordedChannelIdentity) {
   EXPECT_NEAR(
       std::exp(noise.localization().GetEventLogProbability(noise, noiseParameter, trialData)),
       expectedProbability,
-      1e-12);
+      NOISE_TEST_EXACT_TOLERANCE);
   EXPECT_NEAR(
       std::exp(
           noise.localization().GetEventLogProbability(noise, noiseParameter, trialData, allIdentityLogProbability)),
       expectedProbability,
-      1e-12);
+      NOISE_TEST_EXACT_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -1354,12 +1186,12 @@ TEST_F(NoiseTest, EventProbabilityIncludesUnsampledIdentitySites) {
   EXPECT_NEAR(
       std::exp(noise.localization().GetEventLogProbability(noise, noiseParameter, trialData)),
       expectedProbability,
-      1e-12);
+      NOISE_TEST_EXACT_TOLERANCE);
   EXPECT_NEAR(
       std::exp(
           noise.localization().GetEventLogProbability(noise, noiseParameter, trialData, allIdentityLogProbability)),
       expectedProbability,
-      1e-12);
+      NOISE_TEST_EXACT_TOLERANCE);
 
   const double secondNoiseParameter = 2e-3;
   const auto AbsoluteXAtSecondParameter = [&](double configuredPhysicalMetricValue) {
@@ -1377,11 +1209,11 @@ TEST_F(NoiseTest, EventProbabilityIncludesUnsampledIdentitySites) {
   EXPECT_NEAR(
       std::exp(noise.localization().GetEventLogProbability(noise, secondNoiseParameter, trialData)),
       expectedSecondProbability,
-      1e-12);
+      NOISE_TEST_EXACT_TOLERANCE);
   EXPECT_NEAR(
       std::exp(noise.localization().GetEventLogProbability(noise, noiseParameter, trialData)),
       expectedProbability,
-      1e-12);
+      NOISE_TEST_EXACT_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -1431,7 +1263,7 @@ TEST_F(NoiseTest, EventProbabilityHandlesZeroIdentityFaultLocations) {
   const double noiseParameter = 1.0;
   const uint8_t channelIndex = noise.GetChannelIndex(Channel::ConstructChannelIdentifier("Depolarizing(X:1|Y:1|Z:0)"));
   const auto& distribution = noise.GetChannel(channelIndex)().GetSamplingDistribution(noiseParameter, 1);
-  ASSERT_NEAR(distribution.at("I"), 0.0, 1e-12);
+  ASSERT_NEAR(distribution.at("I"), 0.0, NOISE_TEST_EXACT_TOLERANCE);
 
   const double expectedProbability = distribution.at("X") * distribution.at("X");
   const double allIdentityLogProbability = noise.localization().GetAllIdentityLogProbability(noise, noiseParameter);
@@ -1440,12 +1272,12 @@ TEST_F(NoiseTest, EventProbabilityHandlesZeroIdentityFaultLocations) {
   EXPECT_NEAR(
       std::exp(noise.localization().GetEventLogProbability(noise, noiseParameter, trialData)),
       expectedProbability,
-      1e-12);
+      NOISE_TEST_EXACT_TOLERANCE);
   EXPECT_NEAR(
       std::exp(
           noise.localization().GetEventLogProbability(noise, noiseParameter, trialData, allIdentityLogProbability)),
       expectedProbability,
-      1e-12);
+      NOISE_TEST_EXACT_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -1503,7 +1335,8 @@ TEST_F(NoiseTest, EventLogProbabilityRemainsFiniteBelowOrdinaryDoubleRange) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test relative versus absolute configured infidelity handling and cache separation.
+/// @brief A relative noise file scales the swept infidelity by the configured weight and an absolute file uses the
+/// weight itself, and the two write their fault distributions to separate cache folders.
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, FaultDistributionHonorsConfiguredInfidelityModeAndSeparatesCaches) {
   const std::string relativeNoiseFile = CreateNoiseFile(
@@ -1563,15 +1396,15 @@ TEST_F(NoiseTest, FaultDistributionHonorsConfiguredInfidelityModeAndSeparatesCac
 
   ASSERT_EQ(relativeDistribution.size(), 2u);
   ASSERT_EQ(absoluteDistribution.size(), 2u);
-  EXPECT_NEAR(relativeDistribution[1].second, expectedRelativeFaultProbability, 1e-7);
-  EXPECT_NEAR(absoluteDistribution[1].second, expectedAbsoluteFaultProbability, 1e-7);
+  EXPECT_NEAR(relativeDistribution[1].second, expectedRelativeFaultProbability, NOISE_TEST_FAULT_PROBABILITY_TOLERANCE);
+  EXPECT_NEAR(absoluteDistribution[1].second, expectedAbsoluteFaultProbability, NOISE_TEST_FAULT_PROBABILITY_TOLERANCE);
 
   const auto relativeCacheDir = GetLocalizationDir() / relativeNoise.localization().GetLocalizationIdentifier(true) /
       relativeNoise.GetNoiseCacheIdentifier(true) / relativeNoise.GetPhysicalMetric(true) /
-      relativeEncoding().GetEncodingIdentifier(true) / FilesystemPathSanitizer("SingleGate");
+      relativeEncoding().GetEncodingIdentifier(true) / SanitizeFilenameToken("SingleGate");
   const auto absoluteCacheDir = GetLocalizationDir() / absoluteNoise.localization().GetLocalizationIdentifier(true) /
       absoluteNoise.GetNoiseCacheIdentifier(true) / absoluteNoise.GetPhysicalMetric(true) /
-      absoluteEncoding().GetEncodingIdentifier(true) / FilesystemPathSanitizer("SingleGate");
+      absoluteEncoding().GetEncodingIdentifier(true) / SanitizeFilenameToken("SingleGate");
   const auto HasFaultDistributionCache = [&](const std::filesystem::path& dir) {
     if (!std::filesystem::is_directory(dir)) {
       return false;
@@ -1592,9 +1425,8 @@ TEST_F(NoiseTest, FaultDistributionHonorsConfiguredInfidelityModeAndSeparatesCac
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Compare refreshed one-fault sampling with exact conditional location odds.
-///
-/// Normalizes p / (1 - p) for the two locations and checks empirical frequencies.
+/// @brief After noise-parameter updates, one-fault sampling picks each of two locations with frequency matching its
+/// normalized odds p / (1 - p).
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, LocalizationSamplingMatchesConditionalOddsAfterUpdates) {
   const std::string noiseFile = CreateNoiseFile(
@@ -1666,9 +1498,9 @@ TEST_F(NoiseTest, LocalizationSamplingMatchesConditionalOddsAfterUpdates) {
   const double expectedLow = ExpectedHSelectionRate(lowNoise);
   const double expectedHigh = ExpectedHSelectionRate(highNoise);
 
-  EXPECT_NEAR(empiricalLow, expectedLow, 0.05);
-  EXPECT_NEAR(empiricalHigh, expectedHigh, 0.05);
-  EXPECT_GT(std::abs(expectedHigh - expectedLow), 1e-6);
+  EXPECT_NEAR(empiricalLow, expectedLow, NOISE_TEST_SAMPLED_RATE_TOLERANCE);
+  EXPECT_NEAR(empiricalHigh, expectedHigh, NOISE_TEST_SAMPLED_RATE_TOLERANCE);
+  EXPECT_GT(std::abs(expectedHigh - expectedLow), NOISE_TEST_DISTINCT_RATE_THRESHOLD);
 }
 
 ////////////////////////////////////////////////////////////
@@ -1704,7 +1536,7 @@ TEST_F(NoiseTest, LocalizationFaultDistributionCacheInvalidatesOnResetFlag) {
 
   const auto cacheDir = GetLocalizationDir() / noise.localization().GetLocalizationIdentifier(true) /
       noise.GetNoiseCacheIdentifier(true) / noise.GetPhysicalMetric(true) / encoding().GetEncodingIdentifier(true) /
-      FilesystemPathSanitizer("SingleGate");
+      SanitizeFilenameToken("SingleGate");
   const auto staleFile = cacheDir / "stale_fault_distribution.bin";
   {
     std::ofstream f(staleFile, std::ios::binary);
@@ -1770,7 +1602,40 @@ TEST_F(NoiseTest, LocalizationNoiseParametersCacheInvalidatesOnResetFlag) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test that malformed user-facing noise configs are rejected.
+/// @brief With ClearData naming a generated channel, a second Noise built from the same model in the same process
+/// keeps the ChannelDependencies.json, a cache file added to the noise-model folder and the channel's Kraus file that
+/// were written after the first Noise cleared the channel's data.
+////////////////////////////////////////////////////////////
+TEST_F(NoiseTest, ClearDataClearsChannelFamilyOncePerProcess) {
+  TestNoiseScopedResourcesPath scopedResources(GetTestScratchPath() / "NoiseClearDataOncePerProcess");
+  const std::string channelScheme = "StochasticStabilizer(2|96101)";
+  const TestNoiseScopedClearDataTargets scopedTargets({channelScheme});
+  const std::tuple<double, double, std::size_t> noiseRange = {0.01, 0.1, 2};
+  constexpr double krausInfidelity = 0.01;
+  const std::string noiseScheme = channelScheme + "[CodeCapacity]";
+
+  Noise first(noiseScheme, noiseRange);
+  const std::filesystem::path noiseDirectory =
+      GetLocalizationDir() / first.localization().GetLocalizationIdentifier(true) / first.GetNoiseCacheIdentifier(true);
+  const std::filesystem::path dependencyPath = noiseDirectory / "ChannelDependencies.json";
+  const std::filesystem::path laterCachePath = noiseDirectory / "LaterCache.bin";
+  const std::filesystem::path krausPath = TestNoiseGetKrausCachePath(channelScheme, krausInfidelity, 1);
+  ASSERT_TRUE(std::filesystem::exists(dependencyPath));
+  std::ofstream(laterCachePath) << "written after the first clear";
+  (void)first.GetChannel(0)().GetKrausOperators(krausInfidelity, 1);
+  ASSERT_TRUE(std::filesystem::exists(laterCachePath));
+  ASSERT_TRUE(std::filesystem::exists(krausPath));
+
+  Noise second(noiseScheme, noiseRange);
+  EXPECT_EQ(second.GetNoiseCacheIdentifier(true), first.GetNoiseCacheIdentifier(true));
+  EXPECT_TRUE(std::filesystem::exists(dependencyPath));
+  EXPECT_TRUE(std::filesystem::exists(laterCachePath));
+  EXPECT_TRUE(std::filesystem::exists(krausPath));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Noise files with malformed JSON (JavaScript Object Notation), no physical rules, a rule without a channel,
+/// a negative infidelity, an unknown channel or an unknown gate are each rejected.
 ////////////////////////////////////////////////////////////
 TEST_F(NoiseTest, FileConfiguredNoiseRejectsMalformedInputs) {
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};

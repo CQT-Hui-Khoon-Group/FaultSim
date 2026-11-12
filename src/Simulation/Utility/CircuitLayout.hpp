@@ -58,6 +58,8 @@ CircuitLayout ConstructInverseCircuit(const CircuitLayout& circuitLayout);
 /// @param operation Clifford operation label.
 /// @param qubits Logical qubits targeted by the operation.
 /// @return Primitive Clifford execution layout using @c X/Y/Z/H/S/St/CNOT.
+/// @throws std::invalid_argument If @p operation is not a supported Clifford label, or a two-qubit label has an
+///         odd number of @p qubits.
 ////////////////////////////////////////////////////////////
 CircuitLayout ExpandCliffordOperationToPrimitiveExecutionLayout(
     const std::string& operation,
@@ -76,7 +78,7 @@ CircuitLayout ExpandCliffordOperationToPrimitiveExecutionLayout(
 CircuitLayout ExpandCliffordCircuitToPrimitiveExecutionLayout(const CircuitLayout& circuitLayout);
 
 ////////////////////////////////////////////////////////////
-/// @brief Count leading cycles that are uniform reset operations on the full register.
+/// @brief Counts leading cycles that are uniform reset operations on the full register.
 ///
 /// A matching cycle contains one reset label and exactly orderedQubits in the same
 /// order. Mixed reset bases within a cycle do not match.
@@ -90,7 +92,7 @@ std::size_t CountLeadingRegisterWidePauliResets(
     const std::vector<QubitCoordinates>& orderedQubits);
 
 ////////////////////////////////////////////////////////////
-/// @brief Construct an interleaved circuit from multiple circuits.
+/// @brief Constructs an interleaved circuit from multiple circuits.
 ///
 /// Appends targets sharing a label at each cycle; does not check overlapping supports.
 ///
@@ -136,11 +138,12 @@ std::size_t CountCircuitGates(const CircuitLayout& circuitLayout, bool includeId
 ///
 /// @param circuitLayout The circuit layout to split.
 /// @param numSubcircuits The number of subcircuits to create.
-/// @param splitByDepth If true, preserve whole cycles and balance by depth. Otherwise, balance
-///        exactly by nonidentity gate count and allow a boundary to divide a parallel cycle.
+/// @param splitByDepth If true, preserves whole cycles and balances by depth. Otherwise, balances
+///        exactly by nonidentity gate count and allows a boundary to divide a parallel cycle.
 /// @return Subcircuit layouts.
 /// @throws std::invalid_argument If @p numSubcircuits is zero, or a two-qubit operation has an odd
 ///         target count in gate-count mode.
+/// @throws std::logic_error If gate-count mode assigns more gates than the computed subcircuit sizes hold.
 ////////////////////////////////////////////////////////////
 std::vector<CircuitLayout> SplitCircuitIntoSubcircuits(
     const CircuitLayout& circuitLayout,

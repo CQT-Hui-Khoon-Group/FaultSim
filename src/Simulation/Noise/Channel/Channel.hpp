@@ -50,6 +50,10 @@ inline const std::array<std::string, 12> CHANNEL_SUBMODULES = {
 /// channels used in quantum error correction or noise modeling. It holds
 /// a unique pointer to an object derived from ChannelBase, representing
 /// the selected noise channel.
+///
+/// A new channel is registered in this file and Channel.cpp: its name in CHANNEL_SUBMODULES, its header include in
+/// Channel.cpp, and branches in the constructor and in ConstructChannelIdentifier, which applies the channel's
+/// NormalizeArgumentFormat().
 ////////////////////////////////////////////////////////////
 class Channel {
   public:
@@ -65,7 +69,7 @@ class Channel {
     /// channel specification and implementation-specific arguments.
     ///
     /// @param channelScheme Registered channel identifier and optional arguments.
-    /// @param noiseRange Configured physical noise-parameter range used by channel-strength solvers.
+    /// @param noiseRange Configured physical noise-parameter range; stored for GetChannelInfidelityRange() only.
     /// @param referenceMetric Default child metric for ScaledComposition without an
     ///        explicit metric prefix; ignored by other channel types.
     /// @throws std::invalid_argument If the specified channel type is not implemented.
@@ -88,7 +92,7 @@ class Channel {
     static std::string ConstructChannelIdentifier(const std::string& channelName, bool filesystemSafe = false);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Copy Constructor
+    /// @brief Copy constructor.
     ///
     /// This constructor initializes the Channel object based on
     /// an existing Channel object.
@@ -98,7 +102,7 @@ class Channel {
     Channel(const Channel& other);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Copy assignment operator
+    /// @brief Copy assignment operator.
     ///
     /// This operator copies an existing Channel object into this
     /// Channel object.
@@ -135,7 +139,7 @@ class Channel {
     /// its methods via dot-syntax (e.g. `ch().SomeMethod()`).
     ///
     /// @return Reference to the underlying ChannelBase object.
-    /// @throws std::runtime_error if the Channel has not been initialized.
+    /// @throws std::runtime_error If the Channel has not been initialized.
     ////////////////////////////////////////////////////////////
     ChannelBase& operator()();
 
@@ -146,13 +150,13 @@ class Channel {
     /// to the contained ChannelBase, for calling only `const`-qualified methods.
     ///
     /// @return Const reference to the underlying ChannelBase object.
-    /// @throws std::runtime_error if the Channel has not been initialized.
+    /// @throws std::runtime_error If the Channel has not been initialized.
     ////////////////////////////////////////////////////////////
     const ChannelBase& operator()() const;
 
   private:
     ////////////////////////////////////////////////////////////
-    /// Unique pointer to the channel implementation.
+    /// @brief Unique pointer to the channel implementation.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<ChannelBase> channelBase;
 };

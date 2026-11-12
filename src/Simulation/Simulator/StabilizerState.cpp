@@ -2,11 +2,8 @@
 /// @file StabilizerState.cpp
 /// @brief Quantum state representation and stabilizer formalism implementation for quantum simulation.
 ///
-/// This file contains the implementation of the StabilizerState class, which implements quantum
-/// state representation using the stabilizer formalism for efficient quantum simulation.
-/// The class implements Clifford group operations, measurement
-/// operations, and quantum state manipulation, enabling scalable simulation of quantum
-/// circuits and error correction protocols within the FaultSim framework.
+/// Implements StabilizerState, the Stim tableau backend for Clifford gates, Pauli measurements, resets,
+/// sampled faults and optional symbolic outcome analysis.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -21,6 +18,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <stim/circuit/circuit_instruction.h>
 #include <stim/circuit/gate_target.h>
@@ -32,18 +30,17 @@
 
 #include "SimulatorBase.hpp"
 
+////////////////////////////////////////////////////////////
+/// @brief Largest distance of a reference Pauli expectation from +1 or -1 at which it counts as projected.
+////////////////////////////////////////////////////////////
+static constexpr double STABILIZER_PROJECTED_EXPECTATION_TOLERANCE = 1e-6;
+
 StabilizerState::StabilizerState(uint64_t numQubits, std::mt19937 rng)
-    : rng(std::move(rng)),
-      state(
-          std::mt19937_64((static_cast<std::uint64_t>(this->rng()) << 32) | static_cast<std::uint64_t>(this->rng())),
-          numQubits) {
+    : state(std::mt19937_64((static_cast<std::uint64_t>(rng()) << 32) | static_cast<std::uint64_t>(rng())), numQubits) {
 }
 
 StabilizerState::StabilizerState(const StabilizerState& other)
-    : SimulatorBase(other),
-      rng(other.rng),
-      state(other.state, std::mt19937_64{other.state.rng}),
-      noisyCycleIndex(other.noisyCycleIndex) {
+    : SimulatorBase(other), state(other.state, std::mt19937_64{other.state.rng}) {
 }
 
 std::unique_ptr<SimulatorBase> StabilizerState::Clone() const {
@@ -51,8 +48,8 @@ std::unique_ptr<SimulatorBase> StabilizerState::Clone() const {
 }
 
 void StabilizerState::ReseedMeasurementRNG(const std::optional<std::uint64_t> seed) {
-  const std::uint64_t resolvedSeed = ReseedRandomEngine(rng, seed);
-  state.rng.seed(resolvedSeed);
+  std::mt19937 seedResolver;
+  state.rng.seed(ReseedRandomEngine(seedResolver, seed));
 }
 
 uint64_t StabilizerState::GetNumQubits() const {
@@ -104,7 +101,7 @@ AffineBit StabilizerState::SymbolicPauliSign(const PauliOperator& pauli) const {
     throw std::logic_error("Symbolic Pauli sign requires outcome analysis.");
   }
   const double reference = PeekPauliExpectation(pauli) * (pauli.first ? -1.0 : 1.0);
-  if (std::abs(reference) < 1.0 - 1e-6) {
+  if (std::abs(reference) < 1.0 - STABILIZER_PROJECTED_EXPECTATION_TOLERANCE) {
     throw std::logic_error("Symbolic Pauli sign requires a projected reference observable.");
   }
   AffineBit result{reference < 0, {}};
@@ -450,9 +447,8 @@ void StabilizerState::Evolve(
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise) {
   if (executionRecord) {
-    RecordExecution(*PrepareCircuit(circuitLayout), &faultConfiguration, &noise, noisyCycleIndex);
+    RecordExecution(std::span(&circuitLayout, 1), &faultConfiguration, noise, noisyCycleIndex);
   }
-  (void)noise;
   const auto& encodedLocalizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& labelTable = GetSerializedFaultOperationLabelTable();
 
@@ -488,9 +484,8 @@ void StabilizerState::Evolve(
     const SampledFaultConfiguration& faultConfiguration,
     const Noise& noise) {
   if (executionRecord) {
-    RecordExecution(*PrepareCircuit(instructionCycleCircuits), &faultConfiguration, &noise, noisyCycleIndex);
+    RecordExecution(instructionCycleCircuits, &faultConfiguration, noise, noisyCycleIndex);
   }
-  (void)noise;
   const auto& encodedLocalizedSchedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& labelTable = GetSerializedFaultOperationLabelTable();
 
@@ -536,7 +531,7 @@ void StabilizerState::Evolve(
 void StabilizerState::ApplyTemplateInstructionCycles(
     const CircuitLocation& circuitLocation,
     const std::string& stabilizerOperation) {
-  auto& [cycleIndex, _, qubits] = circuitLocation;
+  const auto& qubits = circuitLocation.qubits;
 
   const std::size_t numQubitOperation = qubits.size();
   const auto& templateCircuitLayout = GetStabilizerChannelCircuitLayouts(numQubitOperation).at(stabilizerOperation);
@@ -549,14 +544,14 @@ void StabilizerState::ApplyTemplateInstructionCycles(
       for (const auto& qubitIndex : qubitIndices) {
         const auto& qubitCoordinates = qubits[qubitIndex[0]];
         if (!qubitCoordinateToID.contains(qubitCoordinates)) {
+          if (qubitCoordinateToID.size() >= GetNumQubits()) {
+            throw std::invalid_argument(
+                "StabilizerState::Evolve : Circuit asking for more qubits than the state contains : " +
+                std::to_string(qubitCoordinateToID.size() + 1) + " not in [0, " + std::to_string(GetNumQubits()) + "]");
+          }
           const std::uint64_t newId = qubitCoordinateToID.size();
           qubitCoordinateToID[qubitCoordinates] = newId;
           qubitIDToCoordinate[newId] = qubitCoordinates;
-          if (qubitIDToCoordinate.size() > GetNumQubits()) {
-            throw std::invalid_argument(
-                "StabilizerState::Evolve : Circuit asking for more qubits than the state contains : " +
-                std::to_string(qubitIDToCoordinate.size()) + " not in [0, " + std::to_string(GetNumQubits()) + "]");
-          }
         }
         qubitIDs.push_back(qubitCoordinateToID.at(qubitCoordinates));
       }
@@ -618,8 +613,9 @@ std::vector<std::int8_t> StabilizerState::MY(const std::vector<std::uint64_t>& q
 }
 
 double StabilizerState::PeekPauliExpectation(const PauliOperator& pauli) const {
-  const PauliOperator unsignedPauli{false, pauli.second};
-  return static_cast<double>(state.peek_observable_expectation(ToStimPauliString(unsignedPauli)));
+  StimPauliString stimPauli = ToStimPauliString(pauli);
+  stimPauli.sign = false;
+  return static_cast<double>(state.peek_observable_expectation(stimPauli));
 }
 
 void StabilizerState::Z(const std::vector<std::uint64_t>& qubits) {
@@ -776,13 +772,6 @@ void StabilizerState::HWZ(const std::vector<std::uint64_t>& qubits) {
   ApplyStimSingleQubitGate(stim::GateType::S_DAG, qubits);
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Streams the text representation of a stabilizer tableau.
-///
-/// @param os Output stream receiving the tableau text.
-/// @param stab Stabilizer state to print.
-/// @return Reference to @p os after writing.
-////////////////////////////////////////////////////////////
 std::ostream& operator<<(std::ostream& os, const StabilizerState& stab) {
   const std::string text = stab;
   return os << text;
@@ -844,10 +833,6 @@ void StabilizerState::ApplyStimTwoQubitGate(
     const std::vector<std::uint64_t>& qubits,
     const char* operationLabel) {
   ValidateOperationPairs(qubits);
-  if (qubits.size() % 2 != 0) {
-    throw std::invalid_argument(
-        std::string(operationLabel) + " : Qubits list must contain an even number of elements (control-target pairs).");
-  }
   std::vector<stim::GateTarget> targets;
   targets.reserve(qubits.size());
 
@@ -868,7 +853,14 @@ void StabilizerState::ApplyStimTwoQubitGate(
 void StabilizerState::RecordResetMeasurements(stim::GateType basis, const std::vector<std::uint64_t>& qubits) {
   StabilizerState probe(*this);
   ++probe.resetMeasurementDepth;
-  (void)probe.ApplyStimMeasurement(basis, qubits);
+  if (basis == stim::GateType::M) {
+    (void)probe.ApplyStimMeasurement(basis, qubits);
+    return;
+  }
+  // Stim's RX and RY collapse their targets in ascending qubit-ID order, unlike RZ, which keeps list order.
+  std::vector<std::uint64_t> collapseOrder(qubits);
+  std::ranges::sort(collapseOrder);
+  (void)probe.ApplyStimMeasurement(basis, collapseOrder);
 }
 
 std::vector<std::int8_t> StabilizerState::ApplyStimMeasurement(

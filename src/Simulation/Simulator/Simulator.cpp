@@ -2,9 +2,9 @@
 /// @file Simulator.cpp
 /// @brief Runtime facade over registered quantum-simulation backends.
 ///
-/// Selects the configured backend and forwards state, gate, measurement and
-/// noise operations through SimulatorBase. Copying the facade clones its backend
-/// state without sharing a mutable quantum register.
+/// Selects the configured backend and exposes it as a SimulatorBase through
+/// operator(). Copying the facade clones its backend state without sharing a
+/// mutable quantum register.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -87,5 +87,5 @@ std::string Simulator::ConstructSimulatorIdentifier(const std::string& simulator
   if (!filesystemSafe) {
     return simulatorIdentifier;
   }
-  return FilesystemPathSanitizer(simulatorIdentifier);
+  return SanitizeFilenameToken(simulatorIdentifier);
 }

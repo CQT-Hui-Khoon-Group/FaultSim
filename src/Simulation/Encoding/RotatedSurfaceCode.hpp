@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -28,10 +29,12 @@
 #include "ErrorCorrectionCodeBase.hpp"
 
 ////////////////////////////////////////////////////////////
+/// @struct RotatedMeasurementParity
 /// @brief Signed measurement product relating the input and output of a surgery primitive.
 ///
 /// For a verified Pauli flow, input = sign * output * product(measurements).
-/// Cycle indices are relative to the start of the physical primitive.
+/// Cycle indices count layers from the start of the circuit the parity was solved for; compiled detector,
+/// byproduct and readout parities count from the start of the full surgery schedule.
 /// These records describe ordinary random outcomes; they do not postselect them.
 ////////////////////////////////////////////////////////////
 struct RotatedMeasurementParity {
@@ -47,6 +50,7 @@ struct RotatedMeasurementParity {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct RotatedSurgeryFlow
 /// @brief One exact Clifford relation used while compiling surgery detectors.
 ///
 /// Input and output operators have positive signs; the parity owns any constant
@@ -71,6 +75,7 @@ struct RotatedSurgeryFlow {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct RotatedSurgeryDetectorModel
 /// @brief Signed local detector relations and the checks left open at a surgery output.
 ///
 /// Detector products are deterministic under the stated ideal input checks.
@@ -79,7 +84,8 @@ struct RotatedSurgeryFlow {
 ////////////////////////////////////////////////////////////
 struct RotatedSurgeryDetectorModel {
     ////////////////////////////////////////////////////////////
-    /// @brief Independent measurement-only checks, indexed in physical execution order.
+    /// @brief Independent measurement-only checks, grouped by stage in execution order, shortest product first
+    /// within a stage.
     ////////////////////////////////////////////////////////////
     std::vector<RotatedMeasurementParity> detectors;
 
@@ -118,7 +124,7 @@ struct RotatedStabilizerSpec {
     QubitCoordinates ancilla;
 
     ////////////////////////////////////////////////////////////
-    /// @brief CNOT-layer index (0–3) assigned to each entry of support.
+    /// @brief Controlled-NOT (CNOT) layer index (0–3) assigned to each entry of support.
     ////////////////////////////////////////////////////////////
     std::vector<std::size_t> scheduleOrder;
 
@@ -129,6 +135,7 @@ struct RotatedStabilizerSpec {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct RotatedSurgeryStage
 /// @brief One physical deformation stage and its surviving patch checks.
 ///
 /// The circuit includes initialization, motion, readout or syndrome extraction.
@@ -177,7 +184,7 @@ struct RotatedSurgeryStage {
     ///
     /// Spatial coordinates use the physical doubled grid; time is local to this
     /// stage. These annotations accompany verified boundary transitions. Ordinary
-    /// CSS side boundaries are obtained from the surviving checks during visualization.
+    /// Calderbank-Shor-Steane (CSS) side boundaries are obtained from the surviving checks during visualization.
     /// No images, meshes or output files are constructed during simulation.
     ////////////////////////////////////////////////////////////
     std::vector<CircuitSpacetimeDefect> transitions;
@@ -192,22 +199,7 @@ struct RotatedSurgeryStage {
 ////////////////////////////////////////////////////////////
 struct RotatedPatchGeometry {
     ////////////////////////////////////////////////////////////
-    /// @brief Logical block index.
-    ////////////////////////////////////////////////////////////
-    std::size_t logicalBlockId = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Odd rotated-code distance.
-    ////////////////////////////////////////////////////////////
-    std::size_t distance = 3;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Logical cell coordinate assigned by the router.
-    ////////////////////////////////////////////////////////////
-    QubitCoordinates latticeCell;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Data qubits in row-major rotated-patch order.
+    /// @brief Data qubits: row-major for idle memory, sorted by (x, y) coordinate on the surgery grid.
     ////////////////////////////////////////////////////////////
     std::vector<QubitCoordinates> dataQubits;
 
@@ -231,8 +223,8 @@ struct RotatedPatchGeometry {
 /// @struct RotatedMeasurementRecord
 /// @brief One detector-producing syndrome measurement record.
 ///
-/// Connects an encoded measurement cycle to simulator measurement-register
-/// cycles and the detector identity emitted for decoding.
+/// Connects one stabilizer measurement to the detector identity emitted for decoding. Its measurement-register cycles
+/// depend on the simulator state being read and are matched separately (RotatedRecordCycles).
 ////////////////////////////////////////////////////////////
 struct RotatedMeasurementRecord {
     ////////////////////////////////////////////////////////////
@@ -251,26 +243,6 @@ struct RotatedMeasurementRecord {
     std::size_t roundIndex = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Encoded layout cycle for this measurement.
-    ////////////////////////////////////////////////////////////
-    std::uint64_t measurementCycleIndex = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Simulator measurement-register cycle bound after evolution.
-    ////////////////////////////////////////////////////////////
-    std::uint64_t simulatorMeasurementCycle = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Prior simulator measurement cycle used as a first-round reference.
-    ////////////////////////////////////////////////////////////
-    std::uint64_t referenceSimulatorMeasurementCycle = 0;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Whether a prior reference measurement cycle is available.
-    ////////////////////////////////////////////////////////////
-    bool hasReferenceSimulatorMeasurementCycle = false;
-
-    ////////////////////////////////////////////////////////////
     /// @brief Ancilla coordinate measured by this record.
     ////////////////////////////////////////////////////////////
     QubitCoordinates ancilla;
@@ -287,6 +259,24 @@ struct RotatedMeasurementRecord {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct RotatedRecordCycles
+/// @brief Measurement-register cycles of one syndrome record in one simulator state.
+///
+/// Each detector read matches its own table, so reads of different states never see each other's cycles.
+////////////////////////////////////////////////////////////
+struct RotatedRecordCycles {
+    ////////////////////////////////////////////////////////////
+    /// @brief Cycle holding this record's measurement; absent when the state has no matching measurement.
+    ////////////////////////////////////////////////////////////
+    std::optional<std::uint64_t> measurement;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Cycle of the same ancilla's preceding measurement, used as a first-round reference.
+    ////////////////////////////////////////////////////////////
+    std::optional<std::uint64_t> previous;
+};
+
+////////////////////////////////////////////////////////////
 /// @struct RotatedFaultEventFingerprint
 /// @brief Compact stable fingerprint for rotated fault-event deduplication.
 ///
@@ -297,12 +287,12 @@ struct RotatedFaultEventFingerprint {
     ////////////////////////////////////////////////////////////
     /// @brief First mixed fingerprint lane.
     ////////////////////////////////////////////////////////////
-    std::uint64_t first = 1469598103934665603ULL;
+    std::uint64_t first = FNV1A_64_OFFSET_BASIS;
 
     ////////////////////////////////////////////////////////////
     /// @brief Second mixed fingerprint lane.
     ////////////////////////////////////////////////////////////
-    std::uint64_t second = 1099511628211ULL;
+    std::uint64_t second = FNV1A_64_PRIME;
 
     ////////////////////////////////////////////////////////////
     /// @brief Compares two fingerprints for exact equality.
@@ -335,8 +325,16 @@ struct RotatedFaultEventFingerprintHash {
 /// @brief Implements a rotated surface-code workflow for FaultSim.
 ///
 /// The class builds odd-distance rotated-patch geometry, emits detector-producing
-/// syndrome rounds, compiles logical Clifford gates onto patch data representatives,
-/// and exposes native/MWPM decoding hooks through ErrorCorrectionCodeBase.
+/// syndrome rounds, compiles logical Clifford bodies into nearest-neighbor lattice-surgery stages,
+/// and exposes minimum-weight perfect matching (MWPM) decoding hooks through ErrorCorrectionCodeBase; MWPM is
+/// the only supported decoder.
+///
+/// Configured as `RotatedSurfaceCode(d)` with odd d at least three. On a square grid, H uses patch deformation
+/// (BuildHadamardSurgery()), CNOT an ancilla patch (BuildCnotSurgery()) and S extension, splitting and protected
+/// in-place Y readout (BuildPhaseSurgery()); other Cliffords are built from these. Logical qubits occupy consecutive
+/// diagonal cells, and longer-range interactions use surgery SWAPs and then restore the placement
+/// (BuildCliffordSurgery()). Signed measurement products set detector events and Pauli-frame corrections in
+/// simulation, calibration and replay.
 ////////////////////////////////////////////////////////////
 class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
   public:
@@ -353,6 +351,11 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Adds code-specific physical geometry to the diagnostic circuit description.
+    ///
+    /// For compiled surgery, also records resource counts in the spacetime notes: physical depth, peak occupied sites,
+    /// distinct layout sites, syndrome-readout layers and occupied qubit-cycles (each stage's live sites times its
+    /// full duration, idle time included). Idle patches run their check rounds alongside active surgery stages, and
+    /// the notes compare this with running those idle checks serially; the schedule is not claimed optimal.
     ///
     /// @param circuitConfig Concrete initialization and observable configuration.
     /// @param noise Configured noise model and localized channel schedule.
@@ -382,9 +385,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Uses execution-matched readout calibration for compiled surgery circuits.
     ///
-    /// Preserves the existing idle-memory calibration path. Surgery preparation,
-    /// random parity outcomes and logical output axes require the same prepared
-    /// register and readout boundary as normal execution.
+    /// Surgery preparation, random parity outcomes and logical output axes require the same prepared
+    /// register and readout boundary as normal execution; idle memory uses the default calibration.
     ///
     /// @return True for a compiled Clifford body or noisy Y boundary; false for idle memory.
     ////////////////////////////////////////////////////////////
@@ -406,9 +408,9 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @brief Constructor for the RotatedSurfaceCode class.
     ///
     /// @param encodingArgs Text inside RotatedSurfaceCode parentheses.
-    /// @param simulatorIdentifier Quantum simulator backend identifier.
+    /// @throws std::overflow_error If the doubled patch coordinates exceed the std::uint16_t range of QubitCoordinates.
     ////////////////////////////////////////////////////////////
-    RotatedSurfaceCode(const std::string& encodingArgs, const std::string& simulatorIdentifier = "StabilizerState");
+    RotatedSurfaceCode(const std::string& encodingArgs);
 
     ////////////////////////////////////////////////////////////
     /// @brief Virtual destructor for the RotatedSurfaceCode class.
@@ -422,7 +424,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ///
     /// @param encodingArgs Raw argument string.
     /// @return Canonical distance string.
-    /// @throws std::invalid_argument if the distance is even, less than 3, or malformed.
+    /// @throws std::invalid_argument If the distance is even, less than 3, or malformed.
     ////////////////////////////////////////////////////////////
     static std::string NormalizeArgumentFormat(const std::string& encodingArgs);
 
@@ -437,7 +439,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @brief Runs trials with the active noise available to context decoders.
     ///
     /// @param noise Fault localization and channel sampling for trial evolution.
-    /// @param decoding Decoder registry used for native and MWPM corrections.
+    /// @param decoding Decoder registry; only MWPM is supported.
     /// @param simulatorIdentifier Quantum simulator backend for trial evolution.
     /// @return Accepted trial data keyed by decoder then circuit configuration; the rejected map
     ///         is empty because rotated-surface-code trials are not configuration-rejected.
@@ -453,7 +455,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// and correction. This conditioned preparation is separate from noisy trial evolution.
     ///
     /// @param initializationState Logical Pauli eigenstate labels.
-    /// @param noise Passed to the syndrome builder; preparation uses one ideal round.
+    /// @param noise Unused; preparation uses one ideal syndrome round.
     /// @param simulatorIdentifier Backend used to materialize the state.
     /// @return Simulator holding the encoded state.
     ////////////////////////////////////////////////////////////
@@ -496,36 +498,34 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Retrieves decoder-training fault outcomes for configured readout axes.
     ///
-    /// Ideal-SPAM composite memory rows may share the same noisy body while using
-    /// different logical readout bases. This override trains MWPM against those
-    /// readout contexts and stores them under a body-derived cache identity.
-    /// For ideal memory, joins X/Z probes by physical event and detector pattern,
+    /// Ideal state preparation and measurement (SPAM) composite memory rows may share the same noisy body while
+    /// using different logical readout bases. This override trains MWPM against
+    /// those readout contexts and stores them under a body-derived cache identity.
+    /// For ideal memory, it builds the primary readout context and a +X/X and a +Z/Z probe context, then joins them
+    /// with CombineMemoryProbeOutcomes: the primary context supplies each outcome's detector effects, and the X and
+    /// Z probes supply the Z and X logical-frame components of the same physical event and detector pattern,
     /// requiring consistent probabilities and unambiguous logical correction parity.
+    /// Other circuits concatenate the outcomes of every readout context, keeping the first outcome for each
+    /// fingerprint (location, fault operation, and each branch's probability, detectors and logical flips).
     ///
     /// @param noise Noise model with initialized localization.
     /// @param circuitIdentifier Circuit identifier from the owning circuit.
     /// @param mode Calibration policy; Adaptive retains the configured channel model.
     /// @return Combined fault outcomes for the configured decoder contexts.
+    /// @throws std::runtime_error If the ideal observable circuit of the primary ideal-memory readout context is
+    ///         missing.
     ////////////////////////////////////////////////////////////
     const std::vector<FaultEvent>& GetFaultOutcomes(
         const Noise& noise,
         const std::string& circuitIdentifier,
-        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive) const override;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Native decoder hook; currently returns no corrections.
-    ///
-    /// @param defects Fired detector identities; do not affect the current result.
-    /// @param state Unused simulator state.
-    /// @return Empty logical-flip map.
-    ////////////////////////////////////////////////////////////
-    QubitPauliCorrections Decode(const std::vector<Detector>& defects, const Simulator& state) const;
+        DecoderFaultModelMode mode = DecoderFaultModelMode::ADAPTIVE) const override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Returns generated patch geometry for a logical block.
     ///
     /// @param logicalBlockId Block index.
     /// @return Rotated patch geometry.
+    /// @throws std::out_of_range If @p logicalBlockId has no patch geometry.
     ////////////////////////////////////////////////////////////
     const RotatedPatchGeometry& GetPatchGeometry(std::size_t logicalBlockId) const;
 
@@ -534,6 +534,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ///
     /// @param logicalBlockId Block index.
     /// @return Stabilizer specifications.
+    /// @throws std::out_of_range If @p logicalBlockId has no stabilizer specifications.
     ////////////////////////////////////////////////////////////
     const std::vector<RotatedStabilizerSpec>& GetStabilizerSpecs(std::size_t logicalBlockId) const;
 
@@ -586,7 +587,6 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// final patch has the input geometry of BuildYReadoutSurgery. Its logical-Y
     /// sign records measurement parity without postselection;
     /// callers must propagate that parity as a logical Pauli-frame correction.
-    /// No X-prepared resource, logical S gate, or patch extension is required.
     /// Stages contain physical gate layers; their count is not a count of
     /// equal-duration syndrome rounds. Ideal memory initialization uses EncodeState
     /// without this noisy-boundary construction.
@@ -606,9 +606,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// boundary. Input/output data occupy odd x in [1,2d-1] and odd y in [2d+1,4d-1]
     /// on the doubled square grid. X runs along a row, Z along a column. The output
     /// has the original geometry and the logical axes are exchanged, up to signed
-    /// measurement byproducts. Return motion uses three CNOT layers per swap,
-    /// not an uncounted permutation. Callers must assemble local detector parities
-    /// and propagate logical byproducts; the returned stages do not postselect.
+    /// measurement byproducts. Return motion uses three CNOT layers per swap. Callers must assemble local
+    /// detector parities and propagate logical byproducts; the returned stages do not postselect.
     ///
     /// @param codeDistance Odd patch distance, at least three.
     /// @return Ordered physical stages with their surviving data and output checks.
@@ -625,7 +624,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// Horizontal ZZ and vertical XX merges retain d syndrome rounds, followed
     /// by splits and ancilla Z readout. Random parity outcomes must be retained
     /// as logical Pauli byproducts without postselection. Output data/check metadata
-    /// excludes the measured ancilla. No direct nonlocal transversal gate is used.
+    /// excludes the measured ancilla.
     ///
     /// @param codeDistance Odd patch distance, at least three.
     /// @return Ordered physical preparation, merge, split and readout stages.
@@ -638,8 +637,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @brief Builds a local logical S by extending, splitting and measuring a Y branch.
     ///
     /// Data occupy [1,2d-1] squared. A temporary extension along positive x is
-    /// split off and consumed by protected in-place Y readout; no independent
-    /// Y resource, full logical CNOT or resource reinitialization is required.
+    /// split off and consumed by protected in-place Y readout.
     /// The surviving data retain concurrent syndrome extraction during readout.
     /// Signed measurement byproducts must be propagated by the caller. Neither
     /// split parities nor Y-readout outcomes are postselected.
@@ -701,6 +699,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
   protected:
     ////////////////////////////////////////////////////////////
     /// @brief Enables exact single-pass calibration for memory and Clifford surgery.
+    ///
     /// @return True for the rotated-code detector/readout model.
     ////////////////////////////////////////////////////////////
     bool UsesSymbolicFaultCalibration() const override {
@@ -709,7 +708,14 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
 
     ////////////////////////////////////////////////////////////
     /// @brief Reads existing detector and logical parities as shared affine expressions.
-    /// @copydetails ErrorCorrectionCodeBase::ExtractSymbolicFaultParities
+    ///
+    /// Each pair labels one output bit with the detector or correction letters it toggles.
+    ///
+    /// @param state Final analyzed stabilizer state, including required logical projections.
+    /// @param initialization Reference preparation used by ordinary extraction.
+    /// @param reference Concrete output of the reference trajectory, fixing constant signs.
+    /// @return Correlated detector/logical expressions; never independent marginal probabilities.
+    /// @throws std::runtime_error If a syndrome measurement occurrence of the analyzed body is missing.
     ////////////////////////////////////////////////////////////
     std::vector<std::pair<FaultOutcome, AffineBit>> ExtractSymbolicFaultParities(
         const Simulator& state,
@@ -717,18 +723,29 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
         const FaultOutcome& reference) const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Compiles nontrivial Clifford bodies before allocating their ideal input states.
+    /// @brief Compiles nontrivial Clifford bodies and noisy Y preparation/readout before allocating ideal input states.
     ///
-    /// Idle memory keeps its original geometry and ideal preparation/readout.
+    /// Other idle memory keeps its per-block patch geometry and ideal preparation/readout.
     /// Surgery reserves all physical sites before simulator construction; rendering
     /// is deferred to the normal visualization pipeline.
     ///
+    /// Logical preparation and readout are noisy only when the localization marks logical initialization or
+    /// measurement as noisy, as a LocalizationFile can; CircuitLevel and CodeCapacity keep them ideal. Noisy Y
+    /// preparation runs the protected in-place Y readout in reverse within one patch (BuildYPreparationSurgery()).
+    /// Under localizations that require fault tolerance, such as CircuitLevel, idle memory has d noisy syndrome
+    /// rounds; under CodeCapacity it has one ideal round, with data-only noise in its first cycle
+    /// (GetRotatedRoundCount()).
+    ///
     /// @param noise Configured localization used by encoding initialization.
+    /// @throws std::invalid_argument If a requested logical Pauli flow does not exist, noisy initialization lacks a
+    ///         reset layer or uses an axis other than X, Y or Z, or noisy readout lacks a final Pauli measurement
+    ///         layer.
     ////////////////////////////////////////////////////////////
     void Setup(Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Resolves detector-round identities to bound measurement cycles and the terminal readout boundary.
+    /// @brief Dates each detector by its measurement cycle in the decoded shot, and terminal detectors by the readout
+    ///        boundary.
     ///
     /// @param trace Recorded execution, measurements, and decoder diagnostics.
     ////////////////////////////////////////////////////////////
@@ -742,7 +759,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// Groups are joined only when their probabilities agree and each probe
     /// determines a unique logical parity. The primary probe validates the result;
     /// its individual branches and synthetic boundary events are retained.
-    /// Boundary events are identified by FaultEvent::synthetic, never by a probability cutoff.
+    /// Boundary events are identified by FaultEvent::synthetic.
     ///
     /// @param primaryFaults Outcomes whose detectors, probabilities, and identifiers are retained.
     /// @param xFaults Outcomes measured in the logical X basis.
@@ -774,16 +791,16 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     std::vector<Detector> ExtractDetectorFlips(const Simulator& state) const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Extracts detector defects after subtracting the clean baseline.
+    /// @brief Extracts detector defects relative to the clean baseline or compiled references.
     ///
-    /// Rotated syndrome extraction can produce deterministic clean detector
-    /// activity for a given logical initialization.  MWPM should see only the
-    /// baseline-relative defects, so this override removes the cached clean
-    /// detector set for @p referenceInitialization from the raw detector flips.
+    /// Idle-memory extraction can produce deterministic clean detector activity for a given logical
+    /// initialization, so the cached clean detector set for @p referenceInitialization is removed from the
+    /// raw flips. Surgery detectors are read against their compiled signed references and need no baseline.
     ///
     /// @param state Simulator after fault insertion and circuit evolution.
-    /// @param referenceInitialization Logical preparation used to choose the baseline.
-    /// @return Fired detector identities relative to the clean baseline.
+    /// @param referenceInitialization Logical preparation used to choose the baseline or bind surgery measurements.
+    /// @return Fired detector identities relative to the clean baseline for idle memory, or to the compiled
+    ///         references for surgery.
     ////////////////////////////////////////////////////////////
     std::vector<Detector> ExtractDecoderDetectorFlips(
         const Simulator& state,
@@ -825,18 +842,10 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Describes the finalized physical schedule as boundary sheets and twist worldlines.
     ///
-    /// Called only when a visualization description is requested. X/Z denote
-    /// missing detection-event parity independently of the adjacent check's Pauli letter.
-    /// Preparation/readout faces follow actual reset/measurement bases; primitive
-    /// domain walls follow the corresponding boundary-type exchange; prefix H
-    /// sheets meet the stage interface without a half-cycle gap.
-    /// External ideal boundaries remain open here; DescribeExperimentSpacetime
-    /// derives their caps from the resolved initialization and observation; titles have no effect.
-    /// Destructive branches persist through their readout layer. Resets and
-    /// vacated sites of physical SWAP motion do not create logical temporal caps.
-    /// A rectangular patch's omitted corner sites are suppressed in the conceptual
-    /// outline. Rigid transfers connect old and new footprints with sloped sheets
-    /// over their physical transfer prefix; stationary syndrome holds stay vertical.
+    /// Called only when a visualization description is requested. X/Z name the detection-event parity absorbed at
+    /// a boundary, not the adjacent check's Pauli letter. Faces follow the actual reset, measurement and SWAP
+    /// operations; ancilla resets and physical SWAP motion do not create logical temporal caps. External ideal
+    /// boundaries are left open here; DescribeExperimentSpacetime adds their caps.
     ///
     /// @param stages Finalized compiled stages in execution order.
     /// @param inputPatches Physical patch geometry before the first stage.
@@ -853,7 +862,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     std::vector<RotatedSurgeryStage> surgeryStages;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Regular data and reusable routing patches at the compiler's input boundary.
+    /// @brief One regular data patch per logical qubit at the compiler's input boundary.
     ////////////////////////////////////////////////////////////
     std::vector<RotatedSurgeryStage> surgeryInputPatches;
 
@@ -872,7 +881,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     std::optional<std::pair<std::uint64_t, QubitCoordinates>> surgeryMeasurementAnchor;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Body-generated measurement signs for canonical logical output X/Y/Z operators.
+    /// @brief Measurement signs from noisy Y preparation and the body, keyed by canonical logical X/Y/Z outputs
+    /// and by the surgeryFidelityImages operators.
     ////////////////////////////////////////////////////////////
     std::map<PauliOperator, RotatedMeasurementParity> surgeryByproducts;
 
@@ -889,8 +899,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Binds a signed physical measurement product to a concrete simulator execution.
     ///
-    /// Binding skips the selected ideal preparation's measurements and uses each
-    /// site's ordinal, so differing preparation lengths do not shift detector
+    /// Binding skips the anchor site's measurements made by the selected ideal preparation, then reads every
+    /// term at one shared physical-cycle offset, so differing preparation lengths do not shift detector
     /// references. Missing required records raise errors; plus outcomes cannot be assumed.
     ///
     /// @param state Simulator containing body measurements.
@@ -898,6 +908,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param initialization Preparation key for the execution or calibration reference.
     /// @param expression Optional symbolic parity using the same resolved measurement occurrences.
     /// @return Product of the recorded signs and the expression's constant sign.
+    /// @throws std::logic_error If @p parity has measurements but the schedule has no measurement anchor.
     /// @throws std::runtime_error If a required measurement is absent.
     ////////////////////////////////////////////////////////////
     std::int8_t ReadSurgeryParity(
@@ -925,10 +936,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ////////////////////////////////////////////////////////////
     /// @brief Gets signed measurement parities by factoring a shared flow basis once.
     ///
-    /// Factors the endpoint Pauli relations once for all supplied queries,
-    /// sharing the exact solver across logical observables or stage output checks.
-    /// A query never changes the factorization used by subsequent queries. Reuse
-    /// is local to compilation and keeps no persistent cache or runtime state.
+    /// Queries do not modify the shared factorization, so their order does not affect results.
     /// The basis must include identity flows for any untouched input/output sites.
     ///
     /// @param basis Complete signed input/output relations for the physical schedule.
@@ -957,14 +965,6 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
         const std::array<int, 4>& bounds,
         const std::array<char, 4>& boundaries,
         int xParity);
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Lists logical states used to train decoder observable contexts.
-    ///
-    /// @param circuitIdentifier Circuit identifier from the owning circuit.
-    /// @return Logical initialization labels used for decoder training.
-    ////////////////////////////////////////////////////////////
-    std::vector<PauliEigenstate> BuildDecoderTrainingInitializations(const std::string& circuitIdentifier) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Finds the component circuit id for a configured readout row.
@@ -1009,6 +1009,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     ///
     /// @param patchGeometry Patch geometry to inspect.
     /// @return Stabilizer specifications.
+    /// @throws std::invalid_argument If a check's support and schedule sizes differ.
+    /// @throws std::runtime_error If the stabilizer count differs from the number of syndrome ancillas.
     ////////////////////////////////////////////////////////////
     std::vector<RotatedStabilizerSpec> BuildStabilizerSpecs(const RotatedPatchGeometry& patchGeometry) const;
 
@@ -1031,11 +1033,12 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     std::vector<QubitCoordinates> GetLogicalRepresentative(std::size_t logicalBlockId, char axis) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Builds the canonical physical logical Pauli operator at the patch boundary.
+    /// @brief Builds the canonical physical logical Pauli operator from the block's stored representatives.
     ///
     /// @param logicalBlockId Logical block index.
     /// @param axis Pauli axis X, Y, or Z.
     /// @return Encoded logical Pauli operator.
+    /// @throws std::invalid_argument If @p axis is not X, Y or Z.
     ////////////////////////////////////////////////////////////
     PauliOperator BuildLogicalPauliOperator(std::size_t logicalBlockId, char axis) const;
 
@@ -1058,6 +1061,8 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param logicalBlockId Logical block index that supplies the measurement ancilla.
     /// @param pauli Logical Pauli representative to measure.
     /// @return Measured eigenvalue sign.
+    /// @throws std::runtime_error If the block has no syndrome ancilla, the measurement register is empty, or the
+    ///         ancilla measurement is missing.
     ////////////////////////////////////////////////////////////
     std::int8_t MeasureLogicalPauliSign(Simulator& state, std::size_t logicalBlockId, const PauliOperator& pauli) const;
 
@@ -1065,29 +1070,27 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @brief Builds a syndrome-measurement schedule for one block.
     ///
     /// @param logicalBlockId Logical block index.
-    /// @param noise Unused noise policy; emitted operations are not evolved here.
     /// @param rounds Number of rounds to emit; zero is promoted to one.
     /// @param registerDetectors Whether detector records should be registered.
     /// @return Syndrome circuit.
     ////////////////////////////////////////////////////////////
     CircuitLayout BuildSyndromeMeasurementCircuit(
         std::size_t logicalBlockId,
-        const Noise& noise,
         std::size_t rounds,
         bool registerDetectors);
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds an idle-memory operation or its X/Z preparation/readout.
     ///
-    /// Nontrivial Clifford bodies and noisy Y boundaries are handled by the
-    /// surgery compiler before this path. Unsupported body operations throw;
-    /// there is no transversal or diagnostic-only routing fallback here.
+    /// Nontrivial Clifford bodies and noisy Y boundaries are handled by the surgery compiler before this path;
+    /// other operations throw std::invalid_argument.
     ///
     /// @param logicalOperation Logical operation name.
     /// @param logicalQubits Logical qubits touched by the operation.
     /// @param logicalCycleIndex Logical cycle index.
     /// @param noise Noise policy.
     /// @return Encoded subcircuits for the operation.
+    /// @throws std::invalid_argument If @p logicalOperation is not a measurement, reset or identity.
     ////////////////////////////////////////////////////////////
     std::vector<CircuitLayout> EncodeLogicalOperation(
         const std::string& logicalOperation,
@@ -1124,36 +1127,49 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     CircuitLayout BuildLogicalReadoutCircuit(const QubitCoordinates& logicalQubit, char axis) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Binds registered syndrome records to simulator cycles.
+    /// @brief Matches each registered syndrome record to its measurement-register cycles in one simulator state.
     ///
-    /// Uses the active fault-extraction reference when present; ordinary decoding
-    /// obtains the initialization measurement prefix from its cached trial state.
+    /// With @p referenceInitialization under ideal initialization, counts the prefix measurements of the active
+    /// fault-extraction reference or the cached ideal initialization state; without it, treats measurements
+    /// beyond the registered records as the prefix. The first call after compilation also assigns the detector
+    /// identities, which do not depend on the state.
     ///
     /// @param state Simulator measurement register to inspect.
     /// @param referenceInitialization Exact ideal initialization prefix, when known.
+    /// @return Cycles for each entry of @c measurementRecords, in the same order.
     ////////////////////////////////////////////////////////////
-    void EnsureSyndromeMeasurementCyclesBound(const Simulator& state, const PauliEigenstate* referenceInitialization)
-        const;
+    std::vector<RotatedRecordCycles> MatchSyndromeMeasurementCycles(
+        const Simulator& state,
+        const PauliEigenstate* referenceInitialization) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Extracts detector flips with an optional exact initialization prefix.
     ///
     /// @param state Simulator after syndrome evolution.
     /// @param referenceInitialization Exact ideal initialization prefix, when known.
+    /// @param matchedCycles Receives the record cycles matched in @p state when not null; left unchanged for
+    ///        surgery schedules.
     /// @return Fired detector identities.
+    /// @throws std::invalid_argument If a surgery schedule is compiled and @p referenceInitialization is null.
+    /// @throws std::runtime_error If a surgery output check is not deterministic before decoding.
     ////////////////////////////////////////////////////////////
     std::vector<Detector> ExtractDetectorFlipsForInitialization(
         const Simulator& state,
-        const PauliEigenstate* referenceInitialization) const;
+        const PauliEigenstate* referenceInitialization,
+        std::vector<RotatedRecordCycles>* matchedCycles = nullptr) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Reads a recorded syndrome sign, falling back to its predicted sign if missing.
     ///
     /// @param state Simulator measurement register.
     /// @param record Measurement record to read.
+    /// @param cycle Measurement-register cycle to read; absent gives the predicted sign.
     /// @return Measured sign.
     ////////////////////////////////////////////////////////////
-    std::int8_t ReadSyndromeSign(const Simulator& state, const RotatedMeasurementRecord& record) const;
+    std::int8_t ReadSyndromeSign(
+        const Simulator& state,
+        const RotatedMeasurementRecord& record,
+        std::optional<std::uint64_t> cycle) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Maps the terminal stabilizer expectation to -1 if negative, +1 otherwise.
@@ -1170,11 +1186,14 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     /// @param state Simulator measurement register.
     /// @param logicalQubit Logical qubit coordinate.
     /// @param axis Pauli readout axis.
-    /// @param readout Explicit physical representative after an ideal inverse, or null for the body frame.
+    /// @param readout Physical operator to read, such as a fidelity readout image, or null for the canonical
+    ///        representative of @p axis.
     /// @param initialization Preparation key needed to bind surgery byproducts; absent for idle-memory helpers.
     /// @param expression Optional symbolic sign, retaining readout and byproduct correlations.
     /// @return Recorded sign, or a deterministic signed Pauli expectation.
-    /// @throws std::runtime_error If measurements are absent, or incomplete support has no deterministic fallback.
+    /// @throws std::invalid_argument If a surgery schedule is compiled and @p initialization is null.
+    /// @throws std::runtime_error If the measurement register is empty, a surgery readout without noisy measurement is
+    ///         not deterministic, or incomplete support has no deterministic fallback.
     ////////////////////////////////////////////////////////////
     std::int8_t ReadLogicalSign(
         const Simulator& state,
@@ -1254,7 +1273,7 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
 
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Noise model active during Run for lazy context decoders.
+    /// @brief Noise model active during Run or TraceFaultConfiguration for lazy context decoders.
     ////////////////////////////////////////////////////////////
     const Noise* activeDecodeNoise = nullptr;
 
@@ -1270,14 +1289,17 @@ class RotatedSurfaceCode : public ErrorCorrectionCodeBase {
     mutable std::unordered_map<std::string, std::vector<Detector>> cleanDetectorBaselineByInitKey;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Monotonic encoded-layout cycle counter for detector records.
+    /// @brief Record cycles of the most recently decoded shot, which date its detectors in a circuit trace.
+    ///
+    /// Only DecodeLogicalRegisters() and DecodeObservableExpectations() set it, so decoder training reads during a
+    /// decode leave the decoded shot's cycles in place.
     ////////////////////////////////////////////////////////////
-    std::uint64_t encodedLayoutStepCounter = 0;
+    std::vector<RotatedRecordCycles> decodedShotRecordCycles;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether record-to-simulator cycle binding is current.
+    /// @brief Whether the records' detector identities and the detector list are assigned.
     ////////////////////////////////////////////////////////////
-    mutable bool syndromeCycleBindingComplete = false;
+    mutable bool detectorIdentitiesAssigned = false;
 };
 
 ////////////////////////////////////////////////////////////
@@ -1384,7 +1406,7 @@ std::string TrimRotatedArgument(const std::string& value);
 ///
 /// @param encodingArgs Raw argument string.
 /// @return Parsed distance value, before odd/minimum validation.
-/// @throws std::invalid_argument if no supported distance format is present.
+/// @throws std::invalid_argument If no supported distance format is present.
 ////////////////////////////////////////////////////////////
 std::size_t ExtractRotatedDistanceValue(const std::string& encodingArgs);
 
@@ -1403,7 +1425,7 @@ std::size_t GetRotatedRoundCount(const Noise& noise, std::size_t distance);
 /// @param measurementRound Measurement values from one simulator round.
 /// @param support Qubits whose signs are multiplied.
 /// @return Product sign over @p support.
-/// @throws std::runtime_error if any support qubit is missing.
+/// @throws std::runtime_error If any support qubit is missing.
 ////////////////////////////////////////////////////////////
 std::int8_t ProductRotatedMeasurementSigns(
     const QubitOutcomes& measurementRound,

@@ -2,8 +2,7 @@
 /// @file test_numeric_boundary_contract.cpp
 /// @brief Checks numerical input boundaries against compiled production helpers.
 ///
-/// Calls the compiled production entry points directly. This detects compiler-option interactions that can
-/// disappear when only a test-local implementation is exercised.
+/// Calls the compiled production entry points directly, so compiler-option effects on them are covered.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -41,7 +40,7 @@ TEST(ChannelNumericContract, UnitaryRejectsNonfiniteTargetMetrics) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Reject a terminating varint whose tenth byte exceeds uint64 capacity.
+/// @brief Rejects a terminating varint whose tenth byte exceeds uint64 capacity.
 ///
 /// Nine continuation bytes consume 63 bits; only one payload bit remains in
 /// the tenth byte. Silent truncation can turn corrupt lengths into valid zeros.
@@ -132,9 +131,11 @@ TEST(SerializationNumericContract, RejectsTruncatedAndOversizedPayloads) {
 /// @brief A failed invalidation may be retried after the blocking filesystem entry is repaired.
 ////////////////////////////////////////////////////////////
 TEST(SerializationNumericContract, CacheInvalidationFailureDoesNotClaimSuccess) {
-  ApplyTestPathRedirects();
-  const auto parent = GetTestResourcesPath() / "cache-invalidation-blocking-file";
+  // ClearCachePath remembers cleared paths for the whole process, so a repeated run needs its own folder.
+  static std::size_t invocation = 0;
+  const auto parent = GetTestResourcesPath() / ("cache-invalidation-blocking-file-" + std::to_string(++invocation));
   const auto child = parent / "cache.bin";
+  std::filesystem::remove_all(parent);
   {
     std::ofstream out(parent);
     out << "not a directory";

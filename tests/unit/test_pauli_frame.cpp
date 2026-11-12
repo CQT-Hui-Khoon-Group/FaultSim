@@ -4,7 +4,7 @@
 ///
 /// This file contains a test suite for `PauliFrame` that validates:
 /// - Construction and qubit count management
-/// - Coordinate→ID mapping and dynamic growth
+/// - Coordinate→identifier (ID) mapping and dynamic growth
 /// - Pauli-bit toggles and single-qubit Clifford inverse pairs
 /// - Representative two-qubit operations (CNOT, CZ, CY, XCY, SWAP)
 /// - InstructionCycle application path
@@ -20,12 +20,9 @@
 
 #include <cstdint>
 #include <gtest/gtest.h>
-#include <string>
 
 ////////////////////////////////////////////////////////////
-/// @brief Helper: derive Pauli label from frame's X/Z bits.
-///
-/// Avoids relying on string formatting by using the public bit accessors.
+/// @brief Helper: derives Pauli label from frame's X/Z bits.
 ///
 /// @param frame Pauli frame to inspect.
 /// @param qubit Coordinate whose X/Z bits are read.
@@ -47,9 +44,9 @@ static char TestPauliFrameGetPauliAt(const PauliFrame& frame, const QubitCoordin
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Toggle a requested Pauli into an initially identity frame entry.
+/// @brief Toggles a requested Pauli into an initially identity frame entry.
 ///
-/// Applies X/Z to produce the requested letter from I.
+/// Uses ToggleX, ToggleY or ToggleZ to produce the requested letter from I.
 ///
 /// @param frame Pauli frame modified in place.
 /// @param qubitID Integer qubit coordinate used for the target frame entry.
@@ -71,12 +68,12 @@ static void TestPauliFrameSetPauli(PauliFrame& frame, std::uint64_t qubitID, cha
       frame.ToggleY({QubitCoordinates{q}});
       break;
     default:
-      FAIL() << "Unsupported pauli in SetPauli: " << pauli;
+      FAIL() << "Unsupported Pauli in TestPauliFrameSetPauli: " << pauli;
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @test Construction initializes with requested number of qubits.
+/// @brief Construction initializes with requested number of qubits.
 ///
 /// Verifies: default ctor uses 1 qubit; explicit ctor uses N; and `GetNumQubits`
 /// returns the expected values.
@@ -90,7 +87,7 @@ TEST(PauliFrame, ConstructionAndCount) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @test Coordinate mapping via public API grows storage and targets correctly.
+/// @brief Coordinate mapping via public application programming interface (API) grows storage and targets correctly.
 ///
 /// Verifies: applying operations using `QubitCoordinates` maps coordinates to
 /// internal IDs implicitly and grows storage when new coordinates appear. Also
@@ -128,7 +125,24 @@ TEST(PauliFrame, CoordinateMappingAndGrowth) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @test Single-qubit operations map Pauli letters as expected.
+/// @brief Checks that one new coordinate grows a full frame by exactly one qubit.
+///
+/// Verifies: filling a ten-qubit frame assigns IDs in order without growth, and the next new coordinate receives
+/// the next ID and grows the frame to eleven qubits, the size proportional growth would overshoot.
+////////////////////////////////////////////////////////////
+TEST(PauliFrame, NewCoordinateGrowsFullFrameByOneQubit) {
+  constexpr std::uint16_t FULL_FRAME_QUBITS = 10;
+  PauliFrame frame(FULL_FRAME_QUBITS);
+  for (std::uint16_t q = 0; q < FULL_FRAME_QUBITS; ++q) {
+    EXPECT_EQ(frame.GetQubitID(QubitCoordinates{q}), q);
+  }
+  EXPECT_EQ(frame.GetNumQubits(), FULL_FRAME_QUBITS);
+  EXPECT_EQ(frame.GetQubitID(QubitCoordinates{FULL_FRAME_QUBITS}), FULL_FRAME_QUBITS);
+  EXPECT_EQ(frame.GetNumQubits(), FULL_FRAME_QUBITS + 1U);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Single-qubit operations map Pauli letters as expected.
 ///
 /// Verifies: representative gates (X, Z, Y via composition, H, S, St,
 /// SqrtX/SqrtXt) produce correct bit transforms reflected in letters.
@@ -168,7 +182,7 @@ TEST(PauliFrame, SingleQubitOpsBasic) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @test Single-qubit inverse pairs restore the original frame letters.
+/// @brief Single-qubit inverse pairs restore the original frame letters.
 ///
 /// Verifies: op followed by its inverse (from INVERSE_CLIFFORD_OPERATIONS)
 /// returns the frame letters to initial setting over inputs I, X, Y, Z.
@@ -196,7 +210,7 @@ TEST(PauliFrame, SingleQubitInversePairs) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @test Two-qubit operations basic action checks.
+/// @brief Two-qubit operations basic action checks.
 ///
 /// Verifies: CNOT toggles X on target when X is on control; Z on target
 /// toggles Z on control. CZ/CY/XCY and SWAP behave consistently on letters.
@@ -277,7 +291,7 @@ TEST(PauliFrame, TwoQubitOpsBasic) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @test ApplyInstructionCycle with coordinate mapping.
+/// @brief ApplyInstructionCycle with coordinate mapping.
 ///
 /// Verifies: Applying a cycle using `QubitCoordinates` triggers coordinate→ID
 /// mapping and performs the requested operations.
@@ -293,7 +307,7 @@ TEST(PauliFrame, ApplyInstructionCycleCoordinates) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @test RGHZ3 templated GHZ preparation on PauliFrame coordinates.
+/// @brief RGHZ3 templated Greenberger-Horne-Zeilinger (GHZ) preparation on PauliFrame coordinates.
 ////////////////////////////////////////////////////////////
 TEST(PauliFrame, Rghz3SingleGroup) {
   PauliFrame f(3);
@@ -301,7 +315,7 @@ TEST(PauliFrame, Rghz3SingleGroup) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @test RGHZ3 on two disjoint three-qubit groups.
+/// @brief RGHZ3 on two disjoint three-qubit groups.
 ////////////////////////////////////////////////////////////
 TEST(PauliFrame, Rghz3TwoGroups) {
   PauliFrame f(6);

@@ -16,6 +16,21 @@
 
 #include <algorithm>
 
+////////////////////////////////////////////////////////////
+/// @brief Minimum rejection acceptance given to direct-simulation experiments, which do not use rejection sampling.
+////////////////////////////////////////////////////////////
+static constexpr double DIRECT_SIMULATION_MINIMUM_REJECTION_ACCEPTANCE = 0.85;
+
+////////////////////////////////////////////////////////////
+/// @brief Lower fault-count bound given to direct-simulation experiments, which do not stratify by fault count.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t DIRECT_SIMULATION_MINIMUM_FAULT_COUNT = 1;
+
+////////////////////////////////////////////////////////////
+/// @brief Upper fault-count bound given to direct-simulation experiments, which do not stratify by fault count.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t DIRECT_SIMULATION_MAXIMUM_FAULT_COUNT = 100;
+
 void FaultSimulation(
     const std::string& circuitName,
     const std::string& encodingScheme,
@@ -129,11 +144,11 @@ void DirectSimulation(
       simulatorIdentifier,
       false,
       false,
-      0.85,
+      DIRECT_SIMULATION_MINIMUM_REJECTION_ACCEPTANCE,
       false,
       false,
-      1,
-      100,
+      DIRECT_SIMULATION_MINIMUM_FAULT_COUNT,
+      DIRECT_SIMULATION_MAXIMUM_FAULT_COUNT,
       confidenceLevel,
       noisePlacement,
       decompositionApproximationTolerance);

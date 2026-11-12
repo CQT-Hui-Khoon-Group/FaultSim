@@ -47,23 +47,27 @@ class Phenomenological : public LocalizationBase {
     ////////////////////////////////////////////////////////////
     /// @brief Initializes the Phenomenological localization strategy.
     ///
-    /// Builds candidate locations across the encoded layout, but retains encoded
-    /// locations only when their absolute cycle index is zero.
+    /// Builds locations only for absolute cycle zero, the first subcircuit cycle of the first
+    /// instruction cycle that has any: its active operations, then idle locations for every
+    /// encoded qubit not active in it. Later encoded cycles receive no locations.
     ///
     /// @param encoding The Encoding object representing the circuit layout.
     /// @param noise The noise configuration and channel registry used within the localization.
+    /// @throws std::invalid_argument If @p noise does not hold exactly one channel.
+    /// @throws std::runtime_error If the encoded circuit is empty.
     ////////////////////////////////////////////////////////////
     void Initialize(const Encoding& encoding, const Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Determines if an operation is noisy based on the localization scheme.
+    /// @brief Reports whether an operation receives noise under phenomenological localization.
     ///
-    /// This function checks if a given operation is considered noisy
-    /// according to the specific localization scheme.
+    /// An encoded operation is noisy only in absolute cycle zero. A logical operation is noisy unless it is a
+    /// measurement or a reset (operation type starting with @c M or @c R). Any other level is noisy.
     ///
     /// @param circuitLocation The circuit location of the operation.
     /// @param operationLevel The level of the operation (Logical or Encoded).
-    /// @return True if the phenomenological localization marks the operation noisy.
+    /// @return True for an encoded operation in cycle zero or a logical gate; false for later encoded cycles and
+    ///         for logical measurements and resets.
     ////////////////////////////////////////////////////////////
     bool IsNoisyOperation(const CircuitLocation circuitLocation, const std::string& operationLevel = "Encoded")
         const override;

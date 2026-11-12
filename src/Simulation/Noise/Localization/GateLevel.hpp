@@ -21,7 +21,7 @@
 /// @brief Implements noise localization at explicit gate locations.
 ///
 /// Preserves per-operation channel arity and optional single- and two-qubit
-/// physical-metric scaling. The optional trailing `SPAM` argument enables
+/// physical-metric scaling. The optional trailing `SPAM` (state preparation and measurement) argument enables
 /// encoded resets and measurements while logical benchmark queries remain
 /// ideal. Explicit body resets and measurements are treated as encoded
 /// operations; this strategy does not infer qubit roles or benchmark boundaries.
@@ -36,7 +36,7 @@ class GateLevel : public LocalizationBase {
     /// `1|<single-qubit multiplier>|<two-qubit multiplier>`. Append `|SPAM`
     /// to enable encoded reset and measurement noise, disabled by default.
     /// These operations use the ordinary single-qubit physical-metric multiplier;
-    /// existing placement rules put noise after resets and before measurements.
+    /// Noise::ResolveNoisePlacement puts noise after resets and before measurements.
     ///
     /// @param localizationArgs Parsed localization argument string.
     ////////////////////////////////////////////////////////////
@@ -65,6 +65,8 @@ class GateLevel : public LocalizationBase {
     ///
     /// @param encoding The Encoding object representing the circuit layout.
     /// @param noise The noise configuration and channel registry used within the localization.
+    /// @throws std::invalid_argument If @p noise does not hold exactly one channel.
+    /// @throws std::runtime_error If the encoded circuit is empty.
     ////////////////////////////////////////////////////////////
     void Initialize(const Encoding& encoding, const Noise& noise) override;
 
@@ -93,7 +95,8 @@ class GateLevel : public LocalizationBase {
 
   private:
     ////////////////////////////////////////////////////////////
-    /// @brief Enables noise on encoded resets and measurements, excluding logical benchmark SPAM.
+    /// @brief Enables noise on encoded resets and measurements, excluding logical benchmark state preparation and
+    ///        measurement (SPAM).
     ////////////////////////////////////////////////////////////
     bool includeSPAM = false;
 };

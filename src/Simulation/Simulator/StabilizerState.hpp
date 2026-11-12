@@ -2,11 +2,8 @@
 /// @file StabilizerState.hpp
 /// @brief Quantum state representation and stabilizer formalism implementation for quantum simulation.
 ///
-/// This file contains the definition of the StabilizerState class, which implements quantum
-/// state representation using the stabilizer formalism for efficient quantum simulation.
-/// The class implements Clifford group operations, measurement
-/// operations, and quantum state manipulation, enabling scalable simulation of quantum
-/// circuits and error correction protocols within the FaultSim framework.
+/// Declares StabilizerState, the Stim tableau backend for Clifford gates, Pauli measurements, resets,
+/// sampled faults and optional symbolic outcome analysis.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -15,14 +12,11 @@
 #ifndef STABILIZER_STATE_HPP
 #define STABILIZER_STATE_HPP
 
-#include <Simulation/Logging/Logging.hpp>
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 #include <Simulation/Simulator/SimulatorBase.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
-#include <chrono>
 #include <cstdint>
-#include <functional>
 #include <iostream>
 #include <random>
 #include <sstream>
@@ -31,9 +25,7 @@
 #include <stim/mem/simd_word.h>
 #include <stim/simulators/tableau_simulator.h>
 #include <string>
-#include <thread>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 class Noise;
@@ -41,8 +33,8 @@ class Noise;
 ////////////////////////////////////////////////////////////
 /// @brief Stim tableau simulator type used throughout `StabilizerState`.
 ///
-/// Fixed to `stim::MAX_BITWORD_WIDTH` so the Clifford backend matches Stim's default SIMD
-/// word size. All gates, measurements, and resets are applied through this type.
+/// Fixed to `stim::MAX_BITWORD_WIDTH` so the Clifford backend matches Stim's default single-instruction,
+/// multiple-data (SIMD) word size. All gates, measurements, and resets are applied through this type.
 ////////////////////////////////////////////////////////////
 using StimTableauSimulator = stim::TableauSimulator<stim::MAX_BITWORD_WIDTH>;
 
@@ -70,12 +62,13 @@ class StabilizerState : public SimulatorBase {
     /// @brief Constructs an n-qubit stabilizer state.
     ///
     /// @param numQubits Number of qubits in the quantum state.
-    /// @param rng Random number generator (defaults to seeded with random_device).
+    /// @param rng Engine drawn twice to form the 64-bit seed of Stim's measurement engine; it is not retained.
+    ///        Defaults to an engine seeded from `std::random_device`.
     ////////////////////////////////////////////////////////////
     StabilizerState(uint64_t numQubits = 1, std::mt19937 rng = std::mt19937(std::random_device{}()));
 
     ////////////////////////////////////////////////////////////
-    /// @brief Copy constructor: duplicates the state, bookkeeping, and current RNG state.
+    /// @brief Copy constructor: duplicates the state, bookkeeping, and Stim's current measurement-engine state.
     ///
     /// The copied engine is independent but begins at the same point in its stream. Call
     /// @c ReseedMeasurementRNG when the copy represents a statistically independent trial.
@@ -92,7 +85,10 @@ class StabilizerState : public SimulatorBase {
     std::unique_ptr<SimulatorBase> Clone() const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Reseeds both FaultSim and Stim measurement-randomness engines.
+    /// @brief Reseeds Stim's measurement engine with the resolved 64-bit seed.
+    ///
+    /// The seed is resolved by @c ReseedRandomEngine on a local engine: an explicit seed is used as given, and an
+    /// omitted one is drawn from `std::random_device`.
     ///
     /// @param seed Optional explicit seed; omit it to use fresh entropy.
     ////////////////////////////////////////////////////////////
@@ -111,6 +107,7 @@ class StabilizerState : public SimulatorBase {
     /// Existing measurement sessions must be closed before changing analysis mode.
     ///
     /// @param enabled Whether to enable symbolic outcome analysis.
+    /// @throws std::logic_error If a conditioned-measurement or postselection session is active.
     ////////////////////////////////////////////////////////////
     void EnableOutcomeAnalysis(bool enabled = true);
 
@@ -133,6 +130,7 @@ class StabilizerState : public SimulatorBase {
     ///
     /// @param qubit Physical qubit coordinates.
     /// @return Latest symbolic measurement outcome for the physical qubit.
+    /// @throws std::logic_error If outcome analysis is disabled.
     ////////////////////////////////////////////////////////////
     const AffineBit& SymbolicOutcome(const QubitCoordinates& qubit) const;
 
@@ -142,6 +140,7 @@ class StabilizerState : public SimulatorBase {
     /// @param cycle Recorded measurement cycle.
     /// @param qubit Physical qubit coordinates.
     /// @return Symbolic outcome registered for the specified cycle and qubit.
+    /// @throws std::logic_error If outcome analysis is disabled.
     ////////////////////////////////////////////////////////////
     const AffineBit& RegisteredSymbolicOutcome(std::uint64_t cycle, const QubitCoordinates& qubit) const;
 
@@ -159,18 +158,20 @@ class StabilizerState : public SimulatorBase {
     ///
     /// Call for every prescribed correction, including positive reference outcomes.
     ///
-    /// @param pauli Pauli operator whose symbolic action or expectation is requested.
+    /// @param pauli Prescribed Pauli correction on registered coordinates.
     /// @param difference Symbolic condition controlling application of the Pauli correction.
+    /// @throws std::logic_error If outcome analysis is disabled.
     ////////////////////////////////////////////////////////////
     void TrackPauliCorrection(const PauliOperator& pauli, const AffineBit& difference);
 
     ////////////////////////////////////////////////////////////
     /// @brief Signed Pauli expectation marginalized over accepted measurement histories.
     ///
-    /// Does not measure, change the reference RNG, or modify acceptance constraints.
+    /// Does not measure, change the reference random number generator (RNG), or modify acceptance constraints.
     ///
     /// @param pauli Pauli operator whose symbolic action or expectation is requested.
     /// @return Pauli expectation conditioned on the accepted symbolic constraints.
+    /// @throws std::logic_error If outcome analysis is disabled or no measurement history is accepted.
     ////////////////////////////////////////////////////////////
     double ConditionalPauliExpectation(const PauliOperator& pauli) const;
 
@@ -186,7 +187,7 @@ class StabilizerState : public SimulatorBase {
     std::vector<PauliOperator> GetStabilizerGenerators(const std::set<QubitCoordinates>& qubits = {}) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Conjugate Pauli operators through a Clifford circuit layout.
+    /// @brief Conjugates Pauli operators through a Clifford circuit layout.
     ///
     /// Builds a scratch stabilizer state, evolves it forward by @p circuitLayout, then
     /// conjugates each input Pauli by the resulting Clifford tableau.
@@ -205,7 +206,7 @@ class StabilizerState : public SimulatorBase {
         bool useInverseConjugation = false);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Conjugate Pauli operators by this state's evolved Clifford tableau.
+    /// @brief Conjugates Pauli operators by this state's evolved Clifford tableau.
     ///
     /// Call after evolving a Clifford-only circuit. Uses the same convention as
     /// `ConjugatePauliOperators` for @p useInverseConjugation.
@@ -232,7 +233,7 @@ class StabilizerState : public SimulatorBase {
         override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Evolve the quantum state according to backend-wide simulator interface.
+    /// @brief Evolves the quantum state according to the backend-wide simulator interface.
     ///
     /// @param instructionCycleCircuits The set of circuit layouts to evolve together.
     /// @param faultConfiguration The fault configuration to evolve the state according to.
@@ -259,29 +260,37 @@ class StabilizerState : public SimulatorBase {
         const Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply a template instruction cycle to the state.
+    /// @brief Applies one sampled stabilizer-channel operation at a fault location.
     ///
-    /// @param circuitLocation The circuit location to apply the template instruction cycle to.
-    /// @param operation The operation to apply the corresponding circuit layout for.
+    /// Looks up the stabilizer-channel circuit layout for @p operation at the location's arity (one or two
+    /// qubits), maps each template qubit index to the location's qubit coordinates in order, and applies the
+    /// template's instruction cycles. Unregistered coordinates are registered; template measurement outcomes are
+    /// discarded and the cycle index is not advanced.
+    ///
+    /// @param circuitLocation Fault location whose qubits receive the template.
+    /// @param operation Stabilizer-channel operation label, such as a Pauli, Clifford or reset label.
+    /// @throws std::out_of_range If @p operation has no template at the location's arity.
+    /// @throws std::invalid_argument If registering a coordinate would exceed the state's qubit count; that
+    ///         coordinate is left unregistered.
     ////////////////////////////////////////////////////////////
     void ApplyTemplateInstructionCycles(const CircuitLocation& circuitLocation, const std::string& operation);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply the Hadamard (H) gate to the specified qubits in the state.
+    /// @brief Applies the Hadamard (H) gate to the specified qubits in the state.
     ///
     /// @param qubits Vector of qubit labels (indices) to apply the H gate on.
     ////////////////////////////////////////////////////////////
     void H(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply the S-Phase (S) gate to the specified qubits in the state.
+    /// @brief Applies the S-Phase (S) gate to the specified qubits in the state.
     ///
     /// @param qubits Vector of qubit labels (indices) to apply the S gate on.
     ////////////////////////////////////////////////////////////
     void S(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply the Controlled NOT (CNOT) gate to the specified control and target qubits in the state.
+    /// @brief Applies the controlled-NOT (CNOT) gate to the specified control and target qubits in the state.
     ///
     /// @param controlTargets Vector containing control/target indices in pairs; every two entries are treated as a
     ///        control-target pair.
@@ -289,35 +298,35 @@ class StabilizerState : public SimulatorBase {
     void CNOT(const std::vector<std::uint64_t>& controlTargets) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply the SWAP gate to the specified qubits in the state.
+    /// @brief Applies the SWAP gate to the specified qubits in the state.
     ///
     /// @param qubits Vector of qubit labels (indices) to apply the SWAP gate on.
     ////////////////////////////////////////////////////////////
     void SWAP(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply the Pauli-Z (Z) gate to the specified qubits in the state.
+    /// @brief Applies the Pauli-Z (Z) gate to the specified qubits in the state.
     ///
     /// @param qubits Vector of qubit labels (indices) to apply the Z gate on.
     ////////////////////////////////////////////////////////////
     void Z(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply the Pauli-X (X) gate to the specified qubits in the state.
+    /// @brief Applies the Pauli-X (X) gate to the specified qubits in the state.
     ///
     /// @param qubits Vector of qubit labels (indices) to apply the X gate on.
     ////////////////////////////////////////////////////////////
     void X(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply the Pauli-Y (Y) gate to the specified qubits in the state.
+    /// @brief Applies the Pauli-Y (Y) gate to the specified qubits in the state.
     ///
     /// @param qubits Vector of qubit labels (indices) to apply the Y gate on.
     ////////////////////////////////////////////////////////////
     void Y(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Perform a Z measurement on the specified qubits in the state.
+    /// @brief Performs a Z measurement on the specified qubits in the state.
     ///
     /// @param qubits Vector of qubit labels (indices) to measure.
     /// @return Outcomes in FaultSim convention (`+/-1` deterministic, `+/-2` random).
@@ -325,7 +334,7 @@ class StabilizerState : public SimulatorBase {
     std::vector<std::int8_t> MZ(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Perform an X measurement on the specified qubits in the state.
+    /// @brief Performs an X measurement on the specified qubits in the state.
     ///
     /// @param qubits Vector of qubit labels (indices) to measure.
     /// @return Outcomes in FaultSim convention (`+/-1` deterministic, `+/-2` random).
@@ -333,7 +342,7 @@ class StabilizerState : public SimulatorBase {
     std::vector<std::int8_t> MX(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Perform a Y measurement on the specified qubits in the state.
+    /// @brief Performs a Y measurement on the specified qubits in the state.
     ///
     /// @param qubits Vector of qubit labels (indices) to measure.
     /// @return Outcomes in FaultSim convention (`+/-1` deterministic, `+/-2` random).
@@ -341,7 +350,7 @@ class StabilizerState : public SimulatorBase {
     std::vector<std::int8_t> MY(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Non-demolition Pauli eigenvalue probe via Stim peek APIs.
+    /// @brief Non-demolition Pauli eigenvalue probe via the Stim peek functions.
     ///
     /// @param pauli Pauli on registered coordinates; the stored sign is ignored.
     /// @return @c +1, @c -1, or @c 0 (random), cast to double.
@@ -349,206 +358,203 @@ class StabilizerState : public SimulatorBase {
     double PeekPauliExpectation(const PauliOperator& pauli) const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply the RZ gate (+Z reset) to the specified qubits in the state.
+    /// @brief Applies the RZ gate (+Z reset) to the specified qubits in the state.
     ///
     /// @param qubits Vector of qubit labels (indices) to apply the RZ operation on.
     ////////////////////////////////////////////////////////////
     void RZ(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply the RX gate (+X reset) to the specified qubits in the state.
+    /// @brief Applies the RX gate (+X reset) to the specified qubits in the state.
     ///
     /// @param qubits Vector of qubit labels (indices) to apply the RX operation on.
     ////////////////////////////////////////////////////////////
     void RX(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply the RY gate (+Y reset) to the specified qubits in the state.
+    /// @brief Applies the RY gate (+Y reset) to the specified qubits in the state.
     ///
     /// @param qubits Vector of qubit labels (indices) to apply the RY operation on.
     ////////////////////////////////////////////////////////////
     void RY(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply the inverse S-Phase (St) gate to the specified qubits in the state.
+    /// @brief Applies the inverse S-Phase (St) gate to the specified qubits in the state.
     ///
     /// @param qubits Vector of qubit labels (indices) to apply the St gate on.
     ////////////////////////////////////////////////////////////
     void St(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply the square-root X operator to the specified qubits in the state.
+    /// @brief Applies the square-root X operator to the specified qubits in the state.
     ///
     /// @param qubits Vector of qubit labels (indices) to apply the SqrtX gate on.
     ////////////////////////////////////////////////////////////
     void SqrtX(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply the inverse square-root X operator to the specified qubits in the state.
+    /// @brief Applies the inverse square-root X operator to the specified qubits in the state.
     ///
     /// @param qubits Vector of qubit labels (indices) to apply the SqrtXt gate on.
     ////////////////////////////////////////////////////////////
     void SqrtXt(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply controlled-Z (CZ) via native Stim gate.
+    /// @brief Applies controlled-Z (CZ) via native Stim gate.
     ///
     /// @param controlTargets Control-target pairs (even-length qubit list).
     ////////////////////////////////////////////////////////////
     void CZ(const std::vector<std::uint64_t>& controlTargets) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply controlled-Y (CY) via native Stim gate.
+    /// @brief Applies controlled-Y (CY) via native Stim gate.
     ///
     /// @param controlTargets Control-target pairs (even-length qubit list).
     ////////////////////////////////////////////////////////////
     void CY(const std::vector<std::uint64_t>& controlTargets) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply X-controlled-Y (XCY) via native Stim gate.
+    /// @brief Applies X-controlled-Y (XCY) via native Stim gate.
     ///
     /// @param controlTargets Control-target pairs (even-length qubit list).
     ////////////////////////////////////////////////////////////
     void XCY(const std::vector<std::uint64_t>& controlTargets) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply the V Clifford gate via native Stim @c C_ZNYX.
+    /// @brief Applies the V Clifford gate via native Stim @c C_ZNYX.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void V(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply the W Clifford gate via native Stim @c C_XNYZ.
+    /// @brief Applies the W Clifford gate via native Stim @c C_XNYZ.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void W(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply VX via native Stim @c C_ZYX.
+    /// @brief Applies VX via native Stim @c C_ZYX.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void VX(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply VY via native Stim @c C_ZYNX.
+    /// @brief Applies VY via native Stim @c C_ZYNX.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void VY(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply VZ via native Stim @c C_NZYX.
+    /// @brief Applies VZ via native Stim @c C_NZYX.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void VZ(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply WX via native Stim @c C_NXYZ.
+    /// @brief Applies WX via native Stim @c C_NXYZ.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void WX(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply WY via native Stim @c C_XYNZ.
+    /// @brief Applies WY via native Stim @c C_XYNZ.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void WY(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply WZ via native Stim @c C_XYZ.
+    /// @brief Applies WZ via native Stim @c C_XYZ.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void WZ(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply HX via native Stim @c SQRT_Y_DAG.
+    /// @brief Applies HX via native Stim @c SQRT_Y_DAG.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void HX(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply HY via native Stim @c H_NXZ.
+    /// @brief Applies HY via native Stim @c H_NXZ.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void HY(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply HZ via native Stim @c SQRT_Y.
+    /// @brief Applies HZ via native Stim @c SQRT_Y.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void HZ(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply HV via native Stim @c SQRT_X_DAG.
+    /// @brief Applies HV via native Stim @c SQRT_X_DAG.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void HV(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply HVX via native Stim @c SQRT_X.
+    /// @brief Applies HVX via native Stim @c SQRT_X.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void HVX(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply HVY via native Stim @c H_NYZ.
+    /// @brief Applies HVY via native Stim @c H_NYZ.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void HVY(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply HVZ via native Stim @c H_YZ.
+    /// @brief Applies HVZ via native Stim @c H_YZ.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void HVZ(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply HW via native Stim @c S.
+    /// @brief Applies HW via native Stim @c S.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void HW(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply HWX via native Stim @c H_XY.
+    /// @brief Applies HWX via native Stim @c H_XY.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void HWX(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply HWY via native Stim @c H_NXY.
+    /// @brief Applies HWY via native Stim @c H_NXY.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void HWY(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Apply HWZ via native Stim @c S_DAG.
+    /// @brief Applies HWZ via native Stim @c S_DAG.
     ///
     /// @param qubits Qubit indices.
     ////////////////////////////////////////////////////////////
     void HWZ(const std::vector<std::uint64_t>& qubits) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Adds additional qubits to the Stim tableau state.
-    ///
-    /// This method is used to add additional qubits to the state. It expands the tableau and adds the new qubits to the
-    /// state.
+    /// @brief Appends qubits to the Stim tableau and, when enabled, to outcome analysis.
     ///
     /// @param additionalQubits Number of additional qubits to add.
     ////////////////////////////////////////////////////////////
@@ -558,15 +564,14 @@ class StabilizerState : public SimulatorBase {
     using SimulatorBase::AddQubits;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Overloaded stream insertion operator for
-    ///        printing the stabilizer tableau.
+    /// @brief Overloaded stream insertion operator for printing the stabilizer tableau.
+    ///
+    /// Streams the result of `operator std::string()` (Aaronson-style tableau grid; one
+    /// `inv_state.inverse()` per conversion).
     ///
     /// @param os The output stream (e.g., std::cout).
     /// @param stab The `StabilizerState` object to print.
     /// @return Reference to the output stream to support chaining.
-    ///
-    /// Implemented as streaming the result of `operator std::string()` (Aaronson-style
-    /// tableau grid; one `inv_state.inverse()` per conversion).
     ////////////////////////////////////////////////////////////
     friend std::ostream& operator<<(std::ostream& os, const StabilizerState& stab);
 
@@ -636,23 +641,11 @@ class StabilizerState : public SimulatorBase {
         std::unordered_map<std::uint64_t, std::int8_t>& measurements) override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Random number generator kept for API compatibility.
-    ///
-    /// Stim uses a derived `mt19937_64` internally for tableau measurements.
-    ////////////////////////////////////////////////////////////
-    mutable std::mt19937 rng;
-
-    ////////////////////////////////////////////////////////////
     /// @brief Stim `TableauSimulator` holding the Clifford state.
     ///
     /// All unitary and Clifford operations update this object.
     ////////////////////////////////////////////////////////////
     StimTableauSimulator state;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Number of noisy evolution cycles applied so far.
-    ////////////////////////////////////////////////////////////
-    std::uint64_t noisyCycleIndex = 0;
 
     ////////////////////////////////////////////////////////////
     /// @brief Applies a single-qubit gate or reset using one Stim instruction.
@@ -669,7 +662,8 @@ class StabilizerState : public SimulatorBase {
     /// Nonunitary gates must instead use explicit measurement/reset tracking.
     ///
     /// @param gate Clifford gate applied to the symbolic Pauli frame.
-    /// @param qubits Qubit indices or coordinates in execution order.
+    /// @param qubits Backend qubit identifiers (IDs) in execution order.
+    /// @throws std::logic_error If analysis is enabled and the size of @p qubits is not a multiple of the gate's width.
     ////////////////////////////////////////////////////////////
     void ConjugateOutcomeFrame(stim::GateType gate, const std::vector<std::uint64_t>& qubits);
 
@@ -677,7 +671,7 @@ class StabilizerState : public SimulatorBase {
     /// @brief Measures and resets targets while retaining remote kickback dependencies.
     ///
     /// @param measurement Reset measurement gate defining the prepared basis.
-    /// @param qubits Qubit indices or coordinates in execution order.
+    /// @param qubits Backend qubit IDs in execution order.
     ////////////////////////////////////////////////////////////
     void ApplyAnalyzedReset(stim::GateType measurement, const std::vector<std::uint64_t>& qubits);
 
@@ -686,9 +680,10 @@ class StabilizerState : public SimulatorBase {
     ///
     /// The original backend still executes its unchanged batched native reset. The copy is
     /// used only for enabled diagnostics because native reset instructions discard outcomes.
+    /// It measures in the order the native reset collapses: list order for Z, ascending qubit ID for X and Y.
     ///
     /// @param basis Measurement gate corresponding to the reset basis.
-    /// @param qubits Qubit indices or coordinates in execution order.
+    /// @param qubits Backend qubit IDs in execution order.
     ////////////////////////////////////////////////////////////
     void RecordResetMeasurements(stim::GateType basis, const std::vector<std::uint64_t>& qubits);
 
@@ -711,13 +706,16 @@ class StabilizerState : public SimulatorBase {
     /// Each qubit is collapsed and recorded in list order so entanglement and repeated
     /// targets retain sequential semantics. Ordinary Z batches share one tableau transpose
     /// when collapse is needed; each collapse determines its own random/deterministic status.
-    /// Other unforced measurements use native measurement gates; requested random branches
-    /// use kickback to select the required collapsed state. Conditioned sessions retain
-    /// per-target peeking and branch records through a separate path from ordinary Z batches.
+    /// Other measurements peek each target first. Unforced ones use native measurement gates unless
+    /// outcome analysis is active; requested branches and analyzed measurements use kickback measurements.
+    /// Conditioned sessions and outcome analysis always take this per-target path.
     ///
     /// @param gate Stim measurement gate (@c M, @c MX, or @c MY).
     /// @param qubits Backend qubit indices in circuit order.
     /// @return Outcomes in FaultSim convention (@c +/-1 deterministic, @c +/-2 random).
+    /// @throws std::out_of_range If an ordinary Z batch has a target beyond the register.
+    /// @throws std::invalid_argument If @p gate is not @c M, @c MX or @c MY.
+    /// @throws std::logic_error If a requested outcome differs from a deterministic measurement result.
     ////////////////////////////////////////////////////////////
     std::vector<std::int8_t> ApplyStimMeasurement(stim::GateType gate, const std::vector<std::uint64_t>& qubits);
 
@@ -726,6 +724,8 @@ class StabilizerState : public SimulatorBase {
     ///
     /// @param pauli Signed Pauli on registered `QubitCoordinates`.
     /// @return Stim Pauli string over `GetNumQubits()` indices.
+    /// @throws std::invalid_argument If a coordinate is unregistered or beyond the register, or a Pauli letter is not
+    ///         I, X, Y or Z.
     ////////////////////////////////////////////////////////////
     StimPauliString ToStimPauliString(const PauliOperator& pauli) const;
 
@@ -734,6 +734,7 @@ class StabilizerState : public SimulatorBase {
     ///
     /// @param pauliString Stim Pauli on backend qubit indices.
     /// @return Signed Pauli on registered coordinates (identity factors omitted).
+    /// @throws std::invalid_argument If the Pauli acts on a backend index with no registered coordinate.
     ////////////////////////////////////////////////////////////
     PauliOperator FromStimPauliString(const StimPauliString& pauliString) const;
 };

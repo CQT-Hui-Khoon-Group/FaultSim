@@ -1,6 +1,6 @@
 # ////////////////////////////////////////////////////////////
 # @file Gnuplot.cmake
-# @brief Builds the private Cairo renderer with shared lossless PNG serialization.
+# @brief Builds the private Cairo renderer with shared lossless Portable Network Graphics (PNG) serialization.
 #
 # Fetches the pinned GNUplot source and builds its noninteractive Cairo terminals
 # with the project's PNG writer. The executable stays in the build tree and is
@@ -32,7 +32,8 @@ ExternalProject_Add(FaultSimGnuplot
   BUILD_BYPRODUCTS "${FAULTSIM_GNUPLOT}"
   LOG_CONFIGURE TRUE LOG_BUILD TRUE)
 ExternalProject_Add_StepDependencies(FaultSimGnuplot patch
-  "${CMAKE_CURRENT_LIST_DIR}/FastPng.h" "${CMAKE_CURRENT_LIST_DIR}/FastPng.cpp" "${CMAKE_CURRENT_LIST_DIR}/PatchGnuplot.cmake")
+  "${CMAKE_CURRENT_LIST_DIR}/FastPng.h" "${CMAKE_CURRENT_LIST_DIR}/FastPng.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/PatchGnuplot.cmake")
 add_dependencies(FaultSimLib FaultSimGnuplot)
 set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/Simulation/Utility/Process.cpp"
   APPEND PROPERTY COMPILE_DEFINITIONS FAULTSIM_GNUPLOT="${FAULTSIM_GNUPLOT}")

@@ -51,6 +51,16 @@ inline const std::array<std::string, 4> CIRCUIT_SUBMODULES = {
 ///
 /// This class wraps a unique pointer to an abstract `CircuitBase` implementation and
 /// dispatches simulation logic through that polymorphic interface.
+///
+/// A new circuit is registered in this file and Circuit.cpp:
+/// - its header include and its name in CIRCUIT_SUBMODULES;
+/// - a branch in the constructor and in ConstructCircuitIdentifier;
+/// - branches in GetComponentCircuitConfigurations, GetLogicalQubitAndGateCount, AggregateData, HasSPAMErrors and
+///   ComponentsShareCircuitBody, which throw for an unlisted type. A branch calls the implementation's static function
+///   of the same name, except BellPair's AggregateData and ComponentsShareCircuitBody branches, which Circuit.cpp
+///   writes inline because a Bell pair has a single component;
+/// - a branch in GetRelevantCircuitInfo when the circuit supports the QubitCount or Depth sweep attribute; that
+///   function throws for every type but Random.
 ////////////////////////////////////////////////////////////
 class Circuit {
   public:
@@ -69,7 +79,7 @@ class Circuit {
     /// @param simulatorIdentifier Registered quantum-simulator backend identifier.
     /// @param quickSimulation Enables optimization heuristics if true.
     /// @param noisePlacement Placement used for ordinary noisy operations.
-    /// @param decompositionApproximationTolerance Relative PTM allowance for
+    /// @param decompositionApproximationTolerance Relative Pauli transfer matrix (PTM) allowance for
     ///        stabilizer-channel quasi-distribution approximation.
     /// @throws std::invalid_argument If the specified circuit type is not implemented or not integrated.
     ////////////////////////////////////////////////////////////
@@ -82,7 +92,7 @@ class Circuit {
         const std::vector<std::string>& decoderNames,
         const std::string& simulatorIdentifier = "StabilizerState",
         const bool quickSimulation = false,
-        NoisePlacement noisePlacement = NoisePlacement::after,
+        NoisePlacement noisePlacement = NoisePlacement::AFTER,
         double decompositionApproximationTolerance = 0.0);
 
     ////////////////////////////////////////////////////////////
@@ -119,17 +129,19 @@ class Circuit {
     ///
     /// @param circuitConfig Full concrete circuit configuration.
     /// @return Pair whose first value is logical qubit count and second value is nonidentity gate count.
+    /// @throws std::invalid_argument If the circuit type is unknown.
     ////////////////////////////////////////////////////////////
     static std::pair<std::size_t, std::size_t> GetLogicalQubitAndGateCount(const std::string& circuitConfig);
 
     ////////////////////////////////////////////////////////////
-    /// @brief True if logical state-preparation and/or measurement (SPAM) is localized as noisy for this component.
+    /// @brief True if this component has noisy logical state preparation and measurement (SPAM) sites.
     ///
     /// Delegates the logical preparation/measurement-site test to the registered circuit type.
     ///
     /// @param componentCircuitConfig Full component circuit identifier.
     /// @param noise Noise model providing localization.
     /// @return True if the component's logical preparation or measurement sites are noisy.
+    /// @throws std::invalid_argument If the circuit type is unknown.
     ////////////////////////////////////////////////////////////
     static bool HasSPAMErrors(const std::string& componentCircuitConfig, Noise& noise);
 
@@ -142,6 +154,7 @@ class Circuit {
     /// @param circuitConfig Full circuit configuration string (same form as `ResolveCompositeCircuitConfigurations`).
     /// @param noise Noise model (passed through for a uniform signature; use depends on the implementation).
     /// @return Whether `ResolveCompositeCircuitConfigurations` may keep the composite intact after SPAM checks pass.
+    /// @throws std::invalid_argument If the circuit type is unknown.
     ////////////////////////////////////////////////////////////
     static bool ComponentsShareCircuitBody(const std::string& circuitConfig, Noise& noise);
 
@@ -156,8 +169,6 @@ class Circuit {
     ///
     /// @param circuitConfig The user-requested circuit configuration.
     /// @param noise Configured noise model (same instance as used for compatibility checks in `Main`).
-    /// @note Merge-vs-split after SPAM is decided only by `Circuit::ComponentsShareCircuitBody` dispatching to the
-    ///       concrete circuit type (see per-type `ComponentsShareCircuitBody` implementations).
     /// @return A vector of circuit configurations to simulate explicitly.
     ////////////////////////////////////////////////////////////
     static std::vector<std::string> ResolveCompositeCircuitConfigurations(
@@ -169,7 +180,7 @@ class Circuit {
     ///
     /// Delegates raw or fitted component results and uncertainty-column indices to
     /// the circuit type's aggregation implementation. Its weighting and uncertainty
-    /// rules apply; this facade does not average values or CI endpoints itself.
+    /// rules apply; this facade does not average values or confidence-interval (CI) endpoints itself.
     /// BellPair requires its single canonical component and returns the matrix unchanged;
     /// uncertainty-conversion arguments are unused.
     ///
@@ -180,6 +191,9 @@ class Circuit {
     /// @param confidenceLevel Confidence level used for CI/variance conversion.
     /// @param componentCovariances Optional joint memory-component covariance at each x-value.
     /// @param componentDraws Optional resampled memory-component estimates at each x-value.
+    /// @param jointlySimulated Whether the memory components were simulated together, as when
+    ///        `ResolveCompositeCircuitConfigurations` keeps the composite whole; Memory::AggregateData() then pairs
+    ///        @p componentDraws by rank.
     /// @return A matrix (vector of vectors) representing the aggregated data.
     /// @throws std::invalid_argument If the circuit type is unknown for aggregation, or BellPair
     ///         is supplied anything other than its single matching component.
@@ -190,20 +204,23 @@ class Circuit {
         std::tuple<int, int, int> uncertaintyColumns = std::tuple<int, int, int>{-1, -1, -1},
         double confidenceLevel = 95.0,
         const ComponentCovariances* componentCovariances = nullptr,
-        const ComponentDraws* componentDraws = nullptr);
+        const ComponentDraws* componentDraws = nullptr,
+        bool jointlySimulated = false);
 
     ////////////////////////////////////////////////////////////
     /// @brief Extracts and formats sweep-factor information for circuit layouts.
     ///
-    /// Given a set of circuit layouts and a sweep-factor attribute (e.g., "QubitCount"),
-    /// this function constructs a formatted attribute label and a nested map describing
-    /// the relationship between circuit types and their relevant subtypes/components.
-    /// Used for organizing data and labeling plots in multi-factor visualizations.
+    /// Given a set of circuit layouts and a sweep-factor attribute, this function constructs a
+    /// formatted attribute label and a nested map describing the relationship between circuit
+    /// types and their relevant subtypes/components. Used for organizing data and labeling plots
+    /// in multi-factor visualizations. The supported attributes are "QubitCount" (label
+    /// "Qubit Count") and "Depth" (label "Circuit Depth"); only Random circuits carry them.
     ///
     /// @param circuitConfigs List of circuit layout identifiers (e.g., names or configs).
-    /// @param circuitAttribute Attribute to be swept (e.g., "QubitCount").
+    /// @param circuitAttribute Attribute to be swept: "QubitCount" or "Depth".
     /// @return Pair of (formatted attribute name, group key -> concrete circuit id -> attribute value).
-    /// @throws std::invalid_argument If a component type has no sweep-attribute dispatch.
+    /// @throws std::invalid_argument If @p circuitAttribute is neither "QubitCount" nor "Depth", or a
+    ///         component type has no sweep-attribute dispatch.
     ////////////////////////////////////////////////////////////
     static SweepFactorInfo GetRelevantCircuitInfo(
         const std::vector<std::string>& circuitConfigs,
@@ -265,7 +282,7 @@ class Circuit {
 
   private:
     ////////////////////////////////////////////////////////////
-    /// Unique pointer to the CircuitBase object.
+    /// @brief Unique pointer to the CircuitBase object.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<CircuitBase> circuitBase;
 };

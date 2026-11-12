@@ -19,10 +19,10 @@
 #include <string>
 
 ////////////////////////////////////////////////////////////
-/// @brief Record generic identifier parsing throughput across circuit, encoding and noise inputs.
+/// @brief Records generic identifier parsing throughput across circuit, encoding and noise inputs.
 ///
 /// Checks the parsed values as well as recording elapsed time; there is no
-/// hardware-dependent deadline. Detailed malformed-input cases remain unit tests.
+/// hardware-dependent deadline. Malformed-input cases are covered by unit tests.
 ////////////////////////////////////////////////////////////
 TEST(CliffordUnitaryCircuitGenerationPerformance, IdentifierParsing) {
   const std::vector<std::pair<std::string, std::pair<std::string, std::string>>> cases = {
@@ -46,7 +46,7 @@ TEST(CliffordUnitaryCircuitGenerationPerformance, IdentifierParsing) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Measure native Clifford generation at both optimization levels as register size grows.
+/// @brief Measures native Clifford generation at both optimization levels as register size grows.
 ////////////////////////////////////////////////////////////
 TEST(CliffordUnitaryCircuitGenerationPerformance, LargeRegistersBothLevels) {
   for (std::uint64_t n : {128U, 256U, 512U, 1024U}) {

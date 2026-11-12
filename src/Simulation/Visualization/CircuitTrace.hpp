@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file CircuitTrace.hpp
-/// @brief Circuit descriptions, seeded execution records, and deferred visualization APIs.
+/// @brief Circuit descriptions, seeded execution records, and deferred visualization entry points.
 ///
 /// Connects saved-trial selection and seeded replay to circuit visualization
 /// bundles. Execution records, shared animation layers and decoder diagnostics
@@ -49,6 +49,11 @@
 class Configurator;
 
 ////////////////////////////////////////////////////////////
+/// @brief Records per source per deduplicated context that VisualizeCircuitDiagrams() renders by default.
+////////////////////////////////////////////////////////////
+inline constexpr std::size_t CIRCUIT_DIAGRAM_DEFAULT_RECORD_LIMIT = 10;
+
+////////////////////////////////////////////////////////////
 /// @brief Shared animation artwork registry defined below.
 ////////////////////////////////////////////////////////////
 struct PlotFrameCache;
@@ -56,12 +61,14 @@ struct PlotFrameCache;
 ////////////////////////////////////////////////////////////
 /// @brief Writes portable body/header paths for one animation frame.
 ///
-/// An absent header is encoded as a dash; otherwise its PNG height defines replacement rows.
+/// An absent header is encoded as a dash; otherwise its Portable Network Graphics (PNG) height defines replacement
+/// rows.
 ///
 /// @param output Destination manifest stream.
 /// @param frame Complete PNG or virtual composed-frame identifier.
 /// @param directory Directory containing the manifest.
 /// @param cache Shared layer registry, absent for standalone complete PNGs.
+/// @throws std::runtime_error If a layer path relative to @p directory contains a carriage return, line feed or tab.
 ////////////////////////////////////////////////////////////
 void WriteFrameLayers(
     std::ostream& output,
@@ -72,8 +79,9 @@ void WriteFrameLayers(
 ////////////////////////////////////////////////////////////
 /// @brief Counts selectable records using the existing compressed-frame index.
 ///
-/// Builds the index when necessary without materializing selected trials. Failure to
-/// persist the optional sidecar does not prevent counting the readable source records.
+/// Builds the index when necessary without materializing selected trials, and counts only committed records
+/// (SampleDiagramRecords()). Failure to persist the optional sidecar does not prevent counting the readable source
+/// records.
 ///
 /// @param file Accepted or rejected source file.
 /// @param rejected Whether the source stores rejected records.
@@ -99,6 +107,7 @@ std::vector<std::array<std::size_t, 2>> SelectDiagramQuotas(
     std::mt19937_64& rng);
 
 ////////////////////////////////////////////////////////////
+/// @struct CircuitGlyph
 /// @brief One gate, two-qubit pair, or atomic multi-qubit block placed in a display column.
 ///
 /// Indices refer back to the recorded operation and its target list; occupied rows
@@ -142,6 +151,7 @@ struct CircuitGlyph {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct DetectorPlotNode
 /// @brief Immutable detector position, execution cycle and display layer.
 ////////////////////////////////////////////////////////////
 struct DetectorPlotNode {
@@ -167,6 +177,7 @@ struct DetectorPlotNode {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct DetectorPlotLayout
 /// @brief Trial-independent detector geometry shared by overview and connectivity plots.
 ///
 /// Positions and histories are reusable only for the same resolved detector model.
@@ -205,6 +216,7 @@ struct DetectorPlotLayout {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct PlotFrameCache
 /// @brief Shares exact frame artwork between concurrent plot exports.
 ///
 /// A future publishes an image only after rendering succeeds. Full-source
@@ -230,7 +242,7 @@ struct PlotFrameCache {
     /// @brief Retained body/header PNGs for virtual composed-frame identifiers.
     ///
     /// Header PNG height determines the exact replacement row count. The key need not
-    /// name an existing complete PNG: manifests and MP4 producers resolve its layers.
+    /// name an existing complete PNG: manifests and MPEG-4 Part 14 (MP4) video producers resolve its layers.
     ////////////////////////////////////////////////////////////
     std::map<std::filesystem::path, std::pair<std::filesystem::path, std::filesystem::path>> layers;
 
@@ -251,9 +263,10 @@ struct PlotFrameCache {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct BundleCompletion
 /// @brief Counts the two successful rendering branches of one circuit bundle.
 ///
-/// PDF completion and topology/decoder completion each decrement the counter once.
+/// Portable Document Format (PDF) completion and topology/decoder completion each decrement the counter once.
 /// The final branch invokes the callback; a failed branch must not report success.
 ////////////////////////////////////////////////////////////
 struct BundleCompletion {
@@ -528,6 +541,7 @@ struct CircuitExecutionTrace {
 using CircuitRenderRecord = std::tuple<CircuitExecutionTrace, std::filesystem::path, std::string>;
 
 ////////////////////////////////////////////////////////////
+/// @class CircuitFrameCache
 /// @brief Owns exact immutable artwork shared across experimental contexts.
 ///
 /// Retained PNGs remain available after destruction; temporary pixels and
@@ -561,6 +575,7 @@ class CircuitFrameCache {
 };
 
 ////////////////////////////////////////////////////////////
+/// @class CircuitRenderContext
 /// @brief Renders successive strata while sharing immutable invocation artwork.
 ///
 /// Each submission completes before returning; replay data, PDF caches
@@ -599,6 +614,7 @@ class CircuitRenderContext {
     /// a failed export leaves completed artifacts intact and propagates an error.
     ///
     /// @param records Selected execution bundles to render with shared context artwork.
+    /// @throws std::invalid_argument If a record's output directory was already submitted to this context.
     ////////////////////////////////////////////////////////////
     void Render(const std::vector<CircuitRenderRecord>& records);
 
@@ -615,6 +631,7 @@ class CircuitRenderContext {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct CircuitFrameCache::Storage
 /// @brief Owns exact immutable artwork across all contexts in one invocation.
 ////////////////////////////////////////////////////////////
 struct CircuitFrameCache::Storage {
@@ -630,6 +647,7 @@ struct CircuitFrameCache::Storage {
 };
 
 ////////////////////////////////////////////////////////////
+/// @struct CircuitRenderContext::Storage
 /// @brief Keeps context-specific state separate from shared invocation artwork.
 ///
 /// Captions, output identities and PDF submissions belong to this context. Only
@@ -690,10 +708,19 @@ std::string CircuitTrajectoryKey(const CircuitExecutionTrace& trace);
 ////////////////////////////////////////////////////////////
 /// @brief Renders decoder-specific diagnostics without rerunning a simulation.
 ///
-/// CSS graph families are exported separately. Native syndrome histories and analytical
+/// Calderbank-Shor-Steane (CSS) graph families are exported separately. Native syndrome histories and analytical
 /// recovery marginals are shown without inventing matching edges or executed corrections.
 /// Only decoders present in the result are shown when result metadata is available.
-/// Empty diagnostics (including None and CLINR traces) produce no decoding artifacts.
+/// Empty diagnostics (including None and CliNR traces) produce no decoding artifacts.
+///
+/// `XCheck` views (detecting Z errors) and `ZCheck` views (detecting X errors) are drawn and animated separately,
+/// with detector events red, corrections green and surface-code spatial boundaries yellow; `_full` views also show
+/// every unselected detector-edge class, and tab-separated values (TSV) tables record events, edge causes and
+/// predictions. Shared layers go to the invocation's `DecoderFrames/` and each record gets a
+/// `decoding_<sanitized decoder>_frames.tsv`. Detector events use the encoding's references, including Pauli-frame
+/// signs: with fixed +1 references the first event is a negative check parity and later events are changes between
+/// rounds. Prediction coordinates follow the decoder's convention, and displayed surface-code boundary endpoints are
+/// schematic.
 ///
 /// @param description Encoding geometry and code identifier.
 /// @param trace Recorded detector outcomes and backend recovery decisions.
@@ -716,6 +743,8 @@ void RenderDecoderDiagnostics(
 /// @param description Physical code geometry.
 /// @param diagnostic Detector supports and execution/round metadata.
 /// @return Layout independent of observed defects and selected corrections.
+/// @throws std::runtime_error If a detector has no support qubit with a known position or no resolved measurement
+///         cycle, or if check histories grouped by syndrome round have unequal round counts.
 ////////////////////////////////////////////////////////////
 DetectorPlotLayout BuildDetectorPlotLayout(
     const CircuitDiagramDescription& description,
@@ -738,6 +767,7 @@ DetectorPlotLayout BuildDetectorPlotLayout(
 /// @param includeAllEdges Whether to also show unselected cross-time and fallback boundary edges.
 /// @param cache Invocation-owned immutable layout cache.
 /// @param batch When supplied, queues the generated source for one combined renderer invocation.
+/// @throws std::runtime_error If the detector layer table or plot source cannot be written.
 ////////////////////////////////////////////////////////////
 void RenderDetectorLayers(
     const CircuitDiagramDescription& description,
@@ -753,9 +783,20 @@ void RenderDetectorLayers(
 ////////////////////////////////////////////////////////////
 /// @brief Renders a recorded attempt without rerunning or modifying simulation data.
 ///
-/// Writes circuit TeX/PDF, available topology images/animations, and decoder views with TSV tables.
-/// Topology animations use 1 fps; FFmpeg produces MP4 output from antialiased frames.
+/// Writes circuit TeX/PDF, available topology images/animations, and decoder views with TSV tables. Topology
+/// animations use 1 frame per second (fps); FFmpeg produces MP4 output from antialiased frames.
 /// The frame table and concat manifest preserve every frame's order and duration.
+///
+/// The circuit diagram draws ideal operations dashed, encloses faults in red and shows signed outcomes and
+/// probabilities for explicit measurements; direct-backend records label each applied channel without assigning a
+/// sampled Pauli substitute or a Kraus index. Its PDF is assembled with Cairo and Poppler, using LaTeX only for
+/// reusable symbols and pages the native path does not support; `circuit.tex` also compiles on its own, and a
+/// failed LaTeX compilation keeps its source and diagnostics. The topology view shows Steane's triangular layout or
+/// surface-code plaquettes, with blue X and yellow Z checks; reused Steane ancilla positions are schematic.
+/// `topology_frames.tsv` lists each animation frame with its simulation cycle and timing. Decoder views are
+/// described by RenderDecoderDiagnostics(). Temporary files go to unique folders under `LogsDirectory/Temporary`,
+/// to `faultsim-render-*` staging folders beside each published file and to a `<pdf>.part` file beside each PDF;
+/// all are removed when rendering finishes, and a killed process can leave them for manual removal.
 /// Source labels and optional occurrence counts are retained in renderer-source comments.
 ///
 /// @param description Static circuit structure and optional geometry.
@@ -781,12 +822,9 @@ void RenderCircuitTrace(
 ////////////////////////////////////////////////////////////
 /// @brief Renders independent saved traces in parallel with invocation-local vector-page reuse.
 ///
-/// Exact topology PNGs live in the cache's sibling TopologyFrames directory;
-/// each trial references them without copying or linking individual images.
-/// Native composition shares decoder bodies and label strips in DecoderFrames.
-/// Trial manifests reference canonical PNGs without per-frame file links or copies.
-/// Topology bodies and titles are also reused independently, with full-frame
-/// reuse across records. Local layer scratch is removed after the batch.
+/// Topology and decoder frames are shared through the cache's sibling TopologyFrames and DecoderFrames
+/// directories; trial manifests reference those PNGs without per-trial copies or links, and topology bodies
+/// and titles are reused independently across records. Local layer scratch is removed after the batch.
 /// PDF and plot pipelines overlap; completion requires both to succeed.
 ///
 /// @param description Shared immutable circuit geometry.
@@ -807,9 +845,9 @@ void RenderCircuitTraces(
 ////////////////////////////////////////////////////////////
 /// @brief Exports a structural wire diagram with symbolic conditions and no invented outcomes.
 ///
-/// Also exports spacetime PDF/PNG/USDA files when the encoding supplies boundary
-/// geometry. Rendering consumes the owned description; it does not compile a
-/// surgery schedule or run a simulation. Saved trials are not required by this API.
+/// Also exports spacetime PDF/PNG and Universal Scene Description text (USDA) files when the encoding
+/// supplies boundary geometry. Rendering consumes the owned description; it does not compile a
+/// surgery schedule or run a simulation. Saved trials are not required by this function.
 ///
 /// @param description Encoding-provided circuit, ideal setup, and noise locations.
 /// @param directory Destination for circuit TeX/PDF/log and optional spacetime PDF/PNG/USDA.
@@ -825,18 +863,46 @@ void RenderConceptualCircuit(
 ///
 /// Separate accepted and rejected budgets each span the eligible reference/stratum groups.
 /// Groups are selected uniformly; records within a selected group are sampled without replacement.
-/// Restores ReplaySetup and verifies acceptance and accepted contributions before rendering.
-/// Existing trial data and rejection-coverage partitions are read without modification.
+/// Restores ReplaySetup and verifies acceptance and accepted contributions before rendering; a context whose
+/// ReplaySetup cannot be loaded is skipped as having no saved records.
+/// Readable trial data and rejection-coverage partitions are not modified; a missing or stale .diagram-index sidecar
+/// beside a trial file is rewritten after its validating scan. A trial file whose committed records cannot be read
+/// counts as empty: its sidecar and its stratum's statistics file are deleted, so the next export restarts that
+/// stratum (SampleDiagramRecords()).
 /// Each context with selected records also gets one shared conceptual export,
 /// including spacetime files when geometry is available. Contexts without selected
 /// records produce no conceptual files; an entirely empty selection is an error.
 ///
+/// Only stored strengths that cover the configured physical-metric range (that lie inside it without rejection
+/// sampling) and, with `UseFaultCountRange`, only fault counts inside `MinFaultCount`..`MaxFaultCount` are eligible,
+/// so narrowing those ranges restricts the records. To render without simulating, set `Simulate = False`,
+/// `Collate = False` and `Visualize = True`, add `CircuitDiagrams` or `CircuitDiagrams(N)` to `SweepFactors`, and
+/// keep the original circuit, encoding, noise and data settings. Rendering does not depend on `Verbose`; unless
+/// `Quiet` is set it reports progress and stage timings, whose summed worker times overlap and are not elapsed time.
+///
+/// Outputs go under `<ResultsDirectory>/Visualizations/CircuitDiagrams/`, where `<experiment>` is
+/// Experiment::GetExperimentPath() and `<invocation>` a numeric identifier of this visualization run:
+/// - `<experiment>/<invocation>/Conceptual/`: `circuit.tex` and `circuit.pdf` and, for surface codes,
+///   `spacetime.pdf`, `spacetime.png` and `spacetime.usda`, whatever `PlotExtension` is;
+/// - `<experiment>/<invocation>/selection.tsv`: each selected reference, stratum, accepted or rejected source,
+///   trial seed and output path;
+/// - `<experiment>/<strength>/{k_<k>|Direct}/<invocation>/`: a `conceptual.txt` that gives the conceptual PDF's
+///   relative path, beside the `AcceptedSource/` and `RejectedSource/` folders;
+/// - `<experiment>/<strength>/{k_<k>|Direct}/<invocation>/{AcceptedSource|RejectedSource}/record_<i>/`: one replayed
+///   record's figures (RenderCircuitTrace());
+/// - `SharedFrames/<invocation>/`: topology and decoder animation frames shared across contexts, which the per-record
+///   frame tables reference, so keep it with the record folders.
+///
+/// Composite memory configurations keep a separate budget for each concrete preparation context. Independent
+/// contexts and rendering jobs run in parallel, and a record counts as complete only after all its outputs succeed.
+///
 /// @param cfg Concrete/composite contexts, ranges, and source/output roots.
 /// @param limit Records per source per deduplicated context. Direct backends have one group per strength.
-/// Defaults to 10 per source; zero disables rendering. The conceptual export is outside these budgets.
+///        Defaults to CIRCUIT_DIAGRAM_DEFAULT_RECORD_LIMIT per source; zero disables rendering. The conceptual
+///        export is outside these budgets.
 /// @throws std::runtime_error If no records match or any context fails to execute or render.
 ////////////////////////////////////////////////////////////
-void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit = 10);
+void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit = CIRCUIT_DIAGRAM_DEFAULT_RECORD_LIMIT);
 
 ////////////////////////////////////////////////////////////
 /// @brief Selects stored records uniformly without replacement, preserving seeds and faults.
@@ -845,13 +911,20 @@ void VisualizeCircuitDiagrams(const Configurator& cfg, std::size_t limit = 10);
 /// Changed source size/time or an invalid index triggers a full validating scan.
 /// Warm selection decompresses only selected frames and materializes selected records.
 /// New exports maintain the index without scanning saved records.
+/// Only the committed part of a stratum file is read: the length recorded in its stratum's statistics file
+/// (GetCommittedStoredTrialLengths()), or its complete frames when that file is missing or unreadable or @p file is not
+/// named as a stratum file, so records of an uncommitted batch, or a partial frame, are ignored. A source whose
+/// committed frames the full scan cannot read is treated as holding no records: its index is removed, its stratum's
+/// statistics file is discarded (DiscardDamagedStratumStatistics()), @p rng is left unchanged and nothing is printed
+/// unless Verbose() holds.
 ///
 /// @param file Accepted or rejected size-prefixed compressed trial file.
 /// @param rejected Whether the source contains rejected configurations.
 /// @param limit Maximum number of records, returned in source order.
 /// @param rng Generator used only for uniform record selection.
 /// @param recordCount Optional total source population; also populated when limit is zero.
-/// @return Selected trials; missing or empty sources produce an empty result.
+/// @return Selected trials; missing, empty or unreadable sources produce an empty result.
+/// @throws std::runtime_error If the source cannot be opened or changes during selection.
 ////////////////////////////////////////////////////////////
 std::vector<TrialData> SampleDiagramRecords(
     const std::filesystem::path& file,
@@ -895,15 +968,9 @@ std::string VisibleNumber(double value);
 std::string CoordinateText(const QubitCoordinates& qubit);
 
 ////////////////////////////////////////////////////////////
-/// @brief Quotes one path for a shell command, including embedded single quotes.
-///
-/// @param path Path to quote as one shell argument.
-/// @return Safely shell-quoted path.
-////////////////////////////////////////////////////////////
-std::string ShellPath(const std::filesystem::path& path);
-
-////////////////////////////////////////////////////////////
 /// @brief Checks the required MP4 encoder once before starting animation bundle work.
+///
+/// @throws std::runtime_error If FFmpeg with the libx264 encoder is unavailable.
 ////////////////////////////////////////////////////////////
 void RequireAnimationEncoder();
 
@@ -926,7 +993,7 @@ std::string PlotText(const std::string& text);
 std::string MeasurementText(const SimulatorBase::ExecutionMeasurement& measurement);
 
 ////////////////////////////////////////////////////////////
-/// @brief Returns the target count of a supported atomic GHZ reset, or zero for other labels.
+/// @brief Returns the target count of a supported atomic Greenberger-Horne-Zeilinger (GHZ) reset, or zero otherwise.
 ///
 /// RGHZ2 through RGHZ9 use consecutive target groups, matching their execution templates.
 ///
@@ -975,13 +1042,14 @@ void WriteFaultInset(
 /// Page breaks use occupied width; PDF forms share the widest page's width in one pass.
 /// Explicit measurements end wires, while resets and swaps restore or transfer them.
 ///
-/// @return The exported source, retained in memory for PDF composition.
-///
 /// @param description Encoding geometry and concrete circuit identity.
 /// @param trace Recorded execution, measurements, and decoder diagnostics.
 /// @param path Destination TeX source file.
 /// @param caption Provenance text retained with the generated figure.
 /// @param darkMode Whether to use the dark rendering theme.
+/// @return The exported source, retained in memory for PDF composition.
+/// @throws std::invalid_argument If a GHZ reset's target count is not a multiple of its arity.
+/// @throws std::runtime_error If the TeX source cannot be written.
 ////////////////////////////////////////////////////////////
 std::string WriteCircuitTex(
     const CircuitDiagramDescription& description,
@@ -998,6 +1066,7 @@ std::string WriteCircuitTex(
 ///
 /// @param command Complete renderer command to execute.
 /// @param output Expected nonempty output file.
+/// @throws std::runtime_error If the command exits with a nonzero status or @p output is missing or empty.
 ////////////////////////////////////////////////////////////
 void RunRenderer(const std::string& command, const std::filesystem::path& output);
 
@@ -1013,6 +1082,11 @@ void RunRenderer(const std::string& command, const std::filesystem::path& output
 /// @param cache Directory for shared PDF compilation artifacts.
 /// @param sources In-memory TeX sources corresponding to the output directories.
 /// @param published Optional callback receiving the index of each completed document.
+/// @throws std::invalid_argument If @p sources and @p directories differ in size, or a page has a coordinate that
+///         matches the numeric syntax but is not a finite number (CircuitPdfComposePage()).
+/// @throws std::runtime_error If a source has no page preamble, no pages or an unterminated page, if its preamble
+///         differs from the first source's, if the preamble lacks the page border setting, or if the page-cache
+///         summary, a page batch or a PDF assembly cannot be written.
 ////////////////////////////////////////////////////////////
 void CompileCircuitPdfs(
     const std::vector<std::filesystem::path>& directories,
@@ -1084,7 +1158,7 @@ void WriteTopologyConnector(
     double width = 1.3);
 
 ////////////////////////////////////////////////////////////
-/// @brief Draws a visibly dashed CNOT target circumference without relying on terminal dash support.
+/// @brief Draws a visibly dashed controlled-NOT (CNOT) target circumference without relying on terminal dash support.
 ///
 /// @param out GNUplot command stream.
 /// @param arrow Next arrow identifier, incremented for each arc segment.
@@ -1108,14 +1182,16 @@ void WriteTopologyDashedTarget(std::ostream& out, int& arrow, double x, double y
 std::string FrameKey(const std::string& kind, const std::string& preamble, const std::string& drawing);
 
 ////////////////////////////////////////////////////////////
-/// @brief Encodes a PNG or packed-RGBA producer with one-second frame timing.
+/// @brief Encodes a PNG or packed red-green-blue-alpha (RGBA) producer with one-second frame timing.
 ///
-/// A single input pass produces an MP4 without palette or GIF processing.
+/// A single input pass produces an MP4.
 ///
 /// @param count Number of frames, each displayed for one second.
 /// @param prefix Output path prefix, without the generated artifact extension.
 /// @param produce Producer that writes ordered frame bytes to the supplied sink.
 /// @param rawSize Packed-RGBA width and height; absent means a PNG input stream.
+/// @throws std::invalid_argument If @p count is zero.
+/// @throws std::runtime_error If FFmpeg exits with a nonzero status or leaves no nonempty MP4 file.
 ////////////////////////////////////////////////////////////
 void EncodeAnimation(
     std::size_t count,
@@ -1132,6 +1208,8 @@ void EncodeAnimation(
 /// @param frames Frame identifiers in playback order; registered identifiers resolve to layer pairs.
 /// @param prefix Output path prefix, without the generated artifact extension.
 /// @param cache Optional layer registry and shared active-pixel cache.
+/// @throws std::runtime_error If a frame file cannot be read completely or a composed frame's dimensions differ from
+///         the first frame's.
 ////////////////////////////////////////////////////////////
 void EncodeAnimation(
     const std::vector<std::filesystem::path>& frames,
@@ -1161,6 +1239,7 @@ std::vector<std::filesystem::path> ComposeSharedFrames(
 /// @param cache Shared frame cache for reuse during this rendering invocation.
 /// @param directory Destination directory for generated artifacts.
 /// @param extension Requested static image extension.
+/// @throws std::runtime_error If a layer source cannot be written or retained.
 ////////////////////////////////////////////////////////////
 void RenderTopologyLayers(
     std::vector<std::pair<std::filesystem::path, std::string>>& frames,
@@ -1180,6 +1259,8 @@ void RenderTopologyLayers(
 /// @param extension Requested static image extension.
 /// @param darkMode Whether to use the dark rendering theme.
 /// @param cache Shared frame cache for reuse during this rendering invocation.
+/// @throws std::runtime_error If the plot source, replay source, frame table or animation manifest cannot be written,
+///         or a frame path contains a line break.
 ////////////////////////////////////////////////////////////
 void RenderTopology(
     const CircuitDiagramDescription& description,
@@ -1195,7 +1276,8 @@ void RenderTopology(
 ///
 /// Detector positions are centroids of their measurement supports. Encoding-resolved execution
 /// cycles are used when available; otherwise fault overlays are omitted.
-/// Edge labels describe possible physical causes; the sampled fault need not be uniquely identifiable.
+/// Plot edge labels are edge identifiers (E1, E2, ...); each edge's possible physical causes are listed in the
+/// `_edges.tsv` table written beside the figure, since the sampled fault need not be uniquely identifiable.
 ///
 /// @param description Encoding geometry and concrete circuit identity.
 /// @param trace Recorded execution, measurements, and decoder diagnostics.
@@ -1204,6 +1286,9 @@ void RenderTopology(
 /// @param extension Requested static image extension.
 /// @param darkMode Whether to use the dark rendering theme.
 /// @param cache Shared frame cache for reuse during this rendering invocation.
+/// @throws std::runtime_error If a node table, edge table, plot source or shared decoding source cannot be written or
+///         retained, an edge names an invalid detector, a retained source lacks its decoder frame, or a frame path
+///         contains a carriage return, line feed or tab.
 ////////////////////////////////////////////////////////////
 void RenderDecodingGraph(
     const CircuitDiagramDescription& description,
@@ -1223,6 +1308,7 @@ void RenderDecodingGraph(
 /// @param title Visible figure title.
 /// @param extension Requested static image extension.
 /// @param darkMode Whether to use the dark rendering theme.
+/// @throws std::runtime_error If the diagnostic tables or plot source cannot be written.
 ////////////////////////////////////////////////////////////
 void RenderNativeSyndromes(
     const CircuitDiagramDescription& description,
@@ -1242,6 +1328,8 @@ void RenderNativeSyndromes(
 /// @param extension Requested static image extension.
 /// @param darkMode Whether to use the dark rendering theme.
 /// @param cache Shared frame cache for reuse during this rendering invocation.
+/// @throws std::runtime_error If the prediction table or detector plot batch cannot be written, a decoder edge spans
+///         different check families, or a batched detector plot is missing or empty.
 ////////////////////////////////////////////////////////////
 void RenderDecoderDiagnosticsImpl(
     const CircuitDiagramDescription& description,
@@ -1270,14 +1358,22 @@ std::string TraceCaption(
     std::size_t repetitions = 1);
 
 ////////////////////////////////////////////////////////////
-/// @brief Rejects unresolved detector layers before PDF and animation generation.
+/// @brief Requires every non-generic detector of each rendered decoder to have a resolved execution cycle.
+///
+/// Called before PDF and animation generation. Decoders absent from a nonempty expectation map are skipped, and
+/// detectors of the generic family need no cycle.
 ///
 /// @param trace Recorded execution, measurements, and decoder diagnostics.
+/// @throws std::runtime_error If a non-generic detector of a rendered decoder has no resolved measurement cycle; the
+///         message names the first such detector row.
 ////////////////////////////////////////////////////////////
 void ValidateDetectorCycles(const CircuitExecutionTrace& trace);
 
 ////////////////////////////////////////////////////////////
 /// @brief Detects accidental index corruption independently of source-file freshness.
+///
+/// Applies one FNV-1a (Fowler-Noll-Vo) step, starting from FNV1A_64_OFFSET_BASIS, to each whole 64-bit offset and
+/// count in order rather than to each byte.
 ///
 /// @param frames Frame offsets and record counts to checksum.
 /// @return Checksum covering the frame index contents.
@@ -1292,6 +1388,7 @@ std::uint64_t CircuitDiagramRecordsIndexChecksum(const CircuitDiagramRecordsFram
 /// @param selected Optional record indices within the frame; null selects all records.
 /// @param recordCount Optional destination for the full frame record count.
 /// @return Selected replay records decoded from the frame.
+/// @throws std::runtime_error If the frame cannot be read from @p input.
 ////////////////////////////////////////////////////////////
 std::vector<TrialData> CircuitDiagramRecordsReadFrame(
     std::istream& input,
@@ -1343,6 +1440,10 @@ void CreateOutputDirectory(const std::filesystem::path& path, std::set<std::file
 ////////////////////////////////////////////////////////////
 /// @brief Lists saved strengths and sampled strata, or the direct-backend record group.
 ///
+/// A stratum is listed only when the committed part of its accepted-trial file, or for sampled strata of its
+/// rejected-configuration file, is nonempty (GetCommittedStoredTrialLengths()); strata whose files cannot be read are
+/// left out.
+///
 /// @param directory Saved experiment context directory.
 /// @param backend Simulator identifier used to distinguish direct and sampled records.
 /// @return Available fault-count strata grouped by saved noise strength.
@@ -1383,6 +1484,7 @@ static void RenderParallel(std::size_t count, Action action) {
   std::vector<std::size_t> indices(count);
   std::iota(indices.begin(), indices.end(), std::size_t{0});
   std::vector<std::exception_ptr> errors(count);
+  // par, not par_unseq: workers catch and store exceptions, which unsequenced execution does not permit.
   std::for_each(std::execution::par, indices.begin(), indices.end(), [&](std::size_t i) {
     try {
       action(i);

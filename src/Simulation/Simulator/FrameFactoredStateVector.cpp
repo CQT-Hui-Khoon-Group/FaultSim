@@ -28,9 +28,61 @@
 #include <bit>
 #include <cmath>
 
+////////////////////////////////////////////////////////////
+/// @brief Contributions summed in one ordinary block before StableSum merges it with compensation.
+////////////////////////////////////////////////////////////
+static constexpr unsigned FRAME_FACTORED_SUM_BLOCK_LENGTH = 64;
+
+////////////////////////////////////////////////////////////
+/// @brief Capacity padding factor passed to Stim when the frame tableau grows.
+////////////////////////////////////////////////////////////
+static constexpr double FRAME_FACTORED_TABLEAU_GROWTH_FACTOR = 1.25;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest number of Pauli terms in one Kraus branch that the bounded tile kernel evaluates.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t FRAME_FACTORED_TILE_MAX_TERMS = 16;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest rank of a branch's active X masks that the bounded tile kernel evaluates.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t FRAME_FACTORED_TILE_MAX_RANK = 4;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest number of amplitudes in one tile, two to the power FRAME_FACTORED_TILE_MAX_RANK.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t FRAME_FACTORED_TILE_MAX_SIZE = std::size_t{1} << FRAME_FACTORED_TILE_MAX_RANK;
+
+////////////////////////////////////////////////////////////
+/// @brief Entries in the per-call table of Z parities of low amplitude indices, reused across aligned chunks.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t FRAME_FACTORED_PARITY_TABLE_SIZE = 256;
+
+////////////////////////////////////////////////////////////
+/// @brief Machine-epsilon multiple of the diagonal mass below which a two-term branch probability is recomputed
+///        as a positive norm.
+////////////////////////////////////////////////////////////
+static constexpr double FRAME_FACTORED_PAIR_CANCELLATION_EPSILONS = 64.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Machine-epsilon multiple of a probability plan's absolute product sum that bounds its cancellation error.
+////////////////////////////////////////////////////////////
+static constexpr double FRAME_FACTORED_PLAN_CANCELLATION_EPSILONS = 128.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Random bits drawn for each uniform channel-sampling value, the width of a double's significand.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t FRAME_FACTORED_DRAW_BITS = 53;
+
+////////////////////////////////////////////////////////////
+/// @brief 64-bit golden-ratio constant (2^64 divided by the golden ratio) that spreads each value mixed into a
+///        probability plan's hash.
+////////////////////////////////////////////////////////////
+static constexpr std::uint64_t FRAME_FACTORED_PLAN_HASH_GOLDEN_RATIO = 0x9e3779b97f4a7c15ULL;
+
 void StableSum::Add(const double value) {
   block += value;
-  if (++count == 64) {
+  if (++count == FRAME_FACTORED_SUM_BLOCK_LENGTH) {
     Flush();
   }
 }
@@ -99,7 +151,7 @@ void FrameFactoredStateVector::AddQubits(const std::uint64_t additionalQubits) {
   if (additionalQubits > std::numeric_limits<std::size_t>::max() - GetNumQubits()) {
     throw std::overflow_error("FrameFactoredStateVector: register size overflow");
   }
-  inverseFrame.expand(GetNumQubits() + additionalQubits, 1.25);
+  inverseFrame.expand(GetNumQubits() + additionalQubits, FRAME_FACTORED_TABLEAU_GROWTH_FACTOR);
 }
 
 void FrameFactoredStateVector::H(const std::vector<std::uint64_t>& qubits) {
@@ -159,7 +211,7 @@ void FrameFactoredStateVector::ChangeCoordinates(
   const std::uint8_t bMask = std::uint8_t{1} << (second & 7);
   // Byte access is alias-safe and avoids constructing an out-of-line bit_ref
   // for every single-bit read/write in this hot O(N) transformation.
-  const auto conjugate = [=](std::uint8_t* xs, std::uint8_t* zs) -> bool {
+  const auto Conjugate = [=](std::uint8_t* xs, std::uint8_t* zs) -> bool {
     const bool x = xs[firstByte] & aMask;
     const bool z = zs[firstByte] & aMask;
     if (gate == 'H') {
@@ -202,17 +254,17 @@ void FrameFactoredStateVector::ChangeCoordinates(
     }
   };
   for (std::size_t q = 0; q < GetNumQubits(); ++q) {
-    if (conjugate(inverseFrame.xs.xt[q].u8, inverseFrame.xs.zt[q].u8)) {
+    if (Conjugate(inverseFrame.xs.xt[q].u8, inverseFrame.xs.zt[q].u8)) {
       inverseFrame.xs.signs.u8[q >> 3] ^= std::uint8_t{1} << (q & 7);
     }
-    if (conjugate(inverseFrame.zs.xt[q].u8, inverseFrame.zs.zt[q].u8)) {
+    if (Conjugate(inverseFrame.zs.xt[q].u8, inverseFrame.zs.zt[q].u8)) {
       inverseFrame.zs.signs.u8[q >> 3] ^= std::uint8_t{1} << (q & 7);
     }
   }
   for (auto& p : paulis) {
-    p.sign ^= conjugate(p.xs.u8, p.zs.u8);
+    p.sign ^= Conjugate(p.xs.u8, p.zs.u8);
   }
-  // Dormant-only CNOTs and swaps preserve |0>; no amplitude operation is needed.
+  // Dormant-only controlled-NOT (CNOT) gates and swaps preserve |0>; no amplitude operation is needed.
   if (first >= activeQubits && (gate != 'W' || second >= activeQubits)) {
     return;
   }
@@ -294,7 +346,7 @@ double FrameFactoredStateVector::Expectation(const Pauli& pauli) const {
   // Hermiticity makes paired contributions complex conjugates. Evaluate each
   // pair once, using only the real or imaginary component selected by P.
   const auto pivot = std::size_t{1} << std::countr_zero(x);
-  const auto accumulate = [&]<bool imaginary>() {
+  const auto Accumulate = [&]<bool imaginary>() {
     StableSum result;
     for (std::size_t block = 0; block < amplitudes.size(); block += 2 * pivot) {
       for (std::size_t i = block; i < block + pivot; ++i) {
@@ -307,8 +359,8 @@ double FrameFactoredStateVector::Expectation(const Pauli& pauli) const {
     }
     return result.Value();
   };
-  return (phase.imag() == 0) ? 2.0 * phase.real() * accumulate.template operator()<false>()
-                             : -2.0 * phase.imag() * accumulate.template operator()<true>();
+  return (phase.imag() == 0) ? 2.0 * phase.real() * Accumulate.template operator()<false>()
+                             : -2.0 * phase.imag() * Accumulate.template operator()<true>();
 }
 
 double FrameFactoredStateVector::PeekPauliExpectation(const PauliOperator& pauli) const {
@@ -369,8 +421,6 @@ void FrameFactoredStateVector::ProjectPauli(Pauli pauli, const std::int8_t outco
     }
     if (paulis.front().xs[q]) {
       if (paulis.front().zs[q]) {
-        // Internal basis change only: no logical instruction or noise site is
-        // removed. Update the active state and inverse frame together.
         ChangeCoordinates('D', q, 0, paulis);
       }
       ChangeCoordinates('H', q, 0, paulis);
@@ -418,16 +468,16 @@ double FrameFactoredStateVector::ApplySum(
     const std::size_t end,
     const bool write) {
   // A mapped m-qubit operator has at most 2m independent X masks. Enumerate
-  // their disjoint XOR orbits, gathering each orbit before any in-place writes.
+  // their disjoint exclusive-OR (XOR) orbits, gathering each orbit before any in-place writes.
   // Probability evaluation uses the same positive norm without modifying state.
-  if (end - begin <= 16) {
-    std::array<std::size_t, 16> xs{};
-    std::array<std::size_t, 16> zs{};
-    std::array<std::size_t, 16> shifts{};
-    std::array<std::size_t, 16> offsets{};
-    std::array<std::complex<double>, 16> cs{};
-    std::array<std::complex<double>, 16> input{};
-    std::array<std::complex<double>, 16> output{};
+  if (end - begin <= FRAME_FACTORED_TILE_MAX_TERMS) {
+    std::array<std::size_t, FRAME_FACTORED_TILE_MAX_TERMS> xs{};
+    std::array<std::size_t, FRAME_FACTORED_TILE_MAX_TERMS> zs{};
+    std::array<std::size_t, FRAME_FACTORED_TILE_MAX_TERMS> shifts{};
+    std::array<std::size_t, FRAME_FACTORED_TILE_MAX_SIZE> offsets{};
+    std::array<std::complex<double>, FRAME_FACTORED_TILE_MAX_TERMS> cs{};
+    std::array<std::complex<double>, FRAME_FACTORED_TILE_MAX_SIZE> input{};
+    std::array<std::complex<double>, FRAME_FACTORED_TILE_MAX_SIZE> output{};
     std::array<std::size_t, std::numeric_limits<std::size_t>::digits> basis{};
     std::size_t rank = 0;
     std::size_t pivots = 0;
@@ -455,7 +505,7 @@ double FrameFactoredStateVector::ApplySum(
         }
       }
     }
-    if (rank <= 4) {
+    if (rank <= FRAME_FACTORED_TILE_MAX_RANK) {
       std::size_t count = 1;
       for (const auto mask : basis) {
         if (!mask) {
@@ -466,8 +516,9 @@ double FrameFactoredStateVector::ApplySum(
         }
         count *= 2;
       }
-      std::array<std::array<std::complex<double>, 16>, 16> weights{};
-      std::array<std::array<std::size_t, 16>, 16> sources{};
+      std::array<std::array<std::complex<double>, FRAME_FACTORED_TILE_MAX_TERMS>, FRAME_FACTORED_TILE_MAX_SIZE>
+          weights{};
+      std::array<std::array<std::size_t, FRAME_FACTORED_TILE_MAX_TERMS>, FRAME_FACTORED_TILE_MAX_SIZE> sources{};
       for (std::size_t t = 0; t < end - begin; ++t) {
         while (offsets[shifts[t]] != xs[t]) {
           ++shifts[t];
@@ -478,14 +529,14 @@ double FrameFactoredStateVector::ApplySum(
         }
       }
       const auto freeMask = (amplitudes.size() - 1) & ~pivots;
-      const auto apply = [&]<bool real, std::size_t tileSize, std::size_t fixedTerms>() {
+      const auto Apply = [&]<bool real, std::size_t tileSize, std::size_t fixedTerms>() {
         const auto termCount = (fixedTerms ? fixedTerms : end - begin);
         StableSum norm;
         for (std::size_t base = 0;; base = (base - freeMask) & freeMask) {
           for (std::size_t i = 0; i < tileSize; ++i) {
             input[i] = amplitudes[base ^ offsets[i]];
           }
-          std::array<double, 16> signs{};
+          std::array<double, FRAME_FACTORED_TILE_MAX_TERMS> signs{};
           for (std::size_t t = 0; t < termCount; ++t) {
             signs[t] = ((std::popcount(base & zs[t]) & 1) ? -1.0 : 1.0);
           }
@@ -522,24 +573,24 @@ double FrameFactoredStateVector::ApplySum(
       };
       const bool real =
           std::all_of(cs.begin(), cs.begin() + (end - begin), [](const auto value) { return value.imag() == 0.0; });
-      const auto dispatch = [&]<bool real, std::size_t fixedTerms>() {
+      const auto Dispatch = [&]<bool real, std::size_t fixedTerms>() {
         switch (rank) {
           case 0:
-            return apply.template operator()<real, 1, fixedTerms>();
+            return Apply.template operator()<real, 1, fixedTerms>();
           case 1:
-            return apply.template operator()<real, 2, fixedTerms>();
+            return Apply.template operator()<real, 2, fixedTerms>();
           case 2:
-            return apply.template operator()<real, 4, fixedTerms>();
+            return Apply.template operator()<real, 4, fixedTerms>();
           case 3:
-            return apply.template operator()<real, 8, fixedTerms>();
+            return Apply.template operator()<real, 8, fixedTerms>();
           default:
-            return apply.template operator()<real, 16, fixedTerms>();
+            return Apply.template operator()<real, FRAME_FACTORED_TILE_MAX_SIZE, fixedTerms>();
         }
       };
       if (end - begin == 4) {
-        return real ? dispatch.template operator()<true, 4>() : dispatch.template operator()<false, 4>();
+        return real ? Dispatch.template operator()<true, 4>() : Dispatch.template operator()<false, 4>();
       }
-      return real ? dispatch.template operator()<true, 0>() : dispatch.template operator()<false, 0>();
+      return real ? Dispatch.template operator()<true, 0>() : Dispatch.template operator()<false, 0>();
     }
   }
   // Higher-arity expansions may exceed the bounded tile budget. Keep the
@@ -595,12 +646,12 @@ double FrameFactoredStateVector::ApplyPauliPair(
   const auto coefficient = pauliCoefficient * PAULI_PHASES[std::popcount(x & z) & 3] * (pauli.sign ? -1.0 : 1.0);
   // Aligned power-of-two chunks separate high-bit parity from a reusable
   // low-bit table, without changing pair order or stable norm accumulation.
-  std::array<bool, 256> parity{};
+  std::array<bool, FRAME_FACTORED_PARITY_TABLE_SIZE> parity{};
   const auto period = std::min(parity.size(), amplitudes.size());
   for (std::size_t k = 0; k < period; ++k) {
     parity[k] = std::popcount(k & z) & 1;
   }
-  const auto apply = [&]<bool imaginary>(const auto a, const auto b) {
+  const auto Apply = [&]<bool imaginary>(const auto a, const auto b) {
     StableSum norm;
     if (x == 0) {
       const auto plus = [&] {
@@ -658,12 +709,12 @@ double FrameFactoredStateVector::ApplyPauliPair(
     return norm.Value();
   };
   if (identityCoefficient.imag() == 0 && coefficient.imag() == 0) {
-    return apply.template operator()<false>(identityCoefficient.real(), coefficient.real());
+    return Apply.template operator()<false>(identityCoefficient.real(), coefficient.real());
   }
   if (identityCoefficient.imag() == 0 && coefficient.real() == 0) {
-    return apply.template operator()<true>(identityCoefficient.real(), coefficient.imag());
+    return Apply.template operator()<true>(identityCoefficient.real(), coefficient.imag());
   }
-  return apply.template operator()<false>(identityCoefficient, coefficient);
+  return Apply.template operator()<false>(identityCoefficient, coefficient);
 }
 
 double FrameFactoredStateVector::ChannelProbability(
@@ -688,7 +739,7 @@ double FrameFactoredStateVector::ChannelProbability(
     const double probability = diagonal + cross * Expectation(product);
     // Near destructive cancellation, use the positive norm computation below
     // to preserve small, nonzero branches when the operands are close.
-    if (probability > 64.0 * std::numeric_limits<double>::epsilon() * diagonal) {
+    if (probability > FRAME_FACTORED_PAIR_CANCELLATION_EPSILONS * std::numeric_limits<double>::epsilon() * diagonal) {
       return probability;
     }
   }
@@ -760,14 +811,16 @@ const FrameFactoredStateVector::ChannelPlan* FrameFactoredStateVector::GetProbab
     return nullptr;
   }
   std::size_t hash = arity;
-  const auto mix = [&](const std::size_t value) { hash ^= value + 0x9e3779b97f4a7c15ULL + (hash << 6) + (hash >> 2); };
+  const auto Mix = [&](const std::size_t value) {
+    hash ^= value + FRAME_FACTORED_PLAN_HASH_GOLDEN_RATIO + (hash << 6) + (hash >> 2);
+  };
   for (const auto& branch : expansion) {
-    mix(branch.terms.size());
+    Mix(branch.terms.size());
     for (const auto& term : branch.terms) {
-      mix(term.x);
-      mix(term.z);
-      mix(std::bit_cast<std::uint64_t>(term.coefficient.real()));
-      mix(std::bit_cast<std::uint64_t>(term.coefficient.imag()));
+      Mix(term.x);
+      Mix(term.z);
+      Mix(std::bit_cast<std::uint64_t>(term.coefficient.real()));
+      Mix(std::bit_cast<std::uint64_t>(term.coefficient.imag()));
     }
   }
   for (auto it = probabilityPlans.rbegin(); it != probabilityPlans.rend(); ++it) {
@@ -882,7 +935,7 @@ double FrameFactoredStateVector::EvaluateProbability(
       validMoments |= std::uint16_t{1} << indices[first];
       continue;
     }
-    const auto evaluate = [&]<std::size_t fixedSize>() {
+    const auto Evaluate = [&]<std::size_t fixedSize>() {
       // Common two/four-moment batches expose independent accumulators to the
       // compiler without changing the contribution order within each moment.
       const auto batchSize = (fixedSize ? fixedSize : size);
@@ -920,11 +973,11 @@ double FrameFactoredStateVector::EvaluateProbability(
       }
     };
     if (size == 2) {
-      evaluate.template operator()<2>();
+      Evaluate.template operator()<2>();
     } else if (size == 4) {
-      evaluate.template operator()<4>();
+      Evaluate.template operator()<4>();
     } else {
-      evaluate.template operator()<0>();
+      Evaluate.template operator()<0>();
     }
   }
   StableSum probability;
@@ -958,7 +1011,7 @@ void FrameFactoredStateVector::ApplyChannel(
     return branch.terms.empty() || !branch.inverseCliffordImages.empty();
   });
   if (pauliChannel || cliffordChannel) {
-    double draw = ((expansion.size() == 1) ? 0.0 : std::generate_canonical<double, 53>(rng));
+    double draw = ((expansion.size() == 1) ? 0.0 : std::generate_canonical<double, FRAME_FACTORED_DRAW_BITS>(rng));
     double total = 0.0;
     std::optional<std::size_t> selected;
     std::optional<std::size_t> lastPositive;
@@ -980,7 +1033,8 @@ void FrameFactoredStateVector::ApplyChannel(
       draw -= probability;
     }
     if (!selected) {
-      if (!lastPositive || std::abs(total - 1.0) > 1e-10 || draw > 1e-10) {
+      if (!lastPositive || std::abs(total - 1.0) > SIMULATOR_KRAUS_PROBABILITY_TOLERANCE ||
+          draw > SIMULATOR_KRAUS_PROBABILITY_TOLERANCE) {
         throw std::runtime_error("FrameFactoredStateVector: incomplete Clifford channel probabilities");
       }
       selected = lastPositive;
@@ -1019,7 +1073,7 @@ void FrameFactoredStateVector::ApplyChannel(
     }
     boundaries.push_back(paulis.size());
   }
-  double draw = ((expansion.size() == 1) ? 0.0 : std::generate_canonical<double, 53>(rng));
+  double draw = ((expansion.size() == 1) ? 0.0 : std::generate_canonical<double, FRAME_FACTORED_DRAW_BITS>(rng));
   const double originalDraw = draw;
   const auto* plan =
       ((expansion.size() > 1 &&
@@ -1037,7 +1091,8 @@ void FrameFactoredStateVector::ApplyChannel(
     double probability;
     if (plan && expansion[j].terms.size() > 2 && plan->branches[j].terms.size() <= expansion[j].terms.size()) {
       const auto& effect = plan->branches[j];
-      const double guard = 128.0 * std::numeric_limits<double>::epsilon() * effect.scale;
+      const double guard =
+          FRAME_FACTORED_PLAN_CANCELLATION_EPSILONS * std::numeric_limits<double>::epsilon() * effect.scale;
       probability = EvaluateProbability(effect, targets, moments, validMoments);
       uncertainty += guard;
       if (!std::isfinite(probability) || probability <= guard || probability > 1.0 + guard) {
@@ -1060,7 +1115,7 @@ void FrameFactoredStateVector::ApplyChannel(
       uncertainty = 0.0;
     }
     total += probability;
-    if (!std::isfinite(probability) || probability < 0 || total > 1.0 + 1e-10) {
+    if (!std::isfinite(probability) || probability < 0 || total > 1.0 + SIMULATOR_KRAUS_PROBABILITY_TOLERANCE) {
       throw std::runtime_error("FrameFactoredStateVector: invalid Kraus probability");
     }
     if (probability == 0) {
@@ -1075,7 +1130,8 @@ void FrameFactoredStateVector::ApplyChannel(
     draw -= probability;
   }
   if (!selected) {
-    if (lastProbability == 0 || std::abs(total - 1.0) > 1e-10 || draw > 1e-10) {
+    if (lastProbability == 0 || std::abs(total - 1.0) > SIMULATOR_KRAUS_PROBABILITY_TOLERANCE ||
+        draw > SIMULATOR_KRAUS_PROBABILITY_TOLERANCE) {
       throw std::runtime_error("FrameFactoredStateVector: incomplete Kraus probabilities");
     }
     selected = lastPositive;

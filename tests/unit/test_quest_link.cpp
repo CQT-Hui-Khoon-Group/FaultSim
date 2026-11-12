@@ -1,6 +1,7 @@
 ////////////////////////////////////////////////////////////
 /// @file test_quest_link.cpp
-/// @brief Smoke test that FaultSim links against QuEST (FetchContent).
+/// @brief Smoke test that FaultSim links against the Quantum Exact Simulation Toolkit (QuEST), fetched with
+///        FetchContent.
 ///
 /// Creates a small QuEST-backed state to verify that the configured dependency
 /// links and runs through the test executable. Detailed backend behavior is
@@ -14,7 +15,7 @@
 #include <quest.h>
 
 ////////////////////////////////////////////////////////////
-/// @test QuEST environment initialises and supports a minimal register.
+/// @brief QuEST environment initialises and supports a minimal register.
 ////////////////////////////////////////////////////////////
 TEST(QuestLinkTest, InitAndCreateQureg) {
   if (!isQuESTEnvInit()) {

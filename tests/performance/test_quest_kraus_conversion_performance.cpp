@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file test_quest_kraus_conversion_performance.cpp
-/// @brief Profiles QuEST localized-noise evolution overhead.
+/// @brief Profiles Quantum Exact Simulation Toolkit (QuEST) localized-noise evolution overhead.
 ///
 /// Writes timing tables under RESULTS_PATH/CollatedData/Performance/QuestKrausConversion/.
 /// Run: ./build/FaultSimTests --gtest_filter='QuestKrausConversionPerformance.*'
@@ -31,7 +31,7 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// @brief Warm up a callable and measure individual executions.
+/// @brief Warms up a callable and measures individual executions.
 ///
 /// @param fn Callable being timed.
 /// @param warmupIterations Number of untimed warm-up calls.
@@ -58,7 +58,7 @@ static double TestQuestKrausConversionPerformanceMedianSeconds(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build repeated register-wide Hadamard cycles for the profiling workload.
+/// @brief Builds repeated register-wide Hadamard cycles for the profiling workload.
 ///
 /// @param numQubits Number of qubits in the test register.
 /// @param depth Number of circuit cycles.
@@ -79,10 +79,10 @@ static CircuitLayout TestQuestKrausConversionPerformanceBuildHadamardCycles(std:
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Initialize the direct encoding and localized noise map for the profiling workload.
+/// @brief Initializes the direct encoding and localized noise map for the profiling workload.
 ///
-/// @param encoding Encoding wrapper used by the fixture.
-/// @param noise Noise object used by the fixture.
+/// @param encoding Encoding wrapper to initialize.
+/// @param noise Noise object whose localization is initialized.
 /// @param simulatorIdentifier Simulator backend identifier.
 /// @param numQubits Number of qubits in the test register.
 /// @param circuitDepth Number of body cycles.
@@ -96,8 +96,6 @@ static void TestQuestKrausConversionPerformanceInitializeNoneEncodingForProfilin
   const std::string circuitId = "Memory(+Z)";
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   CircuitConfigurationMap initObs;
-  std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
-  std::unordered_map<std::string, std::size_t> circuitInfo;
 
   circuitLayouts[circuitId] = TestQuestKrausConversionPerformanceBuildHadamardCycles(numQubits, circuitDepth);
   PauliEigenstate init;
@@ -105,11 +103,6 @@ static void TestQuestKrausConversionPerformanceInitializeNoneEncodingForProfilin
     init[{static_cast<std::uint16_t>(q)}] = {'Z', true};
   }
   initObs[init] = {{PauliOperator{false, {}}, circuitId}};
-  logicalQubits[circuitId] = {};
-  for (std::size_t q = 0; q < numQubits; ++q) {
-    logicalQubits[circuitId].push_back({{static_cast<std::uint16_t>(q)}});
-  }
-  circuitInfo[circuitId] = numQubits;
 
   encoding().Initialize(circuitLayouts, initObs, noise, false, false, simulatorIdentifier);
   noise.localization().Initialize(encoding, noise);
@@ -117,11 +110,9 @@ static void TestQuestKrausConversionPerformanceInitializeNoneEncodingForProfilin
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Compare noisy and gates-only evolution timings and estimate StateVector overhead per localized slot.
+/// @brief Compares noisy and gates-only evolution timings and estimates StateVector overhead per localized slot.
 ////////////////////////////////////////////////////////////
 TEST(QuestKrausConversionPerformance, BenchmarkNoisyEvolutionAndEstimatedPerSlotOverhead) {
-  ApplyTestPathRedirects();
-
   constexpr std::size_t warmup = 3;
   constexpr std::size_t integrationSamples = 15;
   constexpr std::size_t numQubitsIntegration = 7;
@@ -129,7 +120,7 @@ TEST(QuestKrausConversionPerformance, BenchmarkNoisyEvolutionAndEstimatedPerSlot
 
   const std::tuple<double, double, std::size_t> noiseRange{1e-3, 1e-3, 1};
   Noise gateLevelNoise("Unitary(Z)[GateLevel]", noiseRange);
-  Encoding encoding("None", "StateVector");
+  Encoding encoding("None");
   TestQuestKrausConversionPerformanceInitializeNoneEncodingForProfiling(
       encoding, gateLevelNoise, "StateVector", numQubitsIntegration, circuitDepth);
 

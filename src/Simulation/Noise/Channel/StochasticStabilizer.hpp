@@ -1,9 +1,11 @@
 ////////////////////////////////////////////////////////////
 /// @file StochasticStabilizer.hpp
-/// @brief Defines a persisted stochastic mixture of stabilizer channels.
+/// @brief Defines an identifier-generated stochastic mixture of stabilizer channels.
+///
+/// WRST and AVG denote worst-case and average channel infidelity.
 ///
 /// `StochasticStabilizer(n|index)` selects @f$n@f$ distinct nonidentity
-/// one-qubit stabilizer channels. The optional suffix `left|right|correlated`
+/// one-qubit stabilizer channels, determined by @f$n@f$ and the index. The optional suffix `left|right|correlated`
 /// controls the relative two-qubit local-left, local-right, and correlated
 /// families and is reduced to a canonical integer ratio.
 ///
@@ -14,16 +16,19 @@
 #ifndef STOCHASTIC_STABILIZER_HPP
 #define STOCHASTIC_STABILIZER_HPP
 
+#include <map>
+
 #include "ChannelBase.hpp"
 
 ////////////////////////////////////////////////////////////
 /// @class StochasticStabilizer
 /// @brief Implements an identity-diluted stochastic mixture of indexed stabilizer channels.
 ///
-/// The channel selects a persistent set of distinct nonidentity single-qubit
-/// stabilizer channels and strictly positive conditional weights. Its exact
-/// stabilizer decomposition is nonnegative for every channel strength and
-/// therefore has zero quasiprobability negativity. For persisted probabilities
+/// The channel selects a set of distinct nonidentity single-qubit stabilizer channels and strictly positive
+/// conditional weights, drawn from a std::mt19937_64 engine seeded with DeriveSeed() of
+/// `StochasticStabilizer(n|index)`, so the identifier determines them on every machine and in every process. Its
+/// exact stabilizer decomposition is nonnegative for every channel strength and therefore has zero quasiprobability
+/// negativity. For selected probabilities
 /// @f$a_i>0@f$ with @f$\sum_i a_i=1@f$,
 /// @f[
 ///   \mathcal{E}_{\gamma}=
@@ -31,9 +36,9 @@
 /// @f]
 /// On two-qubit locations, each @f$\mathcal{S}_i@f$ is replaced by the
 /// configured normalized mixture of @f$\mathcal{S}_i\otimes\mathcal{I}@f$,
-/// @f$\mathcal{I}\otimes\mathcal{S}_i@f$, and one compatible persisted
-/// correlated stabilizer channel. For one and two qubits, WRST and AVG conversions use
-/// linear identity-dilution scaling with slopes calculated at unit strength.
+/// @f$\mathcal{I}\otimes\mathcal{S}_i@f$, and one compatible correlated stabilizer channel, drawn for each weight
+/// key from the identity text `StochasticStabilizer(n|index)|TwoQubit:<key>`. For one and two qubits, WRST and AVG
+/// conversions use linear identity-dilution scaling with slopes calculated at unit strength.
 ////////////////////////////////////////////////////////////
 class StochasticStabilizer : public ChannelBase {
   public:
@@ -63,14 +68,14 @@ class StochasticStabilizer : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Returns the selected stabilizer-channel quasi-distribution.
     ///
-    /// Zero tolerance uses the channel's direct nonnegative construction;
-    /// positive tolerances use the shared certified approximation workflow.
+    /// Zero tolerance uses the channel's direct nonnegative construction for one and two qubits;
+    /// other cases use the ChannelBase workflow.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity.
     /// @param numQubits Channel arity.
-    /// @param approximationTolerance Relative PTM reconstruction allowance.
+    /// @param approximationTolerance Relative Pauli-transfer-matrix (PTM) reconstruction allowance.
     /// @return Signed quasi-probability coefficients keyed by operation.
-    /// @throws std::invalid_argument If the metric or arity is unsupported.
+    /// @throws std::invalid_argument If the approximation tolerance or arity is unsupported.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double> GetQuasiDistribution(
         double channelInfidelity,
@@ -80,14 +85,14 @@ class StochasticStabilizer : public ChannelBase {
     ////////////////////////////////////////////////////////////
     /// @brief Returns the selected nonnegative sampling distribution.
     ///
-    /// At zero tolerance, the stochastic construction is used directly.
+    /// At zero tolerance, the stochastic construction is used directly for one and two qubits.
     /// Positive tolerances sample the selected approximate quasi-distribution.
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity.
     /// @param numQubits Channel arity.
     /// @param approximationTolerance Relative PTM reconstruction allowance.
     /// @return Cached stabilizer-channel probabilities.
-    /// @throws std::invalid_argument If the metric or arity is unsupported.
+    /// @throws std::invalid_argument If the approximation tolerance or arity is unsupported.
     ////////////////////////////////////////////////////////////
     const std::unordered_map<std::string, double>& GetSamplingDistribution(
         double channelInfidelity,
@@ -116,6 +121,8 @@ class StochasticStabilizer : public ChannelBase {
     /// @param targetInfidelity Target WRST channel infidelity.
     /// @param numQubits Channel arity.
     /// @return Identity-dilution strength producing the target.
+    /// @throws std::invalid_argument If @p numQubits is one or two and @p targetInfidelity is outside `[0, 1]`.
+    /// @throws std::runtime_error If the target exceeds the reachable WRST range or the calibration fails.
     ////////////////////////////////////////////////////////////
     double ComputeChannelStrengthAtTargetInfidelity(double targetInfidelity, std::size_t numQubits) const override;
 
@@ -125,6 +132,9 @@ class StochasticStabilizer : public ChannelBase {
     /// @param targetInfidelity Target average channel infidelity.
     /// @param numQubits Channel arity.
     /// @return Identity-dilution strength producing the target.
+    /// @throws std::invalid_argument If @p numQubits is one or two and @p targetInfidelity is outside `[0, 1]`.
+    /// @throws std::runtime_error If the target exceeds the reachable average-infidelity range or the calibration
+    ///         fails.
     ////////////////////////////////////////////////////////////
     double ComputeChannelStrengthAtTargetAverageInfidelity(double targetInfidelity, std::size_t numQubits)
         const override;
@@ -156,75 +166,49 @@ class StochasticStabilizer : public ChannelBase {
     void ParseArgs(const std::string& channelArgs);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Loads or generates the persistent selected labels and weights.
+    /// @brief Returns the base identifier `StochasticStabilizer(n|index)` that every family-weight variant shares.
+    ///
+    /// @return Canonical base identifier.
     ////////////////////////////////////////////////////////////
-    void SetStabilizerRatios();
+    std::string GetBaseIdentifier() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Clears this object's caches and attempts to remove disk paths prefixed by the ensemble identifier.
-    ////////////////////////////////////////////////////////////
-    void InvalidateEnsembleCaches() const;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Generates distinct labels and strictly positive simplex weights.
+    /// @brief Generates distinct labels and strictly positive simplex weights from the base identifier.
+    ///
+    /// Shuffles the sorted nonidentity labels with ChannelBaseShuffleLabels(), takes the first @f$n@f$, and draws
+    /// their weights with ChannelBaseDrawSimplexWeights(). All draws come from DeriveSeed() of GetBaseIdentifier().
+    ///
+    /// @throws std::runtime_error If more channels are requested than are registered.
     ////////////////////////////////////////////////////////////
     void GenerateRandomStabilizerRatios();
 
     ////////////////////////////////////////////////////////////
-    /// @brief Saves the selected labels and weights.
+    /// @brief Samples one compatible correlated two-qubit label for each selected label.
     ///
-    /// Writes sorted records until EOF: native size_t label length, label bytes, native double
-    /// conditional weight. There is no record-count header or byte-order conversion.
+    /// Visits the selected labels in sorted order and picks among each label's sorted candidates with DrawIndex().
     ///
-    /// @param filePath Destination seed file.
+    /// @param engine Engine to draw from.
+    /// @throws std::runtime_error If a selected label has no compatible two-qubit label.
     ////////////////////////////////////////////////////////////
-    void SaveStabilizerRatiosToFile(const std::filesystem::path& filePath) const;
+    void GenerateTwoQubitCorrelatedLabels(std::mt19937_64& engine) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Loads and validates selected labels and weights.
+    /// @brief Generates the correlated-label map for this weight key unless it is already in memory.
     ///
-    /// @param filePath Source seed file.
-    ////////////////////////////////////////////////////////////
-    void LoadStabilizerRatiosFromFile(const std::filesystem::path& filePath);
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Samples compatible correlated two-qubit labels.
+    /// Draws from DeriveSeed() of GetBaseIdentifier() followed by CHANNEL_TWO_QUBIT_IDENTITY_SUFFIX and the weight
+    /// key.
     ///
-    /// @param generator Random generator used for selection.
-    ////////////////////////////////////////////////////////////
-    void GenerateTwoQubitCorrelatedLabels(std::mt19937& generator) const;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Loads or generates the correlated-label map for the ratio triple.
+    /// @throws std::runtime_error If the generated map is invalid.
     ////////////////////////////////////////////////////////////
     void EnsureTwoQubitCorrelatedLabels() const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Validates selected single-qubit labels while allowing identity, CNOT, iSWAP, and SWAP primitives.
+    /// @brief Validates selected single-qubit labels while allowing identity, controlled-NOT (CNOT) and SWAP
+    ///        primitives.
     ///
     /// @return True when every selected label has one compatible correlated label.
     ////////////////////////////////////////////////////////////
     bool ValidateTwoQubitCorrelatedLabels() const;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Saves the correlated-label map.
-    ///
-    /// Writes sorted key/value records until EOF; each string is a native size_t byte length
-    /// followed by its bytes. There is no record-count header or byte-order conversion.
-    ///
-    /// @param filePath Destination seed file.
-    ////////////////////////////////////////////////////////////
-    void SaveTwoQubitCorrelatedLabelsToFile(const std::filesystem::path& filePath) const;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Loads the correlated-label map.
-    ///
-    /// Checks string lengths, duplicate keys, and entry count. Compatibility with the selected
-    /// ensemble is checked separately by ValidateTwoQubitCorrelatedLabels.
-    ///
-    /// @param filePath Source seed file.
-    ////////////////////////////////////////////////////////////
-    void LoadTwoQubitCorrelatedLabelsFromFile(const std::filesystem::path& filePath) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Builds a local two-qubit stabilizer label.
@@ -241,6 +225,9 @@ class StochasticStabilizer : public ChannelBase {
     /// @param channelStrength Identity-dilution probability in `[0,1]`.
     /// @param numQubits Channel arity.
     /// @return Nonnegative stabilizer-channel probabilities.
+    /// @throws std::invalid_argument If @p channelStrength is outside `[0,1]` or @p numQubits is not one or two.
+    /// @throws std::runtime_error If the selected labels are not generated, the correlated-label map cannot be
+    ///         generated, a probability is negative, or the probabilities do not sum to one within 1e-12.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double> BuildStrengthDistribution(double channelStrength, std::size_t numQubits)
         const;
@@ -251,6 +238,9 @@ class StochasticStabilizer : public ChannelBase {
     /// @param channelStrength Identity-dilution probability.
     /// @param numQubits Channel arity.
     /// @return Channel Pauli transfer matrix.
+    /// @throws std::invalid_argument If @p numQubits is zero, or under the conditions of BuildStrengthDistribution().
+    /// @throws std::runtime_error If a generated label has no stabilizer-channel PTM, or under the conditions of
+    ///         BuildStrengthDistribution().
     ////////////////////////////////////////////////////////////
     Eigen::MatrixXd GenerateChannelPTM(double channelStrength, std::size_t numQubits) const;
 
@@ -260,6 +250,8 @@ class StochasticStabilizer : public ChannelBase {
     /// @param channelStrength Identity-dilution probability.
     /// @param numQubits Channel arity.
     /// @return Complete Kraus representation.
+    /// @throws std::runtime_error If the Choi conversion returns no Kraus operators, their dimensions differ, or they
+    ///         are incomplete.
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> GenerateKrausOperators(double channelStrength, std::size_t numQubits) const override;
 
@@ -268,6 +260,8 @@ class StochasticStabilizer : public ChannelBase {
     ///
     /// @param numQubits Channel arity.
     /// @return Pair `(WRST slope, AVG slope)`.
+    /// @throws std::invalid_argument If @p numQubits is not one or two.
+    /// @throws std::runtime_error If a unit-strength slope is not positive.
     ////////////////////////////////////////////////////////////
     std::pair<double, double> GetInfidelityPerStrength(std::size_t numQubits) const;
 
@@ -282,7 +276,7 @@ class StochasticStabilizer : public ChannelBase {
     std::size_t stabilizerCount = 0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Persistent ensemble index.
+    /// @brief Ensemble index that, with the count, determines the selected labels and weights.
     ////////////////////////////////////////////////////////////
     std::size_t identifier = 0;
 
@@ -302,19 +296,21 @@ class StochasticStabilizer : public ChannelBase {
     double correlatedWeight = 1.0 / 3.0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Reduced two-qubit ratio key used for correlated-label persistence.
+    /// @brief Reduced two-qubit ratio key that names the correlated-label map of this variant.
     ////////////////////////////////////////////////////////////
-    std::string twoQubitSeedKey = "1_1_1";
+    std::string twoQubitWeightKey = "1_1_1";
 
     ////////////////////////////////////////////////////////////
     /// @brief Selected nonidentity labels and positive conditional weights.
+    ///
+    /// Ordered by label, so sums over the weights take the same order on every platform.
     ////////////////////////////////////////////////////////////
-    std::unordered_map<std::string, double> stabilizerRatios;
+    std::map<std::string, double> stabilizerRatios;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Selected single-qubit labels mapped to correlated two-qubit labels.
+    /// @brief Selected single-qubit labels mapped to correlated two-qubit labels, ordered by label.
     ////////////////////////////////////////////////////////////
-    mutable std::unordered_map<std::string, std::string> twoQubitCorrelatedLabels;
+    mutable std::map<std::string, std::string> twoQubitCorrelatedLabels;
 
     ////////////////////////////////////////////////////////////
     /// @brief Cached WRST and AVG slopes keyed by channel arity.

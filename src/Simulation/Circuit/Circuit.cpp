@@ -74,17 +74,7 @@ Circuit::Circuit(
         quickSimulation,
         noisePlacement,
         decompositionApproximationTolerance);
-  }
-
-  ////////////////////////////////////////////////////////////
-  /// Add additional circuit types here.
-  ///
-  /// Example:
-  /// else if (circuitType == "OtherCircuit") {
-  ///   circuitBase = std::make_unique<OtherCircuit>(...);
-  /// }
-  ////////////////////////////////////////////////////////////
-  else {
+  } else {
     throw std::invalid_argument(
         "The specified circuit '" + circuitType +
         "' has not been implemented or registered in the circuit factory. \n"
@@ -127,17 +117,7 @@ std::vector<std::string> Circuit::GetComponentCircuitConfigurations(const std::s
     return Random::GetComponentCircuitConfigurations(circuitArgs);
   } else if (circuitType == "CircuitFile") {
     return CircuitFile::GetComponentCircuitConfigurations(circuitArgs);
-  }
-
-  ////////////////////////////////////////////////////////////
-  /// Add additional circuit types here if they support composite configurations.
-  ///
-  /// Example:
-  /// else if (circuitType == "YourCircuitType") {
-  ///   return YourCircuitClass::GetComponentCircuitConfigurations(circuitArgs);
-  /// }
-  ////////////////////////////////////////////////////////////
-  else {
+  } else {
     throw std::invalid_argument(
         "Unknown composite circuit configuration '" + circuitType + "' in configuration string: " + compositeConfig);
   }
@@ -164,12 +144,19 @@ std::vector<std::vector<double>> Circuit::AggregateData(
     std::tuple<int, int, int> uncertaintyColumns,
     double confidenceLevel,
     const ComponentCovariances* componentCovariances,
-    const ComponentDraws* componentDraws) {
+    const ComponentDraws* componentDraws,
+    const bool jointlySimulated) {
   auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitConfig);
 
   if (circuitType == "Memory") {
     return Memory::AggregateData(
-        circuitArgs, componentResults, uncertaintyColumns, confidenceLevel, componentCovariances, componentDraws);
+        circuitArgs,
+        componentResults,
+        uncertaintyColumns,
+        confidenceLevel,
+        componentCovariances,
+        componentDraws,
+        jointlySimulated);
   } else if (circuitType == "BellPair") {
     const auto component = BellPair::GetComponentCircuitConfigurations(circuitArgs).front();
     if (componentResults.size() != 1 || !componentResults.contains(component)) {
@@ -180,17 +167,7 @@ std::vector<std::vector<double>> Circuit::AggregateData(
     return Random::AggregateData(circuitArgs, componentResults, uncertaintyColumns, confidenceLevel);
   } else if (circuitType == "CircuitFile") {
     return CircuitFile::AggregateData(circuitArgs, componentResults, uncertaintyColumns, confidenceLevel);
-  }
-
-  ////////////////////////////////////////////////////////////
-  /// Add additional circuit types here if they implement custom aggregation logic.
-  ///
-  /// Example:
-  /// else if (circuitType == "YourCircuitType") {
-  ///   return YourCircuitClass::AggregateData(circuitArgs, componentResults);
-  /// }
-  ////////////////////////////////////////////////////////////
-  else {
+  } else {
     throw std::invalid_argument(
         "Unknown circuit type '" + circuitType + "' in AggregateData call for configuration: " + circuitConfig);
   }
@@ -204,6 +181,12 @@ SweepFactorInfo Circuit::GetRelevantCircuitInfo(
 
   if (circuitAttribute == "QubitCount") {
     formattedCircuitAttribute = "Qubit Count";
+  } else if (circuitAttribute == "Depth") {
+    formattedCircuitAttribute = "Circuit Depth";
+  } else {
+    throw std::invalid_argument(
+        "Circuit::GetRelevantCircuitInfo: unsupported circuit sweep attribute '" + circuitAttribute +
+        "'; supported attributes are QubitCount and Depth.");
   }
 
   for (const auto& circuitConfig : circuitConfigs) {

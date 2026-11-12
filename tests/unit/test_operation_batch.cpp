@@ -9,12 +9,23 @@
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
+
 #include <Simulation/Simulator/PauliFrame.hpp>
 #include <Simulation/Simulator/Simulator.hpp>
 #include <Simulation/Simulator/SimulatorBase.hpp>
 #include <Simulation/Simulator/StabilizerState.hpp>
 
 #include <gtest/gtest.h>
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values whose computation accumulates rounding over many floating-point operations.
+////////////////////////////////////////////////////////////
+constexpr double ACCUMULATED_ROUNDING_TOLERANCE = 1e-10;
 
 ////////////////////////////////////////////////////////////
 /// @brief Compares signed expectations of the complete three-qubit Pauli basis.
@@ -31,7 +42,7 @@ static void TestOperationBatchExpectSameState(const SimulatorBase& a, const Simu
         p.second.emplace(QubitCoordinates{q}, "IXYZ"[bits % 4]);
       }
     }
-    EXPECT_NEAR(a.PeekPauliExpectation(p), b.PeekPauliExpectation(p), 1e-10) << word;
+    EXPECT_NEAR(a.PeekPauliExpectation(p), b.PeekPauliExpectation(p), ACCUMULATED_ROUNDING_TOLERANCE) << word;
   }
 }
 
@@ -83,14 +94,14 @@ TEST(OperationBatchTest, DetectionAndPairValidation) {
   EXPECT_FALSE(HasRepeatedOperationTargets({0, 1, 2, 3, 4, 5, 6, 7, 8}));
   EXPECT_TRUE(HasRepeatedOperationTargets({0, 1, 2, 3, 4, 5, 6, 7, 0}));
   std::vector<std::uint64_t> applied;
-  const auto apply = [&](const auto& group) { applied.insert(applied.end(), group.begin(), group.end()); };
-  EXPECT_FALSE(ApplySequentiallyIfOverlapping({0, 1}, 1, apply));
+  const auto AppendGroup = [&](const auto& group) { applied.insert(applied.end(), group.begin(), group.end()); };
+  EXPECT_FALSE(ApplySequentiallyIfOverlapping({0, 1}, 1, AppendGroup));
   EXPECT_TRUE(applied.empty());
-  EXPECT_TRUE(ApplySequentiallyIfOverlapping({2, 0, 2}, 1, apply));
+  EXPECT_TRUE(ApplySequentiallyIfOverlapping({2, 0, 2}, 1, AppendGroup));
   EXPECT_EQ(applied, (std::vector<std::uint64_t>{2, 0, 2}));
   applied.clear();
-  EXPECT_THROW(ApplySequentiallyIfOverlapping({0, 1, 2}, 2, apply), std::invalid_argument);
-  EXPECT_THROW(ApplySequentiallyIfOverlapping({0, 1, 2, 2}, 2, apply), std::invalid_argument);
+  EXPECT_THROW(ApplySequentiallyIfOverlapping({0, 1, 2}, 2, AppendGroup), std::invalid_argument);
+  EXPECT_THROW(ApplySequentiallyIfOverlapping({0, 1, 2, 2}, 2, AppendGroup), std::invalid_argument);
   EXPECT_TRUE(applied.empty());
 }
 
@@ -132,7 +143,8 @@ TEST(OperationBatchTest, CliffordBatchesMatchSequentialAcrossBackends) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Reset and measurement batches preserve state, occurrence records, and RNG continuation.
+/// @brief Reset and measurement batches preserve state, occurrence records, and random number generator (RNG)
+///        continuation.
 ////////////////////////////////////////////////////////////
 TEST(OperationBatchTest, StochasticBatchesMatchSequentialInEveryMode) {
   for (const std::string backend : {"StabilizerState", "StateVector", "DensityMatrix"}) {
@@ -172,7 +184,7 @@ TEST(OperationBatchTest, StochasticBatchesMatchSequentialInEveryMode) {
             for (std::size_t i = 0; i < a.size(); ++i) {
               EXPECT_EQ(a[i].measurementEigenvalue, b[i].measurementEigenvalue);
               EXPECT_EQ(a[i].branchDecisionIndex, b[i].branchDecisionIndex);
-              EXPECT_NEAR(a[i].plusProbability, b[i].plusProbability, 1e-12);
+              EXPECT_NEAR(a[i].plusProbability, b[i].plusProbability, ROUNDING_TOLERANCE);
             }
           }
           if (mode == 2) {
@@ -184,19 +196,19 @@ TEST(OperationBatchTest, StochasticBatchesMatchSequentialInEveryMode) {
               EXPECT_EQ(a.basis, b.basis);
               EXPECT_EQ(a.eigenvalue, b.eigenvalue);
               EXPECT_EQ(a.reset, b.reset);
-              EXPECT_NEAR(a.probability, b.probability, 1e-12);
+              EXPECT_NEAR(a.probability, b.probability, ROUNDING_TOLERANCE);
             }
             batch().SetExecutionRecord(nullptr);
             sequential().SetExecutionRecord(nullptr);
           }
-          // Repeated resets from a known negative state must not cancel their corrections.
+          // Repeated resets of qubit 0 must leave it in the requested signed eigenstate.
           const char axis =
               ((gate.find('X') != std::string::npos)       ? 'X'
                    : (gate.find('Y') != std::string::npos) ? 'Y'
                                                            : 'Z');
           if (gate[0] == 'R') {
             const double expected = ((gate.find('_') != std::string::npos) ? -1.0 : 1.0);
-            EXPECT_NEAR(batch().PeekPauliExpectation({false, {{{0}, axis}}}), expected, 1e-12);
+            EXPECT_NEAR(batch().PeekPauliExpectation({false, {{{0}, axis}}}), expected, ROUNDING_TOLERANCE);
           }
           if (analysis) {
             const auto& a = static_cast<StabilizerState&>(batch());
@@ -274,7 +286,8 @@ TEST(OperationBatchTest, ResetTwicePreparesRequestedEigenstate) {
       state().ApplyInstructionCycle({{gate, {{0}, {0}}}});
       const char basis = gate.back();
       const double expected = ((gate.find('_') == std::string::npos) ? 1.0 : -1.0);
-      EXPECT_NEAR(state().PeekPauliExpectation({false, {{{0}, basis}}}), expected, 1e-12) << backend << gate;
+      EXPECT_NEAR(state().PeekPauliExpectation({false, {{{0}, basis}}}), expected, ROUNDING_TOLERANCE)
+          << backend << gate;
     }
   }
 }

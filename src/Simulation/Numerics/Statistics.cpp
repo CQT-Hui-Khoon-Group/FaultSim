@@ -4,9 +4,9 @@
 ///
 /// This file contains the implementation of statistical functions for quantum error correction analysis
 /// including weighted means, probability distributions, confidence intervals, and
-/// importance-sampling estimators. Selected reductions use STL parallel policies;
+/// importance-sampling estimators. Selected reductions use standard-library parallel execution policies;
 /// iterative probability and fitting calculations are sequential.
-/// Tail-adapted interval sampling supplies truncated-normal draws for constrained fits.
+/// Tail-adapted interval sampling supplies truncated-normal draws.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -14,14 +14,79 @@
 
 #include "Statistics.hpp"
 
+#include <Simulation/Utility/Numeric.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <limits>
 #include <map>
 #include <nlopt.hpp>
+#include <set>
 
-double SampleTruncatedNormal(double mean, double deviation, double lower, double upper, std::mt19937& rng) {
+////////////////////////////////////////////////////////////
+/// @brief Rejection attempts SampleTruncatedNormal() makes before it reports numerical exhaustion.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t TRUNCATED_NORMAL_MAXIMUM_ATTEMPTS = 100000;
+
+////////////////////////////////////////////////////////////
+/// @brief Variance difference, relative to the larger second-moment term, at which the direct and complemented
+///        importance-sampling (IS) estimates tie.
+////////////////////////////////////////////////////////////
+static constexpr double VARIANCE_TIE_RELATIVE_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Multiple of machine epsilon, times the weight second-moment scale, at or below which the centered weight
+///        variance counts as zero and the regression estimator falls back.
+////////////////////////////////////////////////////////////
+static constexpr double REGRESSION_WEIGHT_VARIANCE_EPSILON_MULTIPLE = 64.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Distance from zero and one at which a stretched-acceptance probability is clamped inside the likelihood.
+////////////////////////////////////////////////////////////
+static constexpr double ACCEPTANCE_PROBABILITY_CLAMP = 1e-15;
+
+////////////////////////////////////////////////////////////
+/// @brief Divisor of the smallest positive observed rate that gives the lowest data-based starting floor.
+////////////////////////////////////////////////////////////
+static constexpr double STRETCHED_ACCEPTANCE_START_FLOOR_DIVISOR = 10.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Starting natural-log scales, relative to the largest observed fault count, of the stretched-acceptance fit.
+////////////////////////////////////////////////////////////
+static constexpr std::array<double, 3> STRETCHED_ACCEPTANCE_START_LOG_SCALES = {-3.0, -1.0, 0.0};
+
+////////////////////////////////////////////////////////////
+/// @brief Starting stretch exponents of the stretched-acceptance fit.
+////////////////////////////////////////////////////////////
+static constexpr std::array<double, 3> STRETCHED_ACCEPTANCE_START_SHAPES = {0.5, 1.0, 2.0};
+
+////////////////////////////////////////////////////////////
+/// @brief Bound on the magnitude of the fitted natural-log scale of the stretched-acceptance fit.
+////////////////////////////////////////////////////////////
+static constexpr double STRETCHED_ACCEPTANCE_LOG_SCALE_BOUND = 12.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest stretch exponent of the stretched-acceptance fit.
+////////////////////////////////////////////////////////////
+static constexpr double STRETCHED_ACCEPTANCE_MINIMUM_SHAPE = 0.1;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest stretch exponent of the stretched-acceptance fit.
+////////////////////////////////////////////////////////////
+static constexpr double STRETCHED_ACCEPTANCE_MAXIMUM_SHAPE = 5.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative parameter tolerance of each Nelder-Mead stretched-acceptance fit.
+////////////////////////////////////////////////////////////
+static constexpr double STRETCHED_ACCEPTANCE_RELATIVE_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Objective evaluations allowed for each Nelder-Mead stretched-acceptance fit.
+////////////////////////////////////////////////////////////
+static constexpr int STRETCHED_ACCEPTANCE_MAXIMUM_EVALUATIONS = 4000;
+
+double SampleTruncatedNormal(double mean, double deviation, double lower, double upper, std::mt19937_64& rng) {
   if (!std::isfinite(mean) || !std::isfinite(deviation) || !(deviation > 0.0) || !(lower < upper)) {
     throw std::runtime_error("SampleTruncatedNormal: invalid or collapsed interval");
   }
@@ -33,23 +98,26 @@ double SampleTruncatedNormal(double mean, double deviation, double lower, double
     a = -b;
     b = -oldA;
   }
-  std::uniform_real_distribution<double> uniform(0.0, 1.0);
-  std::normal_distribution<double> normal(0.0, 1.0);
-  for (std::size_t attempt = 0; attempt < 100000; ++attempt) {
+  // Only correctly rounded operations and the portable draws are used, so a seed gives the same value everywhere.
+  // 1 - DrawUnitInterval() lies in (0, 1], so PortableLog() of it is finite and nonpositive.
+  for (std::size_t attempt = 0; attempt < TRUNCATED_NORMAL_MAXIMUM_ATTEMPTS; ++attempt) {
     double z;
     double logAcceptance = 0.0;
     if (std::isfinite(b - a) && (b - a) < 1.0 / std::max(1.0, std::abs(a))) {
-      z = a + (b - a) * uniform(rng);
+      z = a + (b - a) * DrawUnitInterval(rng);
       const double mode = std::clamp(0.0, a, b);
       logAcceptance = -0.5 * (z - mode) * (z + mode);
     } else if (a > 0.0) {
-      const double rate = 0.5 * a + 0.5 * std::hypot(a, 2.0);
-      z = a - std::log1p(-uniform(rng)) / rate;
+      // hypot(a, 2) scaled by the larger argument so that neither overflow nor std::hypot's rounding enters.
+      const double larger = std::max(a, 2.0);
+      const double ratio = std::min(a, 2.0) / larger;
+      const double rate = 0.5 * a + 0.5 * (larger * std::sqrt(1.0 + ratio * ratio));
+      z = a - PortableLog(1.0 - DrawUnitInterval(rng)) / rate;
       logAcceptance = -0.5 * (z - rate) * (z - rate);
     } else {
-      z = normal(rng);
+      z = DrawStandardNormal(rng);
     }
-    if (z < a || z > b || std::log1p(-uniform(rng)) > logAcceptance) {
+    if (z < a || z > b || PortableLog(1.0 - DrawUnitInterval(rng)) > logAcceptance) {
       continue;
     }
     const double value = mean + deviation * (reflect ? -z : z);
@@ -136,7 +204,7 @@ double NormalDistributionQuantile(double confidenceLevel) {
       break;
     }
     double deltaErfInv = error / (2.0 / std::sqrt(M_PI) * std::exp(-erfInv * erfInv));
-    erfInv -= deltaErfInv;  // Update x using Newton's method
+    erfInv -= deltaErfInv;
   }
 
   return std::sqrt(2.0) * erfInv;
@@ -269,7 +337,7 @@ std::tuple<double, double, double, double> ComputeMinimumVarianceISEstimators(
   const double roundingScale = weightMagnitude * weightMagnitude *
       std::max(std::fabs(totalSqrWeightSqrExpectSum), std::fabs(complementSecondMoment)) /
       (totalNumTrials * totalNumTrials);
-  const bool tied = (std::fabs(complementVariance - directVariance) <= 1e-12 * roundingScale);
+  const bool tied = (std::fabs(complementVariance - directVariance) <= VARIANCE_TIE_RELATIVE_TOLERANCE * roundingScale);
   const bool useComplement =
       (std::isfinite(complementVariance) &&
        (!std::isfinite(directVariance) || (!tied && std::fabs(complementVariance) < std::fabs(directVariance))));
@@ -288,7 +356,7 @@ std::tuple<double, double, double, double> ComputeRegressionISEstimators(
     const double totalSqrWeightSqrExpectSum,
     const double totalNumTrials,
     const double confidenceLevel) {
-  const auto fallback = [&]() {
+  const auto Fallback = [&]() {
     return ComputeMinimumVarianceISEstimators(
         weightMagnitude,
         totalWeightSum,
@@ -300,22 +368,23 @@ std::tuple<double, double, double, double> ComputeRegressionISEstimators(
         confidenceLevel);
   };
   if (totalNumTrials < 2.0) {
-    return fallback();
+    return Fallback();
   }
 
   const double centeredWeightSqrSum = totalSqrWeightSum - (totalWeightSum * totalWeightSum / totalNumTrials);
   const double denominatorScale =
       std::max({1.0, std::fabs(totalSqrWeightSum), std::fabs(totalWeightSum * totalWeightSum / totalNumTrials)});
   if (!std::isfinite(centeredWeightSqrSum) ||
-      centeredWeightSqrSum <= 64.0 * std::numeric_limits<double>::epsilon() * denominatorScale) {
-    return fallback();
+      centeredWeightSqrSum <=
+          REGRESSION_WEIGHT_VARIANCE_EPSILON_MULTIPLE * std::numeric_limits<double>::epsilon() * denominatorScale) {
+    return Fallback();
   }
 
   const double centeredWeightExpectationSum =
       totalSqrWeightExpectSum - (totalWeightSum * totalWeightExpectSum / totalNumTrials);
   const double beta = centeredWeightExpectationSum / centeredWeightSqrSum;
   if (!std::isfinite(beta)) {
-    return fallback();
+    return Fallback();
   }
 
   const double meanWeightedExpectation = weightMagnitude * totalWeightExpectSum / totalNumTrials;
@@ -329,7 +398,7 @@ std::tuple<double, double, double, double> ComputeRegressionISEstimators(
   double variance = totalAdjustedSqrSum / totalNumTrials - mean * mean;
   variance /= totalNumTrials;
   if (!std::isfinite(mean) || !std::isfinite(variance)) {
-    return fallback();
+    return Fallback();
   }
 
   const double halfCI = NormalDistributionQuantile(confidenceLevel) * std::sqrt(std::fabs(variance));
@@ -355,6 +424,7 @@ std::function<double(std::size_t)> FitBinomialIsotonic(
   }
 
   ////////////////////////////////////////////////////////////
+  /// @struct IsotonicBlock
   /// @brief Pooled binomial observations with a common fitted acceptance rate.
   ////////////////////////////////////////////////////////////
   struct IsotonicBlock {
@@ -476,24 +546,31 @@ std::function<double(std::size_t)> FitStretchedAcceptance(const std::vector<std:
     const double floor = std::exp(p[0]);
     double loss = 0.0;
     for (const auto& [k, successes, attempts] : data) {
-      const double q =
-          std::clamp(floor + (1.0 - floor) * std::exp(-std::pow(k / std::exp(p[1]), p[2])), 1e-15, 1.0 - 1e-15);
+      const double q = std::clamp(
+          floor + (1.0 - floor) * std::exp(-std::pow(k / std::exp(p[1]), p[2])),
+          ACCEPTANCE_PROBABILITY_CLAMP,
+          1.0 - ACCEPTANCE_PROBABILITY_CLAMP);
       loss -= successes * std::log(q) + (attempts - successes) * std::log1p(-q);
     }
     return loss;
   };
   std::vector<double> best;
   double bestLoss = std::numeric_limits<double>::infinity();
-  for (const double floor : {minimumFloor, smallestRate / 10.0, smallestRate / 2.0, 0.5 * accepted / total}) {
-    for (const double logScale : {-3.0, -1.0, 0.0}) {
-      for (const double shape : {0.5, 1.0, 2.0}) {
+  for (const double floor :
+       {minimumFloor,
+        smallestRate / STRETCHED_ACCEPTANCE_START_FLOOR_DIVISOR,
+        smallestRate / 2.0,
+        0.5 * accepted / total}) {
+    for (const double logScale : STRETCHED_ACCEPTANCE_START_LOG_SCALES) {
+      for (const double shape : STRETCHED_ACCEPTANCE_START_SHAPES) {
         std::vector<double> parameters{std::log(std::max(floor, minimumFloor)), logScale, shape};
         nlopt::opt optimizer(nlopt::LN_NELDERMEAD, 3);
-        optimizer.set_lower_bounds({std::log(minimumFloor), -12.0, 0.1});
-        optimizer.set_upper_bounds({0.0, 12.0, 5.0});
+        optimizer.set_lower_bounds(
+            {std::log(minimumFloor), -STRETCHED_ACCEPTANCE_LOG_SCALE_BOUND, STRETCHED_ACCEPTANCE_MINIMUM_SHAPE});
+        optimizer.set_upper_bounds({0.0, STRETCHED_ACCEPTANCE_LOG_SCALE_BOUND, STRETCHED_ACCEPTANCE_MAXIMUM_SHAPE});
         optimizer.set_min_objective(NegativeLogLikelihood, &rows);
-        optimizer.set_xtol_rel(1e-10);
-        optimizer.set_maxeval(4000);
+        optimizer.set_xtol_rel(STRETCHED_ACCEPTANCE_RELATIVE_TOLERANCE);
+        optimizer.set_maxeval(STRETCHED_ACCEPTANCE_MAXIMUM_EVALUATIONS);
         double loss;
         try {
           optimizer.optimize(parameters, loss);
@@ -511,6 +588,42 @@ std::function<double(std::size_t)> FitStretchedAcceptance(const std::vector<std:
   return [floor = std::exp(best[0]), scale = maximum * std::exp(best[1]), shape = best[2]](std::size_t k) {
     return ((k == 0) ? 1.0 : floor + (1.0 - floor) * std::exp(-std::pow(static_cast<double>(k) / scale, shape)));
   };
+}
+
+std::function<double(std::size_t)> FitStretchedAcceptanceFromCounts(
+    const std::vector<std::pair<std::size_t, double>>& successesByFaultCount,
+    const std::vector<std::pair<std::size_t, double>>& trialsByFaultCount,
+    const std::string& encodingName) {
+  std::map<std::size_t, double> successes;
+  for (const auto& [k, accepted] : successesByFaultCount) {
+    if (!std::isfinite(accepted) || accepted < 0.0 || !successes.emplace(k, accepted).second) {
+      throw std::invalid_argument(encodingName + " acceptance: invalid or duplicate accepted counts");
+    }
+  }
+  std::vector<std::array<double, 3>> rows;
+  std::set<std::size_t> seen;
+  double total = 0.0;
+  double accepted = 0.0;
+  for (const auto& [k, attempts] : trialsByFaultCount) {
+    if (!seen.insert(k).second || !successes.contains(k) || !std::isfinite(attempts) || attempts < successes.at(k)) {
+      throw std::invalid_argument(encodingName + " acceptance: inconsistent proposal counts");
+    }
+    if (k == 0 && successes.at(k) != attempts) {
+      throw std::invalid_argument(encodingName + " acceptance: zero-fault proposals must be accepted");
+    }
+    if (k > 0 && attempts > 0.0) {
+      rows.push_back({static_cast<double>(k), successes.at(k), attempts});
+      total += attempts;
+      accepted += successes.at(k);
+    }
+  }
+  if (seen.size() != successes.size() || rows.empty()) {
+    throw std::invalid_argument(encodingName + " acceptance: missing positive-fault observations");
+  }
+  if (accepted == total || accepted == 0.0) {
+    return [allAccepted = (accepted == total)](std::size_t k) { return ((k == 0 || allAccepted) ? 1.0 : 0.0); };
+  }
+  return FitStretchedAcceptance(rows);
 }
 
 std::vector<std::pair<std::size_t, double>> BuildConditionalFaultDistribution(

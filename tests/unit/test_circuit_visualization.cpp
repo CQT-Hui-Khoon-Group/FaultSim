@@ -17,6 +17,16 @@
 #include <gtest/gtest.h>
 
 ////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Projected-area determinant below which a triangle counts as edge-on and is skipped.
+////////////////////////////////////////////////////////////
+constexpr double DEGENERATE_TRIANGLE_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
 /// @brief Crossing triangles change front surface across their intersection.
 ////////////////////////////////////////////////////////////
 TEST(SpacetimeMesh, CrossingFacesRequireSplitting) {
@@ -34,7 +44,7 @@ TEST(SpacetimeMesh, CrossingFacesRequireSplitting) {
       const auto& b = tri.vertices[1];
       const auto& c = tri.vertices[2];
       const double det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
-      if (std::abs(det) < 1e-10) {
+      if (std::abs(det) < DEGENERATE_TRIANGLE_TOLERANCE) {
         continue;
       }
       const double u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (-c[1])) / det;
@@ -140,8 +150,8 @@ TEST(SpacetimeMesh, UniformInsetsAndThickTwists) {
             std::hypot(b[0] - a[0], b[2] - a[2]));
       }
       std::sort(distances.begin(), distances.end());
-      EXPECT_NEAR(distances[0], .06, 1e-12);
-      EXPECT_NEAR(distances[1], .06, 1e-12);
+      EXPECT_NEAR(distances[0], .06, ROUNDING_TOLERANCE);
+      EXPECT_NEAR(distances[1], .06, ROUNDING_TOLERANCE);
     }
   }
   for (const bool ideal : {false, true}) {
@@ -158,7 +168,8 @@ TEST(SpacetimeMesh, UniformInsetsAndThickTwists) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Native export contains mesh geometry, explicit normals, opacity and escaped metadata.
+/// @brief Native Universal Scene Description (USD) export contains mesh geometry, explicit normals, opacity and
+///        escaped metadata.
 ////////////////////////////////////////////////////////////
 TEST(SpacetimeMesh, SelfContainedUsd) {
   CircuitDiagramDescription d;
@@ -223,11 +234,11 @@ TEST(SpacetimeMesh, RoundTwistJoins) {
     for (std::size_t i = 0; i < 3; ++i) {
       const auto& p = tri.vertices[i];
       const auto& n = tri.normals[i];
-      EXPECT_NEAR(std::hypot(n[0], n[1], n[2]), 1, 1e-12);
+      EXPECT_NEAR(std::hypot(n[0], n[1], n[2]), 1, ROUNDING_TOLERANCE);
       EXPECT_GT(outward[0] * n[0] + outward[1] * n[1] + outward[2] * n[2], 0);
       const double first = std::hypot(p[0], p[1], p[2] - std::clamp(p[2], 0.0, 1.0));
       const double second = std::hypot(p[0] - std::clamp(p[0], 0.0, 1.0), p[1], p[2] - 1);
-      EXPECT_LE(std::min(first, second), .016 + 1e-12);
+      EXPECT_LE(std::min(first, second), .016 + ROUNDING_TOLERANCE);
       roundedOutsideCorner |= (p[0] < -.005 && p[2] > 1.005);
     }
   }
@@ -242,7 +253,8 @@ TEST(SpacetimeMesh, RoundTwistJoins) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Caps and partial edges produce junctions; window rims and same-type joins do not.
+/// @brief A cap edge partway along an opposite-type face produces a twist; same-type joins and H-wall terminations
+///        do not.
 ////////////////////////////////////////////////////////////
 TEST(SpacetimeMesh, TwistsFollowSurfaceJunctions) {
   std::vector<CircuitSpacetimeDefect> faces{

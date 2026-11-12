@@ -5,16 +5,12 @@
 /// This test file checks the collation infrastructure, including:
 /// - Data collation and aggregation operations
 /// - Statistical data processing and analysis
-/// - File I/O operations for collated data
+/// - File input/output (I/O) operations for collated data
 /// - Data validation and error handling
 /// - Integration with simulation results
 /// - Endpoint recovery and estimator-specific output files
-/// - Explicit failure when observations cannot support fitted shape uncertainty
 /// - Same-run concrete-result reuse, invalidation, and separate parent aggregates
-///
-/// The tests are designed to check data collation for quantum
-/// error correction research, covering both theoretical correctness and
-/// practical implementation details for statistical analysis.
+/// - Collation settings records that a failed rebuild removes
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -38,7 +34,6 @@
 #include <iostream>
 #include <limits>
 #include <map>
-#include <memory>
 #include <set>
 #include <sstream>
 #include <test_paths.hpp>
@@ -49,8 +44,20 @@
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
 ////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for results that equal their expected value up to floating-point rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values computed along different but equivalent floating-point paths, such as a
+///        fitted curve against a direct evaluation of its model.
+////////////////////////////////////////////////////////////
+constexpr double EVALUATION_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
 /// @class TestCollationScopedStreamSilencer
-/// @brief RAII redirect of `std::cout` and `std::cerr` to in-memory string streams.
+/// @brief Resource-acquisition-is-initialization (RAII) redirect of `std::cout` and `std::cerr` to in-memory string
+///        streams.
 ///
 /// Restores the original buffers on destruction. While active, the redirection
 /// affects all code writing to these process-wide C++ streams.
@@ -58,47 +65,47 @@ constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 class TestCollationScopedStreamSilencer {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Redirect stdout and stderr into this scope's capture buffers.
+    /// @brief Redirects stdout and stderr into this scope's capture buffers.
     ////////////////////////////////////////////////////////////
     TestCollationScopedStreamSilencer()
-        : oldCout_(std::cout.rdbuf(coutSink_.rdbuf())), oldCerr_(std::cerr.rdbuf(cerrSink_.rdbuf())) {
+        : oldCout(std::cout.rdbuf(coutSink.rdbuf())), oldCerr(std::cerr.rdbuf(cerrSink.rdbuf())) {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Restore the original stdout and stderr stream buffers.
+    /// @brief Restores the original stdout and stderr stream buffers.
     ////////////////////////////////////////////////////////////
     ~TestCollationScopedStreamSilencer() {
-      std::cout.rdbuf(oldCout_);
-      std::cerr.rdbuf(oldCerr_);
+      std::cout.rdbuf(oldCout);
+      std::cerr.rdbuf(oldCerr);
     }
 
   private:
     ////////////////////////////////////////////////////////////
     /// @brief Buffer receiving redirected standard output.
     ////////////////////////////////////////////////////////////
-    std::ostringstream coutSink_;
+    std::ostringstream coutSink;
 
     ////////////////////////////////////////////////////////////
     /// @brief Buffer receiving redirected standard error.
     ////////////////////////////////////////////////////////////
-    std::ostringstream cerrSink_;
+    std::ostringstream cerrSink;
 
     ////////////////////////////////////////////////////////////
     /// @brief Original standard-output stream buffer, restored at scope exit.
     ////////////////////////////////////////////////////////////
-    std::streambuf* oldCout_;
+    std::streambuf* oldCout;
 
     ////////////////////////////////////////////////////////////
     /// @brief Original standard-error stream buffer, restored at scope exit.
     ////////////////////////////////////////////////////////////
-    std::streambuf* oldCerr_;
+    std::streambuf* oldCerr;
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Write the mixed reset/body/measurement noise fixture for direct collation.
+/// @brief Writes the mixed reset/body/measurement noise fixture for direct collation.
 ///
 /// @param filename Fixture filename.
-/// @return Path to the generated JSON file.
+/// @return Path to the generated JavaScript Object Notation (JSON) file.
 ////////////////////////////////////////////////////////////
 static std::string TestCollationWriteDirectCollationNoiseConfig(const std::string& filename) {
   return WriteTestNoiseConfigFile(
@@ -123,7 +130,7 @@ static std::string TestCollationWriteDirectCollationNoiseConfig(const std::strin
 /// @brief Logical infidelity at the median of a stored point's draws.
 ///
 /// @param pointFile Stored `<estimator>_Point.txt`.
-/// @return One minus the median drawn fidelity, or NaN when the point stores fewer than two draws.
+/// @return One minus the median drawn fidelity, or not-a-number (NaN) when the point stores fewer than two draws.
 ////////////////////////////////////////////////////////////
 static double TestCollationMedianDrawInfidelity(const std::filesystem::path& pointFile) {
   std::ifstream in(pointFile);
@@ -146,7 +153,7 @@ static double TestCollationMedianDrawInfidelity(const std::filesystem::path& poi
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Overwrite a compressed direct-trial fixture with unit-weight expectations.
+/// @brief Overwrites a compressed direct-trial fixture with unit-weight expectations.
 ///
 /// @param dataFile Trial fixture file path.
 /// @param expectations Trial expectations to store.
@@ -170,38 +177,31 @@ static void TestCollationWriteDirectTrialFile(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test fixture for data collation tests
-///
-/// This fixture provides a controlled testing environment with:
-/// - Temporary directory creation for collated data files
-/// - Standardized test data sets for various collation scenarios
-/// - Proper cleanup to prevent test interference
-///
-/// The fixture ensures each test starts with a clean state and has access
-/// to consistent test data, making tests reproducible and isolated.
-/// The temporary directory is used for testing file-based collation operations.
+/// @class CollationTest
+/// @brief Fixture that writes importance-sampling (IS) and normalized importance-sampling (NIS) tabular files to a
+///        temporary directory and removes it after each test.
 ////////////////////////////////////////////////////////////
 class CollationTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Initialize the per-test fixtures and test environment.
+    /// @brief Initializes the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      testDir = std::filesystem::temp_directory_path() / "FaultSimCollationTest";
+      testDir = GetTestScratchPath() / "FaultSimCollationTest";
       std::filesystem::create_directories(testDir);
 
       setupTestData();
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Remove the temporary fixture directory.
+    /// @brief Removes the temporary fixture directory.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
       std::filesystem::remove_all(testDir);
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Write the IS and NIS tabular fixtures used by collation tests.
+    /// @brief Writes the IS and NIS tabular fixtures used by collation tests.
     ////////////////////////////////////////////////////////////
     void setupTestData() {
       createTestDataFile(
@@ -218,7 +218,8 @@ class CollationTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Write eight fixture columns: fault count, mean, variance, CI bounds, weight sums, and trial count.
+    /// @brief Writes eight fixture columns: fault count, mean, variance, confidence-interval (CI) bounds,
+    ///        weight sums, and trial count.
     ///
     /// @param filename Fixture filename.
     /// @param data Tabular records written by the fixture.
@@ -243,17 +244,7 @@ class CollationTest : public ::testing::Test {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for HillFunction mathematical callback
-///
-/// This test checks the HillFunction mathematical callback used in
-/// curve fitting operations. It tests:
-/// - Correct computation of the Hill function formula
-/// - Parameter handling and coefficient processing
-/// - Mathematical accuracy with known test values
-///
-/// The test checks that the HillFunction correctly implements the
-/// mathematical formula: y = A*(x/B)^C * [1 + (x/B)^(1/D)]^(-C*D)
-/// which is used for fitting error correction performance curves.
+/// @brief HillFunction evaluates y = A*(x/B)^C * [1 + (x/B)^(1/D)]^(-C*D); A = B = C = D = 1 at x = 0.5 gives 1/3.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, HillFunction) {
   alglib::real_1d_array coeffs;
@@ -270,17 +261,16 @@ TEST_F(CollationTest, HillFunction) {
   double y;
   HillFunction(coeffs, x, y, nullptr);
 
-  // Should compute y = A*(x/B)^C * [1 + (x/B)^(1/D)]^(-C*D)
   // With our coefficients: y = 1.0*(0.5/1.0)^1.0 * [1 + (0.5/1.0)^1.0]^(-1.0*1.0)
-  // y = 0.5 * [1 + 0.5]^(-1) = 0.5 * 1.5^(-1) = 0.5 / 1.5 = 0.333...
-  EXPECT_NEAR(y, 0.333, 0.01);
+  // y = 0.5 * [1 + 0.5]^(-1) = 0.5 * 1.5^(-1) = 0.5 / 1.5 = 1/3.
+  EXPECT_NEAR(y, 1.0 / 3.0, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief A run reuses successful forced collation, but regenerates stale, missing, or failed outputs.
+/// @brief Stratified collation is never recorded as completed, so each forced call in a run rebuilds its output;
+///        missing inputs fail, and a failed rebuild leaves no collation settings record.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, StratifiedCollationAlwaysValidatesInputsWithinRun) {
-  ApplyTestPathRedirects();
   const std::string circuitConfig = "Random(Brickwork|2|5|9217)";
   const std::string noiseScheme = "Depolarizing[GateLevel]";
   const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
@@ -302,7 +292,7 @@ TEST_F(CollationTest, StratifiedCollationAlwaysValidatesInputsWithinRun) {
   CompletedCollations completed;
 
   ////////////////////////////////////////////////////////////
-  /// @brief Collate the fixture with one invocation's completion records and a selected endpoint threshold.
+  /// @brief Collates the fixture with one invocation's completion records and a selected endpoint threshold.
   ////////////////////////////////////////////////////////////
   const auto CollateFixture = [&](double convergenceThreshold = 0.01) {
     Collation(
@@ -317,7 +307,6 @@ TEST_F(CollationTest, StratifiedCollationAlwaysValidatesInputsWithinRun) {
         false,
         "None",
         {"NIS"},
-        "png",
         100,
         false,
         0.85,
@@ -326,7 +315,7 @@ TEST_F(CollationTest, StratifiedCollationAlwaysValidatesInputsWithinRun) {
         1,
         2,
         true,
-        NoisePlacement::after,
+        NoisePlacement::AFTER,
         0.0,
         convergenceThreshold,
         &completed);
@@ -350,7 +339,7 @@ TEST_F(CollationTest, StratifiedCollationAlwaysValidatesInputsWithinRun) {
   ASSERT_EQ(repeated.size(), original.size());
   EXPECT_EQ(repeated[0], original[0]);
   EXPECT_EQ(repeated[1], original[1]);
-  // The conservative guard refits; bootstrap variances are not deterministic cache identities.
+  // Each forced call refits; bootstrap variances differ between fits, so only their bounds are checked.
   for (std::size_t index = 0; index < repeated[0].size(); ++index) {
     EXPECT_GE(repeated[2][index], 0.0);
     EXPECT_LE(repeated[3][index], repeated[1][index]);
@@ -358,6 +347,7 @@ TEST_F(CollationTest, StratifiedCollationAlwaysValidatesInputsWithinRun) {
   }
 
   const auto otherRawFile = dataDirectory / "2_data.bin.zst";
+  std::filesystem::last_write_time(outputFile, marker);
   std::filesystem::last_write_time(
       otherRawFile, std::filesystem::last_write_time(otherRawFile) + std::chrono::seconds(2));
   ASSERT_NO_THROW(CollateFixture());
@@ -375,17 +365,20 @@ TEST_F(CollationTest, StratifiedCollationAlwaysValidatesInputsWithinRun) {
   std::filesystem::remove(dataDirectory / "additional_input.txt");
 
   const auto rawFile = dataDirectory / "1_data.bin.zst";
+  std::filesystem::last_write_time(outputFile, marker);
   std::filesystem::last_write_time(rawFile, std::filesystem::last_write_time(rawFile) + std::chrono::seconds(2));
   ASSERT_NO_THROW(CollateFixture());
   EXPECT_NE(std::filesystem::last_write_time(outputFile), marker);
 
-  {
-    std::ofstream invalidRaw(rawFile, std::ios::binary | std::ios::trunc);
-    invalidRaw.put('\0');
-  }
+  ASSERT_TRUE(std::filesystem::exists(collatedDirectory / COLLATION_SETTINGS_FILE));
+  // Removing every raw trial file makes the rebuild fail.
+  std::filesystem::remove(rawFile);
+  std::filesystem::remove(dataDirectory / "2_data.bin.zst");
   EXPECT_THROW(CollateFixture(), std::runtime_error);
   EXPECT_TRUE(completed.empty());
+  EXPECT_FALSE(std::filesystem::exists(collatedDirectory / COLLATION_SETTINGS_FILE));
   TestCollationWriteDirectTrialFile(rawFile, std::vector<double>(100, 1.0));
+  TestCollationWriteDirectTrialFile(dataDirectory / "2_data.bin.zst", std::vector<double>(100, 1.0));
   ASSERT_NO_THROW(CollateFixture());
 
   std::filesystem::remove(outputFile);
@@ -407,10 +400,10 @@ TEST_F(CollationTest, StratifiedCollationAlwaysValidatesInputsWithinRun) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Stratified concrete data are revalidated while both overhead parents are aggregated.
+/// @brief Stratified concrete data are revalidated while both overhead parents are aggregated; each parent folder
+///        records the current collation settings, and a failed rebuild removes the parent's and the leaf's records.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, OverheadParentsRevalidateStratifiedCollationAndKeepBothAggregates) {
-  ApplyTestPathRedirects();
   const std::string circuitConfig = "Random(Brickwork|2|5|9218)";
   const std::string noiseScheme = "Depolarizing[GateLevel]";
   const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
@@ -453,7 +446,6 @@ TEST_F(CollationTest, OverheadParentsRevalidateStratifiedCollationAndKeepBothAgg
         false,
         "None",
         {"NIS"},
-        "png",
         100,
         false,
         0.85,
@@ -462,7 +454,7 @@ TEST_F(CollationTest, OverheadParentsRevalidateStratifiedCollationAndKeepBothAgg
         1,
         2,
         true,
-        NoisePlacement::after,
+        NoisePlacement::AFTER,
         0.0,
         0.01,
         &completed));
@@ -488,14 +480,53 @@ TEST_F(CollationTest, OverheadParentsRevalidateStratifiedCollationAndKeepBothAgg
       }
       EXPECT_NE(std::filesystem::last_write_time(outputFile), marker);
     }
+    EXPECT_TRUE(CollationSettingsMatch(
+        parentDirectory,
+        BuildCollationSettings(
+            noiseRange, "StabilizerState", 95.0, false, "None", {"NIS"}, false, 0.85, true, true, 1, 2, 0.01)));
   }
+  // Removing every raw trial file makes the rebuild fail.
+  for (std::size_t k : {1u, 2u}) {
+    std::filesystem::remove(dataDirectory / (std::to_string(k) + "_data.bin.zst"));
+  }
+  EXPECT_THROW(
+      Collation(
+          circuitConfig,
+          "CliNR(2|1:1)",
+          noiseScheme,
+          noiseRange,
+          DEFAULT_PHYSICAL_METRIC,
+          "StabilizerState",
+          "Native",
+          95.0,
+          false,
+          "None",
+          {"NIS"},
+          100,
+          false,
+          0.85,
+          true,
+          true,
+          1,
+          2,
+          true,
+          NoisePlacement::AFTER,
+          0.0,
+          0.01,
+          &completed),
+      std::runtime_error);
+  const auto parentDirectory =
+      RESULTS_PATH / "CollatedData" /
+      Experiment::GetExperimentPath(
+          circuitConfig, "CliNR(2|1:1)", noiseScheme, DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native");
+  EXPECT_FALSE(std::filesystem::exists(parentDirectory / COLLATION_SETTINGS_FILE));
+  EXPECT_FALSE(std::filesystem::exists(collatedDirectory / COLLATION_SETTINGS_FILE));
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Fit a five-point dataset and check parameter count, a prediction, and positive uncertainty.
+/// @brief A direct collation completed earlier in the same run is reused without rewriting its output.
 ////////////////////////////////////////////////////////////
-TEST(ImportCacheCollationTest, DirectCompletedOutputReuseRemainsEnabled) {
-  ApplyTestPathRedirects();
+TEST(CompletedCollationTest, DirectCollationReusesCompletedOutputWithinRun) {
   const auto unique = "direct-cache-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
   DATA_PATH /= unique;
   RESULTS_PATH /= unique;
@@ -522,7 +553,6 @@ TEST(ImportCacheCollationTest, DirectCompletedOutputReuseRemainsEnabled) {
         false,
         "None",
         {"NIS"},
-        "png",
         100,
         false,
         .85,
@@ -531,7 +561,7 @@ TEST(ImportCacheCollationTest, DirectCompletedOutputReuseRemainsEnabled) {
         1,
         2,
         true,
-        NoisePlacement::after,
+        NoisePlacement::AFTER,
         0.,
         .01,
         &completed));
@@ -543,10 +573,239 @@ TEST(ImportCacheCollationTest, DirectCompletedOutputReuseRemainsEnabled) {
       marker = std::filesystem::last_write_time(output);
     }
   }
+  std::filesystem::remove_all(DATA_PATH);
+  std::filesystem::remove_all(RESULTS_PATH);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Fit a five-point dataset and check parameter count, a prediction, and positive uncertainty.
+/// @brief A completed direct collation records its settings; a recollation that fails removes the record and leaves
+///        the earlier outputs in place, so they match no settings.
+////////////////////////////////////////////////////////////
+TEST(CompletedCollationTest, FailedRecollationLeavesNoCollationSettings) {
+  const auto savedDataPath = DATA_PATH;
+  const auto savedResultsPath = RESULTS_PATH;
+  const auto unique =
+      "failed-recollation-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+  DATA_PATH /= unique;
+  RESULTS_PATH /= unique;
+  const std::string circuit = "Memory(+Z|+Z)";
+  const std::string noise = "Depolarizing[GateLevel]";
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+  const auto path = Experiment::GetExperimentPath(
+      circuit, "None", noise, DEFAULT_PHYSICAL_METRIC, "FrameFactoredStateVector", "Native");
+  const auto trialFile =
+      DATA_PATH / path / ToScientificString(1e-3) / TrialStorageFile("FrameFactoredStateVector", 0, "data.bin.zst");
+  TestCollationWriteDirectTrialFile(trialFile, {1., .5, 1., .5});
+  const auto folder = RESULTS_PATH / "CollatedData" / path;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Forces a direct collation of the fixture without same-run reuse records.
+  ////////////////////////////////////////////////////////////
+  const auto CollateFixture = [&]() {
+    Collation(
+        circuit,
+        "None",
+        noise,
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC,
+        "FrameFactoredStateVector",
+        "Native",
+        95.,
+        false,
+        "None",
+        {"NIS"},
+        100,
+        false,
+        .85,
+        false,
+        false,
+        1,
+        2,
+        true,
+        NoisePlacement::AFTER,
+        0.,
+        .01);
+  };
+  const auto settings = BuildCollationSettings(
+      noiseRange, "FrameFactoredStateVector", 95., false, "None", {"NIS"}, false, .85, false, false, 1, 2, .01);
+  ASSERT_NO_THROW(CollateFixture());
+  EXPECT_TRUE(CollationSettingsMatch(folder, settings));
+  std::filesystem::remove(trialFile);
+  EXPECT_THROW(CollateFixture(), std::runtime_error);
+  EXPECT_FALSE(std::filesystem::exists(folder / COLLATION_SETTINGS_FILE));
+  EXPECT_FALSE(CollationSettingsMatch(folder, settings));
+  EXPECT_TRUE(std::filesystem::exists(folder / "Fit_Data.txt"));
+  std::filesystem::remove_all(DATA_PATH);
+  std::filesystem::remove_all(RESULTS_PATH);
+  DATA_PATH = savedDataPath;
+  RESULTS_PATH = savedResultsPath;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Damaged stored series are deleted and recollated without an error or a message, both when a same-run
+///        completion record would reuse them and when their stored settings still match.
+////////////////////////////////////////////////////////////
+TEST(CompletedCollationTest, DamagedCollatedSeriesAreRecollated) {
+  const auto savedDataPath = DATA_PATH;
+  const auto savedResultsPath = RESULTS_PATH;
+  const auto unique = "damaged-series-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+  DATA_PATH /= unique;
+  RESULTS_PATH /= unique;
+  const std::string circuit = "Memory(+Z|+Z)";
+  const std::string noise = "Depolarizing[GateLevel]";
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+  const auto path = Experiment::GetExperimentPath(
+      circuit, "None", noise, DEFAULT_PHYSICAL_METRIC, "FrameFactoredStateVector", "Native");
+  TestCollationWriteDirectTrialFile(
+      DATA_PATH / path / ToScientificString(1e-3) / TrialStorageFile("FrameFactoredStateVector", 0, "data.bin.zst"),
+      {1., .5, 1., .5});
+  const auto folder = RESULTS_PATH / "CollatedData" / path;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Collates the fixture without forcing, with or without same-run completion records.
+  ////////////////////////////////////////////////////////////
+  const auto CollateFixture = [&](CompletedCollations* completed) {
+    Collation(
+        circuit,
+        "None",
+        noise,
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC,
+        "FrameFactoredStateVector",
+        "Native",
+        95.,
+        false,
+        "None",
+        {"NIS"},
+        100,
+        false,
+        .85,
+        false,
+        false,
+        1,
+        2,
+        false,
+        NoisePlacement::AFTER,
+        0.,
+        .01,
+        completed);
+  };
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Replaces a stored series with an unreadable one.
+  ////////////////////////////////////////////////////////////
+  const auto Damage = [&](const std::string& filename) {
+    std::ofstream damaged(folder / filename, std::ios::trunc);
+    damaged << "0.001 damaged\n";
+  };
+  CompletedCollations completed;
+  ASSERT_NO_THROW(CollateFixture(&completed));
+  const auto original = ReadData(folder / "Fit_Data.txt");
+  ASSERT_EQ(original.size(), COLLATED_SERIES_COLUMNS);
+  Damage("Fit_Data.txt");
+  testing::internal::CaptureStderr();
+  EXPECT_NO_THROW(CollateFixture(&completed));
+  EXPECT_EQ(testing::internal::GetCapturedStderr().find("Fit_Data"), std::string::npos);
+  EXPECT_EQ(ReadData(folder / "Fit_Data.txt"), original);
+  Damage("Collated_Data.txt");
+  EXPECT_NO_THROW(CollateFixture(nullptr));
+  EXPECT_EQ(ReadData(folder / "Collated_Data.txt").size(), COLLATED_SERIES_COLUMNS);
+  {
+    std::ofstream shortened(folder / "Fit_Data.txt", std::ios::trunc);
+    shortened << "0.001 0.1\n";
+  }
+  EXPECT_NO_THROW(CollateFixture(nullptr));
+  EXPECT_EQ(ReadData(folder / "Fit_Data.txt"), original);
+  EXPECT_TRUE(CollationSettingsMatch(
+      folder,
+      BuildCollationSettings(
+          noiseRange,
+          "FrameFactoredStateVector",
+          95.,
+          false,
+          "None",
+          {"NIS"},
+          false,
+          .85,
+          false,
+          false,
+          1,
+          2,
+          .01)));
+  std::filesystem::remove_all(DATA_PATH);
+  std::filesystem::remove_all(RESULTS_PATH);
+  DATA_PATH = savedDataPath;
+  RESULTS_PATH = savedResultsPath;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A stored fault-count product cut short by one byte is not reused: unforced collation refits its point and
+///        rewrites a complete product.
+////////////////////////////////////////////////////////////
+TEST_F(CollationTest, DamagedFaultCountProductIsRecollated) {
+  const std::string circuitConfig = "Random(Brickwork|2|5|9219)";
+  const std::string noiseScheme = "Depolarizing[GateLevel]";
+  const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
+  Experiment experiment(
+      circuitConfig,
+      noiseScheme,
+      noiseRange,
+      DEFAULT_PHYSICAL_METRIC,
+      "None",
+      {"Native"},
+      "StabilizerState",
+      false,
+      false);
+  const auto path = experiment.GetExperimentPaths().at("NATIVE");
+  const auto dataDirectory = DATA_PATH / path / ToScientificString(1e-3);
+  const auto collatedDirectory = RESULTS_PATH / "CollatedData" / path;
+  std::filesystem::remove_all(dataDirectory);
+  std::filesystem::remove_all(collatedDirectory);
+  TestCollationWriteDirectTrialFile(dataDirectory / "1_data.bin.zst", std::vector<double>(100, 1.0));
+  TestCollationWriteDirectTrialFile(dataDirectory / "2_data.bin.zst", std::vector<double>(100, 1.0));
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Collates the fixture without forcing, so intact stored points are reused.
+  ////////////////////////////////////////////////////////////
+  const auto CollateFixture = [&]() {
+    Collation(
+        circuitConfig,
+        "None",
+        noiseScheme,
+        noiseRange,
+        DEFAULT_PHYSICAL_METRIC,
+        "StabilizerState",
+        "Native",
+        95.0,
+        false,
+        "None",
+        {"NIS"},
+        100,
+        false,
+        0.85,
+        true,
+        true,
+        1,
+        2,
+        false,
+        NoisePlacement::AFTER,
+        0.0,
+        0.01);
+  };
+  ASSERT_NO_THROW(CollateFixture());
+  const auto product = collatedDirectory / ToScientificString(1e-3) / "NIS_FaultCount.bin";
+  ASSERT_TRUE(FaultCountDataMatches(product, 95.0));
+  std::filesystem::resize_file(product, std::filesystem::file_size(product) - 1);
+  EXPECT_FALSE(FaultCountDataMatches(product, 95.0));
+  EXPECT_NO_THROW(CollateFixture());
+  EXPECT_TRUE(FaultCountDataMatches(product, 95.0));
+  EXPECT_NO_THROW(ReadFaultCountData(product, 95.0));
+  std::filesystem::remove_all(dataDirectory);
+  std::filesystem::remove_all(collatedDirectory);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A Hill fit of five points has four parameters, predicts near the data and reports positive uncertainty.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, FitHill) {
   std::vector<double> xData = {0.1, 0.2, 0.3, 0.4, 0.5};
@@ -564,12 +823,13 @@ TEST_F(CollationTest, FitHill) {
   double y_pred = std::get<0>(predictor(0.3));
   double halfCI = std::get<1>(predictor(0.3));
 
-  EXPECT_NEAR(y_pred, 0.15, 0.1);
+  constexpr double predictionTolerance = 0.1;
+  EXPECT_NEAR(y_pred, 0.15, predictionTolerance);
   EXPECT_GT(halfCI, 0.0);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Recover an exact rational Hill curve at training and held-out coordinates.
+/// @brief A Hill fit recovers an exact rational Hill curve at training and held-out coordinates.
 ///
 /// The curve matches the fitter's initial parameters, isolating prediction and fit-result
 /// handling from optimizer basin selection. General parameter identifiability is outside this test.
@@ -583,16 +843,17 @@ TEST_F(CollationTest, FitHillRecoversExactRationalCurve) {
   TestCollationScopedStreamSilencer silence;
   const auto [predictor, parameters] = FitHill(x, y, std::vector<double>(x.size(), 1e-4));
   ASSERT_EQ(parameters.size(), 4u);
+  constexpr double recoveryTolerance = 1e-6;
   for (const double value : {0.05, 0.15, 0.5, 0.75, 1.5, 3.0, 10.0}) {
     const auto [mean, variance] = predictor(value);
-    EXPECT_NEAR(mean, 0.5 * value / (1.0 + value), 1e-6);
+    EXPECT_NEAR(mean, 0.5 * value / (1.0 + value), recoveryTolerance);
     EXPECT_TRUE(std::isfinite(variance));
-    EXPECT_GE(variance, -1e-12);
+    EXPECT_GE(variance, -ROUNDING_TOLERANCE);
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify restrict component results to common x grid keeps only shared x values.
+/// @brief Restricting component results to a common x grid keeps only the x values every component has.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, RestrictComponentResultsToCommonXGridKeepsOnlySharedXValues) {
   std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults = {
@@ -611,7 +872,7 @@ TEST_F(CollationTest, RestrictComponentResultsToCommonXGridKeepsOnlySharedXValue
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify restrict component results to common x grid handles large fault counts.
+/// @brief Restricting component results with the same large fault counts keeps every count.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, RestrictComponentResultsToCommonXGridHandlesLargeFaultCounts) {
   const std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults = {
@@ -639,10 +900,10 @@ TEST_F(CollationTest, UniformAveragePropagatesWithinComponentVariance) {
       UniformAverageKeyedDataVectors(componentResults, std::tuple<int, int, int>{2, 3, 4}, confidenceLevel);
 
   const double expectedVariance = componentVariance / 2.0;
-  EXPECT_NEAR(averaged[1][0], 0.5, 1e-12);
-  EXPECT_NEAR(averaged[2][0], expectedVariance, 1e-12);
-  EXPECT_NEAR(averaged[3][0], 0.5 - zScore * std::sqrt(expectedVariance), 1e-12);
-  EXPECT_NEAR(averaged[4][0], 0.5 + zScore * std::sqrt(expectedVariance), 1e-12);
+  EXPECT_NEAR(averaged[1][0], 0.5, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(averaged[2][0], expectedVariance, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(averaged[3][0], 0.5 - zScore * std::sqrt(expectedVariance), ROUNDING_TOLERANCE);
+  EXPECT_NEAR(averaged[4][0], 0.5 + zScore * std::sqrt(expectedVariance), ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -663,8 +924,8 @@ TEST_F(CollationTest, UniformAverageAddsBetweenComponentVariance) {
   const double observedComponentVariance = 0.08;
   const double expectedBetweenMeanVariance = (observedComponentVariance - componentVariance) / 2.0;
   const double expectedVariance = componentVariance / 2.0 + expectedBetweenMeanVariance;
-  EXPECT_NEAR(averaged[1][0], 0.5, 1e-12);
-  EXPECT_NEAR(averaged[2][0], expectedVariance, 1e-12);
+  EXPECT_NEAR(averaged[1][0], 0.5, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(averaged[2][0], expectedVariance, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -688,8 +949,8 @@ TEST_F(CollationTest, UniformAveragePropagatesAsymmetricConfidenceWidths) {
   const auto averaged =
       UniformAverageKeyedDataVectors(componentResults, std::tuple<int, int, int>{2, 3, 4}, confidenceLevel);
 
-  EXPECT_NEAR(0.5 - averaged[3][0], zScore * std::sqrt(lowerVariance / 2.0), 1e-12);
-  EXPECT_NEAR(averaged[4][0] - 0.5, zScore * std::sqrt(upperVariance / 2.0), 1e-12);
+  EXPECT_NEAR(0.5 - averaged[3][0], zScore * std::sqrt(lowerVariance / 2.0), ROUNDING_TOLERANCE);
+  EXPECT_NEAR(averaged[4][0] - 0.5, zScore * std::sqrt(upperVariance / 2.0), ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -717,25 +978,25 @@ TEST_F(CollationTest, UniformAverageNestedAggregationMatchesHandCalculation) {
 
   const auto firstCircuit = AggregateCircuit(0.2, 0.4);
   const auto secondCircuit = AggregateCircuit(0.6, 0.8);
-  ASSERT_NEAR(firstCircuit[2][0], 0.01, 1e-12);
-  ASSERT_NEAR(secondCircuit[2][0], 0.01, 1e-12);
+  ASSERT_NEAR(firstCircuit[2][0], 0.01, ROUNDING_TOLERANCE);
+  ASSERT_NEAR(secondCircuit[2][0], 0.01, ROUNDING_TOLERANCE);
 
   const std::unordered_map<std::string, std::vector<std::vector<double>>> circuits = {
       {"first", firstCircuit}, {"second", secondCircuit}};
   const auto averaged = UniformAverageKeyedDataVectors(circuits, std::tuple<int, int, int>{2, 3, 4}, confidenceLevel);
 
   constexpr double expectedVariance = 0.04;
-  EXPECT_NEAR(averaged[1][0], 0.5, 1e-12);
-  EXPECT_NEAR(averaged[2][0], expectedVariance, 1e-12);
-  EXPECT_NEAR(averaged[3][0], 0.5 - zScore * std::sqrt(expectedVariance), 1e-12);
-  EXPECT_NEAR(averaged[4][0], 0.5 + zScore * std::sqrt(expectedVariance), 1e-12);
+  EXPECT_NEAR(averaged[1][0], 0.5, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(averaged[2][0], expectedVariance, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(averaged[3][0], 0.5 - zScore * std::sqrt(expectedVariance), ROUNDING_TOLERANCE);
+  EXPECT_NEAR(averaged[4][0], 0.5 + zScore * std::sqrt(expectedVariance), ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify discover direct channel infidelities finds off grid data files.
+/// @brief Direct-data discovery finds strengths off the configured grid, per noise placement, and skips empty files
+///        and folders that are not strengths.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, DiscoverDirectChannelInfidelitiesFindsOffGridDataFiles) {
-  ApplyTestPathRedirects();
   std::filesystem::remove_all(DATA_PATH);
   std::filesystem::create_directories(DATA_PATH);
 
@@ -754,7 +1015,7 @@ TEST_F(CollationTest, DiscoverDirectChannelInfidelitiesFindsOffGridDataFiles) {
                                     DEFAULT_PHYSICAL_METRIC,
                                     simulatorIdentifier,
                                     decoderName,
-                                    NoisePlacement::before);
+                                    NoisePlacement::BEFORE);
 
   TestCollationWriteDirectTrialFile(
       experimentDir / "2.000e-05" / TrialStorageFile("StateVector", 0, "data.bin.zst"), {0.999});
@@ -791,16 +1052,15 @@ TEST_F(CollationTest, DiscoverDirectChannelInfidelitiesFindsOffGridDataFiles) {
       decoderName,
       1e-5,
       3.5e-5,
-      NoisePlacement::before);
+      NoisePlacement::BEFORE);
   ASSERT_EQ(beforeChannelInfidelities.size(), 1u);
   EXPECT_DOUBLE_EQ(beforeChannelInfidelities.front(), 2.5e-5);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify direct collation uses available off grid data files.
+/// @brief Direct collation fits the strengths that have data, including ones off the configured grid.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
-  ApplyTestPathRedirects();
   std::filesystem::remove_all(DATA_PATH);
   std::filesystem::create_directories(DATA_PATH);
   std::filesystem::create_directories(RESULTS_PATH);
@@ -831,8 +1091,8 @@ TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
       experimentDir / "3.000e-05" / TrialStorageFile("StateVector", 0, "data.bin.zst"), {0.9980, 0.9978});
 
   TestCollationScopedStreamSilencer silence;
-  ASSERT_NO_THROW(CollateData(
-      experiment, circuitConfig, encodingScheme, noiseFile, noiseRange, decoderName, 95.0, "None", {"NIS"}, "png", 2));
+  ASSERT_NO_THROW(
+      CollateData(experiment, circuitConfig, encodingScheme, noiseRange, decoderName, 95.0, "None", {"NIS"}, 2));
 
   const auto fitData = ReadData(RESULTS_PATH / "CollatedData" / experimentPath / "Fit_Data.txt");
   ASSERT_EQ(fitData.size(), 5u);
@@ -843,17 +1103,17 @@ TEST_F(CollationTest, DirectCollationUsesAvailableOffGridDataFiles) {
 
 ////////////////////////////////////////////////////////////
 /// @class MWPMWorkflowTest
-/// @brief Isolates MWPM workflow data and caches while exercising both simulator storage formats.
+/// @brief Isolates minimum-weight perfect matching (MWPM) workflow data and caches while exercising both simulator
+///        storage formats.
 ///
 /// Each test uses fresh directories under Testing and retains its generated evidence.
 ////////////////////////////////////////////////////////////
 class MWPMWorkflowTest : public ::testing::TestWithParam<std::string> {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Give each workflow a fresh test-only output and resource directory.
+    /// @brief Gives each workflow a fresh test-only output and resource directory.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      ApplyTestPathRedirects();
       const auto suffix = "MWPMWorkflow-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
       DATA_PATH /= suffix;
       RESULTS_PATH /= suffix;
@@ -861,7 +1121,7 @@ class MWPMWorkflowTest : public ::testing::TestWithParam<std::string> {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Restore test roots and retain generated regression evidence.
+    /// @brief Restores test roots.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
       ApplyTestPathRedirects();
@@ -881,7 +1141,7 @@ TEST_P(MWPMWorkflowTest, ExportReloadAndCollateAllModes) {
   const std::string metric = "ChannelInfidelity(AVG)";
   const std::tuple<double, double, std::size_t> noiseRange = {0.01, 0.02, 2};
   const std::vector<std::string> requested = {"MWPM(Adaptive)", "MWPM(UniformGeneral)", "MWPM(UniformPauli)"};
-  Encoding encoding(encodingScheme, simulator);
+  Encoding encoding(encodingScheme);
   const auto selected = Encoding::FilterSupportedDecoders(encoding(), requested);
   ASSERT_EQ(selected, requested);
   std::set<std::filesystem::path> paths;
@@ -897,8 +1157,8 @@ TEST_P(MWPMWorkflowTest, ExportReloadAndCollateAllModes) {
     {
       Experiment experiment(circuitConfig, noiseScheme, noiseRange, metric, encodingScheme, {mode}, simulator);
       const auto experimentPaths = experiment.GetExperimentPaths();
-      ASSERT_EQ(experimentPaths.size(), 2u);
-      EXPECT_TRUE(experimentPaths.contains(NATIVE_DECODER_IDENTIFIER));
+      ASSERT_EQ(experimentPaths.size(), 1u);
+      EXPECT_FALSE(experimentPaths.contains(NATIVE_DECODER_IDENTIFIER));
       ASSERT_TRUE(experimentPaths.contains(canonical));
       relativePath = experimentPaths.at(canonical);
       EXPECT_EQ(relativePath.filename(), safe);
@@ -943,8 +1203,7 @@ TEST_P(MWPMWorkflowTest, ExportReloadAndCollateAllModes) {
         EXPECT_EQ(count, initialTrials + extraTrials);
       }
     }
-    ASSERT_NO_THROW(CollateData(
-        reloaded, circuitConfig, encodingScheme, noiseScheme, noiseRange, mode, 95.0, "None", {"NIS"}, "png", 64));
+    ASSERT_NO_THROW(CollateData(reloaded, circuitConfig, encodingScheme, noiseRange, mode, 95.0, "None", {"NIS"}, 64));
     for (const double p : {0.01, 0.02}) {
       const auto imported = reloaded.Import(p, {p}, faultCounts, canonical, 64, false);
       for (const auto k : faultCounts) {
@@ -957,8 +1216,8 @@ TEST_P(MWPMWorkflowTest, ExportReloadAndCollateAllModes) {
     ASSERT_EQ(collated[0].size(), 2u);
     EXPECT_DOUBLE_EQ(collated[0][0], 0.01);
     EXPECT_DOUBLE_EQ(collated[0][1], 0.02);
-    EXPECT_NEAR(collated[1][0], 0.0, 1e-12);
-    EXPECT_NEAR(collated[1][1], 0.0, 1e-12);
+    EXPECT_NEAR(collated[1][0], 0.0, ROUNDING_TOLERANCE);
+    EXPECT_NEAR(collated[1][1], 0.0, ROUNDING_TOLERANCE);
     for (const auto& column : collated) {
       ASSERT_EQ(column.size(), 2u);
       for (const double value : column) {
@@ -973,8 +1232,8 @@ TEST_P(MWPMWorkflowTest, ExportReloadAndCollateAllModes) {
             DATA_PATH / relativePath / ToScientificString(p) / TrialStorageFile(simulator, endpoint, "data.bin.zst");
         std::filesystem::rename(raw, raw.string() + ".retained");
       }
-      EXPECT_NO_THROW(CollateData(
-          reloaded, circuitConfig, encodingScheme, noiseScheme, noiseRange, mode, 95.0, "None", {"NIS"}, "png", 64));
+      EXPECT_NO_THROW(
+          CollateData(reloaded, circuitConfig, encodingScheme, noiseRange, mode, 95.0, "None", {"NIS"}, 64));
       for (const double p : {0.01, 0.02}) {
         const auto raw =
             DATA_PATH / relativePath / ToScientificString(p) / TrialStorageFile(simulator, endpoint, "data.bin.zst");
@@ -983,7 +1242,7 @@ TEST_P(MWPMWorkflowTest, ExportReloadAndCollateAllModes) {
             ReadData(RESULTS_PATH / "CollatedData" / relativePath / ToScientificString(p) / "NIS_Data_Fit.txt");
         ASSERT_EQ(fit.size(), 5u);
         ASSERT_FALSE(fit[1].empty());
-        EXPECT_NEAR(fit[1].back(), 1.0, 1e-12);
+        EXPECT_NEAR(fit[1].back(), 1.0, ROUNDING_TOLERANCE);
       }
     }
   }
@@ -999,7 +1258,6 @@ INSTANTIATE_TEST_SUITE_P(MWPMModes, MWPMWorkflowTest, ::testing::Values("Stabili
 /// @brief Collation rejects inconsistent counts but retains genuine zero-acceptance observations.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, AcceptanceAccountingDistinguishesInvalidAndZeroCounts) {
-  ApplyTestPathRedirects();
   const std::string circuitConfig = "Memory(+X)";
   const std::string encodingScheme = "FourTwoTwoCode";
   const std::string noiseScheme = "Depolarizing[GateLevel]";
@@ -1062,36 +1320,15 @@ TEST_F(CollationTest, AcceptanceAccountingDistinguishesInvalidAndZeroCounts) {
     TestCollationScopedStreamSilencer silence;
     if (!valid) {
       try {
-        CollateData(
-            experiment,
-            circuitConfig,
-            encodingScheme,
-            noiseScheme,
-            noiseRange,
-            "NATIVE",
-            99.0,
-            "None",
-            {"NIS"},
-            "png",
-            64);
+        CollateData(experiment, circuitConfig, encodingScheme, noiseRange, "NATIVE", 99.0, "None", {"NIS"}, 64);
         FAIL() << "Inconsistent acceptance accounting was not rejected";
       } catch (const std::runtime_error& error) {
         EXPECT_NE(std::string(error.what()).find("inconsistent acceptance accounting at k=2"), std::string::npos);
       }
       continue;
     }
-    ASSERT_NO_THROW(CollateData(
-        experiment,
-        circuitConfig,
-        encodingScheme,
-        noiseScheme,
-        noiseRange,
-        "NATIVE",
-        99.0,
-        "None",
-        {"NIS"},
-        "png",
-        64));
+    ASSERT_NO_THROW(
+        CollateData(experiment, circuitConfig, encodingScheme, noiseRange, "NATIVE", 99.0, "None", {"NIS"}, 64));
     const auto observations =
         ReadData(collatedDirectory / ToScientificString(channelInfidelity) / "Acceptance_Data_Real.txt");
     ASSERT_GE(observations.size(), 2u);
@@ -1109,7 +1346,6 @@ TEST_F(CollationTest, AcceptanceAccountingDistinguishesInvalidAndZeroCounts) {
 /// @brief FourTwoTwo collation weights fitted strata by the acceptance-conditioned fault distribution.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, FourTwoTwoCollationUsesConditionalFaultDistribution) {
-  ApplyTestPathRedirects();
   std::filesystem::remove_all(DATA_PATH);
   std::filesystem::remove_all(RESULTS_PATH / "CollatedData");
   std::filesystem::create_directories(DATA_PATH);
@@ -1175,17 +1411,7 @@ TEST_F(CollationTest, FourTwoTwoCollationUsesConditionalFaultDistribution) {
 
   TestCollationScopedStreamSilencer silence;
   ASSERT_NO_THROW(CollateData(
-      experiment,
-      circuitConfig,
-      encodingScheme,
-      noiseScheme,
-      noiseRange,
-      decoderName,
-      99.0,
-      "None",
-      {"NIS"},
-      "png",
-      acceptedTrials));
+      experiment, circuitConfig, encodingScheme, noiseRange, decoderName, 99.0, "None", {"NIS"}, acceptedTrials));
 
   const std::filesystem::path collatedDirectory = RESULTS_PATH / "CollatedData" / experimentPath;
   const auto acceptanceData =
@@ -1225,7 +1451,7 @@ TEST_F(CollationTest, FourTwoTwoCollationUsesConditionalFaultDistribution) {
   request.explicitEndpointFaultCount = {2, true};
   const auto predictor = Encoding::GetFidelityPredictor(encodingScheme, request);
   for (const auto& [k, fitted] : fittedFidelityByFaultCount) {
-    EXPECT_NEAR(fitted, predictor.mean(k), 1e-10);
+    EXPECT_NEAR(fitted, predictor.mean(k), EVALUATION_TOLERANCE);
   }
   double conditionalFidelity = 0.0;
   double unconditionalFidelity = 0.0;
@@ -1244,7 +1470,7 @@ TEST_F(CollationTest, FourTwoTwoCollationUsesConditionalFaultDistribution) {
   EXPECT_NEAR(
       collatedData[1][0],
       TestCollationMedianDrawInfidelity(collatedDirectory / ToScientificString(channelInfidelity) / "NIS_Point.txt"),
-      1e-12)
+      ROUNDING_TOLERANCE)
       << "the reported point is the median of its projected draws";
   EXPECT_LT(
       std::abs(collatedData[1][0] - (1.0 - conditionalFidelity)),
@@ -1253,17 +1479,17 @@ TEST_F(CollationTest, FourTwoTwoCollationUsesConditionalFaultDistribution) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Rejecting collation normalizes signed strata by their accepted mass instead of P(A|k).
+/// @brief Rejecting collation projects Clifford Noise Reduction (CliNR) strata with their signed accepted mass and
+///        FourTwoTwo strata with P(A|k).
 ///
-/// Mixed-sign accepted weights make the signed accepted mass E[w*1_A | K=k] = P(A|k) E[w | A, K=k]
-/// differ from P(A|k), as amplitude damping does for CliNR. Each estimator's fitted conditional
-/// fidelity F(k) must project onto sum P(k) E[w*1_A | K=k] F(k) / sum P(k) E[w*1_A | K=k],
-/// including a stratum with negative signed mass. Acceptance diagnostics and FourTwoTwo
-/// objective weights retain P(A|k). The reference values reuse the collated fits, so this
-/// checks the projection rather than the fitted shapes.
+/// With signed trial weight w, acceptance event A and fault count K, mixed-sign accepted weights make the signed
+/// accepted mass E[w*1_A | K=k] = P(A|k) E[w | A, K=k] differ from P(A|k), as amplitude damping does for CliNR. For
+/// CliNR each estimator's fitted conditional fidelity F(k) must project onto
+/// sum P(k) E[w*1_A | K=k] F(k) / sum P(k) E[w*1_A | K=k], including a stratum with negative signed mass; FourTwoTwo
+/// projects with P(k) P(A|k). Acceptance diagnostics use P(A|k). The reference values reuse the collated fits; for
+/// FourTwoTwo the fit is also compared with a predictor rebuilt from the imported strata.
 ////////////////////////////////////////////////////////////
-TEST_F(CollationTest, RejectingCollationNormalizesBySignedAcceptedMass) {
-  ApplyTestPathRedirects();
+TEST_F(CollationTest, RejectingCollationUsesEncodingAcceptanceProjection) {
   const std::string circuitConfig = "Memory(+X)";
   const std::string noiseScheme = "AmplitudeDamping[GateLevel]";
   const std::string decoderName = "NATIVE";
@@ -1271,6 +1497,7 @@ TEST_F(CollationTest, RejectingCollationNormalizesBySignedAcceptedMass) {
   const std::tuple<double, double, std::size_t> noiseRange = {channelInfidelity, channelInfidelity, 1};
 
   ////////////////////////////////////////////////////////////
+  /// @struct SignedStratum
   /// @brief Synthetic accepted trials of each weight sign and the stratum's rejected attempts.
   ////////////////////////////////////////////////////////////
   struct SignedStratum {
@@ -1367,17 +1594,7 @@ TEST_F(CollationTest, RejectingCollationNormalizesBySignedAcceptedMass) {
     {
       TestCollationScopedStreamSilencer silence;
       ASSERT_NO_THROW(CollateData(
-          experiment,
-          circuitConfig,
-          encodingScheme,
-          noiseScheme,
-          noiseRange,
-          decoderName,
-          99.0,
-          "None",
-          {"NIS", "IS"},
-          "png",
-          128));
+          experiment, circuitConfig, encodingScheme, noiseRange, decoderName, 99.0, "None", {"NIS", "IS"}, 128));
     }
 
     const auto acceptancePredictor =
@@ -1440,13 +1657,15 @@ TEST_F(CollationTest, RejectingCollationNormalizesBySignedAcceptedMass) {
          {std::tuple{std::string("NIS"), nisCollated[1][0], expectedNIS},
           std::tuple{std::string("IS"), isCollated[1][0], expectedIS}}) {
       const double median = TestCollationMedianDrawInfidelity(pointDirectory / (estimator + "_Point.txt"));
-      EXPECT_NEAR(collated, (std::isnan(median) ? 1.0 - expected : median), 1e-12) << estimator;
+      EXPECT_NEAR(collated, (std::isnan(median) ? 1.0 - expected : median), ROUNDING_TOLERANCE) << estimator;
     }
+    constexpr double normalizationEffect = 1e-4;
+    constexpr double projectionTolerance = 1e-14;
     if (signedProjection) {
-      EXPECT_GT(std::abs(expectedNIS - proposalNormalizedNIS), 1e-4)
-          << "The former P(A|k) normalization must be distinguishable for this signed fixture.";
+      EXPECT_GT(std::abs(expectedNIS - proposalNormalizedNIS), normalizationEffect)
+          << "P(A|k) normalization must give a different result for this signed fixture.";
     } else {
-      EXPECT_NEAR(expectedNIS, proposalNormalizedNIS, 1e-14);
+      EXPECT_NEAR(expectedNIS, proposalNormalizedNIS, projectionTolerance);
     }
 
     const auto product = ReadFaultCountData(pointDirectory / "NIS_FaultCount.bin", 99.0, {}, false);
@@ -1455,7 +1674,8 @@ TEST_F(CollationTest, RejectingCollationNormalizesBySignedAcceptedMass) {
     for (std::size_t index = 0; index < faultDistribution.size(); ++index) {
       const auto [faultCount, probability] = faultDistribution[index];
       EXPECT_DOUBLE_EQ(product.probability[0][index], static_cast<double>(faultCount));
-      EXPECT_NEAR(product.probability[1][index], probability * ProjectionWeight(faultCount) / signedMass, 1e-14);
+      EXPECT_NEAR(
+          product.probability[1][index], probability * ProjectionWeight(faultCount) / signedMass, projectionTolerance);
     }
     if (signedProjection) {
       EXPECT_LT(product.probability[1][2], 0.0) << "Signed P(k|A) entries are retained, not clipped.";
@@ -1477,18 +1697,17 @@ TEST_F(CollationTest, RejectingCollationNormalizesBySignedAcceptedMass) {
       request.explicitEndpointFaultCount = {2, true};
       const auto predictor = Encoding::GetFidelityPredictor(encodingScheme, request);
       for (const auto& [faultCount, fitted] : nisFit) {
-        EXPECT_NEAR(fitted, predictor.mean(faultCount), 1e-10);
+        EXPECT_NEAR(fitted, predictor.mean(faultCount), EVALUATION_TOLERANCE);
       }
     }
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify IS collation initializes trial weight denormalization.
+/// @brief Importance-sampling (IS) collation of one stored trial reports its expectation times the trial-weight
+///        denormalization factor and writes the collated and fitted series.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
-  ApplyTestPathRedirects();
-
   const std::string circuitConfig = "Memory(+Z)";
   const std::string encodingScheme = "RotatedSurfaceCode(3)";
   const std::string noiseScheme = "AmplitudeDamping";
@@ -1533,8 +1752,8 @@ TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
 
   TestCollationScopedStreamSilencer silence;
   // Sparse shape information is regularized; the exact IS observation keeps its denormalization.
-  EXPECT_NO_THROW(CollateData(
-      experiment, circuitConfig, encodingScheme, noiseScheme, noiseRange, decoderName, 95.0, "None", {"IS"}, "png", 1));
+  EXPECT_NO_THROW(
+      CollateData(experiment, circuitConfig, encodingScheme, noiseRange, decoderName, 95.0, "None", {"IS"}, 1));
 
   const auto isData = ReadData(RESULTS_PATH / "CollatedData" / experimentPath / "1.000e-03" / "IS_Data_Real.txt");
   ASSERT_GE(isData.size(), 2U);
@@ -1543,7 +1762,7 @@ TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
   const double weightMagnitude = experiment.GetTrialWeightDenormalizationFactor(faultCount);
   ASSERT_GT(weightMagnitude, 1.0);
   const double expectedFidelity = weightMagnitude * 0.95;
-  EXPECT_NEAR(isData[1][0], expectedFidelity, 1e-12)
+  EXPECT_NEAR(isData[1][0], expectedFidelity, ROUNDING_TOLERANCE)
       << "Both one-trial variances are zero; the tie retains direct IS with its denormalized weight.";
 
   const auto collatedRoot = RESULTS_PATH / "CollatedData" / experimentPath;
@@ -1554,7 +1773,7 @@ TEST_F(CollationTest, ISCollationInitializesTrialWeightDenormalization) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify the integer-grid predictor uses supplied half-widths directly and squares them for variance.
+/// @brief The integer-grid predictor uses the supplied half-widths as bounds and their squares as variances.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, ApplyPredictorFaultCountMonteCarloHalfWidth) {
   std::function<std::tuple<double, double>(std::size_t)> Predictor =
@@ -1565,19 +1784,17 @@ TEST_F(CollationTest, ApplyPredictorFaultCountMonteCarloHalfWidth) {
   const auto [means, variances, lowerCI, upperCI] = ApplyPredictor(Predictor, std::vector<std::size_t>{0, 1, 2}, 99.0);
 
   ASSERT_EQ(means.size(), 3u);
-  EXPECT_NEAR(means[1], 0.9, 1e-12);
-  EXPECT_NEAR(lowerCI[1], 0.84, 1e-12);
-  EXPECT_NEAR(upperCI[1], 0.96, 1e-12);
-  EXPECT_NEAR(variances[1], (0.05 + 0.01) * (0.05 + 0.01), 1e-12);
+  EXPECT_NEAR(means[1], 0.9, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(lowerCI[1], 0.84, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(upperCI[1], 0.96, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(variances[1], (0.05 + 0.01) * (0.05 + 0.01), ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify the floating-point predictor retains variance and constructs clipped normal bounds.
+/// @brief The floating-point predictor keeps its variances and builds normal bounds clipped to [0, 1].
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, ApplyPredictor) {
   std::function<std::tuple<double, double>(double)> Predictor = [](double x) -> std::tuple<double, double> {
-    // Use a predictor that produces values in [0, 1] range for logical error rates
-    // y = 0.1 + 0.2*x, variance = 0.01 + 0.005*x
     return {0.1 + 0.2 * x, 0.01 + 0.005 * x};
   };
 
@@ -1596,13 +1813,13 @@ TEST_F(CollationTest, ApplyPredictor) {
   EXPECT_EQ(lowerCI.size(), 3);
   EXPECT_EQ(upperCI.size(), 3);
 
-  EXPECT_DOUBLE_EQ(means[0], 0.1);  // 0.1 + 0.2 * 0.0
-  EXPECT_DOUBLE_EQ(means[1], 0.3);  // 0.1 + 0.2 * 1.0
-  EXPECT_DOUBLE_EQ(means[2], 0.5);  // 0.1 + 0.2 * 2.0
+  EXPECT_DOUBLE_EQ(means[0], 0.1);
+  EXPECT_DOUBLE_EQ(means[1], 0.3);
+  EXPECT_DOUBLE_EQ(means[2], 0.5);
 
-  EXPECT_DOUBLE_EQ(variances[0], 0.01);  // 0.01 + 0.005 * 0.0
-  EXPECT_DOUBLE_EQ(variances[1], 0.015);  // 0.01 + 0.005 * 1.0
-  EXPECT_DOUBLE_EQ(variances[2], 0.02);  // 0.01 + 0.005 * 2.0
+  EXPECT_DOUBLE_EQ(variances[0], 0.01);
+  EXPECT_DOUBLE_EQ(variances[1], 0.015);
+  EXPECT_DOUBLE_EQ(variances[2], 0.02);
 
   // Check confidence intervals (should be symmetric around mean when not clamped)
   for (std::size_t i = 0; i < 3; ++i) {
@@ -1610,13 +1827,14 @@ TEST_F(CollationTest, ApplyPredictor) {
     EXPECT_LT(lowerCI[i], means[i]);
     // For values well within [0, 1] range, confidence intervals should be symmetric
     if (means[i] > 0.1 && means[i] < 0.9) {
-      EXPECT_NEAR(upperCI[i] - means[i], means[i] - lowerCI[i], 1e-10);
+      EXPECT_NEAR(upperCI[i] - means[i], means[i] - lowerCI[i], EVALUATION_TOLERANCE);
     }
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check probability-weighted means/endpoints and squared-probability variance propagation.
+/// @brief The stratified estimator weights stratum means and bounds by probability and stratum variances by squared
+///        probability.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, ComputeStratifiedEstimator) {
   std::function<std::tuple<double, double>(std::size_t)> StrataPredictor =
@@ -1643,24 +1861,24 @@ TEST_F(CollationTest, ComputeStratifiedEstimator) {
   const double expectedUpperCI = 0.5 * (0.1 + zScore * std::sqrt(0.01)) + 0.3 * (0.2 + zScore * std::sqrt(0.02)) +
       0.2 * (0.3 + zScore * std::sqrt(0.03));
 
-  EXPECT_NEAR(mean, expectedMean, 1e-12);
-  EXPECT_NEAR(variance, expectedVariance, 1e-12);
-  EXPECT_NEAR(lowerCI, expectedLowerCI, 1e-12);
-  EXPECT_NEAR(upperCI, expectedUpperCI, 1e-12);
+  EXPECT_NEAR(mean, expectedMean, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(variance, expectedVariance, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(lowerCI, expectedLowerCI, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(upperCI, expectedUpperCI, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verifies that stratified estimation includes the complete probability support.
+/// @brief Stratified estimation sums over the complete fault-count distribution.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, ComputeStratifiedEstimatorUsesFullFaultDistribution) {
-  const std::function<std::tuple<double, double>(std::size_t)> strataPredictor =
+  const std::function<std::tuple<double, double>(std::size_t)> StrataPredictor =
       [](const std::size_t faultCount) -> std::tuple<double, double> {
     (void)(faultCount);
     return {1.0, 0.0};
   };
   const std::vector<std::pair<std::size_t, double>> faultDistribution = {{0, 0.99998}, {1, 0.00001}, {2, 0.00001}};
 
-  const auto [mean, variance, lowerCI, upperCI] = ComputeStratifiedEstimator(strataPredictor, faultDistribution, 99.0);
+  const auto [mean, variance, lowerCI, upperCI] = ComputeStratifiedEstimator(StrataPredictor, faultDistribution, 99.0);
 
   EXPECT_DOUBLE_EQ(mean, 1.0);
   EXPECT_DOUBLE_EQ(variance, 0.0);
@@ -1669,10 +1887,10 @@ TEST_F(CollationTest, ComputeStratifiedEstimatorUsesFullFaultDistribution) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify stratified estimator retains signed IS stratum values.
+/// @brief The stratified estimator keeps signed IS stratum values.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, StratifiedEstimatorRetainsSignedISStratumValues) {
-  const std::function<std::tuple<double, double>(std::size_t)> predictor = [](const std::size_t faultCount) {
+  const std::function<std::tuple<double, double>(std::size_t)> Predictor = [](const std::size_t faultCount) {
     if (faultCount == 5) {
       return std::make_tuple(-2.0, 0.25);
     }
@@ -1680,10 +1898,10 @@ TEST_F(CollationTest, StratifiedEstimatorRetainsSignedISStratumValues) {
   };
   const std::vector<std::pair<std::size_t, double>> faultDistribution = {{0, 0.9}, {5, 0.1}};
 
-  const auto [mean, variance, lowerCI, upperCI] = ComputeStratifiedEstimator(predictor, faultDistribution, 95.0);
+  const auto [mean, variance, lowerCI, upperCI] = ComputeStratifiedEstimator(Predictor, faultDistribution, 95.0);
 
-  EXPECT_NEAR(mean, 0.7, 1e-12);
-  EXPECT_NEAR(variance, 0.0025, 1e-12);
+  EXPECT_NEAR(mean, 0.7, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(variance, 0.0025, ROUNDING_TOLERANCE);
   EXPECT_LT(lowerCI, mean);
   EXPECT_GT(upperCI, mean);
 }
@@ -1692,7 +1910,6 @@ TEST_F(CollationTest, StratifiedEstimatorRetainsSignedISStratumValues) {
 /// @brief NIS reference moments retain the endpoint mean and variance through collation.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, NISEndpointRecoveryRetainsMeasuredStatistics) {
-  ApplyTestPathRedirects();
   const std::string circuitConfig = "Memory(+Z)";
   const std::string noiseScheme = "Depolarizing[GateLevel]";
   const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
@@ -1745,8 +1962,8 @@ TEST_F(CollationTest, NISEndpointRecoveryRetainsMeasuredStatistics) {
       referenceStats.totalSqrWeightSqrExpectSum,
       referenceStats.totalSqrWeightSum,
       95.0);
-  EXPECT_NEAR(endpointMean, 0.72, 1e-12);
-  EXPECT_NEAR(endpointVariance, 1e-8, 1e-12);
+  EXPECT_NEAR(endpointMean, 0.72, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(endpointVariance, 1e-8, ROUNDING_TOLERANCE);
   faultData[endpoint] = {endpointMean, endpointVariance};
   const std::vector<std::pair<double, std::vector<std::pair<std::size_t, double>>>> distribution = {
       {1e-3, experiment.GetFaultDistribution(1e-3)}};
@@ -1762,40 +1979,16 @@ TEST_F(CollationTest, NISEndpointRecoveryRetainsMeasuredStatistics) {
       distribution,
       0.01,
       alpha);
-  CollateData(
-      experiment,
-      circuitConfig,
-      "SteaneCode(1|3)",
-      noiseScheme,
-      noiseRange,
-      "Native",
-      95.0,
-      "None",
-      {"NIS"},
-      "png",
-      32,
-      0.01);
+  CollateData(experiment, circuitConfig, "SteaneCode(1|3)", noiseRange, "Native", 95.0, "None", {"NIS"}, 32, 0.01);
   const auto fit = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Fit.txt");
   ASSERT_EQ(fit.size(), 5u);
-  EXPECT_NEAR(fit[1].back(), expectedFit[1].back(), 1e-10);
+  EXPECT_NEAR(fit[1].back(), expectedFit[1].back(), EVALUATION_TOLERANCE);
   EXPECT_GT(fit[1].back(), 0.5) << "the measured endpoint row counts like every other stratum";
   EXPECT_LT(fit[1].back(), endpointMean) << "the bounded decay still runs toward the 1/2 tail";
 
-  CollateData(
-      experiment,
-      circuitConfig,
-      "SteaneCode(1|3)",
-      noiseScheme,
-      noiseRange,
-      "Native",
-      95.0,
-      "None",
-      {"NIS"},
-      "png",
-      32,
-      0.0);
+  CollateData(experiment, circuitConfig, "SteaneCode(1|3)", noiseRange, "Native", 95.0, "None", {"NIS"}, 32, 0.0);
   const auto absoluteFit = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Fit.txt");
-  EXPECT_NEAR(absoluteFit[1].back(), fit[1].back(), 1e-10);
+  EXPECT_NEAR(absoluteFit[1].back(), fit[1].back(), EVALUATION_TOLERANCE);
   const auto [halfStats, halfParameters, halfFit] = experiment.ModelData(
       faultData,
       95.0,
@@ -1808,33 +2001,22 @@ TEST_F(CollationTest, NISEndpointRecoveryRetainsMeasuredStatistics) {
       0.01,
       alpha,
       true);
-  EXPECT_NEAR(halfFit[1].back(), 0.5, 0.01);
+  constexpr double tailTolerance = 0.01;
+  EXPECT_NEAR(halfFit[1].back(), 0.5, tailTolerance);
 
   // The same reference-only recovery path must retain evidence of accepted, cancelling trials.
   referenceStats.totalWeightSum = 0.0;
   WriteExperimentStatsToFile(referenceDirectory / (std::to_string(endpoint) + "_cumulative_stats.bin"), referenceStats);
-  ASSERT_NO_THROW(CollateData(
-      experiment,
-      circuitConfig,
-      "SteaneCode(1|3)",
-      noiseScheme,
-      noiseRange,
-      "Native",
-      95.0,
-      "None",
-      {"NIS"},
-      "png",
-      32,
-      0.01));
+  ASSERT_NO_THROW(
+      CollateData(experiment, circuitConfig, "SteaneCode(1|3)", noiseRange, "Native", 95.0, "None", {"NIS"}, 32, 0.01));
   const auto zeroWeightFit = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Fit.txt");
-  EXPECT_NEAR(zeroWeightFit[1].back(), 0.5, 0.01) << "an undefined endpoint is represented by the 1/2 tail";
+  EXPECT_NEAR(zeroWeightFit[1].back(), 0.5, tailTolerance) << "an undefined endpoint is represented by the 1/2 tail";
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Collation retains a resolved sampled endpoint below the full evaluation-grid limit.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, NISCollationUsesMeasuredEndpointBelowTotalFaultLocations) {
-  ApplyTestPathRedirects();
   const std::string circuitConfig = "Random(Brickwork|4|20|179)";
   const std::string noiseScheme = "Depolarizing[GateLevel]";
   const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
@@ -1875,17 +2057,18 @@ TEST_F(CollationTest, NISCollationUsesMeasuredEndpointBelowTotalFaultLocations) 
   ASSERT_FALSE(
       std::filesystem::exists(dataDirectory / (std::to_string(totalFaultLocations) + "_cumulative_stats.bin")));
 
-  CollateData(
-      experiment, circuitConfig, "None", noiseScheme, noiseRange, "Native", 99.0, "None", {"NIS"}, "png", 100, 0.0);
+  CollateData(experiment, circuitConfig, "None", noiseRange, "Native", 99.0, "None", {"NIS"}, 100, 0.0);
   const auto fit = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Fit.txt");
   ASSERT_EQ(fit.size(), 5u);
   ASSERT_EQ(fit[0].size(), totalFaultLocations + 1);
   EXPECT_DOUBLE_EQ(fit[0].back(), totalFaultLocations);
   EXPECT_DOUBLE_EQ(fit[1].front(), 1.0);
-  EXPECT_NEAR(fit[1][1], 0.23, 1e-3);
-  EXPECT_NEAR(fit[1][2], 0.05, 1e-3);
+  constexpr double fitTolerance = 1e-3;
+  constexpr double zeroTailTolerance = 1e-9;
+  EXPECT_NEAR(fit[1][1], 0.23, fitTolerance);
+  EXPECT_NEAR(fit[1][2], 0.05, fitTolerance);
   EXPECT_LT(fit[1][50], 1e-3);
-  EXPECT_NEAR(fit[1].back(), 0.0, 1e-9);
+  EXPECT_NEAR(fit[1].back(), 0.0, zeroTailTolerance);
   const auto raw = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Real.txt");
   ASSERT_EQ(raw.size(), 6u);
   EXPECT_EQ(raw[0], (std::vector<double>{1.0, 2.0, 3.0, 4.0, 50.0}));
@@ -1896,8 +2079,8 @@ TEST_F(CollationTest, NISCollationUsesMeasuredEndpointBelowTotalFaultLocations) 
   TestCollationWriteDirectTrialFile(dataDirectory / "50_data.bin.zst", unresolvedEndpointTrials);
   ASSERT_FALSE(IsResolvedFidelityEndpoint(0.04, 0.04 * 0.96 / 100, 99.0, 0.01));
   // None retains the uncertain measured row without inventing a synthetic 0.5 anchor.
-  EXPECT_NO_THROW(CollateData(
-      experiment, circuitConfig, "None", noiseScheme, noiseRange, "Native", 99.0, "None", {"NIS"}, "png", 100, 0.01));
+  EXPECT_NO_THROW(
+      CollateData(experiment, circuitConfig, "None", noiseRange, "Native", 99.0, "None", {"NIS"}, 100, 0.01));
   const auto unchangedRaw = ReadData(collatedDirectory / ToScientificString(1e-3) / "NIS_Data_Real.txt");
   EXPECT_DOUBLE_EQ(unchangedRaw[1].back(), 0.04);
   EXPECT_GT(unchangedRaw[2].back(), 0.0);
@@ -1915,7 +2098,7 @@ TEST_F(CollationTest, NISOmitUndefinedAcceptedObservation) {
   EXPECT_TRUE(modelData.contains(2));
   EXPECT_FALSE(modelData.contains(50));
   EXPECT_TRUE(modelData.contains(3));
-  EXPECT_NEAR(std::get<0>(modelData.at(3)), 0.8, 1e-12);
+  EXPECT_NEAR(std::get<0>(modelData.at(3)), 0.8, ROUNDING_TOLERANCE);
   EXPECT_EQ(columns.front(), (std::vector<double>{2.0, 3.0}));
   EXPECT_DOUBLE_EQ(faultData.at(50).totalNumTrials, 2.0);
 }
@@ -1924,7 +2107,6 @@ TEST_F(CollationTest, NISOmitUndefinedAcceptedObservation) {
 /// @brief Saved accepted trials with cancelling endpoint weights reach the assumed-anchor fitting path.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, NISCollationAssumesHalfForCancellingEndpointWeights) {
-  ApplyTestPathRedirects();
   const std::string circuitConfig = "Memory(+Z)";
   const std::string noiseScheme = "Depolarizing[GateLevel]";
   const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-3, 1};
@@ -1972,21 +2154,12 @@ TEST_F(CollationTest, NISCollationAssumesHalfForCancellingEndpointWeights) {
     WriteCompressedTrialDataBatch(out, trials);
   }
   ASSERT_NO_THROW(CollateData(
-      experiment,
-      circuitConfig,
-      "SteaneCode(1|3)",
-      noiseScheme,
-      noiseRange,
-      "Native",
-      99.0,
-      "None",
-      {"NIS"},
-      "png",
-      100,
-      0.01));
+      experiment, circuitConfig, "SteaneCode(1|3)", noiseRange, "Native", 99.0, "None", {"NIS"}, 100, 0.01));
   const auto fit = ReadData(collatedDirectory / "NIS_Data_Fit.txt");
   ASSERT_EQ(fit.size(), 5u);
-  EXPECT_NEAR(fit[1].back(), 0.5, 2e-3);  // A finite-grid tail need not equal its asymptote exactly.
+  // A finite-grid tail need not equal its asymptote exactly.
+  constexpr double finiteGridTailTolerance = 2e-3;
+  EXPECT_NEAR(fit[1].back(), 0.5, finiteGridTailTolerance);
   const auto observations = ReadData(collatedDirectory / "NIS_Data_Real.txt");
   EXPECT_EQ(observations.front(), (std::vector<double>{1.0, 2.0, 4.0, 8.0}));
   EXPECT_TRUE(std::filesystem::exists(dataDirectory / "50_data.bin.zst"));
@@ -2016,23 +2189,22 @@ TEST_F(CollationTest, DiagnosticNISOmitsZeroTrialEndpointFromModelData) {
 TEST_F(CollationTest, ComputeDirectEstimatorUsesExactExpectationMoments) {
   constexpr double confidenceLevel = 95.0;
 
-  // Five exact direct trials, each with expectation 0.8. The old direct collation
-  // formula treated E as Bernoulli and produced 0.8 - 0.8^2 = 0.16 variance.
+  // Five exact direct trials, each with expectation 0.8, have zero variance.
   ExperimentStats repeatedExactStats = {5.0, 5.0, 4.0, 4.0, 3.2, 5.0, 4.0, 0.0};
   auto [meanRepeated, varianceRepeated, lowerRepeated, upperRepeated] =
       ComputeDirectEstimator(repeatedExactStats, confidenceLevel);
-  EXPECT_NEAR(meanRepeated, 0.8, 1e-12);
-  EXPECT_NEAR(varianceRepeated, 0.0, 1e-12);
-  EXPECT_NEAR(lowerRepeated, 0.8, 1e-12);
-  EXPECT_NEAR(upperRepeated, 0.8, 1e-12);
+  EXPECT_NEAR(meanRepeated, 0.8, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(varianceRepeated, 0.0, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(lowerRepeated, 0.8, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(upperRepeated, 0.8, ROUNDING_TOLERANCE);
 
   // Two exact direct trials: 0.9 and 1.0. The estimator variance is the sample
   // variance divided by N: (((0.9-0.95)^2 + (1.0-0.95)^2)/(2-1))/2 = 0.0025.
   ExperimentStats variedExactStats = {2.0, 2.0, 1.9, 1.9, 1.81, 2.0, 1.9, 0.0};
   auto [meanVaried, varianceVaried, lowerVaried, upperVaried] =
       ComputeDirectEstimator(variedExactStats, confidenceLevel);
-  EXPECT_NEAR(meanVaried, 0.95, 1e-12);
-  EXPECT_NEAR(varianceVaried, 0.0025, 1e-12);
+  EXPECT_NEAR(meanVaried, 0.95, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(varianceVaried, 0.0025, ROUNDING_TOLERANCE);
   EXPECT_LT(lowerVaried, meanVaried);
   EXPECT_GT(upperVaried, meanVaried);
 }
@@ -2055,20 +2227,10 @@ TEST_F(CollationTest, ComputeDirectEstimatorAcceptsRoundedIdealTrials) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for fault distribution analysis
-///
-/// This test checks the fault distribution analysis functionality used
-/// for analyzing different fault count distributions. It tests:
-/// - Single fault count distributions
-/// - Multiple fault count distributions
-/// - Weighted fault count distributions
-/// - Statistical analysis accuracy
-///
-/// The test checks that the fault distribution analysis can correctly
-/// handle various distribution patterns and provide accurate statistical
-/// estimates for different fault scenarios.
+/// @brief ComputeStratifiedEstimator returns the probability-weighted stratum mean for one-, two- and three-count
+///        distributions.
 ////////////////////////////////////////////////////////////
-TEST_F(CollationTest, FaultDistributionAnalysis) {
+TEST_F(CollationTest, ComputeStratifiedEstimatorWeightsStratumMeans) {
   std::vector<std::pair<std::size_t, double>> distribution1 = {{1, 1.0}};
   std::vector<std::pair<std::size_t, double>> distribution2 = {{1, 0.5}, {2, 0.5}};
   std::vector<std::pair<std::size_t, double>> distribution3 = {{1, 0.25}, {2, 0.5}, {3, 0.25}};
@@ -2078,21 +2240,22 @@ TEST_F(CollationTest, FaultDistributionAnalysis) {
 
   double confidenceLevel = 95.0;  // Confidence levels are expressed as percentages.
 
+  constexpr double meanTolerance = 0.01;
   auto result1 = ComputeStratifiedEstimator(StrataPredictor, distribution1, confidenceLevel);
-  EXPECT_NEAR(std::get<0>(result1), 0.1, 0.01);  // mean = 1 * 0.1
+  EXPECT_NEAR(std::get<0>(result1), 0.1, meanTolerance);  // mean = 1 * 0.1
 
   auto result2 = ComputeStratifiedEstimator(StrataPredictor, distribution2, confidenceLevel);
-  EXPECT_NEAR(std::get<0>(result2), 0.15, 0.01);  // mean = 0.5*0.1 + 0.5*0.2 = 0.15
+  EXPECT_NEAR(std::get<0>(result2), 0.15, meanTolerance);  // mean = 0.5*0.1 + 0.5*0.2 = 0.15
 
   auto result3 = ComputeStratifiedEstimator(StrataPredictor, distribution3, confidenceLevel);
-  EXPECT_NEAR(std::get<0>(result3), 0.2, 0.01);  // mean = 0.25*0.1 + 0.5*0.2 + 0.25*0.3 = 0.2
+  EXPECT_NEAR(std::get<0>(result3), 0.2, meanTolerance);  // mean = 0.25*0.1 + 0.5*0.2 + 0.25*0.3 = 0.2
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check normal confidence bounds against independent quantiles and verify endpoint clipping.
+/// @brief Predictor bounds match independent normal quantiles and are clipped at 0 and 1.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, ApplyPredictorMatchesNormalQuantilesAndClipsBounds) {
-  const std::function<std::tuple<double, double>(double)> predictor = [](double mean) {
+  const std::function<std::tuple<double, double>(double)> Predictor = [](double mean) {
     return std::make_tuple(mean, 0.01);
   };
   const std::vector<std::pair<double, double>> confidenceQuantiles = {
@@ -2100,7 +2263,7 @@ TEST_F(CollationTest, ApplyPredictorMatchesNormalQuantilesAndClipsBounds) {
   double previousWidth = 0.0;
   for (const auto& [confidence, quantile] : confidenceQuantiles) {
     const auto [means, variances, lower, upper] =
-        ApplyPredictor(predictor, std::vector<double>{0.5, 0.0, 1.0}, confidence);
+        ApplyPredictor(Predictor, std::vector<double>{0.5, 0.0, 1.0}, confidence);
     ASSERT_EQ(means.size(), 3u);
     ASSERT_EQ(variances.size(), 3u);
     ASSERT_EQ(lower.size(), 3u);
@@ -2111,11 +2274,11 @@ TEST_F(CollationTest, ApplyPredictorMatchesNormalQuantilesAndClipsBounds) {
     EXPECT_DOUBLE_EQ(means[0], 0.5);
     EXPECT_DOUBLE_EQ(means[1], 0.0);
     EXPECT_DOUBLE_EQ(means[2], 1.0);
-    EXPECT_NEAR(lower[0], 0.5 - quantile * 0.1, 1e-10);
-    EXPECT_NEAR(upper[0], 0.5 + quantile * 0.1, 1e-10);
+    EXPECT_NEAR(lower[0], 0.5 - quantile * 0.1, EVALUATION_TOLERANCE);
+    EXPECT_NEAR(upper[0], 0.5 + quantile * 0.1, EVALUATION_TOLERANCE);
     EXPECT_DOUBLE_EQ(lower[1], 0.0);
-    EXPECT_NEAR(upper[1], quantile * 0.1, 1e-10);
-    EXPECT_NEAR(lower[2], 1.0 - quantile * 0.1, 1e-10);
+    EXPECT_NEAR(upper[1], quantile * 0.1, EVALUATION_TOLERANCE);
+    EXPECT_NEAR(lower[2], 1.0 - quantile * 0.1, EVALUATION_TOLERANCE);
     EXPECT_DOUBLE_EQ(upper[2], 1.0);
     EXPECT_GT(upper[0] - lower[0], previousWidth);
     previousWidth = upper[0] - lower[0];
@@ -2123,18 +2286,7 @@ TEST_F(CollationTest, ApplyPredictorMatchesNormalQuantilesAndClipsBounds) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for edge cases and error handling
-///
-/// This test checks the collation system's behavior with edge cases
-/// and error conditions. It tests:
-/// - Empty data sets
-/// - Single data point scenarios
-/// - Mismatched data sizes
-/// - Invalid input parameters
-///
-/// The test checks that the collation system reports
-/// edge cases and provides appropriate error messages without
-/// producing undocumented behavior.
+/// @brief FitHill throws for empty, single-point, and mismatched-length inputs.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, FitHillRejectsInsufficientOrMismatchedInputs) {
   std::vector<double> emptyX;
@@ -2152,14 +2304,13 @@ TEST_F(CollationTest, FitHillRejectsInsufficientOrMismatchedInputs) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check retained positive variances and ordered bounds for three predictor inputs.
+/// @brief The predictor keeps positive variances and ordered bounds for three inputs.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, ApplyPredictorPreservesPositiveVariancesAndOrderedBounds) {
   std::function<std::tuple<double, double>(double)> Predictor = [](double x) -> std::tuple<double, double> {
     return {x, std::abs(x) + 0.1};  // Ensure positive variance
   };
 
-  // Use test data that stays within [0, 1] range to avoid clamping issues
   std::vector<double> inputValues = {0.1, 0.5, 0.9};
   double confidenceLevel = 95.0;  // Confidence levels are expressed as percentages.
 
@@ -2182,7 +2333,7 @@ TEST_F(CollationTest, ApplyPredictorPreservesPositiveVariancesAndOrderedBounds) 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Evaluate HillFunction at very small and large coefficients without requiring a finite result.
+/// @brief HillFunction does not throw at very small and very large coefficients; the result need not be finite.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, HillFunctionExtremeCoefficientsDoNotThrow) {
   alglib::real_1d_array coeffs;
@@ -2209,51 +2360,10 @@ TEST_F(CollationTest, HillFunctionExtremeCoefficientsDoNotThrow) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check example parameter predicates and reject confidence levels 0 and 100 through Collation.
+/// @brief Collation rejects confidence levels 0 and 100.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, CollationRejectsZeroAndHundredPercentConfidence) {
-  // Validate parameter predicates without invoking the file-backed collation path.
-
-  std::string emptyCircuitConfig = "";
-  EXPECT_TRUE(emptyCircuitConfig.empty()) << "Empty circuit config should be detected";
-
-  // Test with invalid confidence level (Collation uses percentage scale)
-  double negativeConfidence = -1.0;
-  double highConfidence = 100.0;
-  EXPECT_LT(negativeConfidence, 0.0) << "Negative confidence level should be detected";
-  EXPECT_GE(highConfidence, 100.0) << "Confidence level >= 100 should be detected";
-
-  std::tuple<double, double, std::size_t> invalidNoiseRange = {0.1, 0.001, 10};  // min > max
-  auto [minNoise, maxNoise, numSteps] = invalidNoiseRange;
-  EXPECT_GT(minNoise, maxNoise) << "Invalid noise range (min > max) should be detected";
-
-  std::tuple<double, double, std::size_t> zeroResolutionRange = {0.001, 0.1, 0};
-  auto [minNoise2, maxNoise2, numSteps2] = zeroResolutionRange;
-  EXPECT_EQ(numSteps2, 0) << "Zero noise range resolution should be detected";
-
-  std::string validCircuitConfig = "Memory(+X)";
-  std::string validEncodingScheme = "CliNR(2)";
-  std::string validNoiseScheme = "Depolarizing";
-  std::tuple<double, double, std::size_t> validNoiseRange = {0.001, 0.1, 10};
-  std::string validDecoderName = "MWPM";
-  double validConfidenceLevel = 95.0;
-  bool validQuickSimulation = false;
-  std::string validPlotExtension = "png";
-
-  EXPECT_FALSE(validCircuitConfig.empty()) << "Valid circuit config should not be empty";
-  EXPECT_FALSE(validEncodingScheme.empty()) << "Valid encoding scheme should not be empty";
-  EXPECT_FALSE(validNoiseScheme.empty()) << "Valid noise scheme should not be empty";
-  EXPECT_FALSE(validDecoderName.empty()) << "Valid decoder name should not be empty";
-  EXPECT_GT(validConfidenceLevel, 0.0) << "Valid confidence level should be positive";
-  EXPECT_LT(validConfidenceLevel, 100.0) << "Valid confidence level should be < 100";
-  EXPECT_FALSE(validPlotExtension.empty()) << "Valid plot extension should not be empty";
-
-  auto [validMinNoise, validMaxNoise, validNumSteps] = validNoiseRange;
-  EXPECT_GT(validMinNoise, 0.0) << "Valid minimum noise should be positive";
-  EXPECT_GT(validMaxNoise, validMinNoise) << "Valid maximum noise should be greater than minimum";
-  EXPECT_GT(validNumSteps, 0) << "Valid number of steps should be positive";
-
-  (void)validQuickSimulation;
+  const std::tuple<double, double, std::size_t> validNoiseRange = {0.001, 0.1, 10};
 
   EXPECT_THROW(
       Collation(
@@ -2267,8 +2377,7 @@ TEST_F(CollationTest, CollationRejectsZeroAndHundredPercentConfidence) {
           0.0,
           true,
           "None",
-          {"IS", "NIS"},
-          "png"),
+          {"IS", "NIS"}),
       std::invalid_argument);
   EXPECT_THROW(
       Collation(
@@ -2282,13 +2391,13 @@ TEST_F(CollationTest, CollationRejectsZeroAndHundredPercentConfidence) {
           100.0,
           true,
           "None",
-          {"IS", "NIS"},
-          "png"),
+          {"IS", "NIS"}),
       std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief IS and RIS use target denormalization while the experiment retains reference calibration.
+/// @brief IS and regression importance-sampling (RIS) estimators use target denormalization while the experiment
+///        retains reference calibration.
 ////////////////////////////////////////////////////////////
 TEST_F(CollationTest, ImportedEstimatorsUseTargetWeightDenormalization) {
   const double reference = std::pow(std::sin(0.05), 2), target = std::pow(std::sin(0.055), 2);
@@ -2310,8 +2419,8 @@ TEST_F(CollationTest, ImportedEstimatorsUseTargetWeightDenormalization) {
   const std::map<std::size_t, ExperimentStats> strata = {{1, stats}};
   const auto [is, isValues] = ComputeISEstimators(experiment, target, strata, 95.0);
   const auto [ris, risValues] = ComputeRISEstimators(experiment, target, strata, 95.0);
-  EXPECT_NEAR(std::get<0>(is.at(1)), targetScale * 0.5, 1e-12);
-  EXPECT_NEAR(std::get<0>(ris.at(1)), targetScale * 0.5, 1e-12);
+  EXPECT_NEAR(std::get<0>(is.at(1)), targetScale * 0.5, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(std::get<0>(ris.at(1)), targetScale * 0.5, ROUNDING_TOLERANCE);
   EXPECT_DOUBLE_EQ(experiment.GetTrialWeightDenormalizationFactor(1), referenceScale);
 }
 
@@ -2331,17 +2440,17 @@ TEST(LogicalDrawProjectionTest, DrawsBecomeMonotoneAndSummarizePoints) {
       {3, {0.875, 0.875, 0.875, 0.875}}};
   const auto changed = ProjectLogicalDrawsMonotone(stats, draws, 95.0);
   const double pooled = 1.0 - std::sqrt(0.015625 * 0.0078125);
-  EXPECT_NEAR(draws.at(1)[1], pooled, 1e-12);
-  EXPECT_NEAR(draws.at(2)[1], pooled, 1e-12);
+  EXPECT_NEAR(draws.at(1)[1], pooled, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(draws.at(2)[1], pooled, ROUNDING_TOLERANCE);
   EXPECT_EQ(draws.at(1)[0], 0.984375) << "draws outside a pooled block keep their exact values";
   EXPECT_EQ(draws.at(3), (std::vector<double>{0.875, 0.875, 0.875, 0.875}));
   EXPECT_EQ(draws.at(4), (std::vector<double>{0.5, 0.5, 0.5, 0.5})) << "a point without draws enters as its mean";
   EXPECT_EQ(stats.at(1).mean, 0.984375);
   EXPECT_EQ(stats.at(1).lowerCI, 0.984375);
-  EXPECT_NEAR(stats.at(1).upperCI, pooled, 1e-12);
+  EXPECT_NEAR(stats.at(1).upperCI, pooled, ROUNDING_TOLERANCE);
   EXPECT_GT(stats.at(1).variance, 0.0);
   EXPECT_EQ(stats.at(2).mean, 0.96875);
-  EXPECT_NEAR(stats.at(2).upperCI, pooled, 1e-12);
+  EXPECT_NEAR(stats.at(2).upperCI, pooled, ROUNDING_TOLERANCE);
   EXPECT_EQ(changed, (std::set<std::int64_t>{1, 2, 4}));
   std::map<std::int64_t, std::vector<double>> again = draws;
   EXPECT_TRUE(ProjectLogicalDrawsMonotone(stats, again, 95.0).empty()) << "a second pass changes nothing";

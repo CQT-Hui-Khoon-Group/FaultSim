@@ -2,8 +2,10 @@
 /// @file PauliTwirling.hpp
 /// @brief Defines a channel wrapper that converts an inner channel to its Pauli-twirled channel.
 ///
+/// WRST denotes the worst-case channel infidelity.
+///
 /// Wraps an existing channel and removes its off-diagonal Pauli-transfer terms.
-/// The wrapper participates in the ordinary channel factory and calibration API
+/// The wrapper participates in the ordinary channel factory and calibration interface
 /// while retaining the wrapped channel identifier and noise-range configuration.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -45,7 +47,7 @@ class PauliTwirling : public ChannelBase {
     /// @brief Constructor for PauliTwirling.
     ///
     /// @param channelArgs Wrapped channel identifier inside the PauliTwirling parentheses.
-    /// @param noiseRange Configured physical noise-parameter range used by channel-strength solvers.
+    /// @param noiseRange Configured physical noise-parameter range; stored for GetChannelInfidelityRange() only.
     ////////////////////////////////////////////////////////////
     PauliTwirling(const std::string& channelArgs, const std::tuple<double, double, std::size_t>& noiseRange);
 
@@ -54,6 +56,7 @@ class PauliTwirling : public ChannelBase {
     ///
     /// @param channelArgs Wrapped channel identifier.
     /// @return Canonical wrapped channel identifier.
+    /// @throws std::invalid_argument If @p channelArgs is empty or names an invalid channel.
     ////////////////////////////////////////////////////////////
     static std::string NormalizeArgumentFormat(const std::string& channelArgs);
 
@@ -85,7 +88,7 @@ class PauliTwirling : public ChannelBase {
     ///
     /// @param channelInfidelity Canonical WRST channel infidelity for the inner channel.
     /// @param numQubits Number of qubits in the channel.
-    /// @param approximationTolerance Relative PTM reconstruction allowance.
+    /// @param approximationTolerance Relative Pauli-transfer-matrix (PTM) reconstruction allowance.
     /// @return Signed quasi-probability coefficients keyed by operation.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, double> GetQuasiDistribution(
@@ -129,8 +132,7 @@ class PauliTwirling : public ChannelBase {
     /// @param numQubits Number of qubits in the channel.
     /// @return Pauli probabilities with negligible terms omitted and identity retained.
     /// @throws std::invalid_argument If a Kraus matrix has the wrong dimensions.
-    /// @throws std::runtime_error If the input is empty or the computed probabilities have an invalid total or
-    ///        non-finite value.
+    /// @throws std::runtime_error If the input is empty or the probabilities do not have a positive total.
     ////////////////////////////////////////////////////////////
     static std::unordered_map<std::string, double> CalculateTwirledPauliDistribution(
         const std::vector<Eigen::MatrixXcd>& krausOperators,
@@ -143,13 +145,15 @@ class PauliTwirling : public ChannelBase {
     /// @param distribution Pauli operation probabilities.
     /// @param numQubits Number of qubits in the channel.
     /// @return Kraus operators sqrt(p_P) P for probabilities above the zero tolerance.
+    /// @throws std::runtime_error If a probability is below -PAULI_TWIRLING_ZERO_TOLERANCE, a label is not a Pauli
+    ///         operator, or no probability exceeds PAULI_TWIRLING_ZERO_TOLERANCE.
     ////////////////////////////////////////////////////////////
     std::vector<Eigen::MatrixXcd> BuildTwirledKrausOperators(
         const std::unordered_map<std::string, double>& distribution,
         std::size_t numQubits) const;
 
     ////////////////////////////////////////////////////////////
-    /// Wrapped channel whose concrete channel model is Pauli-twirled.
+    /// @brief Wrapped channel whose concrete channel model is Pauli-twirled.
     ////////////////////////////////////////////////////////////
     Channel innerChannel;
 };

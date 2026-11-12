@@ -3,8 +3,8 @@
 /// @brief Binary collation round trips, partial reads and corrupt-input rejection.
 ///
 /// Checks persistence of exact, fitted and probability tables produced by
-/// collation. Range reads, shared fits and malformed products exercise the plotting
-/// input contract without rerunning an experiment.
+/// collation. Range reads and malformed products exercise the plotting input contract without rerunning an
+/// experiment.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -13,8 +13,6 @@
 #include <Simulation/Collation/FaultCountData.hpp>
 
 #include <bit>
-#include <fstream>
-#include <future>
 #include <gtest/gtest.h>
 #include <limits>
 #include <test_paths.hpp>
@@ -40,42 +38,6 @@ static FaultCountData TestFaultCountDataSample() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks single-read caching with independent range views.
-////////////////////////////////////////////////////////////
-TEST(FaultCountDataTest, SharedCacheReadsOnceAndPreservesIndependentViews) {
-  const auto root = GetTestResultsPath() / "cached-fault-fit";
-  const auto original = TestFaultCountDataSample();
-  WriteFaultCountData(root / "fit.bin", original);
-  auto product = original;
-  product.fit.assign(5, {});
-  product.fitSource = "fit.bin";
-  product.exact[1][0] = .25;
-  WriteFaultCountData(root / "view.bin", product);
-  FaultCountFitCache cache;
-  std::vector<std::future<FaultCountData>> jobs;
-  for (int i = 0; i < 8; ++i) {
-    jobs.push_back(std::async(std::launch::async, [&] {
-      return ReadFaultCountData(root / "view.bin", 99, {{20, 22}}, true, &cache);
-    }));
-  }
-  for (auto& job : jobs) {
-    const auto data = job.get();
-    EXPECT_EQ(data.exact, product.exact);
-    EXPECT_EQ(data.probability, product.probability);
-    EXPECT_EQ(data.fit, SliceFaultCountFit(original.fit, {20, 22}));
-  }
-  EXPECT_EQ(cache.second.size(), 1U);
-  // Changing the source demonstrates reuse within this immutable-input context.
-  auto altered = original;
-  altered.fit[1][21] = 999;
-  WriteFaultCountData(root / "fit.bin", altered);
-  EXPECT_EQ(ReadFaultCountData(root / "view.bin", 99, {}, true, &cache).fit, original.fit);
-  FaultCountFitCache fresh;
-  EXPECT_EQ(ReadFaultCountData(root / "view.bin", 99, {}, true, &fresh).fit, altered.fit);
-  EXPECT_THROW(ReadFaultCountData(root / "view.bin", 95, {}, true, &cache), std::runtime_error);
-}
-
-////////////////////////////////////////////////////////////
 /// @brief Compares cached and disk range reads across gaps and boundaries.
 ////////////////////////////////////////////////////////////
 TEST(FaultCountDataTest, InMemorySlicesMatchDiskIncludingGapsAndOutsideRanges) {
@@ -97,24 +59,6 @@ TEST(FaultCountDataTest, InMemorySlicesMatchDiskIncludingGapsAndOutsideRanges) {
   EXPECT_THROW(SliceFaultCountFit(data.fit, {10, 5}), std::invalid_argument);
   data.fit[1].pop_back();
   EXPECT_THROW(SliceFaultCountFit(data.fit, {1, 5}), std::runtime_error);
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Propagates missing and recursive fit-source errors.
-////////////////////////////////////////////////////////////
-TEST(FaultCountDataTest, SharedCachePropagatesMissingAndRecursiveSourceErrors) {
-  const auto root = GetTestResultsPath() / "cached-fault-errors";
-  auto data = TestFaultCountDataSample();
-  data.fit.assign(5, {});
-  data.fitSource = "missing.bin";
-  WriteFaultCountData(root / "view.bin", data);
-  FaultCountFitCache cache;
-  for (int i = 0; i < 2; ++i) {
-    EXPECT_THROW(ReadFaultCountData(root / "view.bin", 99, {}, true, &cache), std::runtime_error);
-  }
-  data.fitSource = "view.bin";
-  WriteFaultCountData(root / "loop.bin", data);
-  EXPECT_THROW(ReadFaultCountData(root / "loop.bin", 99, {}, true, &cache), std::runtime_error);
 }
 
 ////////////////////////////////////////////////////////////
@@ -174,39 +118,20 @@ TEST(FaultCountDataTest, ProbabilityRankedFaultCountsRemainUnchanged) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Rejects missing, truncated, and malformed collation products.
+/// @brief Rejects missing, truncated, and malformed collation products; a rejected write leaves the existing file
+///        unchanged.
 ////////////////////////////////////////////////////////////
 TEST(FaultCountDataTest, MissingTruncatedAndMalformedProductsFailClearly) {
   const auto path = GetTestResultsPath() / "fault-count-corrupt.bin";
+  constexpr std::uintmax_t truncatedBytes = 80;
   WriteFaultCountData(path, TestFaultCountDataSample());
-  std::filesystem::resize_file(path, 80);
+  std::filesystem::resize_file(path, truncatedBytes);
   EXPECT_THROW(ReadFaultCountData(path, 99), std::runtime_error);
   EXPECT_THROW(ReadFaultCountData(path / "absent", 99), std::runtime_error);
   auto data = TestFaultCountDataSample();
   data.fit[0][3] = data.fit[0][2];
   EXPECT_THROW(WriteFaultCountData(path, data), std::runtime_error);
-  EXPECT_FALSE(std::filesystem::exists(path.string() + ".part"));
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Shares fits without mixing strength-specific observations.
-////////////////////////////////////////////////////////////
-TEST(FaultCountDataTest, SharedFitsRetainStrengthSpecificObservationsAndRangeReads) {
-  const auto root = GetTestResultsPath() / "shared-fault-fit";
-  auto data = TestFaultCountDataSample();
-  WriteFaultCountData(root / "first.bin", data);
-  data.fit.assign(5, {});
-  data.fitSource = "first.bin";
-  data.exact[1][0] = .75;
-  WriteFaultCountData(root / "second.bin", data);
-  const auto result = ReadFaultCountData(root / "second.bin", 99, {{20, 22}});
-  EXPECT_EQ(result.fit[0], (std::vector<double>{19, 20, 21, 22, 23}));
-  EXPECT_DOUBLE_EQ(result.exact[1][0], .75);
-  EXPECT_EQ(ReadFaultCountFit(root / "second.bin", 99, {20, 22}), result.fit);
-  data.fitSource = "second.bin";
-  WriteFaultCountData(root / "third.bin", data);
-  EXPECT_THROW(ReadFaultCountData(root / "third.bin", 99), std::runtime_error);
-  EXPECT_THROW(ReadFaultCountFit(root / "third.bin", 99, {20, 22}), std::runtime_error);
+  EXPECT_EQ(std::filesystem::file_size(path), truncatedBytes);
 }
 
 ////////////////////////////////////////////////////////////

@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file StateVector.cpp
-/// @brief Pure statevector quantum simulator backed by QuEST.
+/// @brief Pure statevector quantum simulator backed by the Quantum Exact Simulation Toolkit (QuEST).
 ///
 /// Provides pure-state evolution, measurement and observables with QuEST
 /// statevectors. Direct noise evolution applies unitary channels exactly and samples
@@ -18,10 +18,11 @@
 #include <algorithm>
 #include <limits>
 #include <random>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
-StateVector::StateVector(const uint64_t numQubits, std::mt19937 rng) : rng(std::move(rng)), allocatedQubits(numQubits) {
+StateVector::StateVector(const uint64_t numQubits, std::mt19937 rng) : rng(std::move(rng)) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
@@ -30,8 +31,7 @@ StateVector::StateVector(const uint64_t numQubits, std::mt19937 rng) : rng(std::
   initZeroState(qureg);
 }
 
-StateVector::StateVector(const StateVector& other)
-    : SimulatorBase(other), rng(other.rng), allocatedQubits(other.allocatedQubits) {
+StateVector::StateVector(const StateVector& other) : SimulatorBase(other), rng(other.rng) {
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
@@ -69,7 +69,7 @@ void StateVector::Evolve(
     const Noise& noise) {
   (void)faultConfiguration;
   if (executionRecord) {
-    RecordExecution(*PrepareCircuit(circuitLayout), nullptr, &noise, noisyCycleIndex);
+    RecordExecution(std::span(&circuitLayout, 1), nullptr, noise, noisyCycleIndex);
   }
 
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
@@ -92,7 +92,7 @@ void StateVector::Evolve(
     const Noise& noise) {
   (void)faultConfiguration;
   if (executionRecord) {
-    RecordExecution(*PrepareCircuit(instructionCycleCircuits), nullptr, &noise, noisyCycleIndex);
+    RecordExecution(instructionCycleCircuits, nullptr, noise, noisyCycleIndex);
   }
 
   const double channelInfidelity = std::get<0>(noise.localization().GetNoiseParameter());
@@ -162,7 +162,8 @@ void StateVector::ApplyKrausTrajectory(
     leftapplyCompMatr(trajectoryScratch, targets, *operators[index]);
     const double probability = calcTotalProb(trajectoryScratch);
     totalProbability += probability;
-    if (!IsFiniteDistributionDouble(probability) || probability < 0.0 || totalProbability > 1.0 + 1e-10) {
+    if (!IsFiniteDistributionDouble(probability) || probability < 0.0 ||
+        totalProbability > 1.0 + SIMULATOR_KRAUS_PROBABILITY_TOLERANCE) {
       throw std::runtime_error("StateVector::ApplyKrausTrajectory: invalid branch probability");
     }
     if (probability == 0.0) {
@@ -178,9 +179,10 @@ void StateVector::ApplyKrausTrajectory(
     }
     remaining -= probability;
   }
-  // Only a roundoff-sized deficit may close the final CDF interval. Never prune
+  // Only a roundoff-sized deficit may close the final cumulative distribution function (CDF) interval. Never prune
   // positive branches or normalize a materially non-trace-preserving map.
-  if (lastProbability == 0.0 || std::abs(totalProbability - 1.0) > 1e-10 || remaining > 1e-10) {
+  if (lastProbability == 0.0 || std::abs(totalProbability - 1.0) > SIMULATOR_KRAUS_PROBABILITY_TOLERANCE ||
+      remaining > SIMULATOR_KRAUS_PROBABILITY_TOLERANCE) {
     throw std::runtime_error("StateVector::ApplyKrausTrajectory: incomplete branch probabilities");
   }
   if (lastPositive + 1 != operators.size()) {
@@ -210,7 +212,6 @@ StateVector& StateVector::operator=(const StateVector& other) {
   }
   SimulatorBase::operator=(other);
   rng = other.rng;
-  allocatedQubits = other.allocatedQubits;
   if (!isQuESTEnvInit()) {
     initQuESTEnv();
   }
@@ -238,7 +239,6 @@ void StateVector::AddQubits(const std::uint64_t additionalQubits) {
   }
   const std::uint64_t requiredNumQubits = GetNumQubits() + additionalQubits;
   EmbedStateVectorIntoLargerQureg(qureg, requiredNumQubits);
-  allocatedQubits = std::max(allocatedQubits, requiredNumQubits);
 }
 
 void StateVector::H(const std::vector<std::uint64_t>& qubits) {

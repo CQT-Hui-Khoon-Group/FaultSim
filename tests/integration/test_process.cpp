@@ -10,12 +10,10 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <FastPng.h>
 #include <Simulation/Utility/Process.hpp>
 
-#include <atomic>
+#include <FastPng.h>
 #include <cairo.h>
-#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -29,17 +27,16 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// @brief Quotes test output paths for /bin/sh, including spaces and apostrophes.
-///
-/// @param path Path to quote as a shell argument.
-/// @return Safely shell-quoted path.
+/// @brief Shell quoting wraps text in single quotes, rewrites embedded single quotes, and survives a real shell.
 ////////////////////////////////////////////////////////////
-static std::string QuotePath(const std::filesystem::path& path) {
-  std::string result = "'";
-  for (const char c : path.string()) {
-    result += ((c == '\'') ? "'\\''" : std::string(1, c));
-  }
-  return result + "'";
+TEST(ProcessTest, ShellPathQuotesOneArgument) {
+  EXPECT_EQ(ShellPath("plain"), "'plain'");
+  EXPECT_EQ(ShellPath("it's $HOME"), "'it'\\''s $HOME'");
+  const auto file = GetTestScratchPath() / "Process quoting it's $HOME.txt";
+  std::filesystem::remove(file);
+  ASSERT_EQ(RunShellCommand("printf x > " + ShellPath(file)), 0);
+  EXPECT_TRUE(std::filesystem::exists(file));
+  std::filesystem::remove(file);
 }
 
 ////////////////////////////////////////////////////////////
@@ -66,7 +63,7 @@ TEST(ProcessTest, StreamsBinaryChunksAndClosesInput) {
   }
   ASSERT_EQ(
       RunShellCommand(
-          "exec cat > " + QuotePath(file),
+          "exec cat > " + ShellPath(file),
           [&](const auto& write) {
             write(chunk);
             write(std::string{});
@@ -115,7 +112,7 @@ TEST(ProcessTest, ConcurrentInputChildrenReceiveIndependentStreams) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Appends PNG bytes from Cairo's writer or the shared writer to a string.
+/// @brief Appends Portable Network Graphics (PNG) bytes from Cairo's writer or the shared writer to a string.
 ///
 /// @param closure Destination string.
 /// @param data Encoded bytes.
@@ -128,7 +125,7 @@ static cairo_status_t AppendPngBytes(void* closure, const unsigned char* data, u
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Decodes PNG bytes to straight 8-bit RGBA pixels.
+/// @brief Decodes PNG bytes to straight 8-bit red-green-blue-alpha (RGBA) pixels.
 ///
 /// @param bytes Encoded PNG.
 /// @return Pixels in row order, or an empty vector when the PNG cannot be read.
@@ -171,8 +168,8 @@ static int PngCompressionLevelBits(const std::string& bytes) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks that the shared PNG writer used by the private renderer stores the same straight RGBA pixels as
-/// Cairo's own writer, for opaque, translucent and transparent drawing on white, black and transparent backgrounds.
+/// @brief The shared PNG writer used by the private renderer stores the same straight RGBA pixels as Cairo's own
+/// writer, for opaque, translucent and transparent drawing on white, black and transparent backgrounds.
 ////////////////////////////////////////////////////////////
 TEST(ProcessTest, PrivatePngRendererPreservesOpaqueAndTransparentPixels) {
   for (const cairo_format_t format : {CAIRO_FORMAT_ARGB32, CAIRO_FORMAT_RGB24}) {
@@ -180,7 +177,7 @@ TEST(ProcessTest, PrivatePngRendererPreservesOpaqueAndTransparentPixels) {
       cairo_surface_t* surface = cairo_image_surface_create(format, 320, 240);
       cairo_t* context = cairo_create(surface);
       if (background != "transparent") {
-        const double level = (background == "white") ? 1.0 : 0.0;
+        const double level = ((background == "white") ? 1.0 : 0.0);
         cairo_set_source_rgb(context, level, level, level);
         cairo_paint(context);
       }
@@ -211,8 +208,8 @@ TEST(ProcessTest, PrivatePngRendererPreservesOpaqueAndTransparentPixels) {
         bool translucent = false;
         bool clear = false;
         for (std::size_t alpha = 3; alpha < pixels.size(); alpha += 4) {
-          translucent = translucent || (pixels[alpha] > 0 && pixels[alpha] < 255);
-          clear = clear || (pixels[alpha] == 0);
+          translucent = (translucent || (pixels[alpha] > 0 && pixels[alpha] < 255));
+          clear = (clear || (pixels[alpha] == 0));
         }
         EXPECT_TRUE(translucent && clear);
       }
@@ -221,7 +218,7 @@ TEST(ProcessTest, PrivatePngRendererPreservesOpaqueAndTransparentPixels) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks that the private renderer writes its PNGs through the shared writer, with full opacity on an opaque
+/// @brief The private renderer writes its PNGs through the shared writer, with full opacity on an opaque
 /// background and translucent and clear pixels on a transparent one.
 ////////////////////////////////////////////////////////////
 TEST(ProcessTest, PrivateRendererWritesPngsThroughSharedWriter) {
@@ -229,11 +226,11 @@ TEST(ProcessTest, PrivateRendererWritesPngsThroughSharedWriter) {
   std::filesystem::create_directories(directory);
   for (const std::string background : {"background rgb 'white'", "transparent"}) {
     std::ofstream source(directory / "plot.gnuplot");
-    source << "set term pngcairo size 320,240 " << background << "\nset output " << QuotePath(directory / "plot.png")
+    source << "set term pngcairo size 320,240 " << background << "\nset output " << ShellPath(directory / "plot.png")
            << "\nset label 1 'Measurement +1' at graph .1,.9\nset object 1 rectangle from graph .2,.2 to graph .6,.7 "
               "fc rgb 'red' fs transparent solid .35\nplot sin(x) lw 2\nunset output\n";
     source.close();
-    ASSERT_EQ(RunShellCommand(GnuplotCommand() + " " + QuotePath(directory / "plot.gnuplot")), 0);
+    ASSERT_EQ(RunShellCommand(GnuplotCommand() + " " + ShellPath(directory / "plot.gnuplot")), 0);
     std::ifstream input(directory / "plot.png", std::ios::binary);
     const std::string bytes(std::istreambuf_iterator<char>(input), {});
     EXPECT_EQ(PngCompressionLevelBits(bytes), 0) << background;
@@ -242,8 +239,8 @@ TEST(ProcessTest, PrivateRendererWritesPngsThroughSharedWriter) {
     std::size_t opaque = 0;
     std::size_t clear = 0;
     for (std::size_t alpha = 3; alpha < pixels.size(); alpha += 4) {
-      opaque += (pixels[alpha] == 255) ? 1 : 0;
-      clear += (pixels[alpha] == 0) ? 1 : 0;
+      opaque += ((pixels[alpha] == 255) ? 1 : 0);
+      clear += ((pixels[alpha] == 0) ? 1 : 0);
     }
     if (background == "transparent") {
       EXPECT_GT(clear, 0u);
@@ -255,14 +252,14 @@ TEST(ProcessTest, PrivateRendererWritesPngsThroughSharedWriter) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks that the private renderer starts without warnings in the plain C locale, whose character set has no
+/// @brief The private renderer starts without warnings in the plain C locale, whose character set has no
 /// degree sign.
 ////////////////////////////////////////////////////////////
 TEST(ProcessTest, PrivateRendererStartsQuietlyInCLocale) {
   const auto directory = std::filesystem::absolute(GetTestResultsPath() / "RendererLocale");
   std::filesystem::create_directories(directory);
   const auto log = directory / "startup.log";
-  ASSERT_EQ(RunShellCommand("LC_ALL=C " + GnuplotCommand() + " -e 'print 1' >" + QuotePath(log) + " 2>&1"), 0);
+  ASSERT_EQ(RunShellCommand("LC_ALL=C " + GnuplotCommand() + " -e 'print 1' >" + ShellPath(log) + " 2>&1"), 0);
   std::ifstream input(log);
   const std::string output(std::istreambuf_iterator<char>(input), {});
   EXPECT_EQ(output, "1\n");
@@ -284,29 +281,27 @@ TEST(ProcessTest, PreservesQuotingRedirectionAndParentDirectory) {
   const auto parent = std::filesystem::current_path();
   const auto directory = std::filesystem::absolute(GetTestResultsPath() / "Process test's files");
   std::filesystem::create_directories(directory);
-  ASSERT_EQ(RunShellCommand("cd " + QuotePath(directory) + " && printf '%s' 'renderer output' > 'result file.txt'"), 0);
+  ASSERT_EQ(RunShellCommand("cd " + ShellPath(directory) + " && printf '%s' 'renderer output' > 'result file.txt'"), 0);
   EXPECT_EQ(std::filesystem::current_path(), parent);
   std::ifstream input(directory / "result file.txt");
   EXPECT_EQ(std::string(std::istreambuf_iterator<char>(input), {}), "renderer output");
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Both children must start before either can succeed; serialized launching fails.
-///
-/// A bounded rendezvous avoids a timing-speedup assertion. Independent async callers
-/// test the launcher itself without relying on an execution policy's scheduling choice.
+/// @brief Both children must start before either can succeed, so serialized launching fails; each keeps its own
+///        exit status.
 ////////////////////////////////////////////////////////////
 TEST(ProcessTest, ChildrenCanOverlapAndStatusesRemainIndependent) {
   const auto directory = std::filesystem::absolute(GetTestResultsPath() / "ProcessOverlap");
   std::filesystem::create_directories(directory);
   std::filesystem::remove(directory / "first");
   std::filesystem::remove(directory / "second");
-  const auto command = [&](const char* own, const char* other, int status) {
-    return "cd " + QuotePath(directory) + " && : > " + own + "; i=0; until test -f " + other +
+  const auto Command = [&](const char* own, const char* other, int status) {
+    return "cd " + ShellPath(directory) + " && : > " + own + "; i=0; until test -f " + other +
         "; do i=$((i+1)); test $i -lt 500 || exit 99; sleep 0.02; done; exit " + std::to_string(status);
   };
-  auto first = std::async(std::launch::async, [&] { return RunShellCommand(command("first", "second", 3)); });
-  auto second = std::async(std::launch::async, [&] { return RunShellCommand(command("second", "first", 5)); });
+  auto first = std::async(std::launch::async, [&] { return RunShellCommand(Command("first", "second", 3)); });
+  auto second = std::async(std::launch::async, [&] { return RunShellCommand(Command("second", "first", 5)); });
   const int a = first.get();
   const int b = second.get();
   EXPECT_EQ(a, 3 << 8);
@@ -314,7 +309,7 @@ TEST(ProcessTest, ChildrenCanOverlapAndStatusesRemainIndependent) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks that the usable core count is at least one and at most the machine's cores.
+/// @brief The usable core count is at least one and at most the machine's cores.
 ////////////////////////////////////////////////////////////
 TEST(ProcessTest, UsableCoreCountIsBetweenOneAndAllCores) {
   const std::size_t cores = UsableCoreCount();

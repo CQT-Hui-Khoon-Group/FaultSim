@@ -10,7 +10,7 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Utility/Strings.hpp>
+#include "Strings.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -301,8 +301,4 @@ std::string SanitizeFilenameToken(const std::string& input) {
   std::replace_if(
       out.begin(), out.end(), [](unsigned char c) { return !(std::isalnum(c) || c == '_' || c == '-'); }, '_');
   return out;
-}
-
-std::string FilesystemPathSanitizer(const std::string& input) {
-  return SanitizeFilenameToken(input);
 }

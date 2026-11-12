@@ -14,6 +14,7 @@
 
 #include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
+#include <Simulation/Logging/Logging.hpp>
 
 #include <algorithm>
 #include <iostream>
@@ -36,8 +37,8 @@ std::vector<std::string> Encoding::FilterSupportedDecoders(
       unsupported.push_back(decoder);
     }
   }
-  if (warnUnsupported && !unsupported.empty()) {
-    std::cerr << "WARNING: " << encoding.GetEncodingIdentifier() << " does not support: ";
+  if (warnUnsupported && Verbose() && !unsupported.empty()) {
+    std::cerr << "Warning: " << encoding.GetEncodingIdentifier() << " does not support: ";
     for (std::size_t i = 0; i < unsupported.size(); ++i) {
       if (i != 0) {
         std::cerr << ", ";
@@ -56,34 +57,28 @@ std::vector<std::string> Encoding::FilterSupportedDecoders(
       std::cerr << "\n\n";
     }
   }
-  if (warnUnsupported && supported.empty()) {
+  if (warnUnsupported && Verbose() && supported.empty()) {
     std::cerr << "No supported decoders remain; skipping this configuration.\n\n";
   }
   return supported;
 }
 
-Encoding::Encoding(const std::string& encodingScheme, const std::string& simulatorIdentifier) {
-  auto encodingIdentifier = ConstructEncodingIdentifier(encodingScheme);
+Encoding::Encoding(const std::string& encodingScheme) {
+  ConstructEncodingIdentifier(encodingScheme);
   auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingScheme);
 
   if (encodingType == "RotatedSurfaceCode") {
-    encodingBase = std::make_unique<RotatedSurfaceCode>(encodingArgs, simulatorIdentifier);
+    encodingBase = std::make_unique<RotatedSurfaceCode>(encodingArgs);
   } else if (encodingType == "SteaneCode") {
-    encodingBase = std::make_unique<SteaneCode>(encodingArgs, simulatorIdentifier);
+    encodingBase = std::make_unique<SteaneCode>(encodingArgs);
   } else if (encodingType == "FourTwoTwoCode") {
-    encodingBase = std::make_unique<FourTwoTwoCode>(encodingArgs, simulatorIdentifier);
+    encodingBase = std::make_unique<FourTwoTwoCode>(encodingArgs);
   } else if (encodingType == "RepetitionCode") {
-    encodingBase = std::make_unique<RepetitionCode>(encodingArgs, simulatorIdentifier);
+    encodingBase = std::make_unique<RepetitionCode>(encodingArgs);
   } else if (encodingType == "CliNR") {
-    encodingBase = std::make_unique<CliNR>(encodingArgs, simulatorIdentifier);
+    encodingBase = std::make_unique<CliNR>(encodingArgs);
   } else if (encodingType == "None") {
-    encodingBase = std::make_unique<None>(encodingArgs, simulatorIdentifier);
-  } else {
-    throw std::invalid_argument(
-        "The specified encoding '" + encodingIdentifier +
-        "' has not been implemented or registered in the encoding factory. \n"
-        "Please check src/Simulation/Encoding/ for the encoding implementation. And check \n"
-        "src/Simulation/Encoding/Encoding.hpp to confirm the specified encoding is registered.\n");
+    encodingBase = std::make_unique<None>(encodingArgs);
   }
 }
 
@@ -200,29 +195,45 @@ std::vector<std::vector<double>> Encoding::AggregateData(
 SweepFactorInfo Encoding::GetRelevantEncodingInfo(
     const std::vector<std::string>& encodingSchemes,
     const std::string& encodingAttribute) {
-  std::string formattedEncodingAttribute;
-  std::unordered_map<std::string, std::unordered_map<std::string, double>> relevantEncodingInfo;
-
-  if (encodingAttribute == "Distance") {
-    formattedEncodingAttribute = "Code Distance";
-  } else if (encodingAttribute == "QubitCount") {
-    formattedEncodingAttribute = "Qubit Count";
+  if (encodingAttribute != "Distance") {
+    throw std::invalid_argument(
+        "Encoding::GetRelevantEncodingInfo: unsupported encoding sweep attribute '" + encodingAttribute +
+        "'; only Distance is supported.");
   }
+  std::unordered_map<std::string, std::unordered_map<std::string, double>> relevantEncodingInfo;
 
   for (const auto& encodingScheme : encodingSchemes) {
     const auto encodingIdentifier = ConstructEncodingIdentifier(encodingScheme);
     const auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingIdentifier);
+    const Encoding encoding(encodingIdentifier);
+    const auto& codeDistances = encoding().GetCodeDistances();
+    if (codeDistances.empty()) {
+      throw std::invalid_argument(
+          "Encoding::GetRelevantEncodingInfo: encoding '" + encodingIdentifier + "' has no code distance.");
+    }
+    std::uint16_t distance = 0;
+    for (const auto& [errorType, errorDistance] : codeDistances) {
+      (void)errorType;
+      distance = std::max(distance, errorDistance);
+    }
 
-    std::string encodingIdentifierWithoutAttribute = encodingType;
-    double extractedAttributeValue = 1;
-    // No encoding-specific attribute extractor is registered; every nonempty request throws.
-    throw std::invalid_argument(
-        "Encoding::GetRelevantEncodingInfo - Encoding type does not implement ExtractAttribute: " + encodingType);
-
-    relevantEncodingInfo[encodingIdentifierWithoutAttribute][encodingIdentifier] = extractedAttributeValue;
+    std::string family = encodingIdentifier;
+    if (encodingType == "RotatedSurfaceCode") {
+      family = encodingType;
+    } else if (encodingType == "RepetitionCode") {
+      // The normalized identifier drops a round count equal to the distance, so read the count as written.
+      const std::vector<std::string> writtenFields =
+          SplitStringEveryDelimiter(ParseParameterizedIdentifier(encodingScheme).second, '|');
+      family = encodingType + "(" + encodingArgs.substr(0, 1);
+      if (writtenFields.size() == 3) {
+        family += "|" + std::to_string(ParsePositiveSize(writtenFields[2], "Encoding::GetRelevantEncodingInfo rounds"));
+      }
+      family += ")";
+    }
+    relevantEncodingInfo[family][encodingIdentifier] = static_cast<double>(distance);
   }
 
-  return std::make_pair(formattedEncodingAttribute, relevantEncodingInfo);
+  return std::make_pair(std::string("Code Distance"), relevantEncodingInfo);
 }
 
 Encoding::Encoding(const Encoding& other) {

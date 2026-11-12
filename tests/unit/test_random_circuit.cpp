@@ -2,13 +2,13 @@
 /// @file test_random_circuit.cpp
 /// @brief Tests for Random Clifford circuit generation in FaultSim
 ///
-/// This test file checks the Random circuit generator API, including:
+/// This test file checks the Random circuit generator application programming interface (API), including:
 /// - Parsing and normalization utilities (ParseAttributes, NormalizeArgumentFormat)
 /// - Component extraction and attribute extraction helpers
 /// - Random circuit generation strategies (Uniform, Brickwork)
 /// - Aggregation utilities for collating component results
 /// - Constructor and Clone member behaviors
-/// - Native Unitary generation, with no optional runtime dependency
+/// - Native Unitary generation
 ///
 /// Tests favor black-box behavior via public interfaces and avoid modifying source files.
 ///
@@ -18,8 +18,6 @@
 
 #include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Circuit/Random.hpp>
-#include <Simulation/Encoding/Encoding.hpp>
-#include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Numerics/Statistics.hpp>
 #include <Simulation/Utility/Utility.hpp>
 
@@ -27,15 +25,28 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
-#include <limits>
+#include <iterator>
 #include <stabilizer_test_helpers.hpp>
 #include <string>
 #include <test_paths.hpp>
+#include <tuple>
 #include <unordered_set>
 
 ////////////////////////////////////////////////////////////
-/// @brief Worst-case channel-infidelity metric used by this fixture.
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for a variance of order 1e-4 that differs from its expected value only by rounding.
+////////////////////////////////////////////////////////////
+constexpr double VARIANCE_ROUNDING_TOLERANCE = 1e-15;
+
+////////////////////////////////////////////////////////////
+/// @brief Worst-case channel-infidelity metric used by these tests.
 ////////////////////////////////////////////////////////////
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
@@ -82,12 +93,12 @@ static void TestRandomCircuitExpectLayoutQubitIndicesInRange(const CircuitLayout
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Validate ParseAttributes on valid Uniform/Brickwork forms
+/// @brief Validates ParseAttributes on valid Uniform/Brickwork forms
 ////////////////////////////////////////////////////////////
-TEST(RandomCircuit, ParseAttributes_Valid) {
-  // Uniform|N|D|cid|nn
+TEST(RandomCircuit, ParseAttributesValid) {
+  // Uniform|N|D|nn|cid
   {
-    auto attrs = Random::ParseAttributes("Uniform|5|3|17|1");
+    auto attrs = Random::ParseAttributes("Uniform|5|3|0|1");
     std::set<std::string> keys;
     for (auto& kv : attrs) {
       keys.insert(kv.first);
@@ -115,7 +126,7 @@ TEST(RandomCircuit, ParseAttributes_Valid) {
 ////////////////////////////////////////////////////////////
 /// @brief ParseAttributes error handling for malformed configs
 ////////////////////////////////////////////////////////////
-TEST(RandomCircuit, ParseAttributes_Invalid) {
+TEST(RandomCircuit, ParseAttributesInvalid) {
   EXPECT_THROW({ (void)Random::ParseAttributes("Unknown|5|3|7"); }, std::invalid_argument);
   EXPECT_THROW({ (void)Random::ParseAttributes("Uniform|5"); }, std::invalid_argument);
 }
@@ -123,18 +134,18 @@ TEST(RandomCircuit, ParseAttributes_Invalid) {
 ////////////////////////////////////////////////////////////
 /// @brief Normalization accepts the supplied standard forms without throwing.
 ////////////////////////////////////////////////////////////
-TEST(RandomCircuit, NormalizeArgumentFormat_AcceptsStandardForms) {
+TEST(RandomCircuit, NormalizeArgumentFormatAcceptsStandardForms) {
   // These strings already follow the documented compact specs
-  EXPECT_NO_THROW({ (void)Random::NormalizeArgumentFormat("Uniform|5|3|17|1"); });
+  EXPECT_NO_THROW({ (void)Random::NormalizeArgumentFormat("Uniform|5|3|0|1"); });
   EXPECT_NO_THROW({ (void)Random::NormalizeArgumentFormat("Brickwork|4|8|21"); });
   EXPECT_NO_THROW({ (void)Random::NormalizeArgumentFormat("Unitary|3|42"); });
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Component circuit extraction for id ranges
+/// @brief Component circuit extraction for identifier (ID) ranges
 ////////////////////////////////////////////////////////////
-TEST(RandomCircuit, GetComponentCircuitConfigurations_Range) {
-  // Brickwork with id range 10:12 should yield 3 component configs
+TEST(RandomCircuit, GetComponentCircuitConfigurationsRange) {
+  // Brickwork with ID range 10:12 should yield 3 component configs
   auto comps = Random::GetComponentCircuitConfigurations("Brickwork|5|6|10:12");
   ASSERT_EQ(comps.size(), 3);
   EXPECT_EQ(comps[0], "Random(Brickwork|5|6|10)");
@@ -145,9 +156,9 @@ TEST(RandomCircuit, GetComponentCircuitConfigurations_Range) {
 ////////////////////////////////////////////////////////////
 /// @brief Attribute extraction for sweep factors (qubits, depth)
 ////////////////////////////////////////////////////////////
-TEST(RandomCircuit, ExtractAttribute_QubitsAndDepth) {
+TEST(RandomCircuit, ExtractAttributeQubitsAndDepth) {
   // Expect numeric extraction; identifier-without-attribute is implementation-specific
-  auto [idNoQ, q] = Random::ExtractAttribute("Uniform|7|9|3|1", "QubitCount");
+  auto [idNoQ, q] = Random::ExtractAttribute("Uniform|7|9|0|1", "QubitCount");
   EXPECT_EQ(q, 7);
   EXPECT_FALSE(idNoQ.empty());
 
@@ -157,9 +168,24 @@ TEST(RandomCircuit, ExtractAttribute_QubitsAndDepth) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Aggregation utility (AVG) over component results
+/// @brief ExtractAttribute rejects attribute names other than QubitCount and Depth with a std::invalid_argument
+///        naming the attribute, including field names that are not sweep attributes.
 ////////////////////////////////////////////////////////////
-TEST(RandomCircuit, AggregateData_Average) {
+TEST(RandomCircuit, ExtractAttributeRejectsUnsupportedAttribute) {
+  for (const char* attribute : {"Width", "CircuitID", "NearestNeighbor"}) {
+    try {
+      Random::ExtractAttribute("Uniform|7|9|0|1", attribute);
+      ADD_FAILURE() << "ExtractAttribute should reject " << attribute;
+    } catch (const std::invalid_argument& error) {
+      EXPECT_NE(std::string(error.what()).find("'" + std::string(attribute) + "'"), std::string::npos) << error.what();
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Aggregation utility: average (AVG) over component results
+////////////////////////////////////////////////////////////
+TEST(RandomCircuit, AggregateDataAverage) {
   // Two components with aligned x-grids
   std::unordered_map<std::string, std::vector<std::vector<double>>> components;
   components["Brickwork|3|2|7"] = {{0.0, 0.1}, {1.0, 0.3}};  // [x, y]
@@ -174,9 +200,9 @@ TEST(RandomCircuit, AggregateData_Average) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Aggregation combines estimator and finite-ensemble variance and rebuilds CIs.
+/// @brief Aggregation combines estimator and finite-ensemble variance and rebuilds confidence intervals (CIs).
 ////////////////////////////////////////////////////////////
-TEST(RandomCircuit, AggregateData_PropagatesVarianceAndConfidenceIntervals) {
+TEST(RandomCircuit, AggregateDataPropagatesVarianceAndConfidenceIntervals) {
   const double zScore = NormalDistributionQuantile(95.0);
   std::unordered_map<std::string, std::vector<std::vector<double>>> components;
   components["Brickwork|3|2|7"] = {{0.0}, {0.2}, {0.0004}, {0.2 - zScore * 0.02}, {0.2 + zScore * 0.02}};
@@ -196,8 +222,8 @@ TEST(RandomCircuit, AggregateData_PropagatesVarianceAndConfidenceIntervals) {
   ASSERT_EQ(agg[0].size(), 1u);
   EXPECT_DOUBLE_EQ(agg[1][0], expectedMean);
   EXPECT_DOUBLE_EQ(agg[2][0], expectedVariance);
-  EXPECT_NEAR(agg[3][0], expectedMean - expectedHalfCI, 1e-12);
-  EXPECT_NEAR(agg[4][0], expectedMean + expectedHalfCI, 1e-12);
+  EXPECT_NEAR(agg[3][0], expectedMean - expectedHalfCI, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(agg[4][0], expectedMean + expectedHalfCI, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -217,19 +243,19 @@ TEST(RandomCircuit, AggregateDataEqualMeansPreservesAsymmetricUncertainty) {
   }
   EXPECT_DOUBLE_EQ(aggregated[0][0], 0.001);
   EXPECT_DOUBLE_EQ(aggregated[1][0], 0.4);
-  EXPECT_NEAR(aggregated[2][0], (0.0004 + 0.0009) / 4.0, 1e-15);
-  EXPECT_NEAR(aggregated[3][0], 0.4 - std::sqrt(0.01 * 0.01 + 0.02 * 0.02) / 2.0, 1e-12);
-  EXPECT_NEAR(aggregated[4][0], 0.4 + std::sqrt(0.03 * 0.03 + 0.04 * 0.04) / 2.0, 1e-12);
+  EXPECT_NEAR(aggregated[2][0], (0.0004 + 0.0009) / 4.0, VARIANCE_ROUNDING_TOLERANCE);
+  EXPECT_NEAR(aggregated[3][0], 0.4 - std::sqrt(0.01 * 0.01 + 0.02 * 0.02) / 2.0, ROUNDING_TOLERANCE);
+  EXPECT_NEAR(aggregated[4][0], 0.4 + std::sqrt(0.03 * 0.03 + 0.04 * 0.04) / 2.0, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Uniform layers cover each qubit once, with valid gates and ring-neighbor CNOTs.
 ////////////////////////////////////////////////////////////
-TEST(RandomCircuit, GenerateRandomUniformCliffordCircuit_Structure) {
+TEST(RandomCircuit, GenerateRandomUniformCliffordCircuitStructure) {
   int N = 5;
   int D = 6;
   bool nn = true;
-  auto layout = Random::GenerateRandomUniformCliffordCircuit(N, D, nn);
+  auto layout = Random::GenerateRandomUniformCliffordCircuit(N, D, nn, DeriveSeed("UniformStructure"));
   const std::size_t expectedDepth = D;
   ASSERT_EQ(layout.size(), expectedDepth);
   for (const auto& cycle : layout) {
@@ -256,21 +282,23 @@ TEST(RandomCircuit, GenerateRandomUniformCliffordCircuit_Structure) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Brickwork generation preserves depth and alternates the two ring-CNOT matchings.
+/// @brief Brickwork generation preserves depth, uses each in-range qubit at most once per cycle and alternates the
+///        two ring-CNOT matchings.
 ////////////////////////////////////////////////////////////
-TEST(RandomCircuit, GenerateBrickworkCliffordCircuit_HasRequestedDepthAndValidTargets) {
+TEST(RandomCircuit, GenerateBrickworkCliffordCircuitHasRequestedDepthAndValidTargets) {
   int N = 4;
   int D = 6;
-  auto layout = Random::GenerateBrickworkCliffordCircuit(N, D);
+  auto layout = Random::GenerateBrickworkCliffordCircuit(N, D, DeriveSeed("BrickworkStructure"));
   const std::size_t expectedDepth = D;
   ASSERT_EQ(layout.size(), expectedDepth);
   for (const auto& cycle : layout) {
     ASSERT_FALSE(cycle.empty());
+    std::set<std::uint16_t> used;
     for (const auto& [op, qubits] : cycle) {
       for (const auto& qc : qubits) {
         ASSERT_FALSE(qc.empty());
-        EXPECT_GE(qc[0], 0);
         EXPECT_LT(qc[0], N);
+        EXPECT_TRUE(used.insert(qc[0]).second) << "Qubit used multiple times in a single cycle";
       }
     }
   }
@@ -280,11 +308,12 @@ TEST(RandomCircuit, GenerateBrickworkCliffordCircuit_HasRequestedDepthAndValidTa
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief GetRandomCircuit from parsed attributes (Uniform/Brickwork)
+/// @brief GetRandomCircuit builds Uniform and Brickwork layouts from parsed attributes and rejects a Uniform
+///        nearest-neighbor flag other than 0 or 1.
 ////////////////////////////////////////////////////////////
-TEST(RandomCircuit, GetRandomCircuit_FromAttributes) {
+TEST(RandomCircuit, GetRandomCircuitFromAttributes) {
   {
-    auto attrs = Random::ParseAttributes("Uniform|3|4|17|1");
+    auto attrs = Random::ParseAttributes("Uniform|3|4|0|1");
     auto [layout, nq, depth] = Random::GetRandomCircuit(attrs);
     EXPECT_EQ(nq, 3);
     EXPECT_EQ(depth, 4);
@@ -297,10 +326,11 @@ TEST(RandomCircuit, GetRandomCircuit_FromAttributes) {
     EXPECT_EQ(depth, 5);
     EXPECT_FALSE(layout.empty());
   }
+  EXPECT_THROW({ (void)Random::GetRandomCircuit(Random::ParseAttributes("Uniform|3|4|2|1")); }, std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify logical qubit and gate count uses generated circuit body.
+/// @brief Random and Circuit report the generated body's qubit count and gate count for a Random circuit.
 ////////////////////////////////////////////////////////////
 TEST(RandomCircuit, LogicalQubitAndGateCountUsesGeneratedCircuitBody) {
   const std::string randomConfig = "Brickwork|3|5|92002";
@@ -318,7 +348,7 @@ TEST(RandomCircuit, LogicalQubitAndGateCountUsesGeneratedCircuitBody) {
 ////////////////////////////////////////////////////////////
 /// @brief Random circuit files are experiment-defining and survive reset-cache.
 ////////////////////////////////////////////////////////////
-TEST(RandomCircuit, GetRandomCircuit_ResetCachePreservesRandomCacheDir) {
+TEST(RandomCircuit, GetRandomCircuitResetCachePreservesRandomCacheDir) {
   std::filesystem::create_directories(GetRandomCircuitDir());
   const auto staleFile = GetRandomCircuitDir() / "stale_random_cache.bin";
   {
@@ -329,7 +359,7 @@ TEST(RandomCircuit, GetRandomCircuit_ResetCachePreservesRandomCacheDir) {
 
   const bool priorResetCache = RESET_CACHE;
   RESET_CACHE = true;
-  auto attrs = Random::ParseAttributes("Uniform|3|2|12345|1");
+  auto attrs = Random::ParseAttributes("Uniform|3|2|0|1");
   auto [layout, nq, depth] = Random::GetRandomCircuit(attrs);
   RESET_CACHE = priorResetCache;
   (void)layout;
@@ -340,48 +370,192 @@ TEST(RandomCircuit, GetRandomCircuit_ResetCachePreservesRandomCacheDir) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Clear-data Random removes the selected generated circuit file before loading.
+/// @brief A valid saved layout that differs from the generated one loads unchanged without clear-data, and clear-data
+///        Random deletes it so the circuit is regenerated from DeriveSeed() of the identifier and saved again.
 ////////////////////////////////////////////////////////////
-TEST(RandomCircuit, GetRandomCircuit_ClearDataRandomRegeneratesSelectedFile) {
+TEST(RandomCircuit, GetRandomCircuitClearDataRandomRegeneratesSelectedFile) {
   const auto priorTargets = CLEAR_DATA_TARGETS;
-  auto attrs = Random::ParseAttributes("Uniform|3|2|1|54321");
-
-  std::vector<std::string> filenameFields;
-  filenameFields.reserve(attrs.size());
-  for (const auto& [name, value] : attrs) {
-    (void)(name);
-    filenameFields.push_back(value);
-  }
-  const auto cacheFile = GetRandomCircuitDir() / (JoinStrings(filenameFields, "_") + ".bin");
+  const auto attrs = Random::ParseAttributes("Uniform|3|2|1|54321");
+  const auto cacheFile = GetRandomCircuitDir() / "Uniform_3_2_1_54321.bin";
+  const CircuitLayout generated =
+      Random::GenerateRandomUniformCliffordCircuit(3, 2, true, DeriveSeed("Random(Uniform|3|2|1|54321)"));
+  const CircuitLayout saved = {{{"H", {{0}, {1}, {2}}}}, {{"X", {{0}, {1}, {2}}}}};
+  ASSERT_NE(saved, generated);
   std::filesystem::create_directories(cacheFile.parent_path());
-  {
-    std::ofstream stale(cacheFile, std::ios::binary | std::ios::trunc);
-    stale << "not a circuit layout";
-  }
-  ASSERT_TRUE(std::filesystem::exists(cacheFile));
+  SaveCircuitLayout(saved, cacheFile);
 
   CLEAR_DATA_TARGETS.clear();
+  const auto [kept, keptNumQubits, keptDepth] = Random::GetRandomCircuit(attrs);
+  const CircuitLayout keptOnDisk = LoadCircuitLayout(cacheFile);
+
   CLEAR_DATA_TARGETS.insert("Random");
-  CircuitLayout layout;
-  std::uint64_t numQubits = 0;
-  std::uint64_t depth = 0;
-  EXPECT_NO_THROW(std::tie(layout, numQubits, depth) = Random::GetRandomCircuit(attrs));
+  const auto [regenerated, numQubits, depth] = Random::GetRandomCircuit(attrs);
+  CLEAR_DATA_TARGETS = priorTargets;
+
+  EXPECT_EQ(kept, saved);
+  EXPECT_EQ(keptOnDisk, saved);
+  EXPECT_EQ(keptNumQubits, 3);
+  EXPECT_EQ(keptDepth, 2);
+  EXPECT_EQ(regenerated, generated);
+  EXPECT_EQ(LoadCircuitLayout(cacheFile), generated);
   EXPECT_EQ(numQubits, 3);
   EXPECT_EQ(depth, 2);
-  EXPECT_FALSE(layout.empty());
-  EXPECT_TRUE(std::filesystem::exists(cacheFile));
-
-  CLEAR_DATA_TARGETS = priorTargets;
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Member constructor: instantiate and Clone
+/// @brief Reads a whole cache file as bytes.
+///
+/// @param path File to read.
+/// @return File contents.
+////////////////////////////////////////////////////////////
+static std::string TestRandomCircuitReadBytes(const std::filesystem::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Each generator gives byte-identical cache files and equal layouts when one identifier is generated twice,
+///        the layout is the generator's output for DeriveSeed() of the canonical identifier, and a different
+///        CircuitID gives a different circuit.
+////////////////////////////////////////////////////////////
+TEST(RandomCircuit, IdentifierDeterminesTheCircuit) {
+  const std::vector<std::pair<std::string, std::string>> configurations = {
+      {"Uniform|4|6|1|930001", "Uniform|4|6|1|930002"},
+      {"Uniform|4|6|0|930001", "Uniform|4|6|0|930002"},
+      {"Brickwork|4|6|930001", "Brickwork|4|6|930002"},
+      {"Unitary|4|930001", "Unitary|4|930002"}};
+  const auto CachePath = [](const std::string& configuration) {
+    std::string filename = configuration;
+    std::replace(filename.begin(), filename.end(), '|', '_');
+    return GetRandomCircuitDir() / (filename + ".bin");
+  };
+  for (const auto& [configuration, otherConfiguration] : configurations) {
+    const auto cacheFile = CachePath(configuration);
+    std::filesystem::remove(cacheFile);
+    const auto [first, numQubits, depth] = Random::GetRandomCircuit(Random::ParseAttributes(configuration));
+    const std::string firstBytes = TestRandomCircuitReadBytes(cacheFile);
+    ASSERT_FALSE(firstBytes.empty()) << configuration;
+    std::filesystem::remove(cacheFile);
+    const auto [second, secondNumQubits, secondDepth] =
+        Random::GetRandomCircuit(Random::ParseAttributes(configuration));
+    EXPECT_EQ(second, first) << configuration;
+    EXPECT_EQ(TestRandomCircuitReadBytes(cacheFile), firstBytes) << configuration;
+    EXPECT_EQ(secondNumQubits, numQubits);
+    EXPECT_EQ(secondDepth, depth);
+
+    const std::uint64_t seed = DeriveSeed("Random(" + configuration + ")");
+    CircuitLayout expected;
+    if (configuration.starts_with("Uniform")) {
+      expected = Random::GenerateRandomUniformCliffordCircuit(
+          4, 6, SplitStringEveryDelimiter(configuration, '|')[3] == "1", seed);
+    } else if (configuration.starts_with("Brickwork")) {
+      expected = Random::GenerateBrickworkCliffordCircuit(4, 6, seed);
+    } else {
+      expected = Random::GenerateRandomCliffordUnitaryCircuit(4, 1, seed);
+    }
+    EXPECT_EQ(first, expected) << configuration;
+
+    std::filesystem::remove(CachePath(otherConfiguration));
+    const auto [other, otherNumQubits, otherDepth] =
+        Random::GetRandomCircuit(Random::ParseAttributes(otherConfiguration));
+    (void)otherNumQubits;
+    (void)otherDepth;
+    EXPECT_NE(other, first) << otherConfiguration;
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief The uniform and brickwork generators give, for identifier-derived seeds, exactly the layouts recorded here,
+///        so a change in their draw order, or a dependence on the standard library, fails.
+////////////////////////////////////////////////////////////
+TEST(RandomCircuit, GeneratorsMatchRecordedLayouts) {
+  EXPECT_EQ(
+      Random::GenerateRandomUniformCliffordCircuit(4, 3, true, DeriveSeed("Random(Uniform|4|3|1|7)")),
+      (CircuitLayout{
+          {{"CNOT", {{3}, {0}}}, {"VX", {{2}}}, {"X", {{1}}}},
+          {{"CNOT", {{0}, {1}, {3}, {2}}}},
+          {{"CNOT", {{0}, {1}}}, {"H", {{3}}}, {"HVX", {{2}}}}}));
+  EXPECT_EQ(
+      Random::GenerateRandomUniformCliffordCircuit(4, 3, false, DeriveSeed("Random(Uniform|4|3|0|7)")),
+      (CircuitLayout{
+          {{"CNOT", {{2}, {1}}}, {"HWY", {{3}}}, {"Z", {{0}}}},
+          {{"HX", {{1}}}, {"HY", {{0}}}, {"VX", {{2}}}, {"VZ", {{3}}}},
+          {{"CNOT", {{1}, {0}}}, {"HVZ", {{3}}}, {"I", {{2}}}}}));
+  EXPECT_EQ(
+      Random::GenerateBrickworkCliffordCircuit(3, 4, DeriveSeed("Random(Brickwork|3|4|7)")),
+      (CircuitLayout{
+          {{"HV", {{0}}}, {"HZ", {{1}}}, {"VZ", {{2}}}},
+          {{"CNOT", {{0}, {1}}}},
+          {{"I", {{1}}}, {"V", {{0}}}, {"WX", {{2}}}},
+          {{"CNOT", {{1}, {2}}}}}));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Random(Unitary|3|7) gives exactly the gate list recorded here, both through GetRandomCircuit and from the
+///        native Unitary generator with DeriveSeed() of the identifier, so a change in its draws fails.
+////////////////////////////////////////////////////////////
+TEST(RandomCircuit, UnitaryGeneratorMatchesRecordedLayout) {
+  const CircuitLayout expected{
+      {{"CX", {{0}, {2}}}, {"H", {{1}}}},
+      {{"CX", {{0}, {1}}}, {"S", {{2}}}},
+      {{"H", {{1}, {2}}}, {"S", {{0}}}},
+      {{"S", {{1}, {0}, {2}}}},
+      {{"S", {{0}, {1}, {2}}}},
+      {{"H", {{0}, {2}}}, {"S", {{1}}}},
+      {{"H", {{1}}}, {"S", {{0}}}},
+      {{"S", {{0}, {1}}}},
+      {{"H", {{0}}}, {"S", {{1}}}},
+      {{"CX", {{0}, {2}}}, {"H", {{1}}}},
+      {{"CX", {{2}, {0}}}},
+      {{"CX", {{0}, {2}}}},
+      {{"CX", {{1}, {2}}}, {"H", {{0}}}},
+      {{"H", {{2}}}, {"S", {{0}}}},
+      {{"S", {{2}}}}};
+  std::filesystem::remove(GetRandomCircuitDir() / "Unitary_3_7.bin");
+  const auto [layout, numQubits, depth] = Random::GetRandomCircuit(Random::ParseAttributes("Unitary|3|7"));
+  EXPECT_EQ(layout, expected);
+  EXPECT_EQ(numQubits, 3);
+  EXPECT_EQ(depth, expected.size());
+  EXPECT_EQ(Random::GenerateRandomCliffordUnitaryCircuit(3, 1, DeriveSeed("Random(Unitary|3|7)")), expected);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A truncated cache file, or one with trailing bytes, is deleted and regenerated without an error, giving
+///        the same circuit and the same bytes as before.
+////////////////////////////////////////////////////////////
+TEST(RandomCircuit, DamagedCacheIsRegeneratedSilently) {
+  const std::string configuration = "Uniform|4|6|1|930003";
+  const auto cacheFile = GetRandomCircuitDir() / "Uniform_4_6_1_930003.bin";
+  std::filesystem::remove(cacheFile);
+  const auto [original, numQubits, depth] = Random::GetRandomCircuit(Random::ParseAttributes(configuration));
+  (void)numQubits;
+  (void)depth;
+  const std::string originalBytes = TestRandomCircuitReadBytes(cacheFile);
+  ASSERT_GT(originalBytes.size(), 1U);
+
+  std::filesystem::resize_file(cacheFile, originalBytes.size() / 2);
+  CircuitLayout regenerated;
+  EXPECT_NO_THROW(regenerated = std::get<0>(Random::GetRandomCircuit(Random::ParseAttributes(configuration))));
+  EXPECT_EQ(regenerated, original);
+  EXPECT_EQ(TestRandomCircuitReadBytes(cacheFile), originalBytes);
+
+  {
+    std::ofstream trailing(cacheFile, std::ios::binary | std::ios::app);
+    trailing.put('\0');
+  }
+  EXPECT_NO_THROW(regenerated = std::get<0>(Random::GetRandomCircuit(Random::ParseAttributes(configuration))));
+  EXPECT_EQ(regenerated, original);
+  EXPECT_EQ(TestRandomCircuitReadBytes(cacheFile), originalBytes);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Member constructor: instantiates and clones.
 ////////////////////////////////////////////////////////////
 TEST(RandomCircuit, ConstructAndClone) {
   std::tuple<double, double, std::size_t> noiseRange{0.0, 0.0, 1};
   EXPECT_NO_THROW({
     Random rnd(
-        "Random(Uniform|3|2|17|1)",
+        "Random(Uniform|3|2|0|1)",
         "Depolarizing",
         noiseRange,
         DEFAULT_PHYSICAL_METRIC,
@@ -392,7 +566,7 @@ TEST(RandomCircuit, ConstructAndClone) {
   });
 
   Random rnd(
-      "Random(Uniform|3|2|18|0)",
+      "Random(Uniform|3|2|0|0)",
       "Depolarizing",
       noiseRange,
       DEFAULT_PHYSICAL_METRIC,
@@ -405,9 +579,10 @@ TEST(RandomCircuit, ConstructAndClone) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief GateLevel SPAM adds protocol sites without changing random bodies or ideal benchmarks.
+/// @brief GateLevel state preparation and measurement (SPAM) adds protocol sites without changing random bodies or
+///        ideal benchmarks.
 ///
-/// Checks both pass-through and CliNR construction, including Bell-resource
+/// Checks both pass-through and Clifford Noise Reduction (CliNR) construction, including Bell-resource
 /// preparation, check-ancilla SPAM, and teleportation readout on blocks A and B.
 ////////////////////////////////////////////////////////////
 TEST(RandomCircuit, GateLevelSPAMPreservesIdealBenchmark) {
@@ -444,7 +619,7 @@ TEST(RandomCircuit, GateLevelSPAMPreservesIdealBenchmark) {
     EXPECT_EQ(encodedCircuit, ordinary.encoding().GetEncodedCircuit());
     EXPECT_EQ(spam.GetIdealCircuitObservableExpectation(), ordinary.GetIdealCircuitObservableExpectation());
     for (const auto& [identifier, expectation] : spam.GetIdealCircuitObservableExpectation()) {
-      EXPECT_NEAR(expectation, 1.0, 1e-12) << identifier;
+      EXPECT_NEAR(expectation, 1.0, ROUNDING_TOLERANCE) << identifier;
     }
 
     std::unordered_set<CircuitLocation> expectedSPAMSites;
@@ -513,7 +688,7 @@ TEST(RandomCircuit, GateLevelSPAMPreservesIdealBenchmark) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Native Unitary generation is mandatory; empty identity output is valid.
+/// @brief Native Unitary generation emits in-range H, S and CX gates; an empty identity layout is valid.
 ////////////////////////////////////////////////////////////
 TEST(RandomCircuit, GenerateRandomCliffordUnitaryCircuit) {
   const auto layout = Random::GenerateRandomCliffordUnitaryCircuit(2, 1, 73);
@@ -527,18 +702,13 @@ TEST(RandomCircuit, GenerateRandomCliffordUnitaryCircuit) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Random circuits round-trip via inverse Clifford (Uniform/Brickwork/Unitary)
-///
-/// For each generated random Clifford circuit:
-/// - Create a StabilizerState with matching qubit count
-/// - Evolve the state forward by the circuit
-/// - Construct the inverse circuit and evolve by it
-/// - Verify the final state's inner product with the initial equals one.
+/// @brief Uniform, Brickwork and Unitary circuits followed by their inverse return the initial state.
 ////////////////////////////////////////////////////////////
 TEST(RandomCircuit, CliffordRoundTripWithInverse) {
   // Test matrix: (type, numQubits list, depth list (if relevant))
 
   ////////////////////////////////////////////////////////////
+  /// @struct Case
   /// @brief Circuit family and dimensions for a round-trip test case.
   ////////////////////////////////////////////////////////////
   struct Case {
@@ -574,12 +744,17 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
         auto inv = ConstructInverseCircuit(layout);
         psi.Evolve(inv);
         double ip = GetStabilizerTestOverlap(psi, psi0);
-        EXPECT_NEAR(ip, 1.0, 1e-12) << "Unitary round-trip failed for nq=" << nq;
+        EXPECT_NEAR(ip, 1.0, ROUNDING_TOLERANCE) << "Unitary round-trip failed for nq=" << nq;
 
       } else if (c.type == "Uniform") {
         for (std::size_t d : c.depths) {
           for (bool nn : {false, true}) {
-            auto layout = Random::GenerateRandomUniformCliffordCircuit(nq, d, nn);
+            auto layout = Random::GenerateRandomUniformCliffordCircuit(
+                nq,
+                d,
+                nn,
+                DeriveSeed(
+                    "UniformRoundTrip|" + std::to_string(nq) + "|" + std::to_string(d) + "|" + std::to_string(nn)));
             StabilizerState psi0(nq);
             StabilizerState psi(nq);
             psi = psi0;
@@ -587,12 +762,14 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
             auto inv = ConstructInverseCircuit(layout);
             psi.Evolve(inv);
             double ip = GetStabilizerTestOverlap(psi, psi0);
-            EXPECT_NEAR(ip, 1.0, 1e-12) << "Uniform round-trip failed for nq=" << nq << ", d=" << d << ", nn=" << nn;
+            EXPECT_NEAR(ip, 1.0, ROUNDING_TOLERANCE)
+                << "Uniform round-trip failed for nq=" << nq << ", d=" << d << ", nn=" << nn;
           }
         }
       } else if (c.type == "Brickwork") {
         for (std::size_t d : c.depths) {
-          auto layout = Random::GenerateBrickworkCliffordCircuit(nq, d);
+          auto layout = Random::GenerateBrickworkCliffordCircuit(
+              nq, d, DeriveSeed("BrickworkRoundTrip|" + std::to_string(nq) + "|" + std::to_string(d)));
           StabilizerState psi0(nq);
           StabilizerState psi(nq);
           psi = psi0;
@@ -600,7 +777,7 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
           auto inv = ConstructInverseCircuit(layout);
           psi.Evolve(inv);
           double ip = GetStabilizerTestOverlap(psi, psi0);
-          EXPECT_NEAR(ip, 1.0, 1e-12) << "Brickwork round-trip failed for nq=" << nq << ", d=" << d;
+          EXPECT_NEAR(ip, 1.0, ROUNDING_TOLERANCE) << "Brickwork round-trip failed for nq=" << nq << ", d=" << d;
         }
       }
     }
@@ -608,35 +785,35 @@ TEST(RandomCircuit, CliffordRoundTripWithInverse) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Stress: generate deep layouts on many qubits (Uniform + Brickwork + GetRandomCircuit).
+/// @brief Stress: generates deep layouts on many qubits (Uniform + Brickwork + GetRandomCircuit).
 ///
-/// Defaults (`N=24`, `D=72`) keep CI/runtime reasonable. Override with environment variables:
+/// Defaults (`N=24`, `D=72`) keep the runtime short. Override with environment variables:
 /// `FAULTSIM_STRESS_RANDOM_N`, `FAULTSIM_STRESS_RANDOM_D` (positive integers) for heavier local runs.
 /// Qubit count is clamped to [2, 512] and depth to [1, 100000].
 ////////////////////////////////////////////////////////////
-TEST(RandomCircuit, GenerationStress_DeepManyQubits) {
+TEST(RandomCircuit, GenerationStressDeepManyQubits) {
   std::uint64_t nq = TestRandomCircuitStressParamFromEnv("FAULTSIM_STRESS_RANDOM_N", 24);
   std::uint64_t depth = TestRandomCircuitStressParamFromEnv("FAULTSIM_STRESS_RANDOM_D", 72);
   nq = std::clamp(nq, std::uint64_t{2}, std::uint64_t{512});
   depth = std::clamp(depth, std::uint64_t{1}, std::uint64_t{100000});
   const std::size_t expectedDepth = depth;
 
-  auto uniformNn = Random::GenerateRandomUniformCliffordCircuit(nq, depth, true);
+  auto uniformNn = Random::GenerateRandomUniformCliffordCircuit(nq, depth, true, DeriveSeed("StressUniformNearest"));
   ASSERT_FALSE(uniformNn.empty());
   EXPECT_LE(uniformNn.size(), expectedDepth);
   TestRandomCircuitExpectLayoutQubitIndicesInRange(uniformNn, nq);
 
-  auto uniformAll = Random::GenerateRandomUniformCliffordCircuit(nq, depth, false);
+  auto uniformAll = Random::GenerateRandomUniformCliffordCircuit(nq, depth, false, DeriveSeed("StressUniformAll"));
   ASSERT_FALSE(uniformAll.empty());
   EXPECT_LE(uniformAll.size(), expectedDepth);
   TestRandomCircuitExpectLayoutQubitIndicesInRange(uniformAll, nq);
 
-  auto brick = Random::GenerateBrickworkCliffordCircuit(nq, depth);
+  auto brick = Random::GenerateBrickworkCliffordCircuit(nq, depth, DeriveSeed("StressBrickwork"));
   ASSERT_FALSE(brick.empty());
   EXPECT_EQ(brick.size(), expectedDepth);
   TestRandomCircuitExpectLayoutQubitIndicesInRange(brick, nq);
 
-  const std::string spec = "Uniform|" + std::to_string(nq) + "|" + std::to_string(depth) + "|908877|1";
+  const std::string spec = "Uniform|" + std::to_string(nq) + "|" + std::to_string(depth) + "|0|1";
   auto attrs = Random::ParseAttributes(spec);
   auto [viaAttrs, nParsed, dParsed] = Random::GetRandomCircuit(attrs);
   EXPECT_EQ(nParsed, nq);

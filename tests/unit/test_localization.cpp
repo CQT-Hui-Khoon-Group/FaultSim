@@ -12,7 +12,7 @@
 /// - Localization identifier construction
 /// - Error handling and validation
 ///
-/// Additional cases cover fixed-count sampling laws, cached distributions,
+/// Additional cases cover fixed-count sampling laws, cached distributions and their recovery from damaged files,
 /// encoded preparation/readout placement, and file-based channel assignments.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -38,10 +38,12 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <numeric>
 #include <sstream>
@@ -49,9 +51,81 @@
 #include <unordered_set>
 
 ////////////////////////////////////////////////////////////
-/// @brief Isolates seed-invalidation resources while retaining their test evidence.
+/// @brief Allowance for closed-form and computed probabilities that agree up to accumulated rounding.
 ////////////////////////////////////////////////////////////
-class LocalizationSeedCacheTest : public ::testing::Test {
+static constexpr double LOCALIZATION_TEST_EXACT_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Allowance between a fixed-count table log mass and the log of the enumerated mass.
+////////////////////////////////////////////////////////////
+static constexpr double LOCALIZATION_TEST_LOG_MASS_TOLERANCE = 1e-11;
+
+////////////////////////////////////////////////////////////
+/// @brief Allowance for import-envelope bounds and the masses checked against them.
+////////////////////////////////////////////////////////////
+static constexpr double LOCALIZATION_TEST_ENVELOPE_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Allowance between an import log envelope and its closed-form value.
+////////////////////////////////////////////////////////////
+static constexpr double LOCALIZATION_TEST_ENVELOPE_EXPECTATION_TOLERANCE = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Allowance between an empirical operation frequency and its probability.
+////////////////////////////////////////////////////////////
+static constexpr double LOCALIZATION_TEST_OPERATION_FREQUENCY_TOLERANCE = 0.025;
+
+////////////////////////////////////////////////////////////
+/// @brief Allowance between an empirical fixed-count subset frequency and its conditional probability.
+////////////////////////////////////////////////////////////
+static constexpr double LOCALIZATION_TEST_SUBSET_FREQUENCY_TOLERANCE = 0.012;
+
+////////////////////////////////////////////////////////////
+/// @brief Allowance between an empirical subset frequency and the uniform probability.
+////////////////////////////////////////////////////////////
+static constexpr double LOCALIZATION_TEST_UNIFORM_SUBSET_FREQUENCY_TOLERANCE = 0.01;
+
+////////////////////////////////////////////////////////////
+/// @brief Allowance between an empirical location frequency and its normalized odds.
+////////////////////////////////////////////////////////////
+static constexpr double LOCALIZATION_TEST_LOCATION_FREQUENCY_TOLERANCE = 0.015;
+
+////////////////////////////////////////////////////////////
+/// @brief Allowance between an empirical selection rate and its exact value.
+////////////////////////////////////////////////////////////
+static constexpr double LOCALIZATION_TEST_SAMPLED_RATE_TOLERANCE = 0.05;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest difference that counts two exact values as distinct.
+////////////////////////////////////////////////////////////
+static constexpr double LOCALIZATION_TEST_DISTINCT_VALUE_THRESHOLD = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Highest lower end allowed for the range one reference covers.
+////////////////////////////////////////////////////////////
+static constexpr double LOCALIZATION_TEST_COVERED_LOWER_BOUND = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Lowest upper end allowed for the range one reference covers.
+////////////////////////////////////////////////////////////
+static constexpr double LOCALIZATION_TEST_COVERED_UPPER_BOUND = 1e-2;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest acceptance the import envelope may give a target.
+////////////////////////////////////////////////////////////
+static constexpr double LOCALIZATION_TEST_MINIMUM_ACCEPTANCE = 0.85;
+
+////////////////////////////////////////////////////////////
+/// @brief Rounding allowance below the minimum acceptance.
+////////////////////////////////////////////////////////////
+static constexpr double LOCALIZATION_TEST_ACCEPTANCE_ROUNDING_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @class LocalizationCacheClearingTest
+/// @brief Isolates localization-cache resources for the channel-clearing and damaged-cache tests, and keeps a
+///        failed test's files for inspection.
+////////////////////////////////////////////////////////////
+class LocalizationCacheClearingTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
     /// @brief Saves shared paths and selects a unique resource/configuration directory.
@@ -60,7 +134,7 @@ class LocalizationSeedCacheTest : public ::testing::Test {
       savedResources = RESOURCES_PATH;
       savedConfigs = NOISE_CONFIG_DIR;
       savedClearTargets = CLEAR_DATA_TARGETS;
-      directory = std::filesystem::absolute(GetTestResourcesPath()) / "SeedInvalidation" /
+      directory = std::filesystem::absolute(GetTestResourcesPath()) / "LocalizationChannelClearing" /
           (std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()) + "_" +
            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
       RESOURCES_PATH = directory / "resources";
@@ -70,12 +144,18 @@ class LocalizationSeedCacheTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Restores the caller's paths and explicit-clear selection.
+    /// @brief Restores the caller's paths and explicit-clear selection, and removes the test's directory unless the
+    ///        test failed.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
       RESOURCES_PATH = savedResources;
       NOISE_CONFIG_DIR = savedConfigs;
       CLEAR_DATA_TARGETS = savedClearTargets;
+      if (!HasFailure()) {
+        std::error_code error;
+        std::filesystem::remove_all(directory, error);
+        std::filesystem::remove(directory.parent_path(), error);
+      }
     }
 
     ////////////////////////////////////////////////////////////
@@ -84,7 +164,7 @@ class LocalizationSeedCacheTest : public ::testing::Test {
     /// @param channel Canonical channel identifier used at identity gates.
     ////////////////////////////////////////////////////////////
     void WriteConfig(const std::string& channel) const {
-      std::ofstream file(NOISE_CONFIG_DIR / "seed.json");
+      std::ofstream file(NOISE_CONFIG_DIR / "clearing.json");
       const auto rules = nlohmann::json::array({{{"gateType", "I"}, {"channel", channel}, {"channelInfidelity", 1.0}}});
       file << nlohmann::json{
           {"useTwoQubitChannels", false},
@@ -103,17 +183,17 @@ class LocalizationSeedCacheTest : public ::testing::Test {
     std::filesystem::path CheckDistribution(const std::string& scheme) const {
       Noise noise(scheme, {0.01, 0.1, 2});
       Encoding encoding("None");
-      const std::unordered_map<std::string, CircuitLayout> layouts = {{"SeedMemory", {{{"I", {{0}}}}}}};
+      const std::unordered_map<std::string, CircuitLayout> layouts = {{"ClearingMemory", {{{"I", {{0}}}}}}};
       const PauliEigenstate initial{{{0}, {'Z', true}}};
-      const CircuitConfigurationMap contexts = {{initial, {{{false, {{{0}, 'Z'}}}, "SeedMemory"}}}};
+      const CircuitConfigurationMap contexts = {{initial, {{{false, {{{0}, 'Z'}}}, "ClearingMemory"}}}};
       encoding().Initialize(layouts, contexts, noise, false, false);
       noise.localization().Initialize(encoding, noise);
-      const auto cached = noise.localization().GetFaultDistribution("SeedMemory", noise, encoding, 0.05);
+      const auto cached = noise.localization().GetFaultDistribution("ClearingMemory", noise, encoding, 0.05);
       const auto fresh = noise.localization().CalculateFaultDistribution(noise, 0.05);
       const std::map<std::size_t, double> expected(fresh.begin(), fresh.end());
       EXPECT_EQ(cached.size(), expected.size());
       for (const auto& [count, probability] : cached) {
-        EXPECT_NEAR(probability, expected.at(count), 1e-12);
+        EXPECT_NEAR(probability, expected.at(count), LOCALIZATION_TEST_EXACT_TOLERANCE);
       }
       return GetLocalizationDir() / noise.localization().GetLocalizationIdentifier(true) /
           noise.GetNoiseCacheIdentifier(true);
@@ -141,13 +221,14 @@ class LocalizationSeedCacheTest : public ::testing::Test {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Seed regeneration removes dependent probabilities and coverage while preserving other trees.
+/// @brief Clearing a channel's data removes the localization probabilities and coverage of the noise models that use
+///        it, keeps other noise models, simulation data and results, and keeps caches rebuilt later in the process.
 ////////////////////////////////////////////////////////////
-TEST_F(LocalizationSeedCacheTest, BaseClearRegeneratesOnlyDependentProbabilities) {
+TEST_F(LocalizationCacheClearingTest, BaseClearRegeneratesOnlyDependentProbabilities) {
   const std::string base = "Nonunitary(2|89101)";
   WriteConfig(base);
   const auto direct = CheckDistribution(base + "[CodeCapacity]");
-  const auto file = CheckDistribution("seed.json");
+  const auto file = CheckDistribution("clearing.json");
   const auto unrelated = CheckDistribution("Depolarizing[CodeCapacity]");
   for (const auto& path :
        {direct / "coverage",
@@ -169,7 +250,7 @@ TEST_F(LocalizationSeedCacheTest, BaseClearRegeneratesOnlyDependentProbabilities
   EXPECT_TRUE(std::filesystem::exists(directory / "simulation-data" / "keep"));
   EXPECT_TRUE(std::filesystem::exists(directory / "results" / "keep"));
   CheckDistribution(base + "[CodeCapacity]");
-  CheckDistribution("seed.json");
+  CheckDistribution("clearing.json");
   // The same clear request must preserve caches regenerated earlier in this invocation.
   ClearChannelDependentLocalizationCaches(base);
   EXPECT_TRUE(std::filesystem::exists(direct / "ChannelDependencies.json"));
@@ -179,38 +260,39 @@ TEST_F(LocalizationSeedCacheTest, BaseClearRegeneratesOnlyDependentProbabilities
 ////////////////////////////////////////////////////////////
 /// @brief Variant invalidation handles wrappers and recorded file-backed dependencies without clearing siblings.
 ////////////////////////////////////////////////////////////
-TEST_F(LocalizationSeedCacheTest, VariantClearUsesExactDependencies) {
+TEST_F(LocalizationCacheClearingTest, VariantClearUsesExactDependencies) {
   for (const std::string family : {"Nonunitary", "NonunitaryWithFixedRatios"}) {
     const auto base = family + "(2|89102)";
     const auto variant = family + "(2|89102|2|1|4)";
     const auto sibling = family + "(2|89102|3|1|4)";
     const auto other = family + "(2|891020|2|1|4)";
     const auto root = GetLocalizationDir() / "CodeCapacity";
-    const auto wrapped = root / FilesystemPathSanitizer("PauliTwirling(" + variant + ")[CodeCapacity]");
+    const auto wrapped = root / SanitizeFilenameToken("PauliTwirling(" + variant + ")[CodeCapacity]");
     for (const auto& identifier : {base, variant, sibling, other}) {
-      const auto path = root / FilesystemPathSanitizer(identifier + "[CodeCapacity]");
+      const auto path = root / SanitizeFilenameToken(identifier + "[CodeCapacity]");
       std::filesystem::create_directories(path);
       std::ofstream(path / "keep") << identifier;
     }
     std::filesystem::create_directories(wrapped);
     std::ofstream(wrapped / "keep") << variant;
-    const auto recorded = GetLocalizationDir() / "LocalizationFile_seed_json_" / (family + "_recorded");
+    const auto recorded = GetLocalizationDir() / "LocalizationFile_clearing_json_" / (family + "_recorded");
     std::filesystem::create_directories(recorded);
     std::ofstream(recorded / "ChannelDependencies.json") << nlohmann::json::array({variant});
     ClearChannelDependentLocalizationCaches(variant);
-    EXPECT_FALSE(std::filesystem::exists(root / FilesystemPathSanitizer(variant + "[CodeCapacity]")));
+    EXPECT_FALSE(std::filesystem::exists(root / SanitizeFilenameToken(variant + "[CodeCapacity]")));
     EXPECT_FALSE(std::filesystem::exists(wrapped));
     EXPECT_FALSE(std::filesystem::exists(recorded));
     for (const auto& identifier : {base, sibling, other}) {
-      EXPECT_TRUE(std::filesystem::exists(root / FilesystemPathSanitizer(identifier + "[CodeCapacity]") / "keep"));
+      EXPECT_TRUE(std::filesystem::exists(root / SanitizeFilenameToken(identifier + "[CodeCapacity]") / "keep"));
     }
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Every random seed regeneration path clears its registered localization dependents.
+/// @brief Clearing the data of each other generated channel family removes the localization cache folder of the
+///        noise model that records it as a dependency.
 ////////////////////////////////////////////////////////////
-TEST_F(LocalizationSeedCacheTest, OtherRandomFamiliesInvalidateTheirLocalizationDependencies) {
+TEST_F(LocalizationCacheClearingTest, OtherRandomFamiliesInvalidateTheirLocalizationDependencies) {
   for (const std::string base :
        {"Unitary(89103)",
         "NonunitaryWithFixedRatios(2|89103)",
@@ -231,23 +313,149 @@ TEST_F(LocalizationSeedCacheTest, OtherRandomFamiliesInvalidateTheirLocalization
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Worst-case channel-infidelity metric used by this fixture.
+/// @brief A truncated, an empty and a non-normalized fault-distribution cache file are each recomputed: the
+///        returned distribution equals a fresh calculation, the file is rewritten byte for byte as first saved
+///        and then loads unchanged, nothing is printed to standard error outside verbose logging, and no
+///        temporary file remains.
+////////////////////////////////////////////////////////////
+TEST_F(LocalizationCacheClearingTest, DamagedFaultDistributionCachesAreRecomputed) {
+  constexpr double noiseParameter = 0.05;
+  Noise noise("Depolarizing[CodeCapacity]", {0.01, 0.1, 2});
+  Encoding encoding("None");
+  const std::unordered_map<std::string, CircuitLayout> layouts = {{"DamagedMemory", {{{"I", {{0}}}}}}};
+  const PauliEigenstate initial{{{0}, {'Z', true}}};
+  const CircuitConfigurationMap contexts = {{initial, {{{false, {{{0}, 'Z'}}}, "DamagedMemory"}}}};
+  encoding().Initialize(layouts, contexts, noise, false, false);
+  noise.localization().Initialize(encoding, noise);
+
+  const auto expected = noise.localization().CalculateFaultDistribution(noise, noiseParameter);
+  ASSERT_EQ(noise.localization().GetFaultDistribution("DamagedMemory", noise, encoding, noiseParameter), expected);
+  std::vector<std::filesystem::path> cacheFiles;
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(GetLocalizationDir())) {
+    if (entry.is_regular_file() && entry.path().filename().string().starts_with("FaultDistribution_")) {
+      cacheFiles.push_back(entry.path());
+    }
+  }
+  ASSERT_EQ(cacheFiles.size(), 1u);
+  const std::filesystem::path cacheFile = cacheFiles.front();
+
+  const auto ReadBytes = [&cacheFile]() {
+    std::ifstream input(cacheFile, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+  };
+  const std::string savedBytes = ReadBytes();
+  constexpr std::size_t entryBytes = sizeof(std::size_t) + sizeof(double);
+  ASSERT_EQ(savedBytes.size(), sizeof(std::size_t) + expected.size() * entryBytes);
+
+  std::string nonNormalized = savedBytes;
+  for (std::size_t entry = 0; entry < expected.size(); ++entry) {
+    const std::size_t offset = sizeof(std::size_t) + entry * entryBytes + sizeof(std::size_t);
+    double probability = 0.0;
+    std::memcpy(&probability, nonNormalized.data() + offset, sizeof(double));
+    probability /= 2.0;
+    std::memcpy(nonNormalized.data() + offset, &probability, sizeof(double));
+  }
+  const std::vector<std::pair<std::string, std::string>> damagedFiles = {
+      {"truncated", savedBytes.substr(0, savedBytes.size() - sizeof(double))},
+      {"empty", std::string()},
+      {"non-normalized", nonNormalized}};
+
+  for (const auto& [label, damagedBytes] : damagedFiles) {
+    SCOPED_TRACE(label);
+    {
+      std::ofstream output(cacheFile, std::ios::binary | std::ios::trunc);
+      output.write(damagedBytes.data(), static_cast<std::streamsize>(damagedBytes.size()));
+      ASSERT_TRUE(output);
+    }
+    testing::internal::CaptureStderr();
+    const auto recomputed = noise.localization().GetFaultDistribution("DamagedMemory", noise, encoding, noiseParameter);
+    const std::string printed = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(recomputed, expected);
+    EXPECT_EQ(ReadBytes(), savedBytes);
+    EXPECT_EQ(noise.localization().GetFaultDistribution("DamagedMemory", noise, encoding, noiseParameter), expected);
+    if (!Verbose()) {
+      EXPECT_EQ(printed, "");
+    }
+  }
+
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(GetLocalizationDir())) {
+    EXPECT_EQ(entry.path().filename().string().find(".tmp-"), std::string::npos) << entry.path();
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A truncated rejection-coverage partition is deleted and rebuilt: the selected references equal the first
+///        selection, the damaged file is gone, the one rebuilt partition holds the bytes first saved, and nothing
+///        is printed to standard error outside verbose logging.
+////////////////////////////////////////////////////////////
+TEST_F(LocalizationCacheClearingTest, DamagedCoveragePartitionIsRebuilt) {
+  constexpr double acceptance = 0.85;
+  WriteConfig("Depolarizing");
+  Noise noise("clearing.json", {1e-4, 1e-2, 3});
+  Encoding encoding("None");
+  const std::unordered_map<std::string, CircuitLayout> layouts = {{"CoverageMemory", {{{"I", {{0}}}}}}};
+  const PauliEigenstate initial{{{0}, {'Z', true}}};
+  const CircuitConfigurationMap contexts = {{initial, {{{false, {{{0}, 'Z'}}}, "CoverageMemory"}}}};
+  encoding().Initialize(layouts, contexts, noise, false, false);
+  noise.localization().Initialize(encoding, noise);
+
+  const auto expected = noise.localization().GetNoiseParameters("CoverageMemory", noise, encoding, acceptance);
+  const auto Partitions = []() {
+    std::vector<std::filesystem::path> found;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(GetLocalizationDir())) {
+      if (entry.is_regular_file() && entry.path().extension() == ".bin" &&
+          entry.path().parent_path().filename().string().starts_with("Acceptance_")) {
+        found.push_back(entry.path());
+      }
+    }
+    return found;
+  };
+  const auto ReadBytes = [](const std::filesystem::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+  };
+  const auto savedPartitions = Partitions();
+  ASSERT_EQ(savedPartitions.size(), 1u);
+  const std::filesystem::path damagedPartition = savedPartitions.front();
+  const std::string savedBytes = ReadBytes(damagedPartition);
+  {
+    std::ofstream output(damagedPartition, std::ios::binary | std::ios::trunc);
+    output.write(savedBytes.data(), static_cast<std::streamsize>(savedBytes.size() / 2));
+    ASSERT_TRUE(output);
+  }
+
+  testing::internal::CaptureStderr();
+  const auto rebuilt = noise.localization().GetNoiseParameters("CoverageMemory", noise, encoding, acceptance);
+  const std::string printed = testing::internal::GetCapturedStderr();
+  EXPECT_EQ(rebuilt, expected);
+  EXPECT_FALSE(std::filesystem::exists(damagedPartition));
+  const auto rebuiltPartitions = Partitions();
+  ASSERT_EQ(rebuiltPartitions.size(), 1u);
+  EXPECT_EQ(ReadBytes(rebuiltPartitions.front()), savedBytes);
+  if (!Verbose()) {
+    EXPECT_EQ(printed, "");
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Worst-case channel-infidelity metric used by these tests.
 ////////////////////////////////////////////////////////////
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
 ////////////////////////////////////////////////////////////
+/// @class TestLocalizationInspectableGateLevel
 /// @brief GateLevel probe exposing synthetic localized probabilities and fixed-count sampling state.
 ////////////////////////////////////////////////////////////
 class TestLocalizationInspectableGateLevel : public GateLevel {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Construct a GateLevel probe exposing fixed-count sampling state.
+    /// @brief Constructs a GateLevel probe exposing fixed-count sampling state.
     ////////////////////////////////////////////////////////////
     TestLocalizationInspectableGateLevel() : GateLevel("0") {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Replace the probe's localized sites and reset its fixed-count sampling caches.
+    /// @brief Replaces the probe's localized sites and resets its fixed-count sampling caches.
     ///
     /// @param faultProbabilities Bernoulli fault probabilities for the synthetic localized sites.
     ////////////////////////////////////////////////////////////
@@ -306,7 +514,7 @@ class TestLocalizationInspectableGateLevel : public GateLevel {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Set the probe's requested number of sampled faults.
+    /// @brief Sets the probe's requested number of sampled faults.
     ///
     /// @param sampledFaultCount Requested fault count for the probe.
     ////////////////////////////////////////////////////////////
@@ -315,7 +523,7 @@ class TestLocalizationInspectableGateLevel : public GateLevel {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Configure repeated and distinct distribution keys for event-probability tests.
+    /// @brief Configures repeated and distinct distribution keys for event-probability tests.
     ///
     /// @param noise Noise model resolving identifiers to their actual channel indices.
     /// @param relative Whether location values multiply the supplied physical metric.
@@ -338,90 +546,90 @@ class TestLocalizationInspectableGateLevel : public GateLevel {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose event log-probability lookup for independent probability checks.
+    /// @brief Exposes event log-probability lookup for independent probability checks.
     ///
     /// @copydetails LocalizationBase::GetEventLogProbabilityData
     ////////////////////////////////////////////////////////////
     using LocalizationBase::GetEventLogProbabilityData;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose prepared operation tables and importance weights for sampling assertions.
+    /// @brief Exposes prepared operation tables and importance weights for sampling assertions.
     ////////////////////////////////////////////////////////////
     using LocalizationBase::OperationSamplingData;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose the deduplicated operation samplers for independent distribution checks.
+    /// @brief Exposes the deduplicated operation samplers for independent distribution checks.
     ////////////////////////////////////////////////////////////
     using LocalizationBase::operationSamplingData;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose resolved per-location sampler indices and placement.
+    /// @brief Exposes resolved per-location sampler indices and placement.
     ////////////////////////////////////////////////////////////
     using LocalizationBase::samplingLocations;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose signed importance weights indexed by operation label.
+    /// @brief Exposes signed importance weights indexed by operation label.
     ////////////////////////////////////////////////////////////
     using LocalizationBase::operationWeights;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose location strength multipliers for synthetic sampling schedules.
+    /// @brief Exposes location strength multipliers for synthetic sampling schedules.
     ////////////////////////////////////////////////////////////
     using LocalizationBase::encodedLocalizedMultipliers;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose sampling-cache loading for round-trip and invalid-cache tests.
+    /// @brief Exposes sampling-cache loading for round-trip and invalid-cache tests.
     ///
     /// @copydetails LocalizationBase::LoadLocalizedFaultLocationSamplingCache
     ////////////////////////////////////////////////////////////
     using LocalizationBase::LoadLocalizedFaultLocationSamplingCache;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose the number of probability-one sites.
+    /// @brief Exposes the number of probability-one sites.
     ////////////////////////////////////////////////////////////
     using LocalizationBase::localizedAlwaysFaultCount;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose the number of probability-zero sites.
+    /// @brief Exposes the number of probability-zero sites.
     ////////////////////////////////////////////////////////////
     using LocalizationBase::localizedAlwaysNonFaultCount;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose groups of sites sharing a canonical fault probability.
+    /// @brief Exposes groups of sites sharing a canonical fault probability.
     ////////////////////////////////////////////////////////////
     using LocalizationBase::localizedEqualFaultProbabilityGroups;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose the sampling-cache path for isolated persistence tests.
+    /// @brief Exposes the sampling-cache path for isolated persistence tests.
     ////////////////////////////////////////////////////////////
     using LocalizationBase::localizedFaultLocationSamplingCacheFile;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose prepared fixed-count probability tables for exact-law comparisons.
+    /// @brief Exposes prepared fixed-count probability tables for exact-law comparisons.
     ////////////////////////////////////////////////////////////
     using LocalizationBase::localizedFaultLocationSamplingState;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose canonical probability lanes aligned with the location groups.
+    /// @brief Exposes canonical probability lanes aligned with the location groups.
     ////////////////////////////////////////////////////////////
     using LocalizationBase::localizedGroupFaultProbabilityLanes;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose fixed-count table preparation for synthetic schedules.
+    /// @brief Exposes fixed-count table preparation for synthetic schedules.
     ///
     /// @copydetails LocalizationBase::PrepareFaultLocationSampling
     ////////////////////////////////////////////////////////////
     using LocalizationBase::PrepareFaultLocationSampling;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose conditioned location draws for subset-distribution tests.
+    /// @brief Exposes conditioned location draws for subset-distribution tests.
     ///
     /// @copydetails LocalizationBase::SampleFaultLocations
     ////////////////////////////////////////////////////////////
     using LocalizationBase::SampleFaultLocations;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose sampling-cache writing for persistence tests.
+    /// @brief Exposes sampling-cache writing for persistence tests.
     ///
     /// @copydetails LocalizationBase::SaveLocalizedFaultLocationSamplingCache
     ////////////////////////////////////////////////////////////
@@ -429,7 +637,7 @@ class TestLocalizationInspectableGateLevel : public GateLevel {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Build the cache path used by Random::GetRandomCircuit in localization tests.
+/// @brief Builds the cache path used by Random::GetRandomCircuit in localization tests.
 ///
 /// @param randomConfig Random-circuit argument string whose parsed fields form the cache filename.
 /// @return Path to the binary random-circuit cache file.
@@ -448,7 +656,7 @@ static std::filesystem::path TestLocalizationGetRandomCachePathForLocalizationTe
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Persist a deterministic Random circuit body for localization tests.
+/// @brief Persists a deterministic Random circuit body for localization tests.
 ///
 /// @param randomConfig Random-circuit argument string used to derive the cache path.
 /// @param circuitLayout Circuit body written to the derived cache path.
@@ -473,7 +681,7 @@ static CircuitLayout TestLocalizationBuildSingleOperationLayout(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Return the first schedule index encountered while traversing a sampled configuration.
+/// @brief Returns the first schedule index encountered while traversing a sampled configuration.
 ///
 /// @param faultConfiguration Sampled fault configuration returned by localization.
 /// @return An encoded schedule index; traversal order need not be chronological.
@@ -493,7 +701,7 @@ static std::size_t TestLocalizationFirstSampledScheduleIndex(const SampledFaultC
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Compute per-location fault probabilities from exact channel distributions.
+/// @brief Computes per-location fault probabilities from exact channel distributions.
 ///
 /// Resolves channel arities and relative or absolute strengths from the schedule.
 /// This reference calculation does not apply localization probability quantization
@@ -622,6 +830,7 @@ static bool TestLocalizationFaultProbabilitiesAreHeterogeneous(
 }
 
 ////////////////////////////////////////////////////////////
+/// @class LocalizationTest
 /// @brief Test fixture for localization management tests
 ///
 /// Creates example files in a fixed temporary directory and removes that directory
@@ -631,17 +840,17 @@ static bool TestLocalizationFaultProbabilitiesAreHeterogeneous(
 class LocalizationTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Initialize the per-test fixtures and test environment.
+    /// @brief Initializes the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      testDir = std::filesystem::temp_directory_path() / "FaultSimLocalizationTest";
+      testDir = GetTestScratchPath() / "FaultSimLocalizationTest";
       std::filesystem::create_directories(testDir);
 
       CreateTestConfigs();
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Remove the temporary directory and registered noise configuration files.
+    /// @brief Removes the temporary directory and registered noise configuration files.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
       std::filesystem::remove_all(testDir);
@@ -651,7 +860,7 @@ class LocalizationTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Write the fixture's configuration example files.
+    /// @brief Writes the fixture's configuration example files.
     ////////////////////////////////////////////////////////////
     void CreateTestConfigs() {
       std::filesystem::path localizationConfigPath = testDir / "test_localization_config.txt";
@@ -663,7 +872,7 @@ class LocalizationTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Write a test noise configuration and register its path for fixture cleanup.
+    /// @brief Writes a test noise configuration and registers its path for fixture cleanup.
     ///
     /// @param filename Fixture filename.
     /// @param contents Complete configuration text.
@@ -687,17 +896,8 @@ class LocalizationTest : public ::testing::Test {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for Localization class construction
-///
-/// This test checks the construction of Localization objects with
-/// different localization schemes. It tests:
-/// - Default constructor functionality
-/// - Parameterized constructor with valid schemes
-/// - Error handling for invalid schemes
-/// - Construction without exceptions for recognized schemes
-///
-/// The test checks that Localization objects can be as expected
-/// constructed with various localization strategies; schedules are not initialized here.
+/// @brief Built-in, default and empty schemes construct without initializing schedules; an unknown scheme throws
+/// std::invalid_argument.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationConstruction) {
   EXPECT_NO_THROW({ Localization localization; }) << "Default constructor should work";
@@ -718,16 +918,8 @@ TEST_F(LocalizationTest, LocalizationConstruction) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for Localization identifier construction
-///
-/// This test checks the ConstructLocalizationIdentifier function
-/// used for creating unique identifiers for localization schemes. It tests:
-/// - Identifier generation for valid schemes
-/// - Identifier uniqueness and consistency
-/// - Format validation of generated identifiers
-///
-/// The test checks that localization identifiers are as expected
-/// generated and can be used for file naming and tracking.
+/// @brief Identifiers carry each scheme's normalized boolean argument (none for CodeCapacity), differ between
+/// schemes, repeat for equal input, and map the empty scheme to CircuitLevel(0).
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationIdentifierConstruction) {
   std::string circuitLevelId = Localization::ConstructLocalizationIdentifier("CircuitLevel");
@@ -781,64 +973,36 @@ TEST_F(LocalizationTest, LocalizationIdentifierConstruction) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for Localization copy semantics
-///
-/// This test checks the copy constructor and copy assignment operator
-/// for Localization objects. It tests:
-/// - Copy constructor functionality
-/// - Copy assignment operator functionality
-/// - Base-object access after copy, move, and self-assignment
-///
-/// The test checks that Localization objects can be as expected
-/// copied and assigned. It does not mutate copies to test independent state ownership.
+/// @brief Copied, assigned, self-assigned, moved and move-assigned Localization objects hold the localization they
+/// were given, and a copy owns a base object separate from its source.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationCopySemantics) {
   Localization original("CircuitLevel");
+  const std::string originalIdentifier = original().GetLocalizationIdentifier();
   Localization copy(original);
-
-  EXPECT_NO_THROW({
-    auto& originalBase = original();
-    auto& copyBase = copy();
-    (void)originalBase;
-    (void)copyBase;
-  }) << "Both original and copy should be accessible";
+  EXPECT_EQ(copy().GetLocalizationIdentifier(), originalIdentifier);
+  EXPECT_NE(&copy(), &original()) << "A copy should own its own base object";
 
   Localization assigned("CodeCapacity");
   assigned = original;
+  EXPECT_EQ(assigned().GetLocalizationIdentifier(), originalIdentifier);
+  EXPECT_NE(&assigned(), &original()) << "An assigned copy should own its own base object";
 
-  EXPECT_NO_THROW({
-    auto& assignedBase = assigned();
-    (void)assignedBase;
-  }) << "Assigned object should be accessible";
-
-  EXPECT_NO_THROW({ original = original; }) << "Self-assignment should not throw";
+  Localization& selfAssigned = original;
+  original = selfAssigned;
+  EXPECT_EQ(original().GetLocalizationIdentifier(), originalIdentifier) << "Self-assignment should keep the object";
 
   Localization moved(std::move(original));
-  EXPECT_NO_THROW({
-    auto& movedBase = moved();
-    (void)movedBase;
-  }) << "Moved object should be accessible";
+  EXPECT_EQ(moved().GetLocalizationIdentifier(), originalIdentifier);
 
   Localization moveAssigned("Phenomenological");
   moveAssigned = std::move(copy);
-  EXPECT_NO_THROW({
-    auto& moveAssignedBase = moveAssigned();
-    (void)moveAssignedBase;
-  }) << "Move assigned object should be accessible";
+  EXPECT_EQ(moveAssigned().GetLocalizationIdentifier(), originalIdentifier);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for Localization operator access
-///
-/// This test checks the operator()() functions that provide access
-/// to the underlying LocalizationBase instance. It tests:
-/// - Non-const operator()() functionality
-/// - Const operator()() functionality
-/// - Error handling for uninitialized objects
-/// - Return type validation
-///
-/// The test checks that the Localization objects provide expected
-/// access to their underlying implementation.
+/// @brief Const and non-const operator() return the base object; both throw std::runtime_error on a
+/// default-constructed Localization.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationOperatorAccess) {
   Localization localization("CircuitLevel");
@@ -872,7 +1036,7 @@ TEST_F(LocalizationTest, LocalizationOperatorAccess) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify base-object access and distinct object addresses for built-in localizations.
+/// @brief Each built-in localization exposes its base object, and different localizations own different objects.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, BuiltInLocalizationsExposeDistinctBaseObjects) {
   Localization circuitLevel("CircuitLevel");
@@ -898,12 +1062,9 @@ TEST_F(LocalizationTest, BuiltInLocalizationsExposeDistinctBaseObjects) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for GateLevel parameter normalization and logical filtering rules
-///
-/// This test checks canonical argument normalization, rejection
-/// of malformed arguments, and the intended logical/encoded noise filtering:
-/// gate operations and explicit identities are noisy, while resets and
-/// measurements are ideal at both levels when SPAM is not enabled.
+/// @brief GateLevel arguments normalize to their canonical form and malformed ones are rejected; gates and explicit
+/// identities are noisy, while resets and measurements are ideal at both the logical and encoded levels when state
+/// preparation and measurement (SPAM) noise is not enabled.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, GateLevelNormalizationAndFiltering) {
   EXPECT_EQ(GateLevel::NormalizeArgumentFormat(""), "0")
@@ -1042,8 +1203,7 @@ TEST_F(LocalizationTest, GateLevelSPAMNormalizationAndFiltering) {
 ////////////////////////////////////////////////////////////
 /// @brief Encoded SPAM uses ordinary one-qubit strength and fixed reset/readout placement.
 ///
-/// Exact Pauli probabilities verify the outcome-flip rate in all three bases
-/// without stochastic measurement sampling or an extra measurement multiplier.
+/// Exact Pauli probabilities check the outcome-flip rate in all three measurement bases.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, GateLevelSPAMStrengthAndPlacement) {
   const CircuitLayout layout = {
@@ -1056,7 +1216,7 @@ TEST_F(LocalizationTest, GateLevelSPAMStrengthAndPlacement) {
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "SPAMPlacement"}}}};
   const double physicalMetricValue = 1e-3;
   for (const std::string physicalMetric : {"ChannelInfidelity(WRST)", "ChannelInfidelity(AVG)"}) {
-    for (const auto placement : {NoisePlacement::before, NoisePlacement::after}) {
+    for (const auto placement : {NoisePlacement::BEFORE, NoisePlacement::AFTER}) {
       Noise noise(
           "Depolarizing[GateLevel(1|10|SPAM)]",
           {physicalMetricValue, physicalMetricValue, 1},
@@ -1079,10 +1239,10 @@ TEST_F(LocalizationTest, GateLevelSPAMStrengthAndPlacement) {
         EXPECT_DOUBLE_EQ(multipliers[index], (operation == "CNOT") ? 1.0 : 0.1);
         NoisePlacement expectedPlacement = placement;
         if (SINGLE_QUBIT_RESET_PRIMITIVE_TO_PAULI_EIGENSTATE.contains(operation)) {
-          expectedPlacement = NoisePlacement::after;
+          expectedPlacement = NoisePlacement::AFTER;
           ++resetCount;
         } else if (SINGLE_QUBIT_MEASUREMENT_PRIMITIVE_TO_BASIS.contains(operation)) {
-          expectedPlacement = NoisePlacement::before;
+          expectedPlacement = NoisePlacement::BEFORE;
           ++measurementCount;
           const auto& channel = noise.GetChannel(channelIndex);
           const double channelInfidelity =
@@ -1094,7 +1254,7 @@ TEST_F(LocalizationTest, GateLevelSPAMStrengthAndPlacement) {
               flipProbability += probability;
             }
           }
-          EXPECT_NEAR(flipProbability, 1e-4, 1e-12) << operation << " " << physicalMetric;
+          EXPECT_NEAR(flipProbability, 1e-4, LOCALIZATION_TEST_EXACT_TOLERANCE) << operation << " " << physicalMetric;
         }
         EXPECT_EQ(noise.localization().GetEncodedLocalizedNoisePlacement(index), expectedPlacement) << operation;
       }
@@ -1274,7 +1434,7 @@ TEST_F(LocalizationTest, ApproximationTolerancePropagatesIntoLocalizedFaultSampl
         "Depolarizing[GateLevel]",
         std::make_tuple(0.1, 0.1, 1),
         DEFAULT_PHYSICAL_METRIC,
-        NoisePlacement::after,
+        NoisePlacement::AFTER,
         approximationTolerance);
     Encoding encoding("None");
     encoding().Initialize(circuitLayouts, initObs, noise, false, false);
@@ -1387,13 +1547,13 @@ TEST_F(LocalizationTest, PreparedOperationSamplingPreservesLocationDistributions
         ASSERT_EQ(data.operations.size(), probabilities.size());
         const double total = std::accumulate(data.probabilities.begin(), data.probabilities.end(), 0.0);
         for (std::size_t index = 0; index < data.operations.size(); ++index) {
-          EXPECT_NEAR(probabilities[index], data.probabilities[index] / total, 1e-12);
+          EXPECT_NEAR(probabilities[index], data.probabilities[index] / total, LOCALIZATION_TEST_EXACT_TOLERANCE);
           EXPECT_DOUBLE_EQ(
               data.importanceWeights.at(index),
               localization.operationWeights.at(channel).at(location.qubits.size()).at(lane).at(data.operations[index]));
           EXPECT_EQ(GetSerializedFaultOperationLabelTable().at(data.operationLabels.at(index)), data.operations[index]);
           const double observed = counts[site][data.operations[index]] / double(sampleCount);
-          EXPECT_NEAR(observed, probabilities[index], 0.025);
+          EXPECT_NEAR(observed, probabilities[index], LOCALIZATION_TEST_OPERATION_FREQUENCY_TOLERANCE);
         }
       }
       EXPECT_EQ(localization.samplingLocations.size(), schedule.size());
@@ -1511,7 +1671,8 @@ TEST_F(LocalizationTest, EventDistributionReuseMatchesIndependentLocationEvaluat
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify the sampling probe groups its quantized synthetic probabilities.
+/// @brief Locations with probability zero or one are counted apart, and the others are grouped by quantized
+/// probability lane, with equal lanes sharing a group.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, SamplingProbeGroupsQuantizedProbabilities) {
   const std::int64_t sharedLane = QuantizeDouble(0.2);
@@ -1535,7 +1696,8 @@ TEST_F(LocalizationTest, SamplingProbeGroupsQuantizedProbabilities) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify fixed count tables and samples match conditional bernoulli law.
+/// @brief Fixed-count sampling tables and samples follow the conditional Bernoulli law: the probability of a set of
+/// locations given the fault count.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, FixedCountTablesAndSamplesMatchConditionalBernoulliLaw) {
   const std::vector<std::tuple<std::vector<double>, std::size_t, std::size_t>> cases = {
@@ -1596,7 +1758,7 @@ TEST_F(LocalizationTest, FixedCountTablesAndSamplesMatchConditionalBernoulliLaw)
         enumeratedSelectionMass += subsetMass;
       }
     }
-    EXPECT_NEAR(tableLogMass, std::log(enumeratedSelectionMass), 1e-11);
+    EXPECT_NEAR(tableLogMass, std::log(enumeratedSelectionMass), LOCALIZATION_TEST_LOG_MASS_TOLERANCE);
 
     std::unordered_map<std::size_t, double> expectedProbabilities;
     double normalization = 0.0;
@@ -1630,7 +1792,7 @@ TEST_F(LocalizationTest, FixedCountTablesAndSamplesMatchConditionalBernoulliLaw)
 
     for (const auto& [subset, expectedProbability] : expectedProbabilities) {
       const double observedProbability = static_cast<double>(observedCounts[subset]) / trialCount;
-      EXPECT_NEAR(observedProbability, expectedProbability, 0.012)
+      EXPECT_NEAR(observedProbability, expectedProbability, LOCALIZATION_TEST_SUBSET_FREQUENCY_TOLERANCE)
           << "N=" << probabilities.size() << " k=" << selectedCount << " subset=" << subset;
     }
   }
@@ -1662,7 +1824,7 @@ TEST_F(LocalizationTest, UniformLocationSubsetsMatchExactLaw) {
     EXPECT_EQ(observed.size(), subsetCount);
     for (const auto& [mask, frequency] : observed) {
       EXPECT_EQ(std::popcount(mask), count);
-      EXPECT_NEAR(double(frequency) / trials, 1.0 / subsetCount, 0.01);
+      EXPECT_NEAR(double(frequency) / trials, 1.0 / subsetCount, LOCALIZATION_TEST_UNIFORM_SUBSET_FREQUENCY_TOLERANCE);
     }
   }
   TestLocalizationInspectableGateLevel sparse;
@@ -1677,7 +1839,8 @@ TEST_F(LocalizationTest, UniformLocationSubsetsMatchExactLaw) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify fixed count sampling handles deterministic endpoints.
+/// @brief Fixed-count sampling always selects locations with probability one, never selects those with probability
+/// zero, and rejects counts the deterministic locations make impossible.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, FixedCountSamplingHandlesDeterministicEndpoints) {
   TestLocalizationInspectableGateLevel localization;
@@ -1699,7 +1862,8 @@ TEST_F(LocalizationTest, FixedCountSamplingHandlesDeterministicEndpoints) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify fixed count sampling extends and copies state independently.
+/// @brief Preparing a deeper fault count keeps the tables already built, and a copied localization extends its own
+/// tables without changing the original.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, FixedCountSamplingExtendsAndCopiesStateIndependently) {
   TestLocalizationInspectableGateLevel localization;
@@ -1724,7 +1888,8 @@ TEST_F(LocalizationTest, FixedCountSamplingExtendsAndCopiesStateIndependently) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify fixed count sampling cache round trips and rejects corruption.
+/// @brief A saved fixed-count sampling cache loads back with the same tables, a truncated cache is rejected and then
+/// rewritten, and no cache is written when it is not needed.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, FixedCountSamplingCacheRoundTripsAndRejectsCorruption) {
   const std::filesystem::path cacheFile = testDir / "Tables_test.bin";
@@ -1762,7 +1927,7 @@ TEST_F(LocalizationTest, FixedCountSamplingCacheRoundTripsAndRejectsCorruption) 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify fault distribution uses resolved location probabilities.
+/// @brief The fault-count distribution is built from the location probabilities resolved for each physical metric.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, FaultDistributionUsesResolvedLocationProbabilities) {
   const std::string noiseFile = CreateNoiseFile(
@@ -1809,7 +1974,8 @@ TEST_F(LocalizationTest, FaultDistributionUsesResolvedLocationProbabilities) {
     ASSERT_EQ(distribution.size(), expected.size()) << physicalMetric;
     for (const auto& [faultCount, probability] : distribution) {
       ASSERT_TRUE(expected.contains(faultCount)) << physicalMetric;
-      EXPECT_NEAR(probability, expected.at(faultCount), 1e-12) << physicalMetric << " fault count " << faultCount;
+      EXPECT_NEAR(probability, expected.at(faultCount), LOCALIZATION_TEST_EXACT_TOLERANCE)
+          << physicalMetric << " fault count " << faultCount;
     }
   }
 }
@@ -1832,7 +1998,7 @@ TEST_F(LocalizationTest, EqualLocationProbabilitiesMatchBinomialDistribution) {
       TestLocalizationCollectPerLocationFaultProbabilities(noise.localization(), noise, 1e-3);
   ASSERT_EQ(faultProbabilities.size(), 4u);
   for (const double probability : faultProbabilities) {
-    ASSERT_NEAR(probability, faultProbabilities[0], 1e-12);
+    ASSERT_NEAR(probability, faultProbabilities[0], LOCALIZATION_TEST_EXACT_TOLERANCE);
   }
 
   const double faultProbability = faultProbabilities[0];
@@ -1847,12 +2013,14 @@ TEST_F(LocalizationTest, EqualLocationProbabilitiesMatchBinomialDistribution) {
   ASSERT_EQ(distribution.size(), expected.size());
   for (const auto& [faultCount, probability] : distribution) {
     ASSERT_TRUE(expected.contains(faultCount));
-    EXPECT_NEAR(probability, expected.at(faultCount), 1e-12) << "fault count " << faultCount;
+    EXPECT_NEAR(probability, expected.at(faultCount), LOCALIZATION_TEST_EXACT_TOLERANCE)
+        << "fault count " << faultCount;
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify noise placement partitions sites without changing localization data.
+/// @brief Noise placement before or after operations changes only which sites carry noise, not the localized
+/// probabilities or sampled faults of the shared sites.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, NoisePlacementPartitionsSitesWithoutChangingLocalizationData) {
   const CircuitLayout layout = {
@@ -1865,6 +2033,7 @@ TEST_F(LocalizationTest, NoisePlacementPartitionsSitesWithoutChangingLocalizatio
       {PauliEigenstate{}, {{PauliOperator{false, {{{0}, 'Z'}}}, "MixedPlacementCircuit"}}}};
 
   ////////////////////////////////////////////////////////////
+  /// @struct PlacementSnapshot
   /// @brief Localized schedule, probabilities, and sampled faults captured for a placement comparison.
   ////////////////////////////////////////////////////////////
   struct PlacementSnapshot {
@@ -1922,16 +2091,16 @@ TEST_F(LocalizationTest, NoisePlacementPartitionsSitesWithoutChangingLocalizatio
       const auto& [location, channelIndex] = snapshot.schedule[siteIndex];
       (void)(channelIndex);
       if (SINGLE_QUBIT_RESET_PRIMITIVE_TO_PAULI_EIGENSTATE.contains(location.operationType)) {
-        EXPECT_EQ(resolvedPlacement, NoisePlacement::after);
+        EXPECT_EQ(resolvedPlacement, NoisePlacement::AFTER);
       } else if (SINGLE_QUBIT_MEASUREMENT_PRIMITIVE_TO_BASIS.contains(location.operationType)) {
-        EXPECT_EQ(resolvedPlacement, NoisePlacement::before);
+        EXPECT_EQ(resolvedPlacement, NoisePlacement::BEFORE);
       } else {
         EXPECT_EQ(resolvedPlacement, configuredPlacement);
       }
 
       const auto& [preIdeal, postIdeal] = noise.localization().GetEncodedLocalizedScheduleIndices(location.cycleIndex);
-      const auto& expectedSlot = ((resolvedPlacement == NoisePlacement::before) ? preIdeal : postIdeal);
-      const auto& otherSlot = ((resolvedPlacement == NoisePlacement::before) ? postIdeal : preIdeal);
+      const auto& expectedSlot = ((resolvedPlacement == NoisePlacement::BEFORE) ? preIdeal : postIdeal);
+      const auto& otherSlot = ((resolvedPlacement == NoisePlacement::BEFORE) ? postIdeal : preIdeal);
       EXPECT_NE(std::find(expectedSlot.begin(), expectedSlot.end(), siteIndex), expectedSlot.end());
       EXPECT_EQ(std::find(otherSlot.begin(), otherSlot.end(), siteIndex), otherSlot.end());
     }
@@ -1940,8 +2109,8 @@ TEST_F(LocalizationTest, NoisePlacementPartitionsSitesWithoutChangingLocalizatio
     return snapshot;
   };
 
-  const PlacementSnapshot before = BuildSnapshot(NoisePlacement::before);
-  const PlacementSnapshot after = BuildSnapshot(NoisePlacement::after);
+  const PlacementSnapshot before = BuildSnapshot(NoisePlacement::BEFORE);
+  const PlacementSnapshot after = BuildSnapshot(NoisePlacement::AFTER);
   ASSERT_EQ(before.schedule.size(), after.schedule.size());
   EXPECT_EQ(before.multipliers, after.multipliers);
   ASSERT_EQ(before.distribution.size(), after.distribution.size());
@@ -1953,7 +2122,7 @@ TEST_F(LocalizationTest, NoisePlacementPartitionsSitesWithoutChangingLocalizatio
   }
   for (std::size_t index = 0; index < before.distribution.size(); ++index) {
     EXPECT_EQ(before.distribution[index].first, after.distribution[index].first);
-    EXPECT_NEAR(before.distribution[index].second, after.distribution[index].second, 1e-12);
+    EXPECT_NEAR(before.distribution[index].second, after.distribution[index].second, LOCALIZATION_TEST_EXACT_TOLERANCE);
   }
 
   const auto AssertSampleMatchesPlacement = [](const PlacementSnapshot& snapshot) {
@@ -1961,12 +2130,12 @@ TEST_F(LocalizationTest, NoisePlacementPartitionsSitesWithoutChangingLocalizatio
     for (const auto& [cycleIndex, cycleFaults] : snapshot.sampledFaults) {
       for (const auto siteIndex : cycleFaults.first.first) {
         EXPECT_EQ(snapshot.schedule[siteIndex].first.cycleIndex, cycleIndex);
-        EXPECT_EQ(snapshot.placements[siteIndex], NoisePlacement::before);
+        EXPECT_EQ(snapshot.placements[siteIndex], NoisePlacement::BEFORE);
         ++sampledSiteCount;
       }
       for (const auto siteIndex : cycleFaults.second.first) {
         EXPECT_EQ(snapshot.schedule[siteIndex].first.cycleIndex, cycleIndex);
-        EXPECT_EQ(snapshot.placements[siteIndex], NoisePlacement::after);
+        EXPECT_EQ(snapshot.placements[siteIndex], NoisePlacement::AFTER);
         ++sampledSiteCount;
       }
     }
@@ -1977,7 +2146,8 @@ TEST_F(LocalizationTest, NoisePlacementPartitionsSitesWithoutChangingLocalizatio
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify mixed arity fault distribution uses independent probabilities.
+/// @brief With one- and two-qubit channels, the fault-count distribution treats the two locations as independent
+/// with their own probabilities.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, MixedArityFaultDistributionUsesIndependentProbabilities) {
   const CircuitLayout layout = {{{"H", {{0}}}, {"CNOT", {{1}, {2}}}}};
@@ -2008,12 +2178,14 @@ TEST_F(LocalizationTest, MixedArityFaultDistributionUsesIndependentProbabilities
   ASSERT_EQ(distribution.size(), expected.size());
   for (const auto& [faultCount, probability] : distribution) {
     ASSERT_TRUE(expected.contains(faultCount));
-    EXPECT_NEAR(probability, expected.at(faultCount), 1e-12) << "fault count " << faultCount;
+    EXPECT_NEAR(probability, expected.at(faultCount), LOCALIZATION_TEST_EXACT_TOLERANCE)
+        << "fault count " << faultCount;
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify mixed arity fixed count sampling uses conditional odds.
+/// @brief With one- and two-qubit channels, one-fault sampling picks each location with frequency matching its
+/// normalized odds p / (1 - p).
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, MixedArityFixedCountSamplingUsesConditionalOdds) {
   const CircuitLayout layout = {{{"H", {{0}}}, {"CNOT", {{1}, {2}}}}};
@@ -2048,7 +2220,10 @@ TEST_F(LocalizationTest, MixedArityFixedCountSamplingUsesConditionalOdds) {
     }
   }
 
-  EXPECT_NEAR(static_cast<double>(firstLocationSelections) / trialCount, expectedFirstProbability, 0.015);
+  EXPECT_NEAR(
+      static_cast<double>(firstLocationSelections) / trialCount,
+      expectedFirstProbability,
+      LOCALIZATION_TEST_LOCATION_FREQUENCY_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -2152,11 +2327,11 @@ TEST_F(LocalizationTest, NoneRandomCircuitStrengthLocalizedFaultProbabilitiesAre
          TWO_QUBIT_OPERATIONS.contains(circuitLocation.operationType));
     if (usesDedicatedTwoQubitChannel) {
       strengthenedProbabilities.push_back(gateLevelStrengthProbabilities[index]);
-      EXPECT_NEAR(gateLevelStrengthWeights[index], 1.0, 1e-12)
+      EXPECT_NEAR(gateLevelStrengthWeights[index], 1.0, LOCALIZATION_TEST_EXACT_TOLERANCE)
           << "Dedicated two-qubit locations should carry the maximum physical-metric multiplier";
     } else if (circuitLocation.qubits.size() == 1) {
       singleQubitBaselineProbabilities.push_back(gateLevelStrengthProbabilities[index]);
-      EXPECT_NEAR(gateLevelStrengthWeights[index], 0.1, 1e-12)
+      EXPECT_NEAR(gateLevelStrengthWeights[index], 0.1, LOCALIZATION_TEST_EXACT_TOLERANCE)
           << "Single-qubit locations should carry the max-normalized physical-metric multiplier";
     }
   }
@@ -2175,15 +2350,8 @@ TEST_F(LocalizationTest, NoneRandomCircuitStrengthLocalizedFaultProbabilitiesAre
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for Localization error handling
-///
-/// This test checks the error handling capabilities of the
-/// Localization class. It tests:
-/// - Error handling for invalid localization schemes
-/// - Error handling for malformed input strings
-/// - Error handling for uninitialized objects
-///
-/// Checks exception types without inspecting their messages.
+/// @brief Unknown and malformed schemes throw std::invalid_argument, the empty scheme is accepted, and accessing a
+/// default-constructed Localization throws std::runtime_error; messages are not inspected.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationErrorHandling) {
   EXPECT_THROW(
@@ -2211,7 +2379,8 @@ TEST_F(LocalizationTest, LocalizationErrorHandling) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check long and invalid names, whitespace trimming, and case-sensitive identifiers.
+/// @brief Very long names and names with special characters are rejected, surrounding whitespace is trimmed, and
+/// identifiers are case-sensitive.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationEdgeCases) {
   std::string longScheme = "CircuitLevel" + std::string(1000, 'X');
@@ -2236,7 +2405,7 @@ TEST_F(LocalizationTest, LocalizationEdgeCases) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test LocalizationFile logical and physical rule parsing.
+/// @brief LocalizationFile reads its logical selectors and physical rules into the configured channels and flags.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationFileParsesLogicalAndPhysicalRules) {
   const std::string noiseFile = CreateNoiseFile(
@@ -2270,7 +2439,7 @@ TEST_F(LocalizationTest, LocalizationFileParsesLogicalAndPhysicalRules) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test LocalizationFile channel assignment and omitted-gate behavior.
+/// @brief LocalizationFile assigns the configured channel and absolute infidelity to a measurement location.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationFileAssignsExpectedChannelMetadata) {
   const std::string noiseFile = CreateNoiseFile(
@@ -2359,7 +2528,7 @@ TEST_F(LocalizationTest, BuiltInLocalizationsRequireExactlyOneChannel) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test LocalizationFile two-qubit toggle behavior.
+/// @brief LocalizationFile applies two-qubit channels to two-qubit gates only when useTwoQubitChannels is true.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationFileRespectsTwoQubitChannelToggle) {
   const std::string oneQubitFile = CreateNoiseFile(
@@ -2411,7 +2580,7 @@ TEST_F(LocalizationTest, LocalizationFileRespectsTwoQubitChannelToggle) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test LocalizationFile sampling tracks refreshed fault probabilities after noise updates.
+/// @brief LocalizationFile sampling follows the refreshed fault probabilities after noise-parameter updates.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationFileSamplingRefreshesWithNoiseParameter) {
   const std::string noiseFile = CreateNoiseFile(
@@ -2481,13 +2650,13 @@ TEST_F(LocalizationTest, LocalizationFileSamplingRefreshesWithNoiseParameter) {
   const double expectedLow = ExpectedSelectionProbability(lowNoise);
   const double expectedHigh = ExpectedSelectionProbability(highNoise);
 
-  EXPECT_NEAR(empiricalLow, expectedLow, 0.05);
-  EXPECT_NEAR(empiricalHigh, expectedHigh, 0.05);
-  EXPECT_GT(std::abs(expectedHigh - expectedLow), 1e-6);
+  EXPECT_NEAR(empiricalLow, expectedLow, LOCALIZATION_TEST_SAMPLED_RATE_TOLERANCE);
+  EXPECT_NEAR(empiricalHigh, expectedHigh, LOCALIZATION_TEST_SAMPLED_RATE_TOLERANCE);
+  EXPECT_GT(std::abs(expectedHigh - expectedLow), LOCALIZATION_TEST_DISTINCT_VALUE_THRESHOLD);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test sampled fault metadata preserves channel and configured infidelity alignment.
+/// @brief Sampled fault metadata keeps each location aligned with its channel and configured infidelity.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationFileSampledMetadataAlignment) {
   const std::string noiseFile = CreateNoiseFile(
@@ -2553,7 +2722,7 @@ TEST_F(LocalizationTest, LocalizationFileSampledMetadataAlignment) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test LocalizationFile rejects malformed logical-noise selectors.
+/// @brief LocalizationFile rejects malformed logical-noise selectors.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationFileRejectsMalformedLogicalNoiseSelectors) {
   const std::string invalidTypeFile = CreateNoiseFile(
@@ -2620,7 +2789,53 @@ TEST_F(LocalizationTest, LocalizationFileRejectsMalformedLogicalNoiseSelectors) 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test LocalizationFile rejects duplicate and invalid physical rules.
+/// @brief LocalizationFile rejects non-boolean top-level flags with its own message.
+////////////////////////////////////////////////////////////
+TEST_F(LocalizationTest, LocalizationFileRejectsNonBooleanFlags) {
+  const std::string twoQubitFlagFile = CreateNoiseFile(
+      "test_localization_file_string_two_qubit_flag.json",
+      R"json({
+  "useTwoQubitChannels": "yes",
+  "relativePhysicalMetricValues": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing", "channelInfidelity": 0.5 }
+  ]
+})json");
+  const std::string relativeFlagFile = CreateNoiseFile(
+      "test_localization_file_numeric_relative_flag.json",
+      R"json({
+  "useTwoQubitChannels": false,
+  "relativePhysicalMetricValues": 1,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "H", "channel": "Depolarizing", "channelInfidelity": 0.5 }
+  ]
+})json");
+
+  for (const auto& [file, flag] : std::vector<std::pair<std::string, std::string>>{
+           {twoQubitFlagFile, "useTwoQubitChannels"}, {relativeFlagFile, "relativePhysicalMetricValues"}}) {
+    SCOPED_TRACE(flag);
+    try {
+      Localization localization("LocalizationFile(" + file + ")");
+      (void)(localization);
+      FAIL() << "Expected a non-boolean " << flag << " to be rejected";
+    } catch (const std::invalid_argument& error) {
+      EXPECT_NE(std::string(error.what()).find(flag + " must be a boolean"), std::string::npos) << error.what();
+    }
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief LocalizationFile rejects duplicate and invalid physical rules.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizationFileRejectsInvalidPhysicalRules) {
   const std::string duplicateGateFile = CreateNoiseFile(
@@ -2698,11 +2913,13 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualHeterogeneousSameGlo
   noise.localization().Initialize(encoding, noise);
 
   const double p = 1e-3;
-  EXPECT_TRUE(noise.localization().CheckLocalizedSamplingDistributionEquality(noise, p, p, 1e-12));
+  EXPECT_TRUE(
+      noise.localization().CheckLocalizedSamplingDistributionEquality(noise, p, p, LOCALIZATION_TEST_EXACT_TOLERANCE));
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Mismatched global scales break equivalence even when a default single-channel check could agree.
+/// @brief Different global scales fail the equality check for a file localization mixing a bit-flip and an
+/// amplitude-damping channel.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, LocalizedChannelSamplingModelsRejectDifferentHeterogeneousParameters) {
   const std::string noiseFile = CreateNoiseFile(
@@ -2731,7 +2948,8 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsRejectDifferentHeterogene
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(encoding, noise);
 
-  EXPECT_FALSE(noise.localization().CheckLocalizedSamplingDistributionEquality(noise, 1e-3, 1e-2, 1e-12));
+  EXPECT_FALSE(noise.localization().CheckLocalizedSamplingDistributionEquality(
+      noise, 1e-3, 1e-2, LOCALIZATION_TEST_EXACT_TOLERANCE));
 }
 
 ////////////////////////////////////////////////////////////
@@ -2764,7 +2982,8 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsRejectNonproportionalFaul
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(encoding, noise);
 
-  EXPECT_FALSE(noise.localization().CheckLocalizedSamplingDistributionEquality(noise, 1e-3, 1e-2, 1e-12));
+  EXPECT_FALSE(noise.localization().CheckLocalizedSamplingDistributionEquality(
+      noise, 1e-3, 1e-2, LOCALIZATION_TEST_EXACT_TOLERANCE));
 }
 
 ////////////////////////////////////////////////////////////
@@ -2797,7 +3016,8 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsAcceptCommonFaultOddsRati
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(encoding, noise);
 
-  EXPECT_TRUE(noise.localization().CheckLocalizedSamplingDistributionEquality(noise, 1e-3, 1e-2, 1e-12));
+  EXPECT_TRUE(noise.localization().CheckLocalizedSamplingDistributionEquality(
+      noise, 1e-3, 1e-2, LOCALIZATION_TEST_EXACT_TOLERANCE));
 }
 
 ////////////////////////////////////////////////////////////
@@ -2830,11 +3050,12 @@ TEST_F(LocalizationTest, LocalizedChannelSamplingModelsEqualMixedAritySameParame
   encoding().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(encoding, noise);
 
-  EXPECT_TRUE(noise.localization().CheckLocalizedSamplingDistributionEquality(noise, 1e-3, 1e-3, 1e-12));
+  EXPECT_TRUE(noise.localization().CheckLocalizedSamplingDistributionEquality(
+      noise, 1e-3, 1e-3, LOCALIZATION_TEST_EXACT_TOLERANCE));
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief The supported composed-Pauli example retains every k=5 class, including the former cutoff tail.
+/// @brief The supported composed-Pauli example retains every k=5 class, including the low-probability tail.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, ImportEnvelopePreservesComposedPauliTargetLaw) {
   Noise noise(
@@ -2849,16 +3070,16 @@ TEST_F(LocalizationTest, ImportEnvelopePreservesComposedPauliTargetLaw) {
   encoding().Initialize(layouts, observables, noise, false, false);
   auto& localization = noise.localization();
   localization.Initialize(encoding, noise);
-  const auto references = localization.CalculateNoiseParameters("ImportPauli", noise, encoding, 0.85);
+  const auto references = localization.CalculateNoiseParameters(noise, encoding, 0.85);
   ASSERT_EQ(references.size(), 1U);
   const double reference = references.front();
   const double target = 0.001;
   auto& channel = noise.GetChannel(0)();
-  const auto distribution = [&](double value) {
+  const auto Distribution = [&](double value) {
     return channel.GetSamplingDistribution(channel.ResolveChannelInfidelity(value, 1, noise.GetPhysicalMetric()), 1);
   };
-  const auto pr = distribution(reference);
-  const auto pt = distribution(target);
+  const auto pr = Distribution(reference);
+  const auto pt = Distribution(target);
   const auto& labels = GetSerializedFaultOperationLabelIndexMap();
   for (std::size_t k : {0U, 1U, 5U, 1000U}) {
     double maximumFaultRatio = -std::numeric_limits<double>::infinity();
@@ -2866,8 +3087,11 @@ TEST_F(LocalizationTest, ImportEnvelopePreservesComposedPauliTargetLaw) {
       maximumFaultRatio = std::max(maximumFaultRatio, std::log(pt.at(label) / pr.at(label)));
     }
     const double expected = (1000 - k) * std::log(pt.at("I") / pr.at("I")) + k * maximumFaultRatio;
-    EXPECT_NEAR(localization.GetImportLogEnvelope(noise, reference, target, k), expected, 1e-9);
-    EXPECT_NEAR(localization.GetImportLogEnvelope(noise, target, target, k), 0.0, 1e-12);
+    EXPECT_NEAR(
+        localization.GetImportLogEnvelope(noise, reference, target, k),
+        expected,
+        LOCALIZATION_TEST_ENVELOPE_EXPECTATION_TOLERANCE);
+    EXPECT_NEAR(localization.GetImportLogEnvelope(noise, target, target, k), 0.0, LOCALIZATION_TEST_EXACT_TOLERANCE);
   }
   const double bound = localization.GetImportLogEnvelope(noise, reference, target, 5);
   double retainedMass = 0.0;
@@ -2879,7 +3103,7 @@ TEST_F(LocalizationTest, ImportEnvelopePreservesComposedPauliTargetLaw) {
       const std::size_t z = 5 - x - y;
       const double multiplicity =
           std::tgamma(6.0) / (std::tgamma(x + 1.0) * std::tgamma(y + 1.0) * std::tgamma(z + 1.0));
-      const auto mass = [&](const auto& p) {
+      const auto Mass = [&](const auto& p) {
         return multiplicity * std::pow(p.at("X") / (1.0 - p.at("I")), x) * std::pow(p.at("Y") / (1.0 - p.at("I")), y) *
             std::pow(p.at("Z") / (1.0 - p.at("I")), z);
       };
@@ -2892,30 +3116,31 @@ TEST_F(LocalizationTest, ImportEnvelopePreservesComposedPauliTargetLaw) {
       trial.SetFaultConfiguration(configuration);
       const double ratio = localization.GetEventLogProbability(noise, target, trial) -
           localization.GetEventLogProbability(noise, reference, trial);
-      EXPECT_LE(ratio, bound + 1e-10);
-      const double retained = mass(pr) * std::exp(ratio - bound);
+      EXPECT_LE(ratio, bound + LOCALIZATION_TEST_ENVELOPE_TOLERANCE);
+      const double retained = Mass(pr) * std::exp(ratio - bound);
       retainedMass += retained;
-      targetMass += mass(pt);
+      targetMass += Mass(pt);
       acceptedFailure += retained * ((x + y) % 2);
-      targetFailure += mass(pt) * ((x + y) % 2);
+      targetFailure += Mass(pt) * ((x + y) % 2);
       if (x == 5) {
-        EXPECT_NEAR(mass(pt), 0.00408784635264452, 1e-10);
-        EXPECT_NEAR(ratio, bound, 1e-10);
+        EXPECT_NEAR(Mass(pt), 0.00408784635264452, LOCALIZATION_TEST_ENVELOPE_TOLERANCE);
+        EXPECT_NEAR(ratio, bound, LOCALIZATION_TEST_ENVELOPE_TOLERANCE);
       }
     }
   }
-  EXPECT_NEAR(targetMass, 1.0, 1e-12);
+  EXPECT_NEAR(targetMass, 1.0, LOCALIZATION_TEST_EXACT_TOLERANCE);
   double maximumConditionalRatio = 0.0;
   for (const auto& label : {"X", "Y", "Z"}) {
     maximumConditionalRatio =
         std::max(maximumConditionalRatio, (pt.at(label) / (1.0 - pt.at("I"))) / (pr.at(label) / (1.0 - pr.at("I"))));
   }
-  EXPECT_NEAR(retainedMass, std::pow(maximumConditionalRatio, -5.0), 1e-9);
-  EXPECT_NEAR(acceptedFailure / retainedMass, targetFailure, 1e-12);
+  EXPECT_NEAR(retainedMass, std::pow(maximumConditionalRatio, -5.0), LOCALIZATION_TEST_ENVELOPE_EXPECTATION_TOLERANCE);
+  EXPECT_NEAR(acceptedFailure / retainedMass, targetFailure, LOCALIZATION_TEST_EXACT_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Target c/p weights reproduce enumeration for the supported heterogeneous coherent/Pauli circuit.
+/// @brief Target weights (quasi-probability coefficient over sampling probability) reproduce enumeration for the
+/// supported heterogeneous coherent/Pauli circuit.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, ImportedMixedChannelWeightsMatchTargetEnumeration) {
   const auto filename = WriteTestNoiseConfigFile("import_mixed_weights.json", R"json({
@@ -2934,7 +3159,7 @@ TEST_F(LocalizationTest, ImportedMixedChannelWeightsMatchTargetEnumeration) {
   encoding().Initialize(layouts, observables, noise, false, false);
   auto& localization = noise.localization();
   localization.Initialize(encoding, noise);
-  const auto references = localization.CalculateNoiseParameters("ImportMixed", noise, encoding, 0.85);
+  const auto references = localization.CalculateNoiseParameters(noise, encoding, 0.85);
   ASSERT_EQ(references.size(), 1U);
   const double reference = references.front();
   localization.UpdateNoiseParameter(reference, 1);
@@ -2958,8 +3183,10 @@ TEST_F(LocalizationTest, ImportedMixedChannelWeightsMatchTargetEnumeration) {
         }
       }
     }
-    EXPECT_NEAR(localization.GetTrialWeightDenormalizationFactor(noise, target, 1), maximum, 1e-12);
-    EXPECT_FALSE(localization.CheckLocalizedNormalizedWeightEquality(noise, reference, target, 1e-12));
+    EXPECT_NEAR(
+        localization.GetTrialWeightDenormalizationFactor(noise, target, 1), maximum, LOCALIZATION_TEST_EXACT_TOLERANCE);
+    EXPECT_FALSE(localization.CheckLocalizedNormalizedWeightEquality(
+        noise, reference, target, LOCALIZATION_TEST_EXACT_TOLERANCE));
     const double pk = (1 - probabilities[0].at("I")) * probabilities[1].at("I") +
         (1 - probabilities[1].at("I")) * probabilities[0].at("I");
     double numerator = 0.0;
@@ -2978,7 +3205,7 @@ TEST_F(LocalizationTest, ImportedMixedChannelWeightsMatchTargetEnumeration) {
         configuration[i].second = {{i}, {labels.at(label)}};
         trial.SetFaultConfiguration(configuration);
         const double weight = localization.GetNormalizedTrialWeight(noise, target, trial);
-        EXPECT_NEAR(weight * maximum, coefficients[i].at(label) / p, 1e-12);
+        EXPECT_NEAR(weight * maximum, coefficients[i].at(label) / p, LOCALIZATION_TEST_EXACT_TOLERANCE);
         const double mass = p * probabilities[1 - i].at("I") / pk;
         const double expectation = 0.5 * (1.0 + GetStabilizerChannelPTMs(1).at(label)(1, 1));
         numerator += mass * weight * expectation;
@@ -2997,7 +3224,6 @@ TEST_F(LocalizationTest, ImportedMixedChannelWeightsMatchTargetEnumeration) {
     stream.seekg(0);
     std::vector<TrialData> restored;
     ASSERT_TRUE(ReadCompressedTrialDataBatch(stream, restored));
-    std::vector<double> referenceWeights;
     std::vector<double> expectations;
     std::vector<double> referenceLogs;
     std::vector<double> targetLogs;
@@ -3007,13 +3233,11 @@ TEST_F(LocalizationTest, ImportedMixedChannelWeightsMatchTargetEnumeration) {
       std::vector<TrialData> batch = {restoredTrial};
       AppendImportTrialBatch(
           batch,
-          true,
           2,
           {reference, target},
           reference,
           localization,
           noise,
-          referenceWeights,
           expectations,
           accepted,
           referenceLogs,
@@ -3024,9 +3248,11 @@ TEST_F(LocalizationTest, ImportedMixedChannelWeightsMatchTargetEnumeration) {
     ASSERT_EQ(targetWeights.size(), 2 * savedTrials.size());
     for (std::size_t row = 0; row < savedTrials.size(); ++row) {
       EXPECT_DOUBLE_EQ(expectations[row], savedTrials[row].trialExpectation);
-      EXPECT_NEAR(targetWeights[2 * row], savedTrials[row].trialWeight, 1e-12);
+      EXPECT_NEAR(targetWeights[2 * row], savedTrials[row].trialWeight, LOCALIZATION_TEST_EXACT_TOLERANCE);
       EXPECT_NEAR(
-          targetWeights[2 * row + 1], localization.GetNormalizedTrialWeight(noise, target, savedTrials[row]), 1e-12);
+          targetWeights[2 * row + 1],
+          localization.GetNormalizedTrialWeight(noise, target, savedTrials[row]),
+          LOCALIZATION_TEST_EXACT_TOLERANCE);
     }
     std::vector<RejectedTrialData> rejected = {{savedTrials.front().trialFaultConfiguration.front(), 0}};
     AppendImportRejectedConfigurationBatch(
@@ -3036,7 +3262,6 @@ TEST_F(LocalizationTest, ImportedMixedChannelWeightsMatchTargetEnumeration) {
         reference,
         localization,
         noise,
-        referenceWeights,
         expectations,
         accepted,
         referenceLogs,
@@ -3045,17 +3270,18 @@ TEST_F(LocalizationTest, ImportedMixedChannelWeightsMatchTargetEnumeration) {
     EXPECT_EQ(accepted.back(), 0);
     EXPECT_DOUBLE_EQ(targetWeights[targetWeights.size() - 1], 0.0);
     EXPECT_DOUBLE_EQ(targetWeights[targetWeights.size() - 2], 0.0);
-    EXPECT_NEAR(numerator * maximum, expected, 1e-12);
-    EXPECT_NEAR(numerator / denominator, expected, 1e-12);
-    EXPECT_GT(std::abs(oldNumerator / oldDenominator - expected), 1e-6);
+    EXPECT_NEAR(numerator * maximum, expected, LOCALIZATION_TEST_EXACT_TOLERANCE);
+    EXPECT_NEAR(numerator / denominator, expected, LOCALIZATION_TEST_EXACT_TOLERANCE);
+    EXPECT_GT(std::abs(oldNumerator / oldDenominator - expected), LOCALIZATION_TEST_DISTINCT_VALUE_THRESHOLD);
     EXPECT_DOUBLE_EQ(std::get<0>(localization.GetNoiseParameter()), reference);
   }
-  EXPECT_TRUE(localization.CheckLocalizedNormalizedWeightEquality(noise, reference, reference, 1e-12));
+  EXPECT_TRUE(localization.CheckLocalizedNormalizedWeightEquality(
+      noise, reference, reference, LOCALIZATION_TEST_EXACT_TOLERANCE));
   for (std::size_t k : {0U, 1U, 2U}) {
     EXPECT_NEAR(
         localization.GetTrialWeightDenormalizationFactor(noise, reference, k),
         localization.GetTrialWeightDenormalizationFactor(k),
-        1e-12);
+        LOCALIZATION_TEST_EXACT_TOLERANCE);
   }
 }
 
@@ -3074,17 +3300,16 @@ TEST_F(LocalizationTest, ApproximateDampingReusesOneReferenceAcrossWeakNoiseTarg
         {"Native"},
         "StabilizerState",
         true,
-        NoisePlacement::after,
+        NoisePlacement::AFTER,
         0.1);
     const auto& localization = circuit().noise.localization();
-    const auto references = localization.CalculateNoiseParameters(
-        circuit().GetCircuitIdentifier(true), circuit().noise, circuit().encoding, 0.85);
+    const auto references = localization.CalculateNoiseParameters(circuit().noise, circuit().encoding, 0.85);
     ASSERT_EQ(references.size(), 1U);
     const double reference = references.front();
     const auto [lower, upper] = localization.GetCoveredRange(reference);
-    EXPECT_LE(lower, 1e-9);
-    EXPECT_GE(upper, 1e-2);
-    const auto faultMass = [&](double parameter) {
+    EXPECT_LE(lower, LOCALIZATION_TEST_COVERED_LOWER_BOUND);
+    EXPECT_GE(upper, LOCALIZATION_TEST_COVERED_UPPER_BOUND);
+    const auto FaultMass = [&](double parameter) {
       for (const auto& [count, probability] : localization.CalculateFaultDistribution(circuit().noise, parameter)) {
         if (count == 2) {
           return probability;
@@ -3092,29 +3317,25 @@ TEST_F(LocalizationTest, ApproximateDampingReusesOneReferenceAcrossWeakNoiseTarg
       }
       return 0.0;
     };
-    const double referenceMass = faultMass(reference);
+    const double referenceMass = FaultMass(reference);
     ASSERT_GT(referenceMass, 0.0);
     for (double target : {1e-9, 1.0193734859388716e-9, 1.7782794100388792e-9, 5.1e-6, 1e-5, 2e-5, 1e-3, 1e-2}) {
       SCOPED_TRACE(target);
-      const double targetMass = faultMass(target);
+      const double targetMass = FaultMass(target);
       ASSERT_GT(targetMass, 0.0);
       const double conditionalLogEnvelope = localization.GetImportLogEnvelope(circuit().noise, reference, target, 2) +
           std::log(referenceMass) - std::log(targetMass);
-      EXPECT_GE(std::exp(-conditionalLogEnvelope), 0.85 - 1e-8);
+      EXPECT_GE(
+          std::exp(-conditionalLogEnvelope),
+          LOCALIZATION_TEST_MINIMUM_ACCEPTANCE - LOCALIZATION_TEST_ACCEPTANCE_ROUNDING_TOLERANCE);
     }
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief A difficult random unitary retains a valid finite target cover with bounded reference count.
+/// @brief A random unitary retains a valid finite target cover with bounded reference count.
 ////////////////////////////////////////////////////////////
 TEST_F(LocalizationTest, RandomUnitaryReferencePlanningCoversRequestedTargets) {
-  const auto seedDirectory = RESOURCES_PATH / "Noise" / "Channels" / "Unitary_930101_";
-  std::filesystem::create_directories(seedDirectory);
-  {
-    std::ofstream seed(seedDirectory / "RandomRotationAngles.txt");
-    seed << "-1.1429798958400397 10.915967843799157";
-  }
   for (const std::string scheme : {"GateLevel(1)", "GateLevel(1|1|0)"}) {
     SCOPED_TRACE(scheme);
     Circuit circuit(
@@ -3126,11 +3347,10 @@ TEST_F(LocalizationTest, RandomUnitaryReferencePlanningCoversRequestedTargets) {
         {"Native"},
         "StabilizerState",
         true,
-        NoisePlacement::after,
+        NoisePlacement::AFTER,
         0.0);
     const auto& localization = circuit().noise.localization();
-    const auto references = localization.CalculateNoiseParameters(
-        circuit().GetCircuitIdentifier(true), circuit().noise, circuit().encoding, 0.85);
+    const auto references = localization.CalculateNoiseParameters(circuit().noise, circuit().encoding, 0.85);
     ASSERT_FALSE(references.empty());
     EXPECT_LE(references.size(), 9u);
     const auto Acceptance = [&](double reference, double target) {
@@ -3165,7 +3385,8 @@ TEST_F(LocalizationTest, RandomUnitaryReferencePlanningCoversRequestedTargets) {
       for (const double reference : references) {
         bestAcceptance = std::max(bestAcceptance, Acceptance(reference, target));
       }
-      EXPECT_GE(bestAcceptance, 0.85 - 1e-8) << target;
+      EXPECT_GE(bestAcceptance, LOCALIZATION_TEST_MINIMUM_ACCEPTANCE - LOCALIZATION_TEST_ACCEPTANCE_ROUNDING_TOLERANCE)
+          << target;
     }
     for (const double reference : references) {
       const auto [lower, upper] = localization.GetCoveredRange(reference);
@@ -3176,13 +3397,18 @@ TEST_F(LocalizationTest, RandomUnitaryReferencePlanningCoversRequestedTargets) {
       auto probes = GenerateRange(first, last, 11, true);
       probes.insert(probes.end(), {first, last});
       for (const double target : probes) {
-        EXPECT_GE(Acceptance(reference, target), 0.85 - 1e-8) << reference << " -> " << target;
+        EXPECT_GE(
+            Acceptance(reference, target),
+            LOCALIZATION_TEST_MINIMUM_ACCEPTANCE - LOCALIZATION_TEST_ACCEPTANCE_ROUNDING_TOLERANCE)
+            << reference << " -> " << target;
       }
     }
   }
 }
 
-/// @brief Checks event probabilities when a location always produces a nonidentity operation.
+////////////////////////////////////////////////////////////
+/// @brief When a location always produces a nonidentity operation, its sampled faults have event probability one, the
+/// all-identity and empty events have probability zero, and the import envelope rejects the configuration.
 ////////////////////////////////////////////////////////////
 TEST(FaultEventProbability, DeterministicFaultHasZeroIdentityEventProbability) {
   RESOURCES_PATH /= "DeterministicFaultHasZeroIdentityEventProbability";
@@ -3213,7 +3439,7 @@ TEST(FaultEventProbability, DeterministicFaultHasZeroIdentityEventProbability) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks normalized configuration probabilities with forced and stochastic faults.
+/// @brief Configuration probabilities with forced and stochastic faults sum to one.
 ////////////////////////////////////////////////////////////
 TEST(FaultEventProbability, MixedDeterministicAndStochasticEventProbabilitiesNormalize) {
   RESOURCES_PATH /= "MixedDeterministicAndStochasticEventProbabilitiesNormalize";
@@ -3255,9 +3481,12 @@ TEST(FaultEventProbability, MixedDeterministicAndStochasticEventProbabilitiesNor
     TrialData trial;
     trial.SetFaultConfiguration(configuration);
     const double actual = std::exp(localization.GetEventLogProbability(noise, 1.0, configuration));
-    EXPECT_NEAR(actual, expected, 1e-12);
-    EXPECT_NEAR(std::exp(localization.GetEventLogProbability(noise, 1.0, trial, identityLog)), expected, 1e-12);
+    EXPECT_NEAR(actual, expected, LOCALIZATION_TEST_EXACT_TOLERANCE);
+    EXPECT_NEAR(
+        std::exp(localization.GetEventLogProbability(noise, 1.0, trial, identityLog)),
+        expected,
+        LOCALIZATION_TEST_EXACT_TOLERANCE);
     total += actual;
   }
-  EXPECT_NEAR(total, 1.0, 1e-12);
+  EXPECT_NEAR(total, 1.0, LOCALIZATION_TEST_EXACT_TOLERANCE);
 }

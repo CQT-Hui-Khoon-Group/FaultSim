@@ -10,7 +10,8 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Decoding/MWPM.hpp>
+#include "MWPM.hpp"
+
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Encoding/EncodingBase.hpp>
 #include <Simulation/Encoding/ErrorCorrectionCodeBase.hpp>
@@ -36,32 +37,33 @@
 #include <pymatching/sparse_blossom/driver/mwpm_decoding.h>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <syncstream>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
+////////////////////////////////////////////////////////////
+/// @brief Largest difference between the probabilities recorded for one label/branch state at one location.
+////////////////////////////////////////////////////////////
+static constexpr double MWPM_DUPLICATE_STATE_PROBABILITY_TOLERANCE = 1e-15;
+
 std::uint64_t TopologyChecksum(const std::filesystem::path& path) {
   std::ifstream input(path, std::ios::binary);
   if (!input) {
     throw std::runtime_error("Cannot read topology checksum: " + path.string());
   }
-  std::uint64_t hash = 14695981039346656037ULL;
-  char buffer[65536];
-  while (input.read(buffer, sizeof(buffer)) || input.gcount()) {
-    for (std::streamsize i = 0; i < input.gcount(); ++i) {
-      hash ^= static_cast<unsigned char>(buffer[i]);
-      hash *= 1099511628211ULL;
-    }
-  }
-  if (!input.eof()) {
-    throw std::runtime_error("Cannot finish topology checksum.");
-  }
-  return hash;
+  return HashFnv1a64(input);
 }
 
-std::mutex& TopologyBuildMutex(const std::filesystem::path& cacheRoot) {
+////////////////////////////////////////////////////////////
+/// @brief Returns the mutex that serializes topology builds for one cache folder within this process.
+///
+/// @param cacheRoot Decoder cache folder whose topology is built.
+/// @return Mutex shared by every decoder in this process that builds into @p cacheRoot.
+////////////////////////////////////////////////////////////
+static std::mutex& TopologyBuildMutex(const std::filesystem::path& cacheRoot) {
   static std::mutex registryMutex;
   static std::map<std::filesystem::path, std::mutex> buildMutexes;
   const std::lock_guard lock(registryMutex);
@@ -117,6 +119,7 @@ MWPM::MWPM(
   const auto validationPath = cacheRoot / "Topology.validation";
   bool loadedTopology = false;
   bool validatedModel = false;
+  std::uint64_t topologyChecksum = 0;
   const auto LoadSavedTopology = [&]() {
     loadedTopology = false;
     validatedModel = false;
@@ -124,7 +127,7 @@ MWPM::MWPM(
       return;
     }
     try {
-      LoadTopology(topologyPath, topologyContextKey);
+      topologyChecksum = LoadTopology(topologyPath, topologyContextKey);
       loadedTopology =
           (TopologyCoversLocalization(noise) &&
            (!correctionCode || TopologyCoversDetectors(correctionCode->GetRegisteredDetectors())));
@@ -133,8 +136,8 @@ MWPM::MWPM(
         if (validation) {
           const auto saved = nlohmann::json::parse(validation);
           validatedModel =
-              (saved.at("model") == modelIdentity &&
-               saved.at("checksum").get<std::uint64_t>() == TopologyChecksum(topologyPath));
+              (saved.at("model") == modelIdentity && saved.at("checksum").is_number_unsigned() &&
+               saved.at("checksum").get<std::uint64_t>() == topologyChecksum);
           if (!validatedModel) {
             loadedTopology = false;
           }
@@ -161,21 +164,19 @@ MWPM::MWPM(
     }
     const auto& literalEvents = encoding.GetFaultOutcomes(noise, circuitIdentifier, faultModelMode);
     const auto faultEvents =
-        ((faultModelMode == DecoderFaultModelMode::adaptive)
+        ((faultModelMode == DecoderFaultModelMode::ADAPTIVE)
              ? literalEvents
              : CanonicalizeDecoderFaults({faultModelMode, literalEvents}, noise));
     if (!loadedTopology || !TopologyMatchesFaultEvents(faultEvents)) {
       ClearTopology();
-      BuildTopologyFromFaultEvents(faultEvents, noise);
-      SaveTopology(topologyPath);
+      BuildTopologyFromFaultEvents(faultEvents);
+      topologyChecksum = SaveTopology(topologyPath);
     }
     if (!modelIdentity.empty()) {
-      std::ofstream validation(validationPath);
-      const nlohmann::json identity = {{"model", modelIdentity}, {"checksum", TopologyChecksum(topologyPath)}};
-      validation << identity.dump();
-      if (!validation) {
-        throw std::runtime_error("Cannot save topology validation.");
-      }
+      // The checksum is of the bytes this process wrote or parsed, so a topology another process published since
+      // is never validated for this model.
+      const nlohmann::json identity = {{"model", modelIdentity}, {"checksum", topologyChecksum}};
+      WriteFileAtomically(validationPath, [&](std::ostream& validation) { validation << identity.dump(); });
     }
   } else if (!Quiet()) {
     std::osyncstream(std::cout) << "MWPM: reused validated topology | " << cacheRoot.string() << std::endl;
@@ -184,7 +185,7 @@ MWPM::MWPM(
     buildLock.unlock();
   }
 
-  LoadOrComputeWeights(noise);
+  ComputeWeights(noise);
   BuildUserGraph();
 }
 
@@ -196,7 +197,7 @@ MWPM::MWPM(
   cacheRoot.clear();
   topologyContextKey.clear();
   cacheEnabled = false;
-  BuildTopologyFromFaultEvents(faultEvents, noise);
+  BuildTopologyFromFaultEvents(faultEvents);
   ComputeWeights(noise);
   BuildUserGraph();
 }
@@ -207,7 +208,7 @@ MWPM::MWPM(
     const std::vector<PauliOperator>& observables)
     : faultModelMode(calibration.mode), requestedObservables(observables) {
   const auto events = CanonicalizeDecoderFaults(calibration, noise);
-  BuildTopologyFromFaultEvents(events, noise);
+  BuildTopologyFromFaultEvents(events);
   ComputeWeights(noise);
   BuildUserGraph();
 }
@@ -226,6 +227,7 @@ MWPM::MWPM(const MWPM& other)
       edgeSpecs(other.edgeSpecs),
       edgeIndicesByColumn(other.edgeIndicesByColumn),
       effectiveColumnProbabilities(other.effectiveColumnProbabilities),
+      edgeProbabilities(other.edgeProbabilities),
       edgeWeights(other.edgeWeights),
       cacheRoot(other.cacheRoot),
       topologyContextKey(other.topologyContextKey),
@@ -375,7 +377,7 @@ QubitPauliCorrections MWPM::DecodeWithDiagnostics(const std::vector<Detector>& d
 
 void MWPM::RefreshDecoderWeights(const Noise& noise) {
   const auto previous = effectiveColumnProbabilities;
-  LoadOrComputeWeights(noise);
+  ComputeWeights(noise);
   if (previous == effectiveColumnProbabilities) {
     return;
   }
@@ -402,11 +404,11 @@ void MWPM::ClearTopology() {
   edgeSpecs.clear();
   edgeIndicesByColumn.clear();
   effectiveColumnProbabilities.clear();
+  edgeProbabilities.clear();
   edgeWeights.clear();
 }
 
-void MWPM::BuildTopologyFromFaultEvents(const std::vector<FaultEvent>& faultEvents, const Noise& noise) {
-  (void)noise;
+void MWPM::BuildTopologyFromFaultEvents(const std::vector<FaultEvent>& faultEvents) {
   ClearTopology();
   std::vector<const FaultOutcome*> columnSources;
 
@@ -424,7 +426,7 @@ void MWPM::BuildTopologyFromFaultEvents(const std::vector<FaultEvent>& faultEven
       descriptor.operationLabel = faultEvent.faultOperationType;
       descriptor.branchId = outcome.branchId;
       descriptor.outcomeProbability = outcome.probability;
-      descriptor.syntheticBoundary = DecoderIsSyntheticBoundaryOutcome(outcome);
+      descriptor.syntheticBoundary = faultEvent.synthetic;
       columnDescriptors.push_back(std::move(descriptor));
       columnSources.push_back(&outcome);
 
@@ -454,7 +456,8 @@ void MWPM::BuildTopologyFromFaultEvents(const std::vector<FaultEvent>& faultEven
   std::vector<std::size_t> columnIndices(columnSources.size());
   std::iota(columnIndices.begin(), columnIndices.end(), std::size_t{0});
   std::vector<std::exception_ptr> columnErrors(columnSources.size());
-  std::for_each(std::execution::par_unseq, columnIndices.begin(), columnIndices.end(), [&](const std::size_t column) {
+  // par, not par_unseq: workers catch and store exceptions, which unsequenced execution does not permit.
+  std::for_each(std::execution::par, columnIndices.begin(), columnIndices.end(), [&](const std::size_t column) {
     try {
       const FaultOutcome& outcome = *columnSources[column];
       for (const Detector& detector : outcome.detectors) {
@@ -485,13 +488,14 @@ void MWPM::BuildTopologyFromFaultEvents(const std::vector<FaultEvent>& faultEven
   edgeSpecs.clear();
 
   ////////////////////////////////////////////////////////////
+  /// @struct ColumnEdgeContribution
   /// @brief One outcome column's contribution to a matching edge.
   ////////////////////////////////////////////////////////////
   struct ColumnEdgeContribution {
       ////////////////////////////////////////////////////////////
       /// @brief Detector family containing the graph edge.
       ////////////////////////////////////////////////////////////
-      DetectorFamily detectorFamily = DetectorFamily::Generic;
+      DetectorFamily detectorFamily = DetectorFamily::GENERIC;
 
       ////////////////////////////////////////////////////////////
       /// @brief First endpoint in the matching graph.
@@ -510,7 +514,8 @@ void MWPM::BuildTopologyFromFaultEvents(const std::vector<FaultEvent>& faultEven
   };
 
   std::vector<std::vector<ColumnEdgeContribution>> columnEdges(decodingMatrix.size());
-  std::for_each(std::execution::par_unseq, columnIndices.begin(), columnIndices.end(), [&](const std::size_t column) {
+  // par, not par_unseq: workers catch and store exceptions, which unsequenced execution does not permit.
+  std::for_each(std::execution::par, columnIndices.begin(), columnIndices.end(), [&](const std::size_t column) {
     try {
       std::set<DetectorFamily> activeFamilies;
       for (const auto& [detectorFamily, detectorRows] : decodingMatrix[column]) {
@@ -523,11 +528,12 @@ void MWPM::BuildTopologyFromFaultEvents(const std::vector<FaultEvent>& faultEven
       }
 
       const DetectorFamily fallbackFamily =
-          (activeFamilies.contains(DetectorFamily::Generic) ? DetectorFamily::Generic : *activeFamilies.begin());
+          (activeFamilies.contains(DetectorFamily::GENERIC) ? DetectorFamily::GENERIC : *activeFamilies.begin());
       std::map<DetectorFamily, std::set<std::size_t>> logicalRowsByFamily;
       for (const std::size_t logicalRow : logicalObservableMatrix[column]) {
         const char correction = rowToObservable.at(logicalRow).second;
-        const DetectorFamily preferredFamily = ((correction == 'X') ? DetectorFamily::ZCheck : DetectorFamily::XCheck);
+        const DetectorFamily preferredFamily =
+            ((correction == 'X') ? DetectorFamily::Z_CHECK : DetectorFamily::X_CHECK);
         const DetectorFamily targetFamily =
             (activeFamilies.contains(preferredFamily) ? preferredFamily : fallbackFamily);
         logicalRowsByFamily[targetFamily].insert(logicalRow);
@@ -665,10 +671,7 @@ std::set<std::size_t> MWPM::ProjectLogicalRows(const std::set<std::size_t>& rows
 }
 
 void MWPM::BuildUserGraph(bool rebuildLifts) {
-  if (edgeWeights.size() != edgeSpecs.size()) {
-    ComputeMergedEdgeWeights();
-  }
-  userGraph = CreateUserGraph(edgeWeights, effectiveColumnProbabilities, &representativeGraphEdges);
+  userGraph = CreateUserGraph(edgeWeights, effectiveColumnProbabilities, edgeProbabilities, &representativeGraphEdges);
   hasNegativeWeights = std::any_of(edgeWeights.begin(), edgeWeights.end(), [](double weight) { return weight < 0.0; });
   if (rebuildLifts) {
     BuildSingleFaultLifts();
@@ -735,7 +738,7 @@ void MWPM::BuildEdgeCountGraph() {
       weights[index] = 1.0;
     }
   }
-  edgeCountGraph = CreateUserGraph(weights, effectiveColumnProbabilities, nullptr, false);
+  edgeCountGraph = CreateUserGraph(weights, effectiveColumnProbabilities, edgeProbabilities, nullptr, false);
 }
 
 void MWPM::BuildSingleFaultLifts() {
@@ -770,18 +773,17 @@ void MWPM::BuildSingleFaultLifts() {
 }
 
 std::optional<std::size_t> MWPM::SingleFaultLift(const std::vector<std::uint64_t>& rows) const {
-  if (hasNegativeWeights) {
+  if (hasNegativeWeights || singleFaultLifts.empty()) {
     return std::nullopt;
   }
-  auto key = rows;
-  std::sort(key.begin(), key.end());
-  const auto it = singleFaultLifts.find(key);
+  const auto it = singleFaultLifts.find(rows);
   return (it == singleFaultLifts.end()) ? std::nullopt : it->second;
 }
 
 std::unique_ptr<pm::UserGraph> MWPM::CreateUserGraph(
     const std::vector<double>& weights,
     const std::vector<double>& columnProbabilities,
+    const std::vector<double>& mergedEdgeProbabilities,
     std::vector<std::pair<std::uint64_t, std::uint64_t>>* representatives,
     bool populateCorrelations) const {
   if (weights.size() != edgeSpecs.size()) {
@@ -851,7 +853,7 @@ std::unique_ptr<pm::UserGraph> MWPM::CreateUserGraph(
   }
 
   if (populateCorrelations) {
-    PopulateCorrelationMetadata(*graph, representativeEdges, columnProbabilities);
+    PopulateCorrelationMetadata(*graph, representativeEdges, columnProbabilities, mergedEdgeProbabilities);
   }
   if (representatives) {
     *representatives = std::move(representativeEdges);
@@ -862,13 +864,15 @@ std::unique_ptr<pm::UserGraph> MWPM::CreateUserGraph(
 void MWPM::PopulateCorrelationMetadata(
     pm::UserGraph& graph,
     const std::vector<std::pair<std::uint64_t, std::uint64_t>>& representativeEdges,
-    const std::vector<double>& columnProbabilities) const {
+    const std::vector<double>& columnProbabilities,
+    const std::vector<double>& mergedEdgeProbabilities) const {
   if (representativeEdges.size() != edgeSpecs.size() || columnProbabilities.size() != columnDescriptors.size() ||
-      edgeIndicesByColumn.size() != columnDescriptors.size()) {
+      edgeIndicesByColumn.size() != columnDescriptors.size() || mergedEdgeProbabilities.size() != edgeSpecs.size()) {
     throw std::invalid_argument("MWPM::PopulateCorrelationMetadata: topology size mismatch.");
   }
 
   ////////////////////////////////////////////////////////////
+  /// @struct LocationState
   /// @brief Joint edge activation for one categorical physical fault state.
   ////////////////////////////////////////////////////////////
   struct LocationState {
@@ -894,7 +898,7 @@ void MWPM::PopulateCorrelationMetadata(
     const double probability = columnProbabilities[column];
     if (state.probability == 0.0) {
       state.probability = probability;
-    } else if (std::abs(state.probability - probability) > 1e-15) {
+    } else if (std::abs(state.probability - probability) > MWPM_DUPLICATE_STATE_PROBABILITY_TOLERANCE) {
       throw std::runtime_error(
           "MWPM::PopulateCorrelationMetadata: duplicate outcome identity has conflicting probabilities.");
     }
@@ -932,12 +936,9 @@ void MWPM::PopulateCorrelationMetadata(
     ++locationIndex;
   }
 
-  std::vector<double> marginalProbabilities(edgeSpecs.size(), 0.0);
   for (std::size_t edgeIndex = 0; edgeIndex < edgeSpecs.size(); ++edgeIndex) {
-    marginalProbabilities[edgeIndex] =
-        MergeEquivalentColumnProbabilities(edgeSpecs[edgeIndex].columns, columnProbabilities, columnDescriptors);
     const auto representative = EdgeKey(representativeEdges[edgeIndex].first, representativeEdges[edgeIndex].second);
-    jointProbabilities[representative][representative] = marginalProbabilities[edgeIndex];
+    jointProbabilities[representative][representative] = mergedEdgeProbabilities[edgeIndex];
   }
 
   for (const auto& [edgePair, localJointByLocation] : localJointProbabilities) {
@@ -966,7 +967,7 @@ void MWPM::PopulateCorrelationMetadata(
     const double jointProbability = std::clamp(
         (1.0 - firstBias - secondBias + xorBias) / 4.0,
         0.0,
-        std::min(marginalProbabilities[firstEdge], marginalProbabilities[secondEdge]));
+        std::min(mergedEdgeProbabilities[firstEdge], mergedEdgeProbabilities[secondEdge]));
     if (jointProbability <= 0.0) {
       continue;
     }
@@ -1015,29 +1016,42 @@ void MWPM::RebuildColumnEdgeIndex() {
   }
 }
 
-std::vector<double> MWPM::ComputeEdgeWeights(const std::vector<double>& columnProbabilities) const {
+std::vector<double> MWPM::ComputeEdgeProbabilities(const std::vector<double>& columnProbabilities) const {
   if (columnProbabilities.size() != columnDescriptors.size()) {
-    throw std::invalid_argument("MWPM::ComputeEdgeWeights: column probability count mismatch.");
+    throw std::invalid_argument("MWPM::ComputeEdgeProbabilities: column probability count mismatch.");
   }
-  std::vector<double> weights(edgeSpecs.size(), 0.0);
+  std::vector<double> probabilities(edgeSpecs.size(), 0.0);
   std::vector<std::size_t> edgeIndices(edgeSpecs.size());
   std::iota(edgeIndices.begin(), edgeIndices.end(), std::size_t{0});
-  std::for_each(std::execution::par_unseq, edgeIndices.begin(), edgeIndices.end(), [&](const std::size_t edgeIndex) {
-    const auto& columns = edgeSpecs[edgeIndex].columns;
-    if (!columns.empty()) {
-      weights[edgeIndex] =
-          ProbabilityToWeight(MergeEquivalentColumnProbabilities(columns, columnProbabilities, columnDescriptors));
+  std::vector<std::exception_ptr> edgeErrors(edgeSpecs.size());
+  // par, not par_unseq: workers catch and store exceptions, which unsequenced execution does not permit.
+  std::for_each(std::execution::par, edgeIndices.begin(), edgeIndices.end(), [&](const std::size_t edgeIndex) {
+    try {
+      probabilities[edgeIndex] =
+          MergeEquivalentColumnProbabilities(edgeSpecs[edgeIndex].columns, columnProbabilities, columnDescriptors);
+    } catch (...) {
+      edgeErrors[edgeIndex] = std::current_exception();
     }
   });
+  for (const auto& error : edgeErrors) {
+    if (error) {
+      std::rethrow_exception(error);
+    }
+  }
+  return probabilities;
+}
+
+std::vector<double> MWPM::ComputeEdgeWeights(const std::vector<double>& mergedEdgeProbabilities) const {
+  if (mergedEdgeProbabilities.size() != edgeSpecs.size()) {
+    throw std::invalid_argument("MWPM::ComputeEdgeWeights: edge probability count mismatch.");
+  }
+  std::vector<double> weights(edgeSpecs.size(), 0.0);
+  for (std::size_t edgeIndex = 0; edgeIndex < edgeSpecs.size(); ++edgeIndex) {
+    if (!edgeSpecs[edgeIndex].columns.empty()) {
+      weights[edgeIndex] = ProbabilityToWeight(mergedEdgeProbabilities[edgeIndex]);
+    }
+  }
   return weights;
-}
-
-void MWPM::ComputeMergedEdgeWeights() {
-  edgeWeights = ComputeEdgeWeights(effectiveColumnProbabilities);
-}
-
-void MWPM::LoadOrComputeWeights(const Noise& noise) {
-  ComputeWeights(noise);
 }
 
 void MWPM::ComputeWeights(const Noise& noise) {
@@ -1057,7 +1071,8 @@ void MWPM::ComputeWeights(const Noise& noise) {
     std::vector<std::size_t> columnIndices(columnDescriptors.size());
     std::iota(columnIndices.begin(), columnIndices.end(), std::size_t{0});
     std::vector<std::exception_ptr> columnErrors(columnDescriptors.size());
-    std::for_each(std::execution::par_unseq, columnIndices.begin(), columnIndices.end(), [&](const std::size_t column) {
+    // par, not par_unseq: workers catch and store exceptions, which unsequenced execution does not permit.
+    std::for_each(std::execution::par, columnIndices.begin(), columnIndices.end(), [&](const std::size_t column) {
       try {
         ResolveColumn(column);
       } catch (...) {
@@ -1089,7 +1104,8 @@ void MWPM::ComputeWeights(const Noise& noise) {
     }
   }
 
-  ComputeMergedEdgeWeights();
+  edgeProbabilities = ComputeEdgeProbabilities(effectiveColumnProbabilities);
+  edgeWeights = ComputeEdgeWeights(edgeProbabilities);
 }
 
 double MWPM::ResolveColumnProbability(
@@ -1124,7 +1140,7 @@ MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(const Noise& nois
   }
 
   const double noiseParameter =
-      ((faultModelMode == DecoderFaultModelMode::adaptive) ? ActiveNoiseParameter(noise)
+      ((faultModelMode == DecoderFaultModelMode::ADAPTIVE) ? ActiveNoiseParameter(noise)
                                                            : std::get<0>(noise.localization().GetNoiseParameter()));
   for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
     const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
@@ -1133,7 +1149,7 @@ MWPMFaultProbabilityContext MWPM::BuildFaultProbabilityContext(const Noise& nois
         (noise.RelativePhysicalMetricValues() ? (configuredPhysicalMetricValue * noiseParameter)
                                               : configuredPhysicalMetricValue);
     const int channelQubitArity = DecoderFaultChannelArity(noise, circuitLocation);
-    if (faultModelMode != DecoderFaultModelMode::adaptive) {
+    if (faultModelMode != DecoderFaultModelMode::ADAPTIVE) {
       context.operationProbabilities[DecoderFaultEventKey(circuitLocation, "UniformEffects")] +=
           DecoderUniformMixtureParameter(
               faultModelMode, channelQubitArity, effectivePhysicalMetricValue, noise.GetPhysicalMetric());
@@ -1184,7 +1200,7 @@ bool MWPM::TopologyCoversLocalization(const Noise& noise) const {
   const double noiseParameter = ActiveNoiseParameter(noise);
   for (std::size_t siteIndex = 0; siteIndex < localizedSchedule.size(); ++siteIndex) {
     const auto& [circuitLocation, channelIndex] = localizedSchedule[siteIndex];
-    if (faultModelMode != DecoderFaultModelMode::adaptive) {
+    if (faultModelMode != DecoderFaultModelMode::ADAPTIVE) {
       if (!topologyEventKeys.contains(DecoderFaultEventKey(circuitLocation, "UniformEffects"))) {
         return false;
       }
@@ -1217,7 +1233,7 @@ bool MWPM::TopologyMatchesFaultEvents(const std::vector<FaultEvent>& faultEvents
       if (DecoderFaultEventKey(descriptor.circuitLocation, descriptor.operationLabel) !=
               DecoderFaultEventKey(event.circuitLocation, event.faultOperationType) ||
           descriptor.branchId != outcome.branchId || descriptor.outcomeProbability != outcome.probability ||
-          descriptor.syntheticBoundary != DecoderIsSyntheticBoundaryOutcome(outcome)) {
+          descriptor.syntheticBoundary != event.synthetic) {
         return false;
       }
       std::set<std::uint64_t> detectors;
@@ -1251,12 +1267,18 @@ bool MWPM::TopologyMatchesFaultEvents(const std::vector<FaultEvent>& faultEvents
   return column == columnDescriptors.size();
 }
 
-void MWPM::LoadTopology(const std::filesystem::path& topologyPath, const std::string& expectedContextKey) {
+std::uint64_t MWPM::LoadTopology(const std::filesystem::path& topologyPath, const std::string& expectedContextKey) {
   ClearTopology();
   std::ifstream file(topologyPath, std::ios::binary);
   if (!file.is_open()) {
     throw std::runtime_error("MWPM::LoadTopology: failed to open " + topologyPath.string());
   }
+  // Hashing and parsing one open stream keeps both on the same file when another process replaces the path.
+  const std::uint64_t checksum = HashFnv1a64(file);
+  file.clear();
+  const auto cacheByteCount = CheckedIntegerCast<std::uint64_t>(
+      static_cast<std::streamoff>(file.tellg()), "MWPM::LoadTopology topology byte count");
+  file.seekg(0);
 
   const std::string storedContextKey = ReadBinaryString(file, topologyPath);
   if (storedContextKey != expectedContextKey) {
@@ -1287,7 +1309,6 @@ void MWPM::LoadTopology(const std::filesystem::path& topologyPath, const std::st
   BuildLogicalRowProjection();
 
   const auto columnCount = ReadBinaryPod<std::uint64_t>(file, topologyPath);
-  const auto cacheByteCount = std::filesystem::file_size(topologyPath);
   const auto ValidateCount = [cacheByteCount](
                                  const std::uint64_t count, const std::uint64_t maximum, const std::string& field) {
     if (count > maximum || count > cacheByteCount / sizeof(std::uint64_t)) {
@@ -1381,15 +1402,11 @@ void MWPM::LoadTopology(const std::filesystem::path& topologyPath, const std::st
     throw std::runtime_error("MWPM::LoadTopology: unexpected trailing cache data.");
   }
   RebuildColumnEdgeIndex();
+  return checksum;
 }
 
-void MWPM::SaveTopology(const std::filesystem::path& topologyPath) const {
-  std::filesystem::create_directories(topologyPath.parent_path());
-  std::ofstream file(topologyPath, std::ios::binary);
-  if (!file.is_open()) {
-    throw std::runtime_error("MWPM::SaveTopology: failed to create " + topologyPath.string());
-  }
-
+std::uint64_t MWPM::SaveTopology(const std::filesystem::path& topologyPath) const {
+  std::ostringstream file(std::ios::binary);
   WriteBinaryString(file, topologyContextKey);
 
   WriteBinaryPod(file, static_cast<std::uint64_t>(rowToDetector.size()));
@@ -1441,6 +1458,9 @@ void MWPM::SaveTopology(const std::filesystem::path& topologyPath) const {
   }
 
   EnsureGoodBinaryWrite(file, topologyPath);
+  const std::string bytes = file.str();
+  WriteFileAtomically(topologyPath, [&](std::ostream& output) { output << bytes; });
+  return HashFnv1a64(bytes);
 }
 
 std::vector<std::uint64_t> MWPM::DefectsToRows(const std::vector<Detector>& defects) const {
@@ -1539,7 +1559,7 @@ double MWPM::MergeEquivalentColumnProbabilities(
     const std::string locationKey = DecoderCircuitLocationKey(descriptor.circuitLocation);
     const std::string stateKey = descriptor.operationLabel + "|" + std::to_string(descriptor.branchId);
     auto [stateIt, inserted] = stateProbabilitiesByLocation[locationKey].emplace(stateKey, probability);
-    if (!inserted && std::abs(stateIt->second - probability) > 1e-15) {
+    if (!inserted && std::abs(stateIt->second - probability) > MWPM_DUPLICATE_STATE_PROBABILITY_TOLERANCE) {
       throw std::runtime_error(
           "MWPM::MergeEquivalentColumnProbabilities: duplicate outcome identity has conflicting probabilities.");
     }

@@ -44,6 +44,7 @@ std::pair<std::string, std::string> ParseParameterizedIdentifier(
 /// @param bracketType Two-character bracket pair.
 /// @param filesystemSafe Whether to sanitize output tokens.
 /// @return Combined identifier string.
+/// @throws std::invalid_argument If @p bracketType is not exactly two characters.
 ////////////////////////////////////////////////////////////
 std::string ConstructParameterizedIdentifier(
     const std::string& typeName,
@@ -90,7 +91,7 @@ bool IsFloatingPoint(const std::string& token);
 /// @param token String token to parse.
 /// @param context Caller label used in error messages.
 /// @return Parsed finite double.
-/// @throws std::invalid_argument if the token is malformed or non-finite.
+/// @throws std::invalid_argument If the token is malformed or non-finite.
 ////////////////////////////////////////////////////////////
 double ParseFloatingPoint(const std::string& token, const std::string& context);
 
@@ -100,7 +101,7 @@ double ParseFloatingPoint(const std::string& token, const std::string& context);
 /// @param token String token to parse.
 /// @param context Caller label used in error messages.
 /// @return Parsed non-negative size value.
-/// @throws std::invalid_argument if the token is malformed, negative, or outside std::size_t range.
+/// @throws std::invalid_argument If the token is malformed, negative, or outside std::size_t range.
 ////////////////////////////////////////////////////////////
 std::size_t ParseSize(const std::string& token, const std::string& context);
 
@@ -110,7 +111,7 @@ std::size_t ParseSize(const std::string& token, const std::string& context);
 /// @param token String token to parse.
 /// @param context Caller label used in error messages.
 /// @return Parsed positive size value.
-/// @throws std::invalid_argument if the token is malformed, zero, negative, or outside std::size_t range.
+/// @throws std::invalid_argument If the token is malformed, zero, negative, or outside std::size_t range.
 ////////////////////////////////////////////////////////////
 std::size_t ParsePositiveSize(const std::string& token, const std::string& context);
 
@@ -120,7 +121,7 @@ std::size_t ParsePositiveSize(const std::string& token, const std::string& conte
 /// @param token String token to parse.
 /// @param context Caller label used in error messages.
 /// @return Parsed non-negative 64-bit unsigned value.
-/// @throws std::invalid_argument if the token is malformed, negative, or outside std::uint64_t range.
+/// @throws std::invalid_argument If the token is malformed, negative, or outside std::uint64_t range.
 ////////////////////////////////////////////////////////////
 std::uint64_t ParseUInt64(const std::string& token, const std::string& context);
 
@@ -130,7 +131,7 @@ std::uint64_t ParseUInt64(const std::string& token, const std::string& context);
 /// @param token String token to parse.
 /// @param context Caller label used in error messages.
 /// @return Parsed positive 64-bit unsigned value.
-/// @throws std::invalid_argument if the token is malformed, zero, negative, or outside std::uint64_t range.
+/// @throws std::invalid_argument If the token is malformed, zero, negative, or outside std::uint64_t range.
 ////////////////////////////////////////////////////////////
 std::uint64_t ParsePositiveUInt64(const std::string& token, const std::string& context);
 
@@ -140,7 +141,7 @@ std::uint64_t ParsePositiveUInt64(const std::string& token, const std::string& c
 /// @param token String token to parse.
 /// @param context Caller label used in error messages.
 /// @return Parsed finite value greater than zero.
-/// @throws std::invalid_argument if the token is malformed, non-finite, or not positive.
+/// @throws std::invalid_argument If the token is malformed, non-finite, or not positive.
 ////////////////////////////////////////////////////////////
 double ParsePositiveFloatingPoint(const std::string& token, const std::string& context);
 
@@ -150,7 +151,7 @@ double ParsePositiveFloatingPoint(const std::string& token, const std::string& c
 /// @param token String token to parse.
 /// @param context Caller label used in error messages.
 /// @return Parsed finite value greater than or equal to zero.
-/// @throws std::invalid_argument if the token is malformed, non-finite, or negative.
+/// @throws std::invalid_argument If the token is malformed, non-finite, or negative.
 ////////////////////////////////////////////////////////////
 double ParseNonNegativeFloatingPoint(const std::string& token, const std::string& context);
 
@@ -201,13 +202,5 @@ std::string JoinStrings(const std::vector<std::string>& strings, const std::stri
 /// @return Filename-safe token.
 ////////////////////////////////////////////////////////////
 std::string SanitizeFilenameToken(const std::string& input);
-
-////////////////////////////////////////////////////////////
-/// @brief Sanitizes a string for safe filesystem path-segment usage.
-///
-/// @param input Raw text token.
-/// @return Filesystem-safe token.
-////////////////////////////////////////////////////////////
-std::string FilesystemPathSanitizer(const std::string& input);
 
 #endif  // STRINGS_HPP

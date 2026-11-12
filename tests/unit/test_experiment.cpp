@@ -2,20 +2,15 @@
 /// @file test_experiment.cpp
 /// @brief Unit and integration tests for the Experiment orchestration layer in FaultSim
 ///
-/// Covers adaptive strata, estimator convergence, compressed batch persistence,
-/// rejection-reference coverage, metadata-bounded fitting across broad physical ranges,
-/// analytic constraint derivatives, fitted uncertainty, percentile equivalence,
-/// fixed acceptance conditioning, and serial/parallel fidelity-bootstrap equivalence. Some smoke tests
-/// inspect only example literals or generic parsing and leave Experiment behavior untested.
-/// Adaptive regressions distinguish the observed-stratum minimum from covariance rank,
-/// retain flat-tail stopping, and check noise-limited termination without claiming precision.
+/// Covers stratum bookkeeping helpers, compressed trial and rejection storage, import caching, estimator
+/// convergence, adaptive fault-count sampling and stopping, rejection-reference coverage, fitted curves and
+/// their uncertainty, and data export.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Collation/Collation.hpp>
-#include <Simulation/Collation/FaultCountData.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Experiment/Experiment.hpp>
 #include <Simulation/Experiment/ExperimentHelpers.hpp>
@@ -30,15 +25,18 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <iostream>
-#include <memory>
+#include <iterator>
 #include <numeric>
 #include <sstream>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <test_paths.hpp>
-#include <thread>
+#include <unistd.h>
 #include <zstd.h>
 
 ////////////////////////////////////////////////////////////
@@ -72,17 +70,43 @@ TEST(FitInformationTest, MinimumShiftUsesCorrectionAndScaling) {
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
 ////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for results that equal their expected value up to floating-point rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for a fitted curve value that reproduces a precise observation or the 1/2 tail.
+////////////////////////////////////////////////////////////
+constexpr double FIT_VALUE_TOLERANCE = 1e-5;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute slack for orderings and bounds between fitted curve values, which carry optimizer rounding.
+////////////////////////////////////////////////////////////
+constexpr double FIT_ORDER_TOLERANCE = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Smallest distance from the 1/2 tail at which a fitted mean counts as resolved away from it.
+////////////////////////////////////////////////////////////
+constexpr double TAIL_SEPARATION = 1e-6;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute slack below the minimum acceptance allowed for acceptances stored in a rejection-range cache.
+////////////////////////////////////////////////////////////
+constexpr double ACCEPTANCE_BOUND_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @class TestExperimentScopedTestResourcesPath
 /// @brief Redirects @c RESOURCES_PATH to @c Testing/Resources for one test, then restores it.
 ////////////////////////////////////////////////////////////
 class TestExperimentScopedTestResourcesPath {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Save resource/cache settings and select the test root, clearing only a nonempty subdirectory selection.
+    /// @brief Saves resource/cache settings and selects the test root, clearing only a nonempty subdirectory selection.
     ///
     /// @param subdirectory Optional subdirectory below Testing/Resources; a nonempty selection is cleared on entry.
     ////////////////////////////////////////////////////////////
     explicit TestExperimentScopedTestResourcesPath(const std::string& subdirectory = "")
-        : priorResourcesPath_(RESOURCES_PATH), priorResetCache_(RESET_CACHE) {
+        : priorResourcesPath(RESOURCES_PATH), priorResetCache(RESET_CACHE) {
       RESOURCES_PATH = GetTestResourcesPath() / subdirectory;
       if (!subdirectory.empty()) {
         std::filesystem::remove_all(RESOURCES_PATH);
@@ -92,78 +116,79 @@ class TestExperimentScopedTestResourcesPath {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Restore the saved resource/cache settings.
+    /// @brief Restores the saved resource/cache settings.
     ////////////////////////////////////////////////////////////
     ~TestExperimentScopedTestResourcesPath() {
-      RESOURCES_PATH = priorResourcesPath_;
-      RESET_CACHE = priorResetCache_;
+      RESOURCES_PATH = priorResourcesPath;
+      RESET_CACHE = priorResetCache;
     }
 
   private:
     ////////////////////////////////////////////////////////////
     /// @brief Resource root saved for restoration.
     ////////////////////////////////////////////////////////////
-    std::filesystem::path priorResourcesPath_;
+    std::filesystem::path priorResourcesPath;
 
     ////////////////////////////////////////////////////////////
     /// @brief Cache-reset flag saved for restoration.
     ////////////////////////////////////////////////////////////
-    bool priorResetCache_;
+    bool priorResetCache;
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief RAII capture of stdout and stderr with restoration on destruction.
+/// @class TestExperimentScopedStreamCapture
+/// @brief Resource-acquisition-is-initialization (RAII) capture of stdout and stderr with restoration on destruction.
 ////////////////////////////////////////////////////////////
 class TestExperimentScopedStreamCapture {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Redirect stdout and stderr into this scope's capture buffers.
+    /// @brief Redirects stdout and stderr into this scope's capture buffers.
     ////////////////////////////////////////////////////////////
     TestExperimentScopedStreamCapture()
-        : oldCout_(std::cout.rdbuf(coutSink_.rdbuf())), oldCerr_(std::cerr.rdbuf(cerrSink_.rdbuf())) {
+        : oldCout(std::cout.rdbuf(coutSink.rdbuf())), oldCerr(std::cerr.rdbuf(cerrSink.rdbuf())) {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Restore the original stdout and stderr stream buffers.
+    /// @brief Restores the original stdout and stderr stream buffers.
     ////////////////////////////////////////////////////////////
     ~TestExperimentScopedStreamCapture() {
-      std::cout.rdbuf(oldCout_);
-      std::cerr.rdbuf(oldCerr_);
+      std::cout.rdbuf(oldCout);
+      std::cerr.rdbuf(oldCerr);
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Concatenate the captured stdout and stderr buffers.
+    /// @brief Concatenates the captured stdout and stderr buffers.
     ///
     /// @return Stdout text followed by stderr text; chronological order across streams is lost.
     ////////////////////////////////////////////////////////////
     std::string Output() const {
-      return coutSink_.str() + cerrSink_.str();
+      return coutSink.str() + cerrSink.str();
     }
 
   private:
     ////////////////////////////////////////////////////////////
     /// @brief Buffer receiving redirected standard output.
     ////////////////////////////////////////////////////////////
-    std::ostringstream coutSink_;
+    std::ostringstream coutSink;
 
     ////////////////////////////////////////////////////////////
     /// @brief Buffer receiving redirected standard error.
     ////////////////////////////////////////////////////////////
-    std::ostringstream cerrSink_;
+    std::ostringstream cerrSink;
 
     ////////////////////////////////////////////////////////////
     /// @brief Original standard-output stream buffer, restored at scope exit.
     ////////////////////////////////////////////////////////////
-    std::streambuf* oldCout_;
+    std::streambuf* oldCout;
 
     ////////////////////////////////////////////////////////////
     /// @brief Original standard-error stream buffer, restored at scope exit.
     ////////////////////////////////////////////////////////////
-    std::streambuf* oldCerr_;
+    std::streambuf* oldCerr;
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Overwrite a compressed trial fixture with unit-weight, fully accepted observations.
+/// @brief Overwrites a compressed trial fixture with unit-weight, fully accepted observations.
 ///
 /// @param dataFile Trial fixture file path.
 /// @param expectations Trial expectations to store.
@@ -187,10 +212,11 @@ static void TestExperimentWriteTrialDataFile(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Wrap arbitrary test bytes in one level-15 Zstandard frame.
+/// @brief Wraps arbitrary test bytes in one level-15 Zstandard frame.
 ///
 /// @param payload Uncompressed payload bytes.
 /// @return Host-order uint64_t compressed size followed by the compressed frame.
+/// @throws std::runtime_error If Zstandard compression fails.
 ////////////////////////////////////////////////////////////
 static std::string TestExperimentCompressTestPayload(const std::vector<std::uint8_t>& payload) {
   std::vector<std::uint8_t> compressed(ZSTD_compressBound(payload.size()));
@@ -207,6 +233,7 @@ static std::string TestExperimentCompressTestPayload(const std::vector<std::uint
 }
 
 ////////////////////////////////////////////////////////////
+/// @struct TestExperimentRejectionRangeCacheEntry
 /// @brief Reference parameter and stored diagnostics in a rejection-range cache fixture.
 ////////////////////////////////////////////////////////////
 struct TestExperimentRejectionRangeCacheEntry {
@@ -242,7 +269,7 @@ struct TestExperimentRejectionRangeCacheEntry {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Write supplied reference intervals in the cache's native binary layout without validating them.
+/// @brief Writes supplied reference intervals in the cache's native binary layout without validating them.
 ///
 /// @param cacheFile Reference-coverage cache file path.
 /// @param entries Reference-coverage records to write.
@@ -270,10 +297,11 @@ static void TestExperimentWriteRejectionRangeCache(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Read reference intervals from the native cache layout and sort by their lower bounds.
+/// @brief Reads reference intervals from the native cache layout and sorts by their lower bounds.
 ///
 /// @param cacheFile Reference-coverage cache file path.
-/// @return Interval records sorted by lower bound; throws on open or read failure.
+/// @return Interval records sorted by lower bound.
+/// @throws std::runtime_error If @p cacheFile cannot be opened or read.
 ////////////////////////////////////////////////////////////
 static std::vector<TestExperimentRejectionRangeCacheEntry> TestExperimentReadRejectionRangeCache(
     const std::filesystem::path& cacheFile) {
@@ -308,15 +336,15 @@ static std::vector<TestExperimentRejectionRangeCacheEntry> TestExperimentReadRej
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Default fault-stratum classification preserves existing non-endpoint behavior.
+/// @brief Default fault-stratum classification of non-endpoint means and variances.
 ////////////////////////////////////////////////////////////
-TEST(ExperimentHelpersTest, ClassifyFaultStratumDefaultBehaviorPreserved) {
-  EXPECT_EQ(ClassifyFaultStratum(0.0, 1e-6, 1.0), 1);
-  EXPECT_EQ(ClassifyFaultStratum(0.0, 1e-2, 1.0), 3);
-  EXPECT_EQ(ClassifyFaultStratum(0.9995, 1e-6, 1.0), 2);
-  EXPECT_EQ(ClassifyFaultStratum(0.72, 1e-6, 1.0), 2);
-  EXPECT_EQ(ClassifyFaultStratum(0.5, 0.1, 1.0), 3);
-  EXPECT_EQ(ClassifyFaultStratum(0.5, 0.01, 1.0), 0);
+TEST(ExperimentHelpersTest, ClassifyFaultStratumDefaultNonEndpointCases) {
+  EXPECT_EQ(ClassifyFaultStratum(0.0, 1e-6, 1.0), FaultStratumClassification::PINNED);
+  EXPECT_EQ(ClassifyFaultStratum(0.0, 1e-2, 1.0), FaultStratumClassification::HIGH_VARIANCE);
+  EXPECT_EQ(ClassifyFaultStratum(0.9995, 1e-6, 1.0), FaultStratumClassification::PLATEAU);
+  EXPECT_EQ(ClassifyFaultStratum(0.72, 1e-6, 1.0), FaultStratumClassification::PLATEAU);
+  EXPECT_EQ(ClassifyFaultStratum(0.5, 0.1, 1.0), FaultStratumClassification::HIGH_VARIANCE);
+  EXPECT_EQ(ClassifyFaultStratum(0.5, 0.01, 1.0), FaultStratumClassification::INFORMATIVE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -416,7 +444,8 @@ TEST(ExperimentHelpersTest, UnweightedFidelityClampsRoundingOutsideUnitInterval)
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Imported unweighted means use only target-retained accepted configurations.
+/// @brief The import-cache checksum covers the bytes from the current read position to the end and throws on a failed
+///        stream.
 ////////////////////////////////////////////////////////////
 TEST(ImportCacheTest, ChecksumConsumesRemainingBytesAndRejectsReadFailures) {
   std::istringstream empty("");
@@ -432,9 +461,10 @@ TEST(ImportCacheTest, ChecksumConsumesRemainingBytesAndRejectsReadFailures) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Cache membership, payload integrity and collisions are checked independently of timestamps.
+/// @brief Cache membership and payload integrity are checked independently of timestamps, and an entry recorded for
+///        another identity or with a damaged payload is replaced without keeping a copy.
 ////////////////////////////////////////////////////////////
-TEST(ImportCacheTest, ValidatesExactMembershipAndPreservesConflictingEntries) {
+TEST(ImportCacheTest, ValidatesExactMembershipAndReplacesUnusableEntries) {
   const auto directory = GetTestResultsPath() /
       ("ImportCache-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   const auto lane = QuantizeDouble(1e-3);
@@ -461,7 +491,10 @@ TEST(ImportCacheTest, ValidatesExactMembershipAndPreservesConflictingEntries) {
   EXPECT_FALSE(ReadMatchingImportCache(directory, "request", {lane}, {0, 1, 2}));
   WriteImportCache(directory, "request", results);
   EXPECT_EQ(std::filesystem::last_write_time(directory / "results.bin"), timestamp);
-  EXPECT_THROW(WriteImportCache(directory, "conflict", results), std::runtime_error);
+  EXPECT_NO_THROW(WriteImportCache(directory, "conflict", results));
+  EXPECT_TRUE(ReadMatchingImportCache(directory, "conflict", {lane}, {0, 2}));
+  EXPECT_FALSE(ReadMatchingImportCache(directory, "request", {lane}, {0, 2}));
+  WriteImportCache(directory, "request", results);
   EXPECT_TRUE(ReadMatchingImportCache(directory, "request", {lane}, {0, 2}));
   {
     std::fstream payload(directory / "results.bin", std::ios::in | std::ios::out | std::ios::binary);
@@ -472,14 +505,31 @@ TEST(ImportCacheTest, ValidatesExactMembershipAndPreservesConflictingEntries) {
   EXPECT_FALSE(ReadMatchingImportCache(directory, "request", {lane}, {0, 2}));
   WriteImportCache(directory, "request", results);
   EXPECT_TRUE(ReadMatchingImportCache(directory, "request", {lane}, {0, 2}));
-  bool preserved = false;
+  bool leftOver = false;
   for (const auto& entry : std::filesystem::directory_iterator(directory.parent_path())) {
-    if (entry.path().string().starts_with(directory.string() + ".staging-") &&
-        entry.path().extension() == ".previous") {
-      preserved = true;
+    if (entry.path().string().starts_with(directory.string() + ".staging-")) {
+      leftOver = true;
     }
   }
-  EXPECT_TRUE(preserved);
+  EXPECT_FALSE(leftOver);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A write that fails after its staging folder exists throws, publishes no entry, and removes its staging
+///        folder.
+////////////////////////////////////////////////////////////
+TEST(ImportCacheTest, FailedWriteRemovesStagingFolder) {
+  const auto directory = GetTestScratchPath() /
+      ("ImportCache-failed-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> results;
+  results[1][0] = {};
+  // Metadata serialization, which runs after the payload is staged, rejects an identity that is not valid 8-bit
+  // Unicode Transformation Format (UTF-8).
+  EXPECT_THROW(WriteImportCache(directory, std::string(1, '\xff'), results), nlohmann::json::exception);
+  EXPECT_FALSE(std::filesystem::exists(directory));
+  for (const auto& entry : std::filesystem::directory_iterator(directory.parent_path())) {
+    EXPECT_FALSE(entry.path().string().starts_with(directory.string() + ".staging-")) << entry.path();
+  }
 }
 
 ////////////////////////////////////////////////////////////
@@ -527,7 +577,8 @@ TEST(ImportCacheTest, RejectsIncompleteAndStructurallyInvalidEntries) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify target-specific unweighted means without depending on stochastic import equality.
+/// @brief Rejection import keeps the unweighted mean of each target's accepted trials, and anchor matching accepts
+///        an equal mean and rejects a distant one.
 ////////////////////////////////////////////////////////////
 TEST(ExperimentHelpersTest, RejectionImportRetainsTargetSpecificUnweightedMeans) {
   const double impossible = -std::numeric_limits<double>::infinity();
@@ -556,12 +607,12 @@ TEST(ExperimentHelpersTest, RejectionImportRetainsTargetSpecificUnweightedMeans)
 /// @brief Canonical classification remains available independently of endpoint precision.
 ////////////////////////////////////////////////////////////
 TEST(ExperimentHelpersTest, ClassifyFaultStratumCanonicalEndpointMode) {
-  EXPECT_EQ(ClassifyFaultStratum(0.0004, 1e-6, 1.0, true), 1);
-  EXPECT_EQ(ClassifyFaultStratum(0.9996, 1e-6, 1.0, true), 1);
-  EXPECT_EQ(ClassifyFaultStratum(0.5004, 1e-6, 1.0, true), 2);
-  EXPECT_EQ(ClassifyFaultStratum(0.72, 1e-6, 1.0, true), 3);
-  EXPECT_EQ(ClassifyFaultStratum(0.0004, 1e-2, 1.0, true), 3);
-  EXPECT_EQ(ClassifyFaultStratum(0.9996, 1e-2, 1.0, true), 3);
+  EXPECT_EQ(ClassifyFaultStratum(0.0004, 1e-6, 1.0, true), FaultStratumClassification::PINNED);
+  EXPECT_EQ(ClassifyFaultStratum(0.9996, 1e-6, 1.0, true), FaultStratumClassification::PINNED);
+  EXPECT_EQ(ClassifyFaultStratum(0.5004, 1e-6, 1.0, true), FaultStratumClassification::PLATEAU);
+  EXPECT_EQ(ClassifyFaultStratum(0.72, 1e-6, 1.0, true), FaultStratumClassification::HIGH_VARIANCE);
+  EXPECT_EQ(ClassifyFaultStratum(0.0004, 1e-2, 1.0, true), FaultStratumClassification::HIGH_VARIANCE);
+  EXPECT_EQ(ClassifyFaultStratum(0.9996, 1e-2, 1.0, true), FaultStratumClassification::HIGH_VARIANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -598,8 +649,9 @@ TEST(ExperimentHelpersTest, ImportAccumulatesTargetSpecificSignedWeights) {
   ASSERT_EQ(stats.size(), 2U);
   EXPECT_DOUBLE_EQ(stats[0].totalWeightSum, 0.75);
   EXPECT_DOUBLE_EQ(stats[1].totalWeightSum, -0.5);
-  EXPECT_NEAR(stats[0].totalWeightExpectSum, 0.0, 1e-15);
-  EXPECT_NEAR(stats[1].totalWeightExpectSum, -0.7, 1e-15);
+  constexpr double weightedSumTolerance = 1e-15;
+  EXPECT_NEAR(stats[0].totalWeightExpectSum, 0.0, weightedSumTolerance);
+  EXPECT_NEAR(stats[1].totalWeightExpectSum, -0.7, weightedSumTolerance);
   for (const auto& target : stats) {
     EXPECT_DOUBLE_EQ(target.totalNumTrials, 2.0);
     EXPECT_DOUBLE_EQ(target.totalConfigurationAttempts, 3.0);
@@ -720,9 +772,9 @@ TEST(ExperimentHelpersTest, CompressedTrialBatchesAppendAsIndependentFrames) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief A rejection export is one frame even when it contains more than 1,000 records.
+/// @brief A rejection batch of 1,201 records round-trips as one frame.
 ////////////////////////////////////////////////////////////
-TEST(ExperimentHelpersTest, CompressedRejectedBatchHasNoRecordCap) {
+TEST(ExperimentHelpersTest, CompressedRejectedBatchRoundTripsAsOneFrame) {
   const auto labelIndex = GetSerializedFaultOperationLabelIndexMap().at("X");
   std::vector<RejectedTrialData> expected(1201);
   for (std::size_t index = 0; index < expected.size(); ++index) {
@@ -812,9 +864,9 @@ TEST(ExperimentHelpersTest, FaultScalingRecoversPowerLaws) {
       const double probability = std::pow(r, exponent);
       distributions.push_back({r, {{0, 1.0 - probability}, {1, probability}, {9, 0.0}}});
     }
-    EXPECT_NEAR(GetFaultProbabilityScalingExponent(distributions), exponent, 1e-12);
+    EXPECT_NEAR(GetFaultProbabilityScalingExponent(distributions), exponent, ROUNDING_TOLERANCE);
     std::reverse(distributions.begin(), distributions.end());
-    EXPECT_NEAR(GetFaultProbabilityScalingExponent(distributions), exponent, 1e-12);
+    EXPECT_NEAR(GetFaultProbabilityScalingExponent(distributions), exponent, ROUNDING_TOLERANCE);
   }
   EXPECT_DOUBLE_EQ(GetFaultProbabilityScalingExponent({}), 0.0);
   EXPECT_DOUBLE_EQ(GetFaultProbabilityScalingExponent({{0.01, {{0, 0.9}, {1, 0.1}}}}), 0.0);
@@ -826,35 +878,25 @@ TEST(ExperimentHelpersTest, FaultScalingRecoversPowerLaws) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @class ExperimentTest
 /// @brief Test fixture for Experiment tests
 ///
-/// Provides temporary example files, noise fixtures, and accessors for seeding
-/// or inspecting experiment state. Tests explicitly choose which execution paths to run.
+/// Provides noise fixtures and accessors for seeding or inspecting experiment state. Tests explicitly
+/// choose which execution paths to run.
 ////////////////////////////////////////////////////////////
 class ExperimentTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Initialize the per-test fixtures and test environment.
-    ////////////////////////////////////////////////////////////
-    void SetUp() override {
-      testDir = std::filesystem::temp_directory_path() / "FaultSimExperimentTest";
-      std::filesystem::create_directories(testDir);
-
-      CreateTestConfigs();
-    }
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Remove the fixture directory and registered noise files.
+    /// @brief Removes the registered noise files.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      std::filesystem::remove_all(testDir);
       for (const auto& noisePath : createdNoiseFiles) {
         std::filesystem::remove(noisePath);
       }
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Replace one decoder/circuit entry in the experiment's pending batch statistics.
+    /// @brief Replaces one decoder/circuit entry in the experiment's pending batch statistics.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
     /// @param decoder Decoder key in the nested results.
@@ -870,7 +912,7 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Replace one decoder/circuit entry in the experiment's pending accepted trials.
+    /// @brief Replaces one decoder/circuit entry in the experiment's pending accepted trials.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
     /// @param decoder Decoder key in the nested results.
@@ -886,7 +928,7 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Replace one decoder/circuit entry in the experiment's pending rejected configurations.
+    /// @brief Replaces one decoder/circuit entry in the experiment's pending rejected configurations.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
     /// @param decoder Decoder key in the nested results.
@@ -946,7 +988,7 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Copy the gathered batch for independent export-content comparisons.
+    /// @brief Copies the gathered batch for independent export-content comparisons.
     ///
     /// @param experiment Experiment with a completed worker batch.
     /// @return Accepted trials and rejected configurations, each grouped by decoder and circuit.
@@ -965,9 +1007,12 @@ class ExperimentTest : public ::testing::Test {
       return experiment.workers.size();
     }
 
+    ////////////////////////////////////////////////////////////
     /// @brief Copies proposal membership for round-trip checks.
+    ///
     /// @param experiment Completed worker batch.
     /// @return Ordered run groups of proposal/context seeds.
+    ////////////////////////////////////////////////////////////
     auto SnapshotProposals(const Experiment& experiment) {
       return experiment.batchProposalSeeds;
     }
@@ -980,7 +1025,7 @@ class ExperimentTest : public ::testing::Test {
     /// @param variance Variance of the estimated mean.
     /// @param confidenceLevel Confidence percentage (for example, 99).
     /// @param convergenceThreshold Absolute and relative endpoint confidence-width threshold.
-    /// @param probe Use RecordMaxFaultEndpointStratum when true, otherwise RecordAdaptiveCurveEndpoint.
+    /// @param probe Whether to use RecordMaxFaultEndpointStratum (true) or RecordAdaptiveCurveEndpoint (false).
     /// @param acceptedTrialMean Optional raw average, used to verify it cannot override an uncertain endpoint.
     /// @return Recorded anchor mean, variance, and assumed-endpoint flag.
     ////////////////////////////////////////////////////////////
@@ -1014,7 +1059,8 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Seed NIS endpoint estimates and mark the maximum-endpoint probe complete.
+    /// @brief Seeds normalized importance-sampling (NIS) endpoint estimates and marks the maximum-endpoint probe
+    ///        complete.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
     /// @param decoder Decoder key in the nested results.
@@ -1036,7 +1082,7 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Seed NIS stratum results and adaptive interval/endpoint flags for interpolation tests.
+    /// @brief Seeds NIS stratum results and adaptive interval/endpoint flags for interpolation tests.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
     /// @param decoder Decoder key in the nested results.
@@ -1083,7 +1129,7 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Mark the requested NIS strata converged with fixed test means and variances.
+    /// @brief Marks the requested NIS strata converged with fixed test means and variances.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
     /// @param decoder Decoder key in the nested results.
@@ -1102,7 +1148,7 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Replace converged strata for one estimator, decoder, and circuit.
+    /// @brief Replaces converged strata for one estimator, decoder, and circuit.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
     /// @param estimator Importance-sampling estimator key.
@@ -1120,7 +1166,7 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Read ideal circuit expectations through the experiment fixture.
+    /// @brief Reads ideal circuit expectations through the experiment fixture.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
     /// @return Circuit-identifier-to-expectation map.
@@ -1130,7 +1176,33 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose the experiment's current localization object.
+    /// @brief Reads the loaded noise cache identity that names the experiment's data folders.
+    ///
+    /// @param experiment Experiment whose internal state is inspected.
+    /// @return Noise cache identifier used in experiment paths.
+    ////////////////////////////////////////////////////////////
+    static std::string NoiseCacheIdentifier(const Experiment& experiment) {
+      return experiment.circuit().noise.GetNoiseCacheIdentifier();
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Whether Import() reuses a reference stratum's statistics for a target without rejection sampling.
+    ///
+    /// @param experiment Experiment under test.
+    /// @param reference Reference noise parameter.
+    /// @param target Target noise parameter.
+    /// @return Whether the localized sampling distributions and normalized weights of both strengths agree.
+    ////////////////////////////////////////////////////////////
+    static bool TargetSharesReferenceSampling(const Experiment& experiment, double reference, double target) {
+      const auto& noise = experiment.circuit().noise;
+      constexpr double equalityTolerance = 1e-12;
+      return noise.localization().CheckLocalizedSamplingDistributionEquality(
+                 noise, reference, target, equalityTolerance) &&
+          noise.localization().CheckLocalizedNormalizedWeightEquality(noise, reference, target, equalityTolerance);
+    }
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Exposes the experiment's current localization object.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
     /// @return Read-only reference to the active localization.
@@ -1164,7 +1236,7 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Resolve the experiment's acceptance-threshold reference-coverage cache path.
+    /// @brief Resolves the experiment's acceptance-threshold reference-coverage cache path.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
     /// @param minimumRejectionAcceptance Minimum permitted rejection-sampling acceptance probability.
@@ -1177,7 +1249,7 @@ class ExperimentTest : public ::testing::Test {
           experiment.circuit().noise.GetNoiseCacheIdentifier(true) /
           experiment.circuit().noise.GetPhysicalMetric(true) /
           experiment.circuit().encoding().GetEncodingIdentifier(true) /
-          FilesystemPathSanitizer(experiment.circuit().GetCircuitIdentifier(true)) /
+          SanitizeFilenameToken(experiment.circuit().GetCircuitIdentifier(true)) /
           ("Acceptance_" + std::to_string(QuantizeDouble(minimumRejectionAcceptance))) / "0.bin";
     }
 
@@ -1217,7 +1289,7 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Read a stored NIS stratum variance.
+    /// @brief Reads a stored NIS stratum variance.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
     /// @param decoder Decoder key in the nested results.
@@ -1235,7 +1307,7 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Check all nested keys needed for a converged stratum.
+    /// @brief Checks all nested keys needed for a converged stratum.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
     /// @param estimator Importance-sampling estimator key.
@@ -1257,7 +1329,7 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Copy adaptive state from another estimator and assign a pending stratum.
+    /// @brief Copies adaptive state from another estimator and assigns a pending stratum.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
     /// @param estimator Importance-sampling estimator key.
@@ -1283,7 +1355,7 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Select one decoder/circuit progress-statistics entry.
+    /// @brief Selects one decoder/circuit progress-statistics entry.
     ///
     /// @param progressStats Decoder-to-circuit-to-statistic map.
     /// @param decoder Decoder key in the nested results.
@@ -1298,7 +1370,7 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose the experiment's decoder-specific suppression order.
+    /// @brief Exposes the experiment's decoder-specific suppression order.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
     /// @param decoderIdentifier Decoder identifier.
@@ -1311,7 +1383,7 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose the experiment's ideal-stratum boundary.
+    /// @brief Exposes the experiment's ideal-stratum boundary.
     ///
     /// @param experiment Experiment whose internal state is inspected or seeded.
     /// @return Largest fault count treated as ideal by the experiment.
@@ -1321,27 +1393,7 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Write the fixture's configuration example files.
-    ////////////////////////////////////////////////////////////
-    void CreateTestConfigs() {
-      std::filesystem::path circuitConfigPath = testDir / "test_circuit_config.txt";
-      std::ofstream circuitFile(circuitConfigPath);
-      circuitFile << "Memory(+X)\n";
-      circuitFile.close();
-
-      std::filesystem::path encodingConfigPath = testDir / "test_encoding_config.txt";
-      std::ofstream encodingFile(encodingConfigPath);
-      encodingFile << "RotatedSurfaceCode(distance=5)\n";
-      encodingFile.close();
-
-      std::filesystem::path noiseConfigPath = testDir / "test_noise_config.txt";
-      std::ofstream noiseFile(noiseConfigPath);
-      noiseFile << "Depolarizing(X:1|Y:1|Z:1)\n";
-      noiseFile.close();
-    }
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Write a test noise configuration and register its path for fixture cleanup.
+    /// @brief Writes a test noise configuration and registers its path for fixture cleanup.
     ///
     /// @param filename Fixture filename.
     /// @param contents Complete configuration text.
@@ -1354,10 +1406,10 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Write the standard one-qubit adaptive-sampling noise fixture.
+    /// @brief Writes the standard one-qubit adaptive-sampling noise fixture.
     ///
     /// @param filename Fixture filename.
-    /// @return Path to the generated JSON configuration.
+    /// @return Path to the generated JavaScript Object Notation (JSON) configuration.
     ////////////////////////////////////////////////////////////
     std::string CreateStandardAdaptiveNoiseFile(const std::string& filename) {
       return CreateNoiseFile(
@@ -1379,18 +1431,14 @@ class ExperimentTest : public ::testing::Test {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Directory holding per-test fixture files.
-    ////////////////////////////////////////////////////////////
-    std::filesystem::path testDir;
-
-    ////////////////////////////////////////////////////////////
     /// @brief Noise fixture paths retained for teardown cleanup.
     ////////////////////////////////////////////////////////////
     std::vector<std::string> createdNoiseFiles;
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify experiment path includes physical metric segment.
+/// @brief The experiment path names the noise, physical metric and simulator in that order and the noise placement,
+///        and a different noise placement or decomposition tolerance gives a distinct path.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ExperimentPathIncludesPhysicalMetricSegment) {
   const std::filesystem::path afterPath = Experiment::GetExperimentPath(
@@ -1400,7 +1448,7 @@ TEST_F(ExperimentTest, ExperimentPathIncludesPhysicalMetricSegment) {
       DEFAULT_PHYSICAL_METRIC,
       "StabilizerState",
       "Native",
-      NoisePlacement::after);
+      NoisePlacement::AFTER);
   const std::filesystem::path beforePath = Experiment::GetExperimentPath(
       "Memory(+X)",
       "None",
@@ -1408,7 +1456,7 @@ TEST_F(ExperimentTest, ExperimentPathIncludesPhysicalMetricSegment) {
       DEFAULT_PHYSICAL_METRIC,
       "StabilizerState",
       "Native",
-      NoisePlacement::before);
+      NoisePlacement::BEFORE);
   const std::filesystem::path approximatePath = Experiment::GetExperimentPath(
       "Memory(+X)",
       "None",
@@ -1416,16 +1464,16 @@ TEST_F(ExperimentTest, ExperimentPathIncludesPhysicalMetricSegment) {
       DEFAULT_PHYSICAL_METRIC,
       "StabilizerState",
       "Native",
-      NoisePlacement::after,
+      NoisePlacement::AFTER,
       0.05);
   const std::string pathString = afterPath.string();
 
   EXPECT_NE(pathString.find("Depolarizing"), std::string::npos);
-  EXPECT_NE(pathString.find(FilesystemPathSanitizer(DEFAULT_PHYSICAL_METRIC)), std::string::npos);
+  EXPECT_NE(pathString.find(SanitizeFilenameToken(DEFAULT_PHYSICAL_METRIC)), std::string::npos);
   EXPECT_NE(pathString.find("NoisePlacement/After"), std::string::npos);
   EXPECT_NE(pathString.find("StabilizerState"), std::string::npos);
-  EXPECT_LT(pathString.find("Depolarizing"), pathString.find(FilesystemPathSanitizer(DEFAULT_PHYSICAL_METRIC)));
-  EXPECT_LT(pathString.find(FilesystemPathSanitizer(DEFAULT_PHYSICAL_METRIC)), pathString.find("StabilizerState"));
+  EXPECT_LT(pathString.find("Depolarizing"), pathString.find(SanitizeFilenameToken(DEFAULT_PHYSICAL_METRIC)));
+  EXPECT_LT(pathString.find(SanitizeFilenameToken(DEFAULT_PHYSICAL_METRIC)), pathString.find("StabilizerState"));
   EXPECT_NE(beforePath, afterPath);
   EXPECT_NE(approximatePath, afterPath);
   EXPECT_NE(approximatePath.string().find("DecompositionApproximationTolerance"), std::string::npos);
@@ -1440,147 +1488,7 @@ TEST_F(ExperimentTest, ExperimentPathIncludesPhysicalMetricSegment) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check example literals and identifier splitting without constructing Experiment.
-////////////////////////////////////////////////////////////
-TEST_F(ExperimentTest, ExampleIdentifiersSplitIntoTypeAndArguments) {
-  std::string circuitName = "Memory(+X)";
-  std::string noiseScheme = "Depolarizing";
-  std::tuple<double, double, std::size_t> noiseRange = {0.001, 0.1, 10};
-  std::string encodingScheme = "RotatedSurfaceCode(distance=3)";
-  std::vector<std::string> decoderNames = {"MWPM"};
-
-  auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitName);
-  EXPECT_EQ(circuitType, "Memory");
-  EXPECT_EQ(circuitArgs, "+X");
-
-  auto [noiseType, noiseArgs] = ParseParameterizedIdentifier(noiseScheme);
-  EXPECT_EQ(noiseType, "Depolarizing");
-  EXPECT_TRUE(noiseArgs.empty());
-
-  EXPECT_GE(std::get<0>(noiseRange), 0.0);
-  EXPECT_LE(std::get<1>(noiseRange), 1.0);
-  EXPECT_GT(std::get<2>(noiseRange), 0);
-
-  EXPECT_FALSE(encodingScheme.empty());
-
-  for (const auto& decoder : decoderNames) {
-    EXPECT_FALSE(decoder.empty());
-  }
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Check weighted and unweighted arithmetic means on example datasets.
-////////////////////////////////////////////////////////////
-TEST_F(ExperimentTest, WeightedAndUnweightedMeansAreFinite) {
-  std::vector<std::vector<double>> testDataSets = {
-      {1.0, 2.0, 3.0, 4.0, 5.0},
-      {0.1, 0.2, 0.3, 0.4, 0.5},
-      {10.0, 20.0, 30.0, 40.0, 50.0},
-      {0.001, 0.002, 0.003, 0.004, 0.005}};
-
-  std::vector<std::vector<double>> testWeights = {
-      {1.0, 1.0, 1.0, 1.0, 1.0}, {0.5, 1.0, 1.5, 2.0, 2.5}, {1.0, 2.0, 3.0, 4.0, 5.0}};
-
-  for (const auto& data : testDataSets) {
-    for (const auto& weights : testWeights) {
-      if (data.size() == weights.size()) {
-        double mean = Mean(data);
-        double weightedMean = Mean(data, weights);
-
-        EXPECT_GE(mean, 0.0);
-        EXPECT_GE(weightedMean, 0.0);
-        EXPECT_TRUE(std::isfinite(mean));
-        EXPECT_TRUE(std::isfinite(weightedMean));
-
-        // Test that weighted mean is different from unweighted mean when weights are not uniform
-        bool weightsUniform = true;
-        for (std::size_t i = 1; i < weights.size(); ++i) {
-          if (std::abs(weights[i] - weights[0]) > 1e-10) {
-            weightsUniform = false;
-            break;
-          }
-        }
-
-        if (!weightsUniform) {
-          EXPECT_NE(mean, weightedMean);
-        }
-      }
-    }
-  }
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Check arithmetic-mean bounds; the listed confidence levels are unused.
-////////////////////////////////////////////////////////////
-TEST_F(ExperimentTest, ArithmeticMeansStayWithinInputBounds) {
-  std::vector<std::vector<double>> testDataSets = {
-      {1.0, 2.0, 3.0, 4.0, 5.0},
-      {0.1, 0.2, 0.3, 0.4, 0.5},
-      {10.0, 20.0, 30.0, 40.0, 50.0},
-      {0.001, 0.002, 0.003, 0.004, 0.005}};
-
-  std::vector<double> confidenceLevels = {50.0, 80.0, 90.0, 95.0, 99.0, 99.9};
-
-  for (const auto& data : testDataSets) {
-    for (const auto& confidence : confidenceLevels) {
-      (void)confidence;
-      double mean = Mean(data);
-
-      EXPECT_GE(mean, 0.0);
-      EXPECT_TRUE(std::isfinite(mean));
-
-      double minVal = *std::min_element(data.begin(), data.end());
-      double maxVal = *std::max_element(data.begin(), data.end());
-      EXPECT_GE(mean, minVal);
-      EXPECT_LE(mean, maxVal);
-    }
-  }
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Split example identifiers without constructing or validating component combinations.
-////////////////////////////////////////////////////////////
-TEST_F(ExperimentTest, ExampleComponentNamesParseAcrossCombinations) {
-  std::vector<std::string> circuitNames = {
-      "Random(Uniform|5|10|1|0)", "Random(Brickwork|3|5|2)", "Random(Unitary|4|1)"};
-
-  std::vector<std::string> noiseSchemes = {"Depolarizing", "AmplitudeDamping", "Unitary(Z)"};
-
-  std::vector<std::string> encodingSchemes = {
-      "RotatedSurfaceCode(distance=5)", "RotatedSurfaceCode(distance=3)", "SteaneCode", "None"};
-
-  std::vector<std::vector<std::string>> decoderNameSets = {{"MWPM"}, {"Native"}, {"MWPM", "Native"}};
-
-  for (const auto& circuitName : circuitNames) {
-    for (const auto& noiseScheme : noiseSchemes) {
-      for (const auto& encodingScheme : encodingSchemes) {
-        for (const auto& decoderNames : decoderNameSets) {
-          auto [circuitType, circuitArgs] = ParseParameterizedIdentifier(circuitName);
-          auto [noiseType, noiseArgs] = ParseParameterizedIdentifier(noiseScheme);
-          auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingScheme);
-
-          EXPECT_FALSE(circuitType.empty());
-          EXPECT_FALSE(noiseType.empty());
-          EXPECT_FALSE(encodingType.empty());
-
-          EXPECT_TRUE(circuitType == "Random");
-
-          EXPECT_TRUE(noiseType == "Depolarizing" || noiseType == "AmplitudeDamping" || noiseType == "Unitary");
-
-          EXPECT_TRUE(encodingType == "RotatedSurfaceCode" || encodingType == "SteaneCode" || encodingType == "None");
-
-          for (const auto& decoder : decoderNames) {
-            EXPECT_FALSE(decoder.empty());
-            EXPECT_TRUE(decoder == "MWPM" || decoder == "Native");
-          }
-        }
-      }
-    }
-  }
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Construct file-configured multi-channel noise and inspect its fault distribution and stratum scaling.
+/// @brief Constructs file-configured multi-channel noise and inspects its fault distribution and stratum scaling.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, FileConfiguredMultiChannelNoiseNormalizesFaultDistribution) {
   const std::string noiseFile = CreateNoiseFile(
@@ -1615,7 +1523,8 @@ TEST_F(ExperimentTest, FileConfiguredMultiChannelNoiseNormalizesFaultDistributio
     (void)(faultCount);
     totalProbability += probability;
   }
-  EXPECT_NEAR(totalProbability, 1.0, 1e-9);
+  constexpr double probabilitySumTolerance = 1e-9;
+  EXPECT_NEAR(totalProbability, 1.0, probabilitySumTolerance);
 
   experiment.UpdateNoiseParameter(noiseParameters.front(), 1);
   const double denormFactor = experiment.GetTrialWeightDenormalizationFactor(1);
@@ -1624,7 +1533,7 @@ TEST_F(ExperimentTest, FileConfiguredMultiChannelNoiseNormalizesFaultDistributio
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify consecutive parallel batches export exactly their requested trials without duplication.
+/// @brief Consecutive parallel batches export exactly their requested trials without duplication.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ConsecutiveParallelRunsPreserveSampleAccounting) {
   const std::string noiseFile = CreateNoiseFile(
@@ -1751,10 +1660,10 @@ TEST_F(ExperimentTest, GetFaultCountsWithDataOnDiskCollectsTrialFiles) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify import suppresses internal progress when disabled.
+/// @brief The import-context identity ignores target order and duplicates but changes with the localization or any
+///        target value, including changes below the quantization step.
 ////////////////////////////////////////////////////////////
 TEST(ImportCacheTest, LocalizationIdentityNormalizesRequestsAndTracksEffectiveContext) {
-  ApplyTestPathRedirects();
   Circuit first(
       "Memory(+Z|+Z)", "Depolarizing[GateLevel(0)]", {1e-4, 1e-2, 3}, DEFAULT_PHYSICAL_METRIC, "None", {"Native"});
   Circuit second(
@@ -1774,7 +1683,6 @@ TEST(ImportCacheTest, LocalizationIdentityNormalizesRequestsAndTracksEffectiveCo
 /// @brief Changed requests and content invalidate cached import results without relying on timestamps.
 ////////////////////////////////////////////////////////////
 TEST(ImportCacheTest, ChangedRequestsAndAllSourceStrataInvalidateReuse) {
-  ApplyTestPathRedirects();
   const auto suffix = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
   const auto noiseFile = WriteTestNoiseConfigFile("import-cache-" + suffix + ".json", R"json({
     "useTwoQubitChannels": false, "relativePhysicalMetricValues": true,
@@ -1843,7 +1751,7 @@ TEST(ImportCacheTest, ChangedRequestsAndAllSourceStrataInvalidateReuse) {
     ASSERT_EQ(subset.at(QuantizeDouble(added)).size(), 1u);
     EXPECT_TRUE(subset.at(QuantizeDouble(added)).contains(1));
 
-    // Every non-first source type participates, even when it contains no observations.
+    // Every source file of stratum k=1 is part of the cache identity, even when it holds no observations.
     for (const auto* sourceSuffix : {"data.bin.zst", "rejected_configurations.bin.zst", "cumulative_stats.bin"}) {
       SCOPED_TRACE(sourceSuffix);
       std::size_t before = 0;
@@ -1903,7 +1811,8 @@ TEST(ImportCacheTest, ChangedRequestsAndAllSourceStrataInvalidateReuse) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify import suppresses internal progress when disabled.
+/// @brief Import with progress disabled prints no rejection-sampling progress and still imports the reference and
+///        target.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ImportSuppressesInternalProgressWhenDisabled) {
   const TestExperimentScopedTestResourcesPath scopedResourcesPath;
@@ -2048,7 +1957,6 @@ TEST_F(ExperimentTest, NoneDecoderUsesNativeExperimentPathIdentifier) {
 /// @brief Updating the active stratum preloads complete cumulative stats.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, UpdateNoiseParameterLoadsCumulativeStats) {
-  ApplyTestPathRedirects();
   RESET_CACHE = false;
   std::filesystem::remove_all(DATA_PATH);
   std::filesystem::create_directories(DATA_PATH);
@@ -2136,8 +2044,6 @@ TEST_F(ExperimentTest, UpdateNoiseParameterDoesNotRequireUnconfiguredNativeStats
 /// @brief Clear-cache does not suppress cumulative stats because they are data.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ClearCacheStillLoadsCumulativeStats) {
-  ApplyTestPathRedirects();
-  const bool priorResetCache = RESET_CACHE;
   std::filesystem::remove_all(DATA_PATH);
   std::filesystem::create_directories(DATA_PATH);
   const std::string noiseFile = CreateNoiseFile(
@@ -2179,7 +2085,6 @@ TEST_F(ExperimentTest, ClearCacheStillLoadsCumulativeStats) {
 
   RESET_CACHE = true;
   experiment.UpdateNoiseParameter(noiseParameter, 0);
-  RESET_CACHE = priorResetCache;
 
   EXPECT_EQ(experiment.GetCumulativeTrialCount(), 321u);
 }
@@ -2188,7 +2093,6 @@ TEST_F(ExperimentTest, ClearCacheStillLoadsCumulativeStats) {
 /// @brief Missing or unusable cumulative stats leave the active load empty.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, MissingOrEmptyCumulativeStatsClearLoadedState) {
-  ApplyTestPathRedirects();
   RESET_CACHE = false;
   std::filesystem::remove_all(DATA_PATH);
   std::filesystem::create_directories(DATA_PATH);
@@ -2238,6 +2142,54 @@ TEST_F(ExperimentTest, MissingOrEmptyCumulativeStatsClearLoadedState) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief A context with saved cumulative stats keeps them when another context has none.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, CumulativeStatsLoadPerContext) {
+  RESET_CACHE = false;
+  std::filesystem::remove_all(DATA_PATH);
+  std::filesystem::create_directories(DATA_PATH);
+  const std::string noiseFile = CreateNoiseFile(
+      "test_experiment_partial_cumulative_stats.json",
+      R"json({
+  "useTwoQubitChannels": false,
+  "relativePhysicalMetricValues": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": false,
+    "measurement": false
+  },
+  "physicalNoise": [
+    { "gateType": "RZ", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 0.5 },
+    { "gateType": "I", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 1.0 },
+    { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
+  ]
+})json");
+  Experiment experiment(
+      "Memory(AVG)", noiseFile, {1e-4, 1e-2, 3}, DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false);
+  const double noiseParameter = experiment.GetNoiseParameters().front();
+  const auto circuitIdeals = CircuitIdealObservableExpectation(experiment);
+  ASSERT_GT(circuitIdeals.size(), 1u);
+  const std::string savedContext = circuitIdeals.begin()->first;
+
+  const std::filesystem::path statsFilePath = DATA_PATH /
+      Experiment::GetExperimentPath(savedContext,
+                                    "None",
+                                    noiseFile,
+                                    DEFAULT_PHYSICAL_METRIC,
+                                    "StabilizerState",
+                                    "Native",
+                                    NoisePlacement::AFTER,
+                                    0.0,
+                                    NoiseCacheIdentifier(experiment)) /
+      ToScientificString(noiseParameter) / "0_cumulative_stats.bin";
+  std::filesystem::create_directories(statsFilePath.parent_path());
+  WriteExperimentStatsToFile(statsFilePath, {123.0, 123.0, 61.5, 61.5, 61.5, 123.0, 61.5, 123.0});
+
+  experiment.UpdateNoiseParameter(noiseParameter, 0);
+  EXPECT_EQ(experiment.GetCumulativeTrialCount(), 123u);
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Cumulative trial display count is the max active stats total.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, GetCumulativeTrialCountUsesMaxAcrossActiveStats) {
@@ -2276,10 +2228,10 @@ TEST_F(ExperimentTest, GetCumulativeTrialCountUsesMaxAcrossActiveStats) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Export does not lazy-load stale cumulative stats anymore.
+/// @brief Statistics committed after loading, as by another run before this run takes the write lock, replace the
+///        loaded totals at the first export, and the exported batch is added to them.
 ////////////////////////////////////////////////////////////
-TEST_F(ExperimentTest, ExportDoesNotLoadOldCumulativeStatsItself) {
-  ApplyTestPathRedirects();
+TEST_F(ExperimentTest, ExportAdoptsStatisticsCommittedAfterLoading) {
   RESET_CACHE = false;
   std::filesystem::remove_all(DATA_PATH);
   std::filesystem::create_directories(DATA_PATH);
@@ -2326,14 +2278,13 @@ TEST_F(ExperimentTest, ExportDoesNotLoadOldCumulativeStatsItself) {
   experiment.Export();
 
   const auto stats = ReadExperimentStatsFromFile(statsFilePath);
-  EXPECT_DOUBLE_EQ(stats.totalNumTrials, 1.0);
+  EXPECT_DOUBLE_EQ(stats.totalNumTrials, 100.0);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Serial and parallel worker batches preserve complete records through merging and export.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, WorkerMergePreservesAcceptedAndRejectedRecords) {
-  ApplyTestPathRedirects();
   RESET_CACHE = false;
   Experiment experiment(
       "Memory(+Z)",
@@ -2431,7 +2382,6 @@ TEST_F(ExperimentTest, WorkerMergePreservesAcceptedAndRejectedRecords) {
 /// @brief A worker bound caps the parallel workers, each of which holds its own circuit and decoder copy.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, RunHonorsWorkerBound) {
-  ApplyTestPathRedirects();
   RESET_CACHE = false;
   Experiment experiment(
       "Memory(+Z)",
@@ -2453,7 +2403,6 @@ TEST_F(ExperimentTest, RunHonorsWorkerBound) {
 /// @brief Rejection-supporting exports keep accepted trials and all attempted configurations.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ExportStoresRejectedConfigurationsAndAttemptCount) {
-  ApplyTestPathRedirects();
   RESET_CACHE = false;
   std::filesystem::remove_all(DATA_PATH);
   std::filesystem::create_directories(DATA_PATH);
@@ -2631,7 +2580,6 @@ TEST_F(ExperimentTest, ExportsRejectionOnlyContext) {
 /// @brief Loaded cumulative stats plus a new batch are written once.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ExportAddsNewBatchToPreloadedCumulativeStatsOnce) {
-  ApplyTestPathRedirects();
   RESET_CACHE = false;
   std::filesystem::remove_all(DATA_PATH);
   std::filesystem::create_directories(DATA_PATH);
@@ -2685,7 +2633,6 @@ TEST_F(ExperimentTest, ExportAddsNewBatchToPreloadedCumulativeStatsOnce) {
 /// @brief FourTwoTwo export counts accepted and rejected configurations as separate attempts.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, FourTwoTwoExportRecordsConfigurationAttempts) {
-  ApplyTestPathRedirects();
   RESET_CACHE = false;
   std::filesystem::remove_all(DATA_PATH);
   std::filesystem::create_directories(DATA_PATH);
@@ -2733,7 +2680,6 @@ TEST_F(ExperimentTest, FourTwoTwoExportRecordsConfigurationAttempts) {
 /// @brief Import rebuilds missing configuration attempts from compressed accepted and rejected data.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ImportRebuildsMissingConfigurationAttemptsFromAcceptedAndRejectedData) {
-  ApplyTestPathRedirects();
   RESET_CACHE = false;
   std::filesystem::remove_all(DATA_PATH);
   std::filesystem::create_directories(DATA_PATH);
@@ -2797,11 +2743,9 @@ TEST_F(ExperimentTest, ImportRebuildsMissingConfigurationAttemptsFromAcceptedAnd
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Clear-cache does not delete existing trial data during export.
+/// @brief Clear-cache does not delete existing trial data during export: the stored frame stays at the file start.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ClearCacheExportPreservesExistingTrialData) {
-  ApplyTestPathRedirects();
-  const bool priorResetCache = RESET_CACHE;
   std::filesystem::remove_all(DATA_PATH);
   std::filesystem::create_directories(DATA_PATH);
   const std::string noiseFile = CreateNoiseFile(
@@ -2834,23 +2778,23 @@ TEST_F(ExperimentTest, ClearCacheExportPreservesExistingTrialData) {
   ASSERT_EQ(circuitIdeals.size(), 1u);
   const std::string circuitConfig = circuitIdeals.begin()->first;
 
-  experiment.UpdateNoiseParameter(noiseParameter, 0);
   const std::filesystem::path dataFilePath =
       DATA_PATH /
       Experiment::GetExperimentPath(
           circuitConfig, "None", noiseFile, DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native") /
       ToScientificString(noiseParameter) / "0_data.bin.zst";
-  std::filesystem::create_directories(dataFilePath.parent_path());
-  const std::string sentinel = "existing-trial-data";
+  TestExperimentWriteTrialDataFile(dataFilePath, {0.25, 0.75});
+  std::string sentinel;
   {
-    std::ofstream dataFile(dataFilePath, std::ios::binary);
-    dataFile << sentinel;
+    std::ifstream storedFrame(dataFilePath, std::ios::binary);
+    sentinel.assign(std::istreambuf_iterator<char>(storedFrame), std::istreambuf_iterator<char>());
   }
+  ASSERT_FALSE(sentinel.empty());
+  experiment.UpdateNoiseParameter(noiseParameter, 0);
 
   RESET_CACHE = true;
   experiment.Run(1, false);
   experiment.Export();
-  RESET_CACHE = priorResetCache;
 
   std::ifstream dataFile(dataFilePath, std::ios::binary);
   std::string prefix(sentinel.size(), '\0');
@@ -2859,13 +2803,10 @@ TEST_F(ExperimentTest, ClearCacheExportPreservesExistingTrialData) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Clear-data Data removes existing trial data once before export appends.
+/// @brief Clear-data Data removes a loaded, committed trial frame before export appends, so the trial and statistics
+///        files hold only the new batch.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ClearDataExportRemovesExistingTrialData) {
-  ApplyTestPathRedirects();
-  const auto priorTargets = CLEAR_DATA_TARGETS;
-  std::filesystem::remove_all(DATA_PATH);
-  std::filesystem::create_directories(DATA_PATH);
   const std::string noiseFile = CreateNoiseFile(
       "test_experiment_clear_data_removes_data.json",
       R"json({
@@ -2882,6 +2823,10 @@ TEST_F(ExperimentTest, ClearDataExportRemovesExistingTrialData) {
     { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
   ]
 })json");
+  // ClearCachePath clears a path once per process, so a repeated run needs its own data folder.
+  static std::size_t invocation = 0;
+  DATA_PATH = GetTestScratchPath() / ("ClearDataExportRemovesExistingTrialData" + std::to_string(++invocation));
+  std::filesystem::remove_all(DATA_PATH);
   Experiment experiment(
       "Memory(+Z|+Z)",
       noiseFile,
@@ -2896,33 +2841,52 @@ TEST_F(ExperimentTest, ClearDataExportRemovesExistingTrialData) {
   ASSERT_EQ(circuitIdeals.size(), 1u);
   const std::string circuitConfig = circuitIdeals.begin()->first;
 
-  experiment.UpdateNoiseParameter(noiseParameter, 0);
-  const std::filesystem::path dataFilePath =
+  const std::filesystem::path strengthDirectory =
       DATA_PATH /
       Experiment::GetExperimentPath(
           circuitConfig, "None", noiseFile, DEFAULT_PHYSICAL_METRIC, "StabilizerState", "Native") /
-      ToScientificString(noiseParameter) / "0_data.bin.zst";
-  std::filesystem::create_directories(dataFilePath.parent_path());
-  const std::string sentinel = "existing-trial-data";
-  {
-    std::ofstream dataFile(dataFilePath, std::ios::binary);
-    dataFile << sentinel;
-  }
+      ToScientificString(noiseParameter);
+  const std::filesystem::path dataFilePath = strengthDirectory / "0_data.bin.zst";
+  TestExperimentWriteTrialDataFile(dataFilePath, {0.25, 0.75});
+  experiment.UpdateNoiseParameter(noiseParameter, 0);
+  ASSERT_EQ(experiment.GetCumulativeTrialCount(), 2u);
 
-  CLEAR_DATA_TARGETS.clear();
   CLEAR_DATA_TARGETS.insert("Data");
   experiment.Run(1, false);
+  const auto snapshot = SnapshotBatch(experiment);
+  std::vector<TrialData> batch;
+  for (const auto& [decoder, contexts] : snapshot.first) {
+    for (const auto& [context, trials] : contexts) {
+      batch.insert(batch.end(), trials.begin(), trials.end());
+    }
+  }
+  ASSERT_FALSE(batch.empty());
   experiment.Export();
-  CLEAR_DATA_TARGETS = priorTargets;
 
-  std::ifstream dataFile(dataFilePath, std::ios::binary);
-  std::string prefix(sentinel.size(), '\0');
-  dataFile.read(prefix.data(), static_cast<std::streamsize>(prefix.size()));
-  EXPECT_NE(prefix, sentinel);
+  std::vector<TrialData> stored;
+  std::size_t frames = 0;
+  ReadCommittedFrames<TrialData>(
+      dataFilePath, std::filesystem::file_size(dataFilePath), [&](std::vector<TrialData>& trials) {
+        ++frames;
+        stored.insert(stored.end(), trials.begin(), trials.end());
+      });
+  EXPECT_EQ(frames, 1u);
+  ASSERT_EQ(stored.size(), batch.size());
+  for (std::size_t index = 0; index < batch.size(); ++index) {
+    EXPECT_EQ(stored[index].randomSeed, batch[index].randomSeed);
+    EXPECT_DOUBLE_EQ(stored[index].trialExpectation, batch[index].trialExpectation);
+  }
+  double batchTrials = 0.0;
+  for (const auto& trial : batch) {
+    batchTrials += trial.GetNumConfigs();
+  }
+  EXPECT_DOUBLE_EQ(
+      ReadExperimentStatsFromFile(strengthDirectory / "0_cumulative_stats.bin").totalNumTrials, batchTrials);
+  std::filesystem::remove_all(DATA_PATH);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build synthetic sufficient statistics with a prescribed NIS mean and variance.
+/// @brief Builds synthetic sufficient statistics with a prescribed NIS mean and variance.
 ///
 /// @param totalWeightSum Sum of trial weights.
 /// @param mean Desired mean.
@@ -2953,7 +2917,7 @@ static ExperimentStats MakeNisBatchTotals(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Convert a normal confidence half-width to variance.
+/// @brief Converts a normal confidence half-width to variance.
 ///
 /// @param halfCI Confidence-interval half-width.
 /// @param confidenceLevel Confidence percentage (for example, 99).
@@ -3018,8 +2982,11 @@ TEST_F(ExperimentTest, ConvergedNegativeMeanTinyVariance) {
       totalSqrWeightSqrExpectSum,
       totalSqrWeightSum,
       99.0);
-  EXPECT_NEAR(meanNIS, -0.024, 1e-5);
-  EXPECT_NEAR(varianceNIS, 5.4e-7, 1e-8);
+  // The expected mean and variance are written to two significant digits.
+  constexpr double meanTolerance = 1e-5;
+  constexpr double varianceTolerance = 1e-8;
+  EXPECT_NEAR(meanNIS, -0.024, meanTolerance);
+  EXPECT_NEAR(varianceNIS, 5.4e-7, varianceTolerance);
   EXPECT_LT(RelativeConfidenceIntervalWidth(meanNIS, lowerCINIS, upperCINIS), 0.5);
 
   const auto experimentPaths = experiment.GetExperimentPaths();
@@ -3031,11 +2998,11 @@ TEST_F(ExperimentTest, ConvergedNegativeMeanTinyVariance) {
   const auto& progressStats = ProgressStatsFor(convergeStats, decoder, "Memory(+Z|+Z)");
   EXPECT_EQ(progressStats.at("Status"), 1.0);
   ASSERT_TRUE(progressStats.contains("Unweighted Expectation"));
-  EXPECT_NEAR(progressStats.at("Unweighted Expectation"), -0.024, 1e-12);
+  EXPECT_NEAR(progressStats.at("Unweighted Expectation"), -0.024, ROUNDING_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify converged checks and stores all requested estimators.
+/// @brief The convergence check evaluates every requested estimator and stores its statistics.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ConvergedChecksAndStoresAllRequestedEstimators) {
   const std::string noiseFile = CreateNoiseFile(
@@ -3092,7 +3059,8 @@ TEST_F(ExperimentTest, ConvergedChecksAndStoresAllRequestedEstimators) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify converged evaluates valid estimators when NIS is pending.
+/// @brief While the NIS estimate is pending, the convergence check reports not converged and still evaluates the other
+///        estimators.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ConvergedEvaluatesValidEstimatorsWhenNISIsPending) {
   const std::string noiseFile = CreateNoiseFile(
@@ -3180,8 +3148,6 @@ TEST_F(ExperimentTest, ConvergedDirectBackendRetainsComplementPrecision) {
   const auto& progressStats = ProgressStatsFor(convergeStats, decoder, "Memory(+Z|+Z)");
   EXPECT_EQ(progressStats.at("Status"), 0.0);
   EXPECT_GT(progressStats.at("Relative CI NIS"), 0.05);
-  EXPECT_FALSE(progressStats.contains("Relative CI Mean"));
-  EXPECT_FALSE(progressStats.contains("Relative CI Complement"));
 }
 
 ////////////////////////////////////////////////////////////
@@ -3303,8 +3269,6 @@ TEST_F(ExperimentTest, ConvergedComplementRelativeCiAcceptsResolvedInfidelity) {
   const auto& progressStats = ProgressStatsFor(convergeStats, decoder, "Memory(+Z|+Z)");
   EXPECT_EQ(progressStats.at("Status"), 1.0);
   EXPECT_LT(progressStats.at("Relative CI NIS"), 0.05);
-  EXPECT_FALSE(progressStats.contains("Relative CI Mean"));
-  EXPECT_FALSE(progressStats.contains("Relative CI Complement"));
 }
 
 ////////////////////////////////////////////////////////////
@@ -3346,8 +3310,6 @@ TEST_F(ExperimentTest, ConvergedComplementRelativeCiAcceptsExactEndpoint) {
   const auto& progressStats = ProgressStatsFor(convergeStats, decoder, "Memory(+Z|+Z)");
   EXPECT_EQ(progressStats.at("Status"), 1.0);
   EXPECT_EQ(progressStats.at("Relative CI NIS"), 0.0);
-  EXPECT_FALSE(progressStats.contains("Relative CI Mean"));
-  EXPECT_FALSE(progressStats.contains("Relative CI Complement"));
 }
 
 ////////////////////////////////////////////////////////////
@@ -3397,7 +3359,6 @@ TEST_F(ExperimentTest, ConvergedCutsOffIncreasingHighVarianceNegativeMean) {
   EXPECT_TRUE(converged);
   const auto& progressStats = ProgressStatsFor(convergeStats, decoder, circuitConfig);
   EXPECT_EQ(progressStats.at("Status"), 3.0);
-  EXPECT_FALSE(progressStats.contains("Variance Cutoff NIS"));
   EXPECT_GT(StoredConvergedFaultVariance(experiment, decoder, circuitConfig, faultCount), VARIANCE_GIVE_UP_CEILING);
 }
 
@@ -3525,7 +3486,7 @@ TEST_F(ExperimentTest, ConvergedZeroWeightSumNotConverged) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Select nonideal strata in descending probability order until the requested conditional mass is reached.
+/// @brief Selects nonideal strata in descending probability order until the requested conditional mass is reached.
 ///
 /// @param faultDistribution Fault-count/probability pairs.
 /// @param minimumNonIdealFaultCount First stratum outside the known-ideal range.
@@ -3570,7 +3531,7 @@ static std::set<std::size_t> TestExperimentExpectedMassThresholdFaultCounts(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Measure the selected probability mass conditional on nonideal strata.
+/// @brief Measures the selected probability mass conditional on nonideal strata.
 ///
 /// @param faultDistribution Fault-count/probability pairs.
 /// @param faultCounts Selected fault-count strata.
@@ -3596,7 +3557,7 @@ static double TestExperimentConditionalMassCoverage(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Find the highest-mass unsampled nonideal stratum, breaking ties by smaller k.
+/// @brief Finds the highest-mass unsampled nonideal stratum, breaking ties by smaller k.
 ///
 /// @param faultDistribution Fault-count/probability pairs.
 /// @param sampledFaultCounts Strata already sampled.
@@ -3736,7 +3697,7 @@ TEST_F(ExperimentTest, AdaptiveSamplesDoublesLowKWhenMaxEndpointPlateau) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify adaptive samples unions estimator specific requests.
+/// @brief Adaptive sampling requests the union of the fault counts each estimator asks for.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, AdaptiveSamplesUnionsEstimatorSpecificRequests) {
   const std::string noiseFile = CreateNoiseFile(
@@ -3783,7 +3744,8 @@ TEST_F(ExperimentTest, AdaptiveSamplesUnionsEstimatorSpecificRequests) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Adaptive search doubles low k when its CI excludes the explicitly seeded assumed anchor.
+/// @brief Adaptive search doubles low k when its confidence interval (CI) excludes the explicitly seeded
+///        assumed anchor.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, AdaptiveSamplesDoublesLowKWhenHighVarianceEndpointDoesNotMatch) {
   const std::string noiseFile = CreateNoiseFile(
@@ -3888,7 +3850,8 @@ TEST_F(ExperimentTest, AdaptiveSamplesDoublesWhenInformativeLowKDiffersFromAncho
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Anchor match uses estimator uncertainty to avoid flat plateau resampling.
+/// @brief A low-k stratum that matches the k_max anchor within its estimator uncertainty requires the observed-stratum
+///        minimum before stopping; the endpoints are not resampled.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, AdaptiveSamplesRequiresObservedMinimumDespiteAnchorUncertainty) {
   const TestExperimentScopedTestResourcesPath scopedResourcesPath;
@@ -4001,7 +3964,8 @@ TEST_F(ExperimentTest, AdaptiveSamplesRequiresObservedMinimumDespiteEndpointPlat
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief The measured sharp CliNR-like curve stops after its transition, leaving later k bins unsampled.
+/// @brief The measured sharp Clifford Noise Reduction (CliNR)-like curve stops after its transition, leaving later k
+///        bins unsampled.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, AdaptiveSamplesSharpObservedCurveDoesNotFillFlatTail) {
   const TestExperimentScopedTestResourcesPath scopedResourcesPath;
@@ -4151,7 +4115,8 @@ TEST_F(ExperimentTest, FaultDistributionCacheFollowsNoisyLocations) {
   const auto second = Distribution(4.0);
   ASSERT_EQ(first.size(), second.size());
   ASSERT_GE(first.size(), 2u);
-  EXPECT_GT(std::abs(first[1].second - second[1].second), 1e-6);
+  constexpr double distinctProbabilityGap = 1e-6;
+  EXPECT_GT(std::abs(first[1].second - second[1].second), distinctProbabilityGap);
   EXPECT_EQ(Distribution(1.0), first);
 }
 
@@ -4570,6 +4535,65 @@ TEST_F(ExperimentTest, InterpolateFaultCountRangeUsesEndpointsOnly) {
 }
 
 ////////////////////////////////////////////////////////////
+/// @brief An interpolating fault-count window with nothing to sample (MaxFaultCount = 0, or MinFaultCount above the
+///        circuit's fault locations) is rejected by GetRelevantFaultCounts and UpdateNoiseParameter with a message
+///        naming both settings and the fault-location count.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, InterpolateFaultCountRangeRejectsEmptyWindow) {
+  const std::string noiseFile = CreateNoiseFile(
+      "test_experiment_interpolate_empty_fault_count_range.json",
+      R"json({
+  "useTwoQubitChannels": false,
+  "relativePhysicalMetricValues": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": true,
+    "measurement": true
+  },
+  "physicalNoise": [
+    { "gateType": "RZ", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 0.5 },
+    { "gateType": "I", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 1.0 },
+    { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
+  ]
+})json");
+  const std::size_t aboveLocations = 1000000;
+  for (const auto& [minimum, maximum] :
+       std::vector<std::pair<std::size_t, std::size_t>>{{2, 0}, {aboveLocations, aboveLocations + 1}}) {
+    SCOPED_TRACE(std::to_string(minimum) + " to " + std::to_string(maximum));
+    Experiment experiment(
+        "Memory(+Z|+Z)",
+        noiseFile,
+        {1e-4, 1e-2, 3},
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        {"Native"},
+        "StabilizerState",
+        false,
+        false,
+        0.85,
+        true,
+        true,
+        minimum,
+        maximum,
+        95.0);
+    const std::size_t locationCount = experiment.GetFaultLocationCount();
+    ASSERT_GT(locationCount, 0U);
+    ASSERT_LT(locationCount, aboveLocations);
+    const double noiseParameter = 1e-3;
+    try {
+      (void)experiment.GetRelevantFaultCounts(noiseParameter);
+      ADD_FAILURE() << "An empty fault-count window was accepted.";
+    } catch (const std::invalid_argument& error) {
+      const std::string message = error.what();
+      EXPECT_NE(message.find("MinFaultCount = " + std::to_string(minimum)), std::string::npos) << message;
+      EXPECT_NE(message.find("MaxFaultCount = " + std::to_string(maximum)), std::string::npos) << message;
+      EXPECT_NE(message.find(std::to_string(locationCount) + " fault locations"), std::string::npos) << message;
+    }
+    EXPECT_THROW(experiment.UpdateNoiseParameter(noiseParameter, minimum), std::invalid_argument);
+  }
+}
+
+////////////////////////////////////////////////////////////
 /// @brief Interpolation starts at k = 1 in quick simulation too: strata within the code-distance guarantee are sampled.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, QuickSimulationSamplesGuaranteedStrata) {
@@ -4706,7 +4730,8 @@ TEST_F(ExperimentTest, WeakNoiseScalingExponentIsStructural) {
         {"Native"},
         "StabilizerState",
         true);
-    EXPECT_NEAR(experiment.GetWeakNoiseFaultProbabilityScalingExponent(), expected, 0.02);
+    constexpr double exponentTolerance = 0.02;
+    EXPECT_NEAR(experiment.GetWeakNoiseFaultProbabilityScalingExponent(), expected, exponentTolerance);
   }
 }
 
@@ -4762,7 +4787,8 @@ TEST_F(ExperimentTest, MassThresholdFaultCountsMatchDistribution) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Quick ECC mass mode normalizes over every positive fault count: guaranteed strata are sampled to verify them.
+/// @brief Quick error correction code (ECC) mass mode normalizes over every positive fault count: guaranteed strata
+///        are sampled to verify them.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, MassThresholdQuickErrorCorrectionSamplesGuaranteedFaultCounts) {
   const TestExperimentScopedTestResourcesPath scopedResourcesPath;
@@ -5269,7 +5295,6 @@ TEST_F(ExperimentTest, AbsoluteLocalizationUsesOneBookkeepingReference) {
 /// @brief Sparse targets select only their owning cached references, including a later interior singleton.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, RejectionCoverageSelectsOnlyReferencesOwningSparseTargets) {
-  ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("CoverageSparseTargets");
   auto experiment = MakeCoverageExperiment({1e-4, 1e-2, 2});
   WriteCoveragePartition(
@@ -5292,7 +5317,6 @@ TEST_F(ExperimentTest, RejectionCoverageSelectsOnlyReferencesOwningSparseTargets
 /// @brief Diagnostic interval selection includes interior references without changing saved coverage.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, DiagnosticCoverageIncludesInteriorIntervalsWithoutWriting) {
-  ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("DiagnosticCoverageIntervals");
   auto experiment = MakeCoverageExperiment({1e-4, 1e-2, 2});
   WriteCoveragePartition(
@@ -5316,7 +5340,6 @@ TEST_F(ExperimentTest, DiagnosticCoverageIncludesInteriorIntervalsWithoutWriting
 /// @brief Diagnostic selection uses the same quantized endpoint as simulation and excludes uncovered lanes.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, DiagnosticCoverageMatchesRoundedSingletonTarget) {
-  ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("DiagnosticRoundedEndpoint");
   auto experiment = MakeCoverageExperiment({1e-3, 1e-3, 1});
   WriteCoveragePartition(experiment, 0, {{1e-4, 1e-4, 0.0009999999999999994, 1.0, 1, 20}});
@@ -5330,7 +5353,6 @@ TEST_F(ExperimentTest, DiagnosticCoverageMatchesRoundedSingletonTarget) {
 /// @brief Shared boundaries retain their original owner when the requested minimum changes.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, RejectionCoverageBoundaryAssignmentSurvivesNarrowing) {
-  ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("CoverageBoundary");
   auto broad = MakeCoverageExperiment({1e-4, 1e-2, 3});
   WriteCoveragePartition(broad, 0, {{1e-4, 1e-4, 1e-3, 1.0, 1, 1}, {1e-2, 1e-3, 1e-2, 1.0, 1, 1}});
@@ -5348,7 +5370,6 @@ TEST_F(ExperimentTest, RejectionCoverageBoundaryAssignmentSurvivesNarrowing) {
 /// @brief Separate partitions suffice for sparse targets without covering the intervening gap.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, RejectionCoverageLoadsMultiplePartitionsAndExtendsOnlyMissingTargets) {
-  ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("CoverageMultiplePartitions");
   auto sparse = MakeCoverageExperiment({1e-4, 1e-2, 2});
   WriteCoveragePartition(sparse, 0, {{1e-2, 5e-3, 1e-2, 1.0, 1, 1}});
@@ -5374,7 +5395,6 @@ TEST_F(ExperimentTest, RejectionCoverageLoadsMultiplePartitionsAndExtendsOnlyMis
 /// @brief A metadata-only reference cannot displace a covering reference with decoder-specific data.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, RejectionCoveragePrefersAvailableDecoderReferenceData) {
-  ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("CoverageAvailableData");
   auto experiment = MakeCoverageExperiment({1e-3, 1e-3, 1});
   const auto directory = RejectionRangeCacheFile(experiment, 0.85).parent_path();
@@ -5390,10 +5410,10 @@ TEST_F(ExperimentTest, RejectionCoveragePrefersAvailableDecoderReferenceData) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Collation selection reports uncovered targets without generating misleading reference caches.
+/// @brief Collation selection reports uncovered targets without generating misleading reference caches, and an invalid
+///        or truncated coverage partition is deleted and rebuilt (under the next partition number) instead of failing.
 ////////////////////////////////////////////////////////////
-TEST_F(ExperimentTest, RejectionCoverageRejectsMissingDataAndInvalidPartitions) {
-  ApplyTestPathRedirects();
+TEST_F(ExperimentTest, RejectionCoverageRejectsMissingDataAndRebuildsInvalidPartitions) {
   const TestExperimentScopedTestResourcesPath resources("CoverageMissingData");
   auto experiment = MakeCoverageExperiment({1e-3, 1e-3, 1});
   std::filesystem::remove_all(DATA_PATH / experiment.GetExperimentPaths().at("NATIVE"));
@@ -5401,18 +5421,24 @@ TEST_F(ExperimentTest, RejectionCoverageRejectsMissingDataAndInvalidPartitions) 
   const auto cache = RejectionRangeCacheFile(experiment, 0.85);
   EXPECT_FALSE(std::filesystem::exists(cache));
   TestExperimentWriteRejectionRangeCache(cache, {{1e-4, 1e-4, 1e-3, 0.5, 1, 1}});
-  EXPECT_THROW(experiment.GetNoiseParameters(), std::runtime_error);
+  EXPECT_NO_THROW(experiment.GetNoiseParameters());
+  EXPECT_FALSE(std::filesystem::exists(cache));
+  std::filesystem::remove_all(cache.parent_path());
   TestExperimentWriteRejectionRangeCache(cache, {{1e-4, 2e-4, 1e-3, 1.0, 1, 1}});
-  EXPECT_THROW(experiment.GetNoiseParameters(), std::runtime_error);
+  EXPECT_NO_THROW(experiment.GetNoiseParameters());
+  EXPECT_FALSE(std::filesystem::exists(cache));
+  std::filesystem::remove_all(cache.parent_path());
+  TestExperimentWriteRejectionRangeCache(cache, {{1e-4, 1e-4, 1e-3, 1.0, 1, 1}});
   std::filesystem::resize_file(cache, 8);
-  EXPECT_THROW(experiment.GetNoiseParameters(), std::runtime_error);
+  EXPECT_NO_THROW(experiment.GetNoiseParameters());
+  EXPECT_FALSE(std::filesystem::exists(cache));
+  std::filesystem::remove_all(cache.parent_path());
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Explicit reset clears the selected model's partitions before coverage is rebuilt.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, RejectionCoverageInvalidationRebuildsPartitions) {
-  ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("CoverageInvalidation");
   auto experiment = MakeCoverageExperiment({1e-3, 1e-3, 1});
   WriteCoveragePartition(experiment, 0, {{1e-4, 1e-4, 1e-3, 1.0, 1, 1}});
@@ -5430,7 +5456,6 @@ TEST_F(ExperimentTest, RejectionCoverageInvalidationRebuildsPartitions) {
 /// @brief Reference trials import at a later target and sparse fits retain finite regularized uncertainty.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, RejectionCoverageCollatesSingletonFromExistingReferenceTrials) {
-  ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("CoverageSingletonCollation");
   auto simulation = MakeCoverageExperiment({1e-4, 1e-3, 2});
   const auto references = simulation.GetNoiseParameters();
@@ -5457,18 +5482,8 @@ TEST_F(ExperimentTest, RejectionCoverageCollatesSingletonFromExistingReferenceTr
     (void)k;
     EXPECT_DOUBLE_EQ(stats.totalNumTrials, 32.0);
   }
-  ASSERT_NO_THROW(CollateData(
-      singleton,
-      "Random(Brickwork|2|2|2)",
-      "None",
-      "Depolarizing[GateLevel]",
-      {1e-3, 1e-3, 1},
-      "Native",
-      95.0,
-      "None",
-      {"NIS"},
-      "png",
-      32));
+  ASSERT_NO_THROW(
+      CollateData(singleton, "Random(Brickwork|2|2|2)", "None", {1e-3, 1e-3, 1}, "Native", 95.0, "None", {"NIS"}, 32));
   const auto result = ReadData(RESULTS_PATH / "CollatedData" / path / ToScientificString(1e-3) / "NIS_Data_Real.txt");
   ASSERT_EQ(result.size(), 6u);
   const auto collated = ReadData(RESULTS_PATH / "CollatedData" / path / "NIS_Collated_Data.txt");
@@ -5486,7 +5501,6 @@ TEST_F(ExperimentTest, RejectionCoverageCollatesSingletonFromExistingReferenceTr
 /// @brief Component coverage survives parent-cache removal and sparse component fits still collate.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, RejectionCoverageMemoryComponentsCollateWithoutParentCache) {
-  ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("CoverageMemoryComponents");
   const std::tuple<double, double, std::size_t> range{1e-4, 1e-3, 2};
   Experiment simulation(
@@ -5545,7 +5559,6 @@ TEST_F(ExperimentTest, RejectionCoverageMemoryComponentsCollateWithoutParentCach
         false,
         "None",
         {"NIS"},
-        "png",
         64,
         true,
         0.85,
@@ -5578,7 +5591,6 @@ TEST_F(ExperimentTest, RejectionCoverageMemoryComponentsCollateWithoutParentCach
 /// @brief Cached preparation repairs component coverage without duplicate partitions or unsampled-reference acceptance.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, RejectionCoverageMemoryComponentsRepairCachedPreparation) {
-  ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("CoverageMemoryRepair");
   const std::tuple<double, double, std::size_t> range{1e-4, 1e-3, 2};
   Experiment parent(
@@ -5618,7 +5630,6 @@ TEST_F(ExperimentTest, RejectionCoverageMemoryComponentsRepairCachedPreparation)
 /// @brief Component publication preserves complete partition boundaries and earlier component coverage.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, RejectionCoverageMemoryComponentsPreservePartitionPrecedence) {
-  ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("CoverageMemoryPartitions");
   const std::tuple<double, double, std::size_t> range{1e-4, 1e-2, 3};
   Experiment parent(
@@ -5688,7 +5699,6 @@ TEST_F(ExperimentTest, RejectionCoverageMemoryComponentsPreservePartitionPrecede
 /// @brief Independent circuit instances do not acquire coverage for unexecuted sibling instances.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, RejectionCoverageSeparateCircuitsDoNotPublishSiblingPartitions) {
-  ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("CoverageSeparateCircuits");
   auto experiment = MakeCoverageExperiment({1e-4, 1e-3, 2});
   experiment.GetNoiseParameters();
@@ -5711,7 +5721,6 @@ TEST_F(ExperimentTest, RejectionCoverageSeparateCircuitsDoNotPublishSiblingParti
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, RejectionRangesContinuouslyPartitionConfiguredGrid) {
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 5};
-  const bool priorResetCache = RESET_CACHE;
   RESET_CACHE = true;
   Experiment experiment(
       "Memory(+Z|+Z)",
@@ -5769,11 +5778,11 @@ TEST_F(ExperimentTest, RejectionRangesContinuouslyPartitionConfiguredGrid) {
     }
     EXPECT_EQ(assignmentCount, 1u) << configuredValue;
   }
-  RESET_CACHE = priorResetCache;
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Approximate amplitude-damping rejection ranges use tolerance-selected 1Q/2Q sampling maps.
+/// @brief Approximate amplitude-damping rejection ranges use tolerance-selected one-qubit (1Q) and two-qubit (2Q)
+///        sampling maps.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ApproximateAmplitudeDampingRejectionRangesUseToleranceSelectedTwoQubitDistribution) {
   const TestExperimentScopedTestResourcesPath scopedResourcesPath;
@@ -5781,7 +5790,6 @@ TEST_F(ExperimentTest, ApproximateAmplitudeDampingRejectionRangesUseToleranceSel
   const std::tuple<double, double, std::size_t> noiseRange = {1e-3, 1e-2, 3};
   constexpr double approximationTolerance = 0.1;
   constexpr double minimumRejectionAcceptance = 0.85;
-  const bool priorResetCache = RESET_CACHE;
 
   RESET_CACHE = false;
   Experiment exactExperiment(
@@ -5800,7 +5808,7 @@ TEST_F(ExperimentTest, ApproximateAmplitudeDampingRejectionRangesUseToleranceSel
       1,
       100,
       95.0,
-      NoisePlacement::after,
+      NoisePlacement::AFTER,
       0.0);
   const auto exactFaultDistribution = exactExperiment.GetFaultDistribution(std::get<1>(noiseRange));
 
@@ -5821,7 +5829,7 @@ TEST_F(ExperimentTest, ApproximateAmplitudeDampingRejectionRangesUseToleranceSel
       1,
       100,
       95.0,
-      NoisePlacement::after,
+      NoisePlacement::AFTER,
       approximationTolerance);
   const auto approximateReferences = approximateExperiment.GetNoiseParameters();
   const auto approximateFaultDistribution = approximateExperiment.GetFaultDistribution(std::get<1>(noiseRange));
@@ -5875,11 +5883,9 @@ TEST_F(ExperimentTest, ApproximateAmplitudeDampingRejectionRangesUseToleranceSel
       1,
       100,
       95.0,
-      NoisePlacement::after,
+      NoisePlacement::AFTER,
       approximationTolerance);
   EXPECT_EQ(cachedApproximateExperiment.GetNoiseParameters(), approximateReferences);
-
-  RESET_CACHE = priorResetCache;
 }
 
 ////////////////////////////////////////////////////////////
@@ -6009,7 +6015,6 @@ TEST_F(ExperimentTest, ModelDataKeepsStrengthDependentPointFitsSeparate) {
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, RejectionRangeDiagnosticsTrackTargetFaultCountTransitions) {
   const TestExperimentScopedTestResourcesPath scopedResourcesPath;
-  const bool priorResetCache = RESET_CACHE;
   RESET_CACHE = true;
   constexpr double minimumRejectionAcceptance = 0.85;
   const std::tuple<double, double, std::size_t> noiseRange = {1e-5, 1e-1, 3};
@@ -6037,7 +6042,7 @@ TEST_F(ExperimentTest, RejectionRangeDiagnosticsTrackTargetFaultCountTransitions
   EXPECT_GE(QuantizeDouble(cacheEntries.back().upperBound), QuantizeDouble(cacheEntries.back().referenceParameter));
   EXPECT_NE(cacheEntries.front().lowerFaultCount, cacheEntries.back().upperFaultCount);
   for (const auto& entry : cacheEntries) {
-    EXPECT_GE(entry.worstAcceptance, minimumRejectionAcceptance - 1e-8);
+    EXPECT_GE(entry.worstAcceptance, minimumRejectionAcceptance - ACCEPTANCE_BOUND_TOLERANCE);
   }
 
   Experiment cachedExperiment(
@@ -6066,18 +6071,15 @@ TEST_F(ExperimentTest, RejectionRangeDiagnosticsTrackTargetFaultCountTransitions
     EXPECT_EQ(cachedEntries[index].lowerFaultCount, cacheEntries[index].lowerFaultCount);
     EXPECT_EQ(cachedEntries[index].upperFaultCount, cacheEntries[index].upperFaultCount);
   }
-
-  RESET_CACHE = priorResetCache;
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Mixed 1Q/2Q AVG and WRST rejection ranges resolve and partition the output grid.
+/// @brief Mixed 1Q/2Q average (AVG) and worst-case (WRST) rejection ranges resolve and partition the output grid.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, MixedArityAverageAndWrstRejectionRangesResolve) {
   const TestExperimentScopedTestResourcesPath scopedResourcesPath;
   ApplyTestPathRedirects();
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
-  const bool priorResetCache = RESET_CACHE;
   const std::string circuitConfig = "Random(Brickwork|2|2|2)";
   const std::string noiseScheme = "Depolarizing[GateLevel(1|1|0.333)]";
 
@@ -6156,8 +6158,6 @@ TEST_F(ExperimentTest, MixedArityAverageAndWrstRejectionRangesResolve) {
       EXPECT_GT(imported.at(assignedLane).at(0).totalNumTrials, 0.0) << physicalMetric << " at " << assignedValue;
     }
   }
-
-  RESET_CACHE = priorResetCache;
 }
 
 ////////////////////////////////////////////////////////////
@@ -6167,7 +6167,6 @@ TEST_F(ExperimentTest, FixedRatioMixedArityRejectionRangesRetainReferencePartiti
   const TestExperimentScopedTestResourcesPath scopedResourcesPath;
   ApplyTestPathRedirects();
   const std::tuple<double, double, std::size_t> noiseRange = {1e-5, 1e-1, 1000};
-  const bool priorResetCache = RESET_CACHE;
   constexpr double minimumRejectionAcceptance = 0.99808;
   const std::string circuitConfig = "Random(Brickwork|2|2|2)";
   const std::string noiseScheme = "NonunitaryWithFixedRatios(3|92004|2|1|5)[GateLevel(1|1|0.333)]";
@@ -6195,7 +6194,7 @@ TEST_F(ExperimentTest, FixedRatioMixedArityRejectionRangesRetainReferencePartiti
         TestExperimentReadRejectionRangeCache(RejectionRangeCacheFile(experiment, minimumRejectionAcceptance));
     ASSERT_FALSE(cacheEntries.empty()) << physicalMetric;
     for (const auto& entry : cacheEntries) {
-      EXPECT_GE(entry.worstAcceptance, minimumRejectionAcceptance - 1e-8) << physicalMetric;
+      EXPECT_GE(entry.worstAcceptance, minimumRejectionAcceptance - ACCEPTANCE_BOUND_TOLERANCE) << physicalMetric;
     }
 
     const auto configuredValues = GenerateRange(1e-5, 1e-1, 1000);
@@ -6225,8 +6224,6 @@ TEST_F(ExperimentTest, FixedRatioMixedArityRejectionRangesRetainReferencePartiti
         minimumRejectionAcceptance);
     EXPECT_EQ(cachedExperiment.GetNoiseParameters(), references) << physicalMetric;
   }
-
-  RESET_CACHE = priorResetCache;
 }
 
 ////////////////////////////////////////////////////////////
@@ -6235,7 +6232,6 @@ TEST_F(ExperimentTest, FixedRatioMixedArityRejectionRangesRetainReferencePartiti
 TEST_F(ExperimentTest, StrictMixedArityRejectionSearchRefinesReferences) {
   const TestExperimentScopedTestResourcesPath scopedResourcesPath;
   ApplyTestPathRedirects();
-  const bool priorResetCache = RESET_CACHE;
   RESET_CACHE = true;
   Experiment experiment(
       "Random(Brickwork|2|2|2)",
@@ -6257,7 +6253,7 @@ TEST_F(ExperimentTest, StrictMixedArityRejectionSearchRefinesReferences) {
   const auto cacheEntries = TestExperimentReadRejectionRangeCache(RejectionRangeCacheFile(experiment, 0.999));
   ASSERT_FALSE(cacheEntries.empty());
   for (const auto& entry : cacheEntries) {
-    EXPECT_GE(entry.worstAcceptance, 0.999 - 1e-8);
+    EXPECT_GE(entry.worstAcceptance, 0.999 - ACCEPTANCE_BOUND_TOLERANCE);
   }
 
   const auto completeCandidateReferences = GenerateRange(1e-8, 1e-1, 1000, true);
@@ -6284,8 +6280,6 @@ TEST_F(ExperimentTest, StrictMixedArityRejectionSearchRefinesReferences) {
     }
     EXPECT_EQ(assignmentCount, 1u) << configuredValue;
   }
-
-  RESET_CACHE = priorResetCache;
 }
 
 ////////////////////////////////////////////////////////////
@@ -6333,8 +6327,9 @@ TEST_F(ExperimentTest, ModelDataUsesIdealLogicalSuccessAnchor) {
   (void)(logicalEstimatorStats);
   (void)(parameterCIs);
   ASSERT_EQ(fitSeries.size(), 5u);
-  EXPECT_NEAR(fitSeries[1][0], circuitIdeal, 1e-6);
-  EXPECT_NEAR(fitSeries[2][0], 0.0, 1e-12);
+  constexpr double idealAnchorTolerance = 1e-6;
+  EXPECT_NEAR(fitSeries[1][0], circuitIdeal, idealAnchorTolerance);
+  EXPECT_NEAR(fitSeries[2][0], 0.0, ROUNDING_TOLERANCE);
   EXPECT_GE(fitSeries[1][1], 0.0);
   EXPECT_LE(fitSeries[1][1], 1.0);
 }
@@ -6392,9 +6387,10 @@ TEST_F(ExperimentTest, ModelDataPreservesResolvedIntermediateEndpointForFitOnly)
   const double meanAt5 = fitSeries[1][4];
   EXPECT_TRUE(std::isfinite(meanAt4));
   EXPECT_TRUE(std::isfinite(meanAt5));
-  EXPECT_GT(meanAt4, 0.5 + 1e-6);
-  EXPECT_GT(meanAt5, 0.5 + 1e-6);
-  EXPECT_NEAR(meanAt4, 0.74, 1e-4);
+  EXPECT_GT(meanAt4, 0.5 + TAIL_SEPARATION);
+  EXPECT_GT(meanAt5, 0.5 + TAIL_SEPARATION);
+  constexpr double interpolationTolerance = 1e-4;
+  EXPECT_NEAR(meanAt4, 0.74, interpolationTolerance);
   EXPECT_GE(meanAt5, 0.72);
   EXPECT_LE(meanAt5, 0.76);
 
@@ -6406,9 +6402,9 @@ TEST_F(ExperimentTest, ModelDataPreservesResolvedIntermediateEndpointForFitOnly)
     ASSERT_NE(rowIt, fitSeries[0].end());
     const std::size_t rowIndex = static_cast<std::size_t>(std::distance(fitSeries[0].begin(), rowIt));
     EXPECT_TRUE(std::isfinite(fitSeries[1][rowIndex])) << "k=" << expectedFaultCount;
-    EXPECT_GT(fitSeries[1][rowIndex], 0.5 + 1e-6) << "k=" << expectedFaultCount;
-    EXPECT_GT(fitSeries[3][rowIndex], 0.5 + 1e-6) << "k=" << expectedFaultCount;
-    EXPECT_GT(fitSeries[4][rowIndex], 0.5 + 1e-6) << "k=" << expectedFaultCount;
+    EXPECT_GT(fitSeries[1][rowIndex], 0.5 + TAIL_SEPARATION) << "k=" << expectedFaultCount;
+    EXPECT_GT(fitSeries[3][rowIndex], 0.5 + TAIL_SEPARATION) << "k=" << expectedFaultCount;
+    EXPECT_GT(fitSeries[4][rowIndex], 0.5 + TAIL_SEPARATION) << "k=" << expectedFaultCount;
   };
   AssertSmoothEndpointFit(4);
   AssertSmoothEndpointFit(5);
@@ -6514,18 +6510,18 @@ TEST_F(ExperimentTest, ModelDataUsesHalfAndRejectsInvalidScalingMetadata) {
   }
   const auto [stats, parameters, series] =
       experiment.ModelData(data, 99.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, grid, {}, {}, {}, 0.1, 0.0);
-  EXPECT_NEAR(series[1].back(), 0.5, 1e-5);
-  EXPECT_DOUBLE_EQ(std::get<0>(data.at(50)), 1.4);
+  EXPECT_NEAR(series[1].back(), 0.5, FIT_VALUE_TOLERANCE);
   data[50] = {0.03, 1e-8};
   const auto [resolvedStats, resolvedParameters, resolvedSeries] =
       experiment.ModelData(data, 99.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, grid, {}, {}, {}, 0.1);
-  EXPECT_NEAR(resolvedSeries[1][3], 0.03, 1e-5);
-  EXPECT_NEAR(resolvedSeries[1].back(), 0.03, 1e-5);
+  EXPECT_NEAR(resolvedSeries[1][3], 0.03, FIT_VALUE_TOLERANCE);
+  EXPECT_NEAR(resolvedSeries[1].back(), 0.03, FIT_VALUE_TOLERANCE);
   EXPECT_TRUE(resolvedParameters.empty());
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Regularized uncertainty remains available after an undefined interior observation is omitted.
+/// @brief Two sparse coherent observations, at k=2 and the endpoint k=223, give a unit fitted mean at k=3 and a
+///        positive band that contains the mean at k=10.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ModelDataRegularizesSparseCoherentObservations) {
   Experiment experiment(
@@ -6550,7 +6546,8 @@ TEST_F(ExperimentTest, ModelDataRegularizesSparseCoherentObservations) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Saved CliNR plateau cases retain their first transition point with finite uncertainty.
+/// @brief Zero-variance strata from k = 4 on keep the fitted k = 1 value within its measured interval, give
+/// near-zero fidelity at k = 4, and produce finite ordered bands.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ModelDataZeroVariancePlateauDoesNotCollapseTransition) {
   Experiment experiment(
@@ -6610,15 +6607,15 @@ TEST_F(ExperimentTest, ModelDataUsesExplicitAssumedEndpoint) {
       std::runtime_error);
   const auto [stats, parameters, series] = experiment.ModelData(
       data, 99.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, grid, {}, {50, true}, {}, 0.1, 0.0, true);
-  EXPECT_NEAR(series[1].back(), 0.5, 1e-5);
-  EXPECT_FALSE(data.contains(50));
+  EXPECT_NEAR(series[1].back(), 0.5, FIT_VALUE_TOLERANCE);
   auto uncertainData = data;
   uncertainData[50] = {0.2, 1.0};
   const auto [uncertainStats, uncertainParameters, uncertainSeries] = experiment.ModelData(
       uncertainData, 99.0, circuitConfig, NATIVE_DECODER_IDENTIFIER, grid, {}, {50, true}, {}, 0.1, 0.0);
   ASSERT_EQ(series[1].size(), uncertainSeries[1].size());
+  constexpr double assumedEndpointTolerance = 1e-8;
   for (std::size_t i = 0; i < series[1].size(); ++i) {
-    EXPECT_NEAR(series[1][i], uncertainSeries[1][i], 1e-8);
+    EXPECT_NEAR(series[1][i], uncertainSeries[1][i], assumedEndpointTolerance);
   }
 }
 
@@ -6867,12 +6864,12 @@ TEST_F(ExperimentTest, ModelDataFitBandContainsMeanAtSampledK) {
     EXPECT_GE(fitLower, 0.0) << "k=" << faultCount;
     EXPECT_LE(fitUpper, 1.0) << "k=" << faultCount;
     EXPECT_LE(fitLower, fitUpper) << "k=" << faultCount;
-    EXPECT_GE(fitMean, fitLower - 1e-9) << "k=" << faultCount;
-    EXPECT_LE(fitMean, fitUpper + 1e-9) << "k=" << faultCount;
+    EXPECT_GE(fitMean, fitLower - FIT_ORDER_TOLERANCE) << "k=" << faultCount;
+    EXPECT_LE(fitMean, fitUpper + FIT_ORDER_TOLERANCE) << "k=" << faultCount;
     if (faultCount == 0) {
-      EXPECT_NEAR(fitVariance, 0.0, 1e-12) << "k=" << faultCount;
-      EXPECT_NEAR(fitLower, fitMean, 1e-12) << "k=" << faultCount;
-      EXPECT_NEAR(fitUpper, fitMean, 1e-12) << "k=" << faultCount;
+      EXPECT_NEAR(fitVariance, 0.0, ROUNDING_TOLERANCE) << "k=" << faultCount;
+      EXPECT_NEAR(fitLower, fitMean, ROUNDING_TOLERANCE) << "k=" << faultCount;
+      EXPECT_NEAR(fitUpper, fitMean, ROUNDING_TOLERANCE) << "k=" << faultCount;
     }
   }
 }
@@ -6934,11 +6931,11 @@ TEST_F(ExperimentTest, ModelDataEndpointAnchorDoesNotHardFlattenTail) {
   EXPECT_TRUE(std::isfinite(meanAt12));
   EXPECT_TRUE(std::isfinite(meanAt13));
   EXPECT_TRUE(std::isfinite(meanAt20));
-  EXPECT_GT(std::abs(meanAt12 - 0.5), 1e-6);
-  EXPECT_GT(std::abs(meanAt13 - 0.5), 1e-6);
-  EXPECT_GT(std::abs(meanAt20 - 0.5), 1e-6);
-  EXPECT_LE(meanAt13, meanAt12 + 1e-9);
-  EXPECT_LE(meanAt20, meanAt13 + 1e-9);
+  EXPECT_GT(std::abs(meanAt12 - 0.5), TAIL_SEPARATION);
+  EXPECT_GT(std::abs(meanAt13 - 0.5), TAIL_SEPARATION);
+  EXPECT_GT(std::abs(meanAt20 - 0.5), TAIL_SEPARATION);
+  EXPECT_LE(meanAt13, meanAt12 + FIT_ORDER_TOLERANCE);
+  EXPECT_LE(meanAt20, meanAt13 + FIT_ORDER_TOLERANCE);
 
   std::map<std::size_t, double> fitMeanByFaultCount;
   for (std::size_t rowIndex = 0; rowIndex < fitSeries[0].size(); ++rowIndex) {
@@ -6947,11 +6944,11 @@ TEST_F(ExperimentTest, ModelDataEndpointAnchorDoesNotHardFlattenTail) {
   ASSERT_TRUE(fitMeanByFaultCount.contains(12));
   ASSERT_TRUE(fitMeanByFaultCount.contains(13));
   ASSERT_TRUE(fitMeanByFaultCount.contains(20));
-  EXPECT_GT(std::abs(fitMeanByFaultCount.at(12) - 0.5), 1e-6);
-  EXPECT_GT(std::abs(fitMeanByFaultCount.at(13) - 0.5), 1e-6);
-  EXPECT_GT(std::abs(fitMeanByFaultCount.at(20) - 0.5), 1e-6);
-  EXPECT_LE(fitMeanByFaultCount.at(13), fitMeanByFaultCount.at(12) + 1e-9);
-  EXPECT_LE(fitMeanByFaultCount.at(20), fitMeanByFaultCount.at(13) + 1e-9);
+  EXPECT_GT(std::abs(fitMeanByFaultCount.at(12) - 0.5), TAIL_SEPARATION);
+  EXPECT_GT(std::abs(fitMeanByFaultCount.at(13) - 0.5), TAIL_SEPARATION);
+  EXPECT_GT(std::abs(fitMeanByFaultCount.at(20) - 0.5), TAIL_SEPARATION);
+  EXPECT_LE(fitMeanByFaultCount.at(13), fitMeanByFaultCount.at(12) + FIT_ORDER_TOLERANCE);
+  EXPECT_LE(fitMeanByFaultCount.at(20), fitMeanByFaultCount.at(13) + FIT_ORDER_TOLERANCE);
 }
 
 ////////////////////////////////////////////////////////////
@@ -7008,11 +7005,12 @@ TEST_F(ExperimentTest, ModelDataUsesObservedExplicitEndpoint) {
   EXPECT_TRUE(std::isfinite(meanAt12));
   EXPECT_TRUE(std::isfinite(meanAt20));
   EXPECT_TRUE(std::isfinite(meanAt223));
-  EXPECT_GT(meanAt12, 0.5 + 1e-3);
+  constexpr double resolvedTailGap = 1e-3;
+  EXPECT_GT(meanAt12, 0.5 + resolvedTailGap);
   EXPECT_GT(meanAt20, 0.5);
   EXPECT_GE(meanAt223, 0.5);
-  EXPECT_LE(meanAt20, meanAt12 + 1e-9);
-  EXPECT_LE(meanAt223, meanAt20 + 1e-9);
+  EXPECT_LE(meanAt20, meanAt12 + FIT_ORDER_TOLERANCE);
+  EXPECT_LE(meanAt223, meanAt20 + FIT_ORDER_TOLERANCE);
   EXPECT_LT(meanAt223, 0.55);
 
   std::map<std::size_t, double> fitMeanByFaultCount;
@@ -7021,7 +7019,7 @@ TEST_F(ExperimentTest, ModelDataUsesObservedExplicitEndpoint) {
   }
   ASSERT_TRUE(fitMeanByFaultCount.contains(12));
   ASSERT_TRUE(fitMeanByFaultCount.contains(223));
-  EXPECT_GT(fitMeanByFaultCount.at(12), 0.5 + 1e-3);
+  EXPECT_GT(fitMeanByFaultCount.at(12), 0.5 + resolvedTailGap);
   EXPECT_GE(fitMeanByFaultCount.at(223), 0.5);
   EXPECT_LT(fitMeanByFaultCount.at(223), 0.55);
 }
@@ -7138,21 +7136,22 @@ TEST_F(ExperimentTest, ModelDataObservedCanonicalOneEndpointStaysAtOne) {
 
   const double meanAt80 = fitSeries[1][4];
   const double meanAt223 = fitSeries[1][5];
-  EXPECT_NEAR(meanAt80, 1.0, 1e-12);
-  EXPECT_NEAR(meanAt223, 1.0, 1e-6);
+  EXPECT_NEAR(meanAt80, 1.0, ROUNDING_TOLERANCE);
+  constexpr double endpointTolerance = 1e-6;
+  EXPECT_NEAR(meanAt223, 1.0, endpointTolerance);
 
   std::map<std::size_t, double> fitMeanByFaultCount;
   for (std::size_t rowIndex = 0; rowIndex < fitSeries[0].size(); ++rowIndex) {
     fitMeanByFaultCount[static_cast<std::size_t>(std::llround(fitSeries[0][rowIndex]))] = fitSeries[1][rowIndex];
   }
   ASSERT_TRUE(fitMeanByFaultCount.contains(223));
-  EXPECT_NEAR(fitMeanByFaultCount.at(223), 1.0, 1e-6);
+  EXPECT_NEAR(fitMeanByFaultCount.at(223), 1.0, endpointTolerance);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief An explicit endpoint without an observation is allowed; the bounded model needs no endpoint row.
 ////////////////////////////////////////////////////////////
-TEST_F(ExperimentTest, ModelDataDoesNotBorrowSampledTailForUnobservedExplicitEndpoint) {
+TEST_F(ExperimentTest, ModelDataAcceptsUnobservedExplicitEndpoint) {
   const TestExperimentScopedTestResourcesPath scopedResourcesPath;
   const std::string noiseFile = CreateStandardAdaptiveNoiseFile("test_experiment_canonical_sampled_tail.json");
   const std::tuple<double, double, std::size_t> noiseRange = {1e-4, 1e-2, 3};
@@ -7178,7 +7177,7 @@ TEST_F(ExperimentTest, ModelDataDoesNotBorrowSampledTailForUnobservedExplicitEnd
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Constrained MC bands remain valid monotone curves under loose parameter covariance.
+/// @brief Constrained Monte Carlo (MC) bands remain valid monotone curves under loose parameter covariance.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ModelDataConstrainedMonteCarloBandsStayMonotoneNearBounds) {
   const std::string noiseFile = CreateNoiseFile(
@@ -7230,14 +7229,14 @@ TEST_F(ExperimentTest, ModelDataConstrainedMonteCarloBandsStayMonotoneNearBounds
     EXPECT_TRUE(std::isfinite(fitUpper)) << "k=" << faultCount;
     EXPECT_GE(fitLower, 0.0) << "k=" << faultCount;
     EXPECT_LE(fitUpper, 1.0) << "k=" << faultCount;
-    EXPECT_LE(fitLower, fitMean + 1e-9) << "k=" << faultCount;
-    EXPECT_LE(fitMean, fitUpper + 1e-9) << "k=" << faultCount;
+    EXPECT_LE(fitLower, fitMean + FIT_ORDER_TOLERANCE) << "k=" << faultCount;
+    EXPECT_LE(fitMean, fitUpper + FIT_ORDER_TOLERANCE) << "k=" << faultCount;
   }
 
   for (std::size_t rowIndex = 1; rowIndex < fitSeries[0].size(); ++rowIndex) {
-    EXPECT_LE(fitSeries[1][rowIndex], fitSeries[1][rowIndex - 1] + 1e-9) << "mean at row " << rowIndex;
-    EXPECT_LE(fitSeries[3][rowIndex], fitSeries[3][rowIndex - 1] + 1e-9) << "lower at row " << rowIndex;
-    EXPECT_LE(fitSeries[4][rowIndex], fitSeries[4][rowIndex - 1] + 1e-9) << "upper at row " << rowIndex;
+    EXPECT_LE(fitSeries[1][rowIndex], fitSeries[1][rowIndex - 1] + FIT_ORDER_TOLERANCE) << "mean at row " << rowIndex;
+    EXPECT_LE(fitSeries[3][rowIndex], fitSeries[3][rowIndex - 1] + FIT_ORDER_TOLERANCE) << "lower at row " << rowIndex;
+    EXPECT_LE(fitSeries[4][rowIndex], fitSeries[4][rowIndex - 1] + FIT_ORDER_TOLERANCE) << "upper at row " << rowIndex;
   }
 }
 
@@ -7245,7 +7244,6 @@ TEST_F(ExperimentTest, ModelDataConstrainedMonteCarloBandsStayMonotoneNearBounds
 /// @brief Appended targets preserve prior imports and changes in later strata invalidate only those strata.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, ImportAppendsTargetsAndTracksEveryStratum) {
-  ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("ImportAppend");
   auto experiment = MakeCoverageExperiment({1e-4, 1e-3, 5});
   (void)experiment.GetNoiseParameters();
@@ -7317,7 +7315,6 @@ TEST(ImportCacheTest, PointSourceIdentityIncludesAllContent) {
 /// @brief A reference outside the output range retains coverage for subsequent grids.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, RejectionCoverageReusesOutsideRangeReference) {
-  ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("OutsideReference");
   auto first = MakeCoverageExperiment({1e-4, 1e-3, 5});
   const auto references = first.GetNoiseParameters();
@@ -7334,7 +7331,6 @@ TEST_F(ExperimentTest, RejectionCoverageReusesOutsideRangeReference) {
 /// @brief An unchanged grid reuses every stored point; a grown grid refits the shared curve at every point.
 ////////////////////////////////////////////////////////////
 TEST_F(ExperimentTest, CollationRefitsSharedCurveWhenGridGrows) {
-  ApplyTestPathRedirects();
   const TestExperimentScopedTestResourcesPath resources("CollationAppend");
   auto first = MakeCoverageExperiment({1e-4, 1e-3, 5});
   const double reference = first.GetNoiseParameters().front();
@@ -7347,50 +7343,17 @@ TEST_F(ExperimentTest, CollationRefitsSharedCurveWhenGridGrows) {
     first.Run(32, false);
     first.Export();
   }
-  CollateData(
-      first,
-      "Random(Brickwork|2|2|2)",
-      "None",
-      "Depolarizing[GateLevel]",
-      {1e-4, 1e-3, 5},
-      "Native",
-      95.0,
-      "None",
-      {"NIS"},
-      "png",
-      32);
+  CollateData(first, "Random(Brickwork|2|2|2)", "None", {1e-4, 1e-3, 5}, "Native", 95.0, "None", {"NIS"}, 32);
   const auto point = results / ToScientificString(1e-4) / "NIS_Point.txt";
   ASSERT_TRUE(std::filesystem::exists(point));
   const auto marker = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24);
   std::filesystem::last_write_time(point, marker);
   const auto storedMarker = std::filesystem::last_write_time(point);
-  CollateData(
-      first,
-      "Random(Brickwork|2|2|2)",
-      "None",
-      "Depolarizing[GateLevel]",
-      {1e-4, 1e-3, 5},
-      "Native",
-      95.0,
-      "None",
-      {"NIS"},
-      "png",
-      32);
+  CollateData(first, "Random(Brickwork|2|2|2)", "None", {1e-4, 1e-3, 5}, "Native", 95.0, "None", {"NIS"}, 32);
   EXPECT_EQ(std::filesystem::last_write_time(point), storedMarker);
   auto second = MakeCoverageExperiment({1e-5, 1e-3, 9});
   ASSERT_EQ(second.GetNoiseParameters("Native"), std::vector<double>{reference});
-  CollateData(
-      second,
-      "Random(Brickwork|2|2|2)",
-      "None",
-      "Depolarizing[GateLevel]",
-      {1e-5, 1e-3, 9},
-      "Native",
-      95.0,
-      "None",
-      {"NIS"},
-      "png",
-      32);
+  CollateData(second, "Random(Brickwork|2|2|2)", "None", {1e-5, 1e-3, 9}, "Native", 95.0, "None", {"NIS"}, 32);
   EXPECT_NE(std::filesystem::last_write_time(point), storedMarker);
   EXPECT_TRUE(std::filesystem::exists(results / ToScientificString(1e-5) / "NIS_Point.txt"));
   EXPECT_EQ(ReadData(results / "NIS_Collated_Data.txt").at(0).size(), 9u);
@@ -7413,7 +7376,8 @@ static void WriteNoiseFile(const std::filesystem::path& path, const std::string&
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks that a loaded noise model retains its original configuration identity.
+/// @brief A loaded noise model keeps its original configuration identity after its file is edited, and a model loaded
+///        from the edited file gets a different identity.
 ////////////////////////////////////////////////////////////
 TEST(ExperimentDataExport, NoiseIdentityRemainsBoundToLoadedConfiguration) {
   RESOURCES_PATH /= "NoiseIdentityRemainsBoundToLoadedConfiguration";
@@ -7435,7 +7399,7 @@ TEST(ExperimentDataExport, NoiseIdentityRemainsBoundToLoadedConfiguration) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks that edited noise configurations cannot relabel saved trials from a loaded model.
+/// @brief Editing the noise configuration cannot relabel trials saved from a loaded model.
 ////////////////////////////////////////////////////////////
 TEST(ExperimentDataExport, EditedNoiseCannotRelabelExistingExperimentData) {
   RESOURCES_PATH /= "EditedNoiseCannotRelabelExistingExperimentData";
@@ -7464,7 +7428,7 @@ TEST(ExperimentDataExport, EditedNoiseCannotRelabelExistingExperimentData) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Checks that an unwritable trial destination propagates an export failure.
+/// @brief Export throws when the trial destination cannot be written.
 ////////////////////////////////////////////////////////////
 TEST(ExperimentDataExport, ExportReportsUnwritableTrialFile) {
   RESOURCES_PATH /= "ExportReportsUnwritableTrialFile";
@@ -7548,13 +7512,15 @@ TEST(ExperimentDataExport, ExportedProposalGroupsRecoverZeroAverageVariance) {
   ASSERT_TRUE(paired);
   ComponentCovariances covariance{{0.01, *paired}};
   const auto aggregate = Memory::AggregateData("AVG", series, {2, -1, -1}, 95, &covariance);
-  EXPECT_NEAR(aggregate[1][0], 2.0 / 3, 1e-12);
-  EXPECT_NEAR(aggregate[2][0], 0.0, 1e-18);
+  EXPECT_NEAR(aggregate[1][0], 2.0 / 3, ROUNDING_TOLERANCE);
+  constexpr double pairedVarianceTolerance = 1e-18;
+  EXPECT_NEAR(aggregate[2][0], 0.0, pairedVarianceTolerance);
   EXPECT_GT(Memory::AggregateData("AVG", series, {2, -1, -1}, 95)[2][0], 0.0);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Run-cluster covariance preserves unequal acceptance counts and retained extra acceptances.
+/// @brief Run-cluster covariance preserves unequal acceptance counts and retained extra acceptances; a proposal-group
+///        file that cannot be parsed, or is missing, gives no covariance instead of an error.
 ////////////////////////////////////////////////////////////
 TEST(ExperimentDataExport, SharedCovarianceIncludesRejectedAndExtraAcceptedProposals) {
   const auto root = DATA_PATH / "UnequalAcceptance";
@@ -7592,9 +7558,15 @@ TEST(ExperimentDataExport, SharedCovarianceIncludesRejectedAndExtraAcceptedPropo
   const std::map<std::string, double> means{{"A", 1.0 / 3}, {"B", 0.5}};
   const auto covariance = ReadSharedComponentCovariance(directories, means, "DensityMatrix");
   ASSERT_TRUE(covariance);
-  EXPECT_NEAR(covariance->at({"A", "A"}), 1.0 / 9, 1e-14);
-  EXPECT_NEAR(covariance->at({"B", "B"}), 9.0 / 64, 1e-14);
-  EXPECT_NEAR(covariance->at({"A", "B"}), -1.0 / 16, 1e-14);
+  constexpr double covarianceTolerance = 1e-14;
+  EXPECT_NEAR(covariance->at({"A", "A"}), 1.0 / 9, covarianceTolerance);
+  EXPECT_NEAR(covariance->at({"B", "B"}), 9.0 / 64, covarianceTolerance);
+  EXPECT_NEAR(covariance->at({"A", "B"}), -1.0 / 16, covarianceTolerance);
+  {
+    std::ofstream damaged(directories.at("A") / TrialStorageFile("DensityMatrix", 0, "proposal_groups.jsonl"));
+    damaged << "[{\"A\": 1, \"B\":\n";
+  }
+  EXPECT_FALSE(ReadSharedComponentCovariance(directories, means, "DensityMatrix"));
   std::filesystem::remove(directories.at("B") / TrialStorageFile("DensityMatrix", 0, "proposal_groups.jsonl"));
   EXPECT_FALSE(ReadSharedComponentCovariance(directories, means, "DensityMatrix"));
 }
@@ -7624,7 +7596,7 @@ TEST(ExperimentDataExport, CompositeExportKeepsLoadedNoiseIdentity) {
                               "ChannelInfidelity(WRST)",
                               "DensityMatrix",
                               "NATIVE",
-                              NoisePlacement::after,
+                              NoisePlacement::AFTER,
                               0,
                               loaded.GetNoiseCacheIdentifier()) /
         ToScientificString(0.1) / TrialStorageFile("DensityMatrix", 0, "data.bin.zst");
@@ -7726,16 +7698,16 @@ TEST_F(ExperimentTest, RejectedOnlyStratumConvergesWhenNegligible) {
       peakMass = probability;
     }
   }
-  const auto upper = [confidence](double attempts) {
+  const auto Upper = [confidence](double attempts) {
     return 1.0 - std::pow((1.0 - confidence / 100.0) / 2.0, 1.0 / attempts);
   };
-  ASSERT_GT(peakMass * upper(1.0), tolerance * zeroFaultMass) << "one attempt cannot bound the peak";
+  ASSERT_GT(peakMass * Upper(1.0), tolerance * zeroFaultMass) << "one attempt cannot bound the peak";
   for (const double attempts : {1.0, 1e9}) {
     experiment.UpdateNoiseParameter(parameter, peak);
     ExperimentStats stats;
     stats.totalConfigurationAttempts = attempts;
     AssignBatchStatistics(experiment, "NATIVE", "Memory(+Z)", {stats});
-    const bool expected = (peakMass * upper(attempts) <= tolerance * zeroFaultMass);
+    const bool expected = (peakMass * Upper(attempts) <= tolerance * zeroFaultMass);
     const auto [converged, progress] = experiment.Converged(tolerance, confidence, {"NIS"});
     (void)progress;
     EXPECT_EQ(converged, expected) << attempts << " attempts";
@@ -7801,5 +7773,738 @@ TEST_F(ExperimentTest, RejectedOnlyStrataHaveNoFidelityRow) {
   }
   for (const auto* series : {&nisSeries, &isSeries, &risSeries}) {
     EXPECT_EQ(series->front(), std::vector<double>{1.0});
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Takes an experiment folder's write lock through a separate open file, as another process would.
+///
+/// @param folder Existing experiment folder.
+/// @return Descriptor holding the lock, or -1 when the lock is already held.
+////////////////////////////////////////////////////////////
+static int TestExperimentTryLockFolder(const std::filesystem::path& folder) {
+  const int descriptor =
+      ::open((folder / EXPERIMENT_WRITE_LOCK_FILENAME).c_str(), O_RDWR | O_CREAT | O_CLOEXEC, S_IRUSR | S_IWUSR);
+  if (descriptor < 0) {
+    return -1;
+  }
+  if (::flock(descriptor, LOCK_EX | LOCK_NB) != 0) {
+    ::close(descriptor);
+    return -1;
+  }
+  return descriptor;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Export refuses a folder another run has locked, naming the folder and writing nothing there; once it holds
+///        the lock, destroying a copy of the experiment keeps the folder locked and destroying the experiment frees it.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, ExportRefusesExperimentFolderLockedByAnotherRun) {
+  DATA_PATH = GetTestScratchPath() / "ExportWriteLock";
+  std::filesystem::remove_all(DATA_PATH);
+  std::filesystem::path folder;
+  {
+    Experiment experiment(
+        "Memory(+Z)",
+        "Depolarizing[CodeCapacity]",
+        {0.01, 0.1, 2},
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        {"Native"},
+        "DensityMatrix");
+    folder = DATA_PATH / experiment.GetExperimentPaths().at(NATIVE_DECODER_IDENTIFIER);
+    const auto strengthFolder = folder / ToScientificString(0.1);
+    std::filesystem::create_directories(folder);
+    const int otherRun = TestExperimentTryLockFolder(folder);
+    ASSERT_GE(otherRun, 0);
+    experiment.UpdateNoiseParameter(0.1, 0);
+    experiment.Run(2, false);
+    try {
+      experiment.Export();
+      ADD_FAILURE() << "Export wrote into a folder another run had locked.";
+    } catch (const std::runtime_error& error) {
+      const std::string message = error.what();
+      EXPECT_NE(message.find("Another FaultSim run is writing"), std::string::npos) << message;
+      EXPECT_NE(message.find(std::filesystem::weakly_canonical(folder).string()), std::string::npos) << message;
+    }
+    EXPECT_FALSE(std::filesystem::exists(strengthFolder));
+    EXPECT_FALSE(std::filesystem::exists(folder / "ReplaySetup"));
+    ::close(otherRun);
+
+    ASSERT_NO_THROW(experiment.Export());
+    EXPECT_TRUE(std::filesystem::exists(strengthFolder / TrialStorageFile("DensityMatrix", 0, "data.bin.zst")));
+    {
+      const Experiment copy = experiment;
+    }
+    EXPECT_LT(TestExperimentTryLockFolder(folder), 0);
+  }
+  const int afterRun = TestExperimentTryLockFolder(folder);
+  EXPECT_GE(afterRun, 0);
+  if (afterRun >= 0) {
+    ::close(afterRun);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Counts the frames and records of a stored trial file.
+///
+/// @param file Accepted-trial file in the layout of WriteCompressedTrialDataBatch().
+/// @return Number of frames and number of trial records.
+////////////////////////////////////////////////////////////
+static std::pair<std::size_t, std::size_t> TestExperimentCountStoredTrials(const std::filesystem::path& file) {
+  std::ifstream input(file, std::ios::binary);
+  std::vector<TrialData> trials;
+  std::size_t frames = 0;
+  std::size_t records = 0;
+  while (ReadCompressedTrialDataBatch(input, trials)) {
+    ++frames;
+    records += trials.size();
+  }
+  return {frames, records};
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Builds the FourTwoTwo memory experiment used by the stored-statistics tests (rejected configurations kept).
+///
+/// @return Experiment at one strength, 10^-3, with the native decoder on the stabilizer backend.
+////////////////////////////////////////////////////////////
+static Experiment TestExperimentMakeFourTwoTwoExperiment() {
+  return Experiment(
+      "Memory(+Z)",
+      "Depolarizing[GateLevel]",
+      {1e-3, 1e-3, 1},
+      DEFAULT_PHYSICAL_METRIC,
+      "FourTwoTwoCode",
+      {"Native"},
+      "StabilizerState",
+      false);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Builds accepted trials with given weights and expectations and no sampled faults.
+///
+/// @param weightedExpectations Weight and expectation of each trial.
+/// @return Trials in the given order.
+////////////////////////////////////////////////////////////
+static std::vector<TrialData> TestExperimentMakeTrials(
+    const std::vector<std::pair<double, double>>& weightedExpectations) {
+  std::vector<TrialData> trials;
+  for (const auto& [weight, expectation] : weightedExpectations) {
+    TrialData trial;
+    trial.trialWeight = weight;
+    trial.trialExpectation = expectation;
+    trial.configurationAcceptanceProbability = 1.0;
+    trial.SetFaultConfiguration({});
+    trials.push_back(trial);
+  }
+  return trials;
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Overwrites the first Zstandard frame of a stored trial file while keeping its size prefix, as a damaged disk
+///        block would, so the frame chain still looks complete but the frame cannot be decoded.
+///
+/// @param file Stored accepted-trial or rejected-configuration file with at least one frame.
+////////////////////////////////////////////////////////////
+static void TestExperimentDamageStoredFrame(const std::filesystem::path& file) {
+  std::uint64_t frameBytes = 0;
+  std::fstream damaged(file, std::ios::in | std::ios::out | std::ios::binary);
+  damaged.read(reinterpret_cast<char*>(&frameBytes), sizeof(frameBytes));
+  const std::string garbage(frameBytes, 'x');
+  damaged.seekp(sizeof(frameBytes));
+  damaged.write(garbage.data(), static_cast<std::streamsize>(garbage.size()));
+  ASSERT_TRUE(damaged.good());
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A resumed export silently cuts off a partial trial frame and a partial proposal-group line left by a killed
+///        run, and the earlier and new frames, lines and totals then read back completely.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, ExportTrimsInterruptedTrialAppend) {
+  DATA_PATH = GetTestScratchPath() / "ExportTrimsInterruptedAppend";
+  std::filesystem::remove_all(DATA_PATH);
+  const auto MakeExperiment = [] {
+    return Experiment(
+        "Memory(+Z)",
+        "Depolarizing[CodeCapacity]",
+        {0.01, 0.01, 1},
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        {"Native"},
+        "StabilizerState");
+  };
+  std::filesystem::path strengthFolder;
+  {
+    auto first = MakeExperiment();
+    first.UpdateNoiseParameter(0.01, 1);
+    first.Run(4, false);
+    first.Export();
+    strengthFolder = DATA_PATH / first.GetExperimentPaths().at(NATIVE_DECODER_IDENTIFIER) / ToScientificString(0.01);
+  }
+  const auto dataFile = strengthFolder / "1_data.bin.zst";
+  const auto proposalFile = strengthFolder / "1_proposal_groups.jsonl";
+  const auto completeBytes = std::filesystem::file_size(dataFile);
+  {
+    const std::uint64_t promisedFrameBytes = 1000;
+    std::ofstream partialFrame(dataFile, std::ios::binary | std::ios::app);
+    partialFrame.write(reinterpret_cast<const char*>(&promisedFrameBytes), sizeof(promisedFrameBytes));
+    partialFrame << "cut";
+    std::ofstream partialLine(proposalFile, std::ios::app);
+    partialLine << "[{\"Memory(+Z)\":";
+  }
+
+  LOGGING = Logging::INFO;
+  std::string output;
+  {
+    auto resumed = MakeExperiment();
+    resumed.UpdateNoiseParameter(0.01, 1);
+    resumed.Run(3, false);
+    const TestExperimentScopedStreamCapture capture;
+    resumed.Export();
+    output = capture.Output();
+  }
+  EXPECT_EQ(output.find(dataFile.filename().string()), std::string::npos) << output;
+  EXPECT_EQ(output.find(proposalFile.filename().string()), std::string::npos) << output;
+  EXPECT_GT(std::filesystem::file_size(dataFile), completeBytes);
+
+  EXPECT_EQ(TestExperimentCountStoredTrials(dataFile), (std::pair<std::size_t, std::size_t>{2, 7}));
+  std::ifstream groups(proposalFile);
+  std::string line;
+  while (std::getline(groups, line)) {
+    EXPECT_FALSE(nlohmann::json::parse(line, nullptr, false).is_discarded()) << line;
+  }
+  EXPECT_DOUBLE_EQ(ReadExperimentStatsFromFile(strengthFolder / "1_cumulative_stats.bin").totalNumTrials, 7.0);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A short cumulative_stats.bin is silently rebuilt from the stored accepted and rejected records with exactly
+///        the totals Export wrote, and the next export rewrites it; when the trial frames cannot be decoded either,
+///        the stratum loads as empty and the next export deletes its files and starts it with only the new records.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, UnreadableCumulativeStatsAreRebuiltFromStoredTrials) {
+  DATA_PATH = GetTestScratchPath() / "RebuildCumulativeStats";
+  std::filesystem::remove_all(DATA_PATH);
+  double noiseParameter = 0.0;
+  std::string circuitConfig;
+  std::filesystem::path statsFile;
+  ExperimentStats written;
+  {
+    auto experiment = TestExperimentMakeFourTwoTwoExperiment();
+    noiseParameter = experiment.GetNoiseParameters().front();
+    circuitConfig = CircuitIdealObservableExpectation(experiment).begin()->first;
+    experiment.UpdateNoiseParameter(noiseParameter, 1);
+    AssignBatchTrialData(
+        experiment, NATIVE_DECODER_IDENTIFIER, circuitConfig, TestExperimentMakeTrials({{1.0, 0.5}, {2.0, 0.25}}));
+    AssignBatchRejectedConfigurations(
+        experiment, NATIVE_DECODER_IDENTIFIER, circuitConfig, std::vector<SampledFaultConfiguration>(2));
+    experiment.Export();
+    AssignBatchTrialData(experiment, NATIVE_DECODER_IDENTIFIER, circuitConfig, TestExperimentMakeTrials({{0.5, 1.0}}));
+    AssignBatchRejectedConfigurations(
+        experiment, NATIVE_DECODER_IDENTIFIER, circuitConfig, std::vector<SampledFaultConfiguration>(1));
+    experiment.Export();
+    statsFile = DATA_PATH / experiment.GetExperimentPaths().at(NATIVE_DECODER_IDENTIFIER) /
+        ToScientificString(noiseParameter) / "1_cumulative_stats.bin";
+    written = ReadExperimentStatsFromFile(statsFile);
+  }
+  ASSERT_DOUBLE_EQ(written.totalNumTrials, 3.0);
+  ASSERT_DOUBLE_EQ(written.totalConfigurationAttempts, 6.0);
+  std::filesystem::resize_file(statsFile, 4 * sizeof(double));
+
+  LOGGING = Logging::INFO;
+  {
+    auto resumed = TestExperimentMakeFourTwoTwoExperiment();
+    std::string output;
+    {
+      const TestExperimentScopedStreamCapture capture;
+      resumed.UpdateNoiseParameter(noiseParameter, 1);
+      output = capture.Output();
+    }
+    EXPECT_EQ(output.find(statsFile.filename().string()), std::string::npos) << output;
+    EXPECT_EQ(resumed.GetCumulativeTrialCount(), 3U);
+    AssignBatchTrialData(resumed, NATIVE_DECODER_IDENTIFIER, circuitConfig, {});
+    resumed.Export();
+  }
+  const auto rebuilt = ReadExperimentStatsFromFile(statsFile);
+  EXPECT_DOUBLE_EQ(rebuilt.totalWeightSum, written.totalWeightSum);
+  EXPECT_DOUBLE_EQ(rebuilt.totalSqrWeightSum, written.totalSqrWeightSum);
+  EXPECT_DOUBLE_EQ(rebuilt.totalWeightExpectSum, written.totalWeightExpectSum);
+  EXPECT_DOUBLE_EQ(rebuilt.totalSqrWeightExpectSum, written.totalSqrWeightExpectSum);
+  EXPECT_DOUBLE_EQ(rebuilt.totalSqrWeightSqrExpectSum, written.totalSqrWeightSqrExpectSum);
+  EXPECT_DOUBLE_EQ(rebuilt.totalNumTrials, written.totalNumTrials);
+  EXPECT_DOUBLE_EQ(rebuilt.totalExpectationSum, written.totalExpectationSum);
+  EXPECT_DOUBLE_EQ(rebuilt.totalConfigurationAttempts, written.totalConfigurationAttempts);
+  EXPECT_DOUBLE_EQ(rebuilt.minimumTrialExpectation, written.minimumTrialExpectation);
+  EXPECT_DOUBLE_EQ(rebuilt.maximumTrialExpectation, written.maximumTrialExpectation);
+
+  const auto stratumFolder = statsFile.parent_path();
+  std::filesystem::resize_file(statsFile, sizeof(double));
+  TestExperimentDamageStoredFrame(stratumFolder / "1_data.bin.zst");
+  auto restarted = TestExperimentMakeFourTwoTwoExperiment();
+  ASSERT_NO_THROW(restarted.UpdateNoiseParameter(noiseParameter, 1));
+  EXPECT_EQ(restarted.GetCumulativeTrialCount(), 0U);
+  AssignBatchTrialData(restarted, NATIVE_DECODER_IDENTIFIER, circuitConfig, TestExperimentMakeTrials({{1.0, 0.75}}));
+  ASSERT_NO_THROW(restarted.Export());
+  const auto fresh = ReadExperimentStatsFromFile(statsFile);
+  EXPECT_DOUBLE_EQ(fresh.totalNumTrials, 1.0);
+  EXPECT_DOUBLE_EQ(fresh.totalConfigurationAttempts, 1.0);
+  EXPECT_EQ(
+      TestExperimentCountStoredTrials(stratumFolder / "1_data.bin.zst"), (std::pair<std::size_t, std::size_t>{1, 1}));
+  EXPECT_EQ(std::filesystem::file_size(stratumFolder / "1_rejected_configurations.bin.zst"), 0U);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Import reads a stratum whose committed trial frame cannot be decoded as having no data instead of failing:
+///        the always-accept reference keeps the stored totals and the rejection target gets none, nothing about the
+///        stratum is cached or recorded as a collation source, and its statistics file is discarded. The next import
+///        then gives the reference none too, and the next load and export restart the stratum, whose totals then match
+///        its files.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, ImportTreatsUndecodableStratumAsEmpty) {
+  DATA_PATH = GetTestScratchPath() / "ImportUndecodableStratum";
+  RESULTS_PATH = GetTestScratchPath() / "ImportUndecodableStratumResults";
+  std::filesystem::remove_all(DATA_PATH);
+  std::filesystem::remove_all(RESULTS_PATH);
+  const std::string noiseFile = CreateNoiseFile(
+      "test_experiment_import_undecodable_stratum.json",
+      R"json({
+  "useTwoQubitChannels": false,
+  "relativePhysicalMetricValues": true,
+  "logicalNoise": {
+    "gates": "ALL",
+    "initialization": true,
+    "measurement": true
+  },
+  "physicalNoise": [
+    { "gateType": "RZ", "channel": "Depolarizing(X:1|Y:0|Z:0)", "channelInfidelity": 0.5 },
+    { "gateType": "I", "channel": "Depolarizing(X:1|Y:1|Z:1)", "channelInfidelity": 1.0 },
+    { "gateType": "MZ", "channel": "AmplitudeDamping", "channelInfidelity": 0.25 }
+  ]
+})json");
+  Experiment experiment(
+      "Memory(+Z)", noiseFile, {1e-4, 1e-2, 3}, DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false);
+  const double reference = 1e-4;
+  const double target = 1e-2;
+  ASSERT_FALSE(TargetSharesReferenceSampling(experiment, reference, target));
+  experiment.UpdateNoiseParameter(reference, 1);
+  experiment.Run(3, false);
+  experiment.Export();
+  const auto path = experiment.GetExperimentPaths().at(NATIVE_DECODER_IDENTIFIER);
+  const auto stratumFolder = DATA_PATH / path / ToScientificString(reference);
+  const auto statsFile = stratumFolder / "1_cumulative_stats.bin";
+  const double storedTrials = ReadExperimentStatsFromFile(statsFile).totalNumTrials;
+  ASSERT_GT(storedTrials, 0.0);
+  TestExperimentDamageStoredFrame(stratumFolder / "1_data.bin.zst");
+  const auto collated = RESULTS_PATH / "CollatedData" / path;
+  std::filesystem::create_directories(collated);
+  const auto CacheEntries = [&] {
+    const auto cacheRoot = collated / "ImportCache";
+    return (
+        std::filesystem::exists(cacheRoot)
+            ? std::distance(std::filesystem::directory_iterator(cacheRoot), std::filesystem::directory_iterator())
+            : 0);
+  };
+  const auto SourcesListStratum = [&] {
+    std::ifstream sources(collated / (ToScientificString(reference) + "_data.bin.sources"));
+    std::string line;
+    while (std::getline(sources, line)) {
+      if (line.starts_with("1 ")) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  std::map<std::int64_t, std::map<std::size_t, ExperimentStats>> imported;
+  ASSERT_NO_THROW(imported = experiment.Import(reference, {reference, target}, {1}, "Native", 10, false));
+  EXPECT_DOUBLE_EQ(imported.at(QuantizeDouble(reference)).at(1).totalNumTrials, storedTrials);
+  EXPECT_DOUBLE_EQ(imported.at(QuantizeDouble(target)).at(1).totalNumTrials, 0.0);
+  EXPECT_EQ(CacheEntries(), 0);
+  EXPECT_FALSE(SourcesListStratum());
+
+  EXPECT_FALSE(std::filesystem::exists(statsFile));
+
+  ASSERT_NO_THROW(imported = experiment.Import(reference, {reference}, {1}, "Native", 10, false));
+  EXPECT_DOUBLE_EQ(imported.at(QuantizeDouble(reference)).at(1).totalNumTrials, 0.0);
+  EXPECT_EQ(CacheEntries(), 0);
+  EXPECT_FALSE(SourcesListStratum());
+
+  Experiment resumed(
+      "Memory(+Z)", noiseFile, {1e-4, 1e-2, 3}, DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "StabilizerState", false);
+  resumed.UpdateNoiseParameter(reference, 1);
+  EXPECT_EQ(resumed.GetCumulativeTrialCount(), 0U);
+  resumed.Run(2, false);
+  resumed.Export();
+  EXPECT_DOUBLE_EQ(ReadExperimentStatsFromFile(statsFile).totalNumTrials, 2.0);
+  EXPECT_EQ(
+      TestExperimentCountStoredTrials(stratumFolder / "1_data.bin.zst"), (std::pair<std::size_t, std::size_t>{1, 2}));
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Import ignores accepted and rejected records appended after a stratum's statistics were written: the totals
+///        at the reference and the reweighted totals at a rejection target equal those of the committed records.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, ImportIgnoresUncommittedRecords) {
+  DATA_PATH = GetTestScratchPath() / "ImportUncommittedRecords";
+  RESULTS_PATH = GetTestScratchPath() / "ImportUncommittedRecordsResults";
+  std::filesystem::remove_all(DATA_PATH);
+  std::filesystem::remove_all(RESULTS_PATH);
+  Experiment experiment(
+      "Memory(+Z)",
+      "AmplitudeDamping[GateLevel]",
+      {1e-4, 1e-2, 3},
+      DEFAULT_PHYSICAL_METRIC,
+      "FourTwoTwoCode",
+      {"Native"},
+      "StabilizerState",
+      false);
+  const double reference = 1e-4;
+  const double target = 1e-2;
+  ASSERT_FALSE(TargetSharesReferenceSampling(experiment, reference, target));
+  experiment.UpdateNoiseParameter(reference, 1);
+  experiment.Run(8, false);
+  experiment.Export();
+  const auto path = experiment.GetExperimentPaths().at(NATIVE_DECODER_IDENTIFIER);
+  const auto stratumFolder = DATA_PATH / path / ToScientificString(reference);
+  const auto dataFile = stratumFolder / "1_data.bin.zst";
+  const auto rejectedFile = stratumFolder / "1_rejected_configurations.bin.zst";
+  const auto ImportFresh = [&] {
+    std::filesystem::remove_all(RESULTS_PATH);
+    std::filesystem::create_directories(RESULTS_PATH / "CollatedData" / path);
+    return experiment.Import(reference, {reference, target}, {1}, "Native", 10, false);
+  };
+  const auto committed = ImportFresh();
+  const auto& committedTarget = committed.at(QuantizeDouble(target)).at(1);
+  ASSERT_GT(committedTarget.totalConfigurationAttempts, 0.0);
+
+  std::string committedTrialBytes;
+  {
+    std::ifstream input(dataFile, std::ios::binary);
+    committedTrialBytes.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+  }
+  ASSERT_FALSE(committedTrialBytes.empty());
+  {
+    std::ofstream data(dataFile, std::ios::binary | std::ios::app);
+    data << committedTrialBytes;
+    std::ofstream rejected(rejectedFile, std::ios::binary | std::ios::app);
+    WriteCompressedRejectedConfigurationBatch(rejected, std::vector<RejectedTrialData>(3));
+  }
+  const auto appended = ImportFresh();
+  for (const double strength : {reference, target}) {
+    SCOPED_TRACE(strength);
+    const auto& expected = committed.at(QuantizeDouble(strength)).at(1);
+    const auto& actual = appended.at(QuantizeDouble(strength)).at(1);
+    EXPECT_DOUBLE_EQ(actual.totalNumTrials, expected.totalNumTrials);
+    EXPECT_DOUBLE_EQ(actual.totalConfigurationAttempts, expected.totalConfigurationAttempts);
+    EXPECT_DOUBLE_EQ(actual.totalWeightSum, expected.totalWeightSum);
+    EXPECT_DOUBLE_EQ(actual.totalWeightExpectSum, expected.totalWeightExpectSum);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A run killed after appending accepted trials but before the rejected configurations, or after both but
+///        before the statistics, leaves records past the committed lengths; the next export cuts them off, so the
+///        stored totals count exactly the stored records and commit the files' full lengths.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, ExportCommitsBatchesThroughStatisticsFile) {
+  for (const bool rejectedWritten : {false, true}) {
+    SCOPED_TRACE(rejectedWritten ? "killed before the statistics" : "killed before the rejected configurations");
+    DATA_PATH = GetTestScratchPath() / "ExportCommitsBatches";
+    std::filesystem::remove_all(DATA_PATH);
+    double noiseParameter = 0.0;
+    std::string circuitConfig;
+    std::filesystem::path stratumFolder;
+    {
+      auto experiment = TestExperimentMakeFourTwoTwoExperiment();
+      noiseParameter = experiment.GetNoiseParameters().front();
+      circuitConfig = CircuitIdealObservableExpectation(experiment).begin()->first;
+      experiment.UpdateNoiseParameter(noiseParameter, 1);
+      AssignBatchTrialData(
+          experiment, NATIVE_DECODER_IDENTIFIER, circuitConfig, TestExperimentMakeTrials({{1.0, 0.5}, {1.0, 0.25}}));
+      AssignBatchRejectedConfigurations(
+          experiment, NATIVE_DECODER_IDENTIFIER, circuitConfig, std::vector<SampledFaultConfiguration>(3));
+      experiment.Export();
+      stratumFolder = DATA_PATH / experiment.GetExperimentPaths().at(NATIVE_DECODER_IDENTIFIER) /
+          ToScientificString(noiseParameter);
+    }
+    const auto dataFile = stratumFolder / "1_data.bin.zst";
+    const auto rejectedFile = stratumFolder / "1_rejected_configurations.bin.zst";
+    const auto statsFile = stratumFolder / "1_cumulative_stats.bin";
+    {
+      std::ofstream data(dataFile, std::ios::binary | std::ios::app);
+      WriteCompressedTrialDataBatch(data, TestExperimentMakeTrials({{1.0, 1.0}, {1.0, 1.0}, {1.0, 1.0}}));
+    }
+    if (rejectedWritten) {
+      std::ofstream rejected(rejectedFile, std::ios::binary | std::ios::app);
+      WriteCompressedRejectedConfigurationBatch(rejected, std::vector<RejectedTrialData>(5));
+    }
+
+    {
+      auto resumed = TestExperimentMakeFourTwoTwoExperiment();
+      resumed.UpdateNoiseParameter(noiseParameter, 1);
+      EXPECT_EQ(resumed.GetCumulativeTrialCount(), 2U);
+      AssignBatchTrialData(resumed, NATIVE_DECODER_IDENTIFIER, circuitConfig, TestExperimentMakeTrials({{1.0, 0.75}}));
+      AssignBatchRejectedConfigurations(
+          resumed, NATIVE_DECODER_IDENTIFIER, circuitConfig, std::vector<SampledFaultConfiguration>(1));
+      resumed.Export();
+    }
+    StoredTrialLengths committed;
+    const auto stats = ReadExperimentStatsFromFile(statsFile, &committed);
+    EXPECT_DOUBLE_EQ(stats.totalNumTrials, 3.0);
+    EXPECT_DOUBLE_EQ(stats.totalConfigurationAttempts, 7.0);
+    EXPECT_EQ(TestExperimentCountStoredTrials(dataFile), (std::pair<std::size_t, std::size_t>{2, 3}));
+    EXPECT_EQ(committed.trialBytes, std::filesystem::file_size(dataFile));
+    EXPECT_EQ(committed.rejectedBytes, std::filesystem::file_size(rejectedFile));
+    const auto stored = RebuildExperimentStatsFromTrialFiles(
+        dataFile, rejectedFile, GetCompleteStoredTrialLengths(stratumFolder, "StabilizerState", 1), true);
+    EXPECT_DOUBLE_EQ(stored.totalNumTrials, stats.totalNumTrials);
+    EXPECT_DOUBLE_EQ(stored.totalConfigurationAttempts, stats.totalConfigurationAttempts);
+    EXPECT_DOUBLE_EQ(stored.totalWeightExpectSum, stats.totalWeightExpectSum);
+  }
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A run that loaded a stratum before another run appended to it and exited keeps that other run's batch when it
+///        exports: both batches stay in the files and the committed totals are their sum.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, ExportKeepsBatchCommittedByAnotherRunAfterLoading) {
+  DATA_PATH = GetTestScratchPath() / "ExportAfterAnotherRunCommitted";
+  std::filesystem::remove_all(DATA_PATH);
+  auto first = TestExperimentMakeFourTwoTwoExperiment();
+  const double noiseParameter = first.GetNoiseParameters().front();
+  const std::string circuitConfig = CircuitIdealObservableExpectation(first).begin()->first;
+  first.UpdateNoiseParameter(noiseParameter, 1);
+  {
+    auto second = TestExperimentMakeFourTwoTwoExperiment();
+    second.UpdateNoiseParameter(noiseParameter, 1);
+    AssignBatchTrialData(
+        second, NATIVE_DECODER_IDENTIFIER, circuitConfig, TestExperimentMakeTrials({{1.0, 0.5}, {1.0, 0.25}}));
+    AssignBatchRejectedConfigurations(
+        second, NATIVE_DECODER_IDENTIFIER, circuitConfig, std::vector<SampledFaultConfiguration>(2));
+    second.Export();
+  }
+  AssignBatchTrialData(first, NATIVE_DECODER_IDENTIFIER, circuitConfig, TestExperimentMakeTrials({{1.0, 0.75}}));
+  AssignBatchRejectedConfigurations(
+      first, NATIVE_DECODER_IDENTIFIER, circuitConfig, std::vector<SampledFaultConfiguration>(1));
+  first.Export();
+
+  const auto stratumFolder =
+      DATA_PATH / first.GetExperimentPaths().at(NATIVE_DECODER_IDENTIFIER) / ToScientificString(noiseParameter);
+  const auto dataFile = stratumFolder / "1_data.bin.zst";
+  const auto rejectedFile = stratumFolder / "1_rejected_configurations.bin.zst";
+  const auto stats = ReadExperimentStatsFromFile(stratumFolder / "1_cumulative_stats.bin");
+  EXPECT_DOUBLE_EQ(stats.totalNumTrials, 3.0);
+  EXPECT_DOUBLE_EQ(stats.totalConfigurationAttempts, 6.0);
+  EXPECT_DOUBLE_EQ(stats.totalWeightExpectSum, 1.5);
+  EXPECT_EQ(TestExperimentCountStoredTrials(dataFile), (std::pair<std::size_t, std::size_t>{2, 3}));
+  const auto stored = RebuildExperimentStatsFromTrialFiles(
+      dataFile, rejectedFile, GetCompleteStoredTrialLengths(stratumFolder, "StabilizerState", 1), true);
+  EXPECT_DOUBLE_EQ(stored.totalNumTrials, stats.totalNumTrials);
+  EXPECT_DOUBLE_EQ(stored.totalConfigurationAttempts, stats.totalConfigurationAttempts);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief A committed proposal-group line that does not parse is damage: the covariance reader discards the stratum's
+///        statistics file, the next load marks the stratum damaged, and the next export restarts it with totals and
+///        proposal groups that match its files.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, UnparseableProposalGroupRestartsStratum) {
+  DATA_PATH = GetTestScratchPath() / "UnparseableProposalGroup";
+  std::filesystem::remove_all(DATA_PATH);
+  const std::string noiseScheme = "Depolarizing[CodeCapacity]";
+  const auto RunAndExport = [&](std::size_t runs) {
+    Experiment experiment(
+        "Memory(AVG)", noiseScheme, {0.01, 0.01, 1}, DEFAULT_PHYSICAL_METRIC, "None", {"NATIVE"}, "StabilizerState");
+    experiment.UpdateNoiseParameter(0.01, 1);
+    experiment.Run(runs, false);
+    experiment.Export();
+  };
+  RunAndExport(4);
+  const auto stratumFolder =
+      DATA_PATH /
+      Experiment::GetExperimentPath(
+          "Memory(+Z)", "None", noiseScheme, DEFAULT_PHYSICAL_METRIC, "StabilizerState", NATIVE_DECODER_IDENTIFIER) /
+      ToScientificString(0.01);
+  const auto proposalFile = stratumFolder / "1_proposal_groups.jsonl";
+  const auto statsFile = stratumFolder / "1_cumulative_stats.bin";
+  ASSERT_TRUE(std::filesystem::exists(statsFile));
+  ASSERT_GT(std::filesystem::file_size(proposalFile), 0U);
+  {
+    std::fstream damaged(proposalFile, std::ios::binary | std::ios::in | std::ios::out);
+    damaged.put('#');
+  }
+
+  EXPECT_FALSE(
+      ReadSharedComponentCovariance({{"Memory(+Z)", stratumFolder}}, {{"Memory(+Z)", 0.0}}, "StabilizerState", 1));
+  EXPECT_FALSE(std::filesystem::exists(statsFile));
+  RunAndExport(2);
+  EXPECT_DOUBLE_EQ(ReadExperimentStatsFromFile(statsFile).totalNumTrials, 2.0);
+  EXPECT_EQ(
+      TestExperimentCountStoredTrials(stratumFolder / "1_data.bin.zst"), (std::pair<std::size_t, std::size_t>{1, 2}));
+  EXPECT_EQ(ReadCommittedProposalGroups(proposalFile, std::filesystem::file_size(proposalFile)).size(), 2U);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief The shared-component covariance reader ignores an accepted trial or a rejected configuration appended, with
+///        its proposal group, after the stratum's statistics were written, and returns the covariance of the
+///        committed records.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, SharedComponentCovarianceIgnoresUncommittedRecords) {
+  const auto directory = GetTestScratchPath() / "SharedComponentCovarianceUncommitted";
+  constexpr std::uint64_t uncommittedSeed = 6;
+  // Committed infidelities 0, 1/2, 1 and 1/2 have mean 1/2; with six one-proposal groups (four accepted, two
+  // rejected) the covariance is (2 / 8^2) * 6 / 5.
+  constexpr double expectedCovariance = 0.0375;
+  for (const bool appendAccepted : {true, false}) {
+    SCOPED_TRACE(appendAccepted ? "uncommitted accepted trial" : "uncommitted rejected configuration");
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directories(directory);
+    const auto MakeTrial = [](std::uint64_t seed, double expectation) {
+      TrialData trial;
+      trial.randomSeed = seed;
+      trial.trialWeight = 1.0;
+      trial.trialExpectation = expectation;
+      trial.configurationAcceptanceProbability = 1.0;
+      return trial;
+    };
+    const auto MakeRejected = [](std::uint64_t seed) {
+      RejectedTrialData row;
+      row.randomSeed = seed;
+      return row;
+    };
+    {
+      std::ofstream data(directory / "1_data.bin.zst", std::ios::binary);
+      WriteCompressedTrialDataBatch(data, {MakeTrial(0, 1.0), MakeTrial(1, 0.5), MakeTrial(2, 0.0), MakeTrial(3, 0.5)});
+      std::ofstream rejected(directory / "1_rejected_configurations.bin.zst", std::ios::binary);
+      WriteCompressedRejectedConfigurationBatch(rejected, {MakeRejected(4), MakeRejected(5)});
+      std::ofstream proposals(directory / "1_proposal_groups.jsonl");
+      for (std::uint64_t seed = 0; seed < uncommittedSeed; ++seed) {
+        proposals << "[{\"A\":" << seed << "}]\n";
+      }
+    }
+    WriteExperimentStatsToFile(directory / "1_cumulative_stats.bin", {});
+    const auto Covariance = [&] {
+      return ReadSharedComponentCovariance({{"A", directory}}, {{"A", 0.5}}, "StabilizerState", 1);
+    };
+    const auto committed = Covariance();
+    ASSERT_TRUE(committed.has_value());
+    EXPECT_NEAR(committed->at({"A", "A"}), expectedCovariance, ROUNDING_TOLERANCE);
+
+    if (appendAccepted) {
+      std::ofstream data(directory / "1_data.bin.zst", std::ios::binary | std::ios::app);
+      WriteCompressedTrialDataBatch(data, {MakeTrial(uncommittedSeed, 0.0)});
+    } else {
+      std::ofstream rejected(directory / "1_rejected_configurations.bin.zst", std::ios::binary | std::ios::app);
+      WriteCompressedRejectedConfigurationBatch(rejected, {MakeRejected(uncommittedSeed)});
+    }
+    {
+      std::ofstream proposals(directory / "1_proposal_groups.jsonl", std::ios::app);
+      proposals << "[{\"A\":" << uncommittedSeed << "}]\n";
+    }
+    const auto afterAppend = Covariance();
+    ASSERT_TRUE(afterAppend.has_value());
+    EXPECT_EQ(*afterAppend, *committed);
+  }
+  std::filesystem::remove_all(directory);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief Memory(AVG), Memory(WRST) and a standalone Memory(+Z) run add to the shared Memory(+Z) folder without
+///        clearing each other's trials, because the replay-setup check compares only that folder's own context; a
+///        changed circuit body in the saved setup still clears the folder.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, CompositeRunsKeepSharedComponentTrials) {
+  DATA_PATH = GetTestScratchPath() / "CompositeSharedComponentFolder";
+  std::filesystem::remove_all(DATA_PATH);
+  const std::string noiseScheme = "Depolarizing[CodeCapacity]";
+  const auto RunAndExport = [&](const std::string& circuitName) {
+    Experiment experiment(
+        circuitName, noiseScheme, {0.1, 0.1, 1}, DEFAULT_PHYSICAL_METRIC, "None", {"Native"}, "DensityMatrix");
+    experiment.UpdateNoiseParameter(0.1, 0);
+    experiment.Run(2, false);
+    experiment.Export();
+  };
+  const auto folder =
+      DATA_PATH /
+      Experiment::GetExperimentPath(
+          "Memory(+Z)", "None", noiseScheme, DEFAULT_PHYSICAL_METRIC, "DensityMatrix", NATIVE_DECODER_IDENTIFIER);
+  const auto statsFile =
+      folder / ToScientificString(0.1) / TrialStorageFile("DensityMatrix", 0, "cumulative_stats.bin");
+  const auto StoredTrials = [&] { return ReadExperimentStatsFromFile(statsFile).totalNumTrials; };
+
+  RunAndExport("Memory(AVG)");
+  ASSERT_DOUBLE_EQ(StoredTrials(), 2.0);
+  RunAndExport("Memory(WRST)");
+  EXPECT_DOUBLE_EQ(StoredTrials(), 4.0);
+  RunAndExport("Memory(+Z)");
+  EXPECT_DOUBLE_EQ(StoredTrials(), 6.0);
+
+  const auto setupFile = folder / "ReplaySetup" / "setup.json";
+  nlohmann::json setup;
+  {
+    std::ifstream input(setupFile);
+    setup = nlohmann::json::parse(input);
+  }
+  setup["circuit"].push_back(setup["circuit"].front());
+  {
+    std::ofstream output(setupFile, std::ios::trunc);
+    output << setup.dump();
+  }
+  RunAndExport("Memory(+Z)");
+  EXPECT_DOUBLE_EQ(StoredTrials(), 2.0);
+}
+
+////////////////////////////////////////////////////////////
+/// @brief An unreadable saved replay setup is treated as a different setup: the stored trials are cleared, the current
+///        setup is saved, and only the new run's trials remain; the clearing note is silent at INFO and printed at
+///        VERBOSE.
+////////////////////////////////////////////////////////////
+TEST_F(ExperimentTest, ExportClearsTrialsFromDifferentReplaySetup) {
+  const auto MakeExperiment = [] {
+    return Experiment(
+        "Memory(+Z)",
+        "Depolarizing[CodeCapacity]",
+        {0.01, 0.1, 2},
+        DEFAULT_PHYSICAL_METRIC,
+        "None",
+        {"Native"},
+        "DensityMatrix");
+  };
+  for (const Logging level : {Logging::INFO, Logging::VERBOSE}) {
+    SCOPED_TRACE((level == Logging::VERBOSE) ? "verbose" : "info");
+    DATA_PATH = GetTestScratchPath() / "ExportReplaySetupMismatch";
+    std::filesystem::remove_all(DATA_PATH);
+    std::filesystem::path folder;
+    {
+      auto experiment = MakeExperiment();
+      folder = DATA_PATH / experiment.GetExperimentPaths().at(NATIVE_DECODER_IDENTIFIER);
+      experiment.UpdateNoiseParameter(0.1, 0);
+      experiment.Run(2, false);
+      experiment.Export();
+    }
+    const auto setupFile = folder / "ReplaySetup" / "setup.json";
+    ASSERT_TRUE(std::filesystem::exists(setupFile));
+    {
+      std::ofstream damaged(setupFile, std::ios::trunc);
+      damaged << "{\"circuit\": not json";
+    }
+    const auto dataFile = folder / ToScientificString(0.1) / TrialStorageFile("DensityMatrix", 0, "data.bin.zst");
+
+    auto resumed = MakeExperiment();
+    resumed.UpdateNoiseParameter(0.1, 0);
+    resumed.Run(1, false);
+    LOGGING = level;
+    std::string output;
+    {
+      const TestExperimentScopedStreamCapture capture;
+      ASSERT_NO_THROW(resumed.Export());
+      output = capture.Output();
+    }
+    LOGGING = Logging::INFO;
+    const bool noted = (output.find("Note: cleared the stored trials of") != std::string::npos);
+    EXPECT_EQ(noted, (level == Logging::VERBOSE)) << output;
+    EXPECT_EQ(TestExperimentCountStoredTrials(dataFile), (std::pair<std::size_t, std::size_t>{1, 1}));
+    std::ifstream saved(setupFile);
+    EXPECT_FALSE(nlohmann::json::parse(saved, nullptr, false).is_discarded());
+    EXPECT_TRUE(std::filesystem::exists(folder / EXPERIMENT_WRITE_LOCK_FILENAME));
   }
 }

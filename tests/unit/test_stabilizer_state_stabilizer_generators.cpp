@@ -1,12 +1,12 @@
 ////////////////////////////////////////////////////////////
 /// @file test_stabilizer_state_stabilizer_generators.cpp
-/// @brief Test suite for StabilizerState stabilizer generators
+/// @brief Checks the stabilizer generators StabilizerState returns for standard Clifford states.
 ///
 /// This test file checks that `GetStabilizerGenerators` returns mathematically
-/// correct Pauli generators for standard Clifford states (product, Bell, GHZ, |+⟩),
+/// correct Pauli generators for standard Clifford states (product, Bell, Greenberger-Horne-Zeilinger (GHZ), |+⟩),
 /// including sign, support on registered coordinates, pairwise commutation, and
-/// coordinate filtering. Qubit coordinates must be registered via `AddQubits` so
-/// Stim indices map to `QubitCoordinates`.
+/// coordinate filtering. Qubit coordinates must be registered via `AddQubits` so the indices of
+/// Stim, a stabilizer-circuit simulator, map to `QubitCoordinates`.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -18,21 +18,19 @@
 #include <algorithm>
 #include <cstdint>
 #include <gtest/gtest.h>
-#include <map>
 #include <random>
 #include <set>
 #include <sstream>
 #include <string>
-#include <unordered_set>
 #include <vector>
 
 // Helpers for comparing and validating stabilizer Pauli lists.
 // Serialization is deterministic so multiset equality is order-independent.
-// `MakeRegisteredState` wires sequential coordinates to Stim indices; pairwise
-// commutation uses `MultiplyPauliOperators` equality.
+// `TestStabilizerStateStabilizerGeneratorsMakeRegisteredState` wires sequential coordinates to Stim indices;
+// pairwise commutation uses `MultiplyPauliOperators` equality.
 
 ////////////////////////////////////////////////////////////
-/// @brief Deterministic serialization for multiset comparison of Pauli strings (sign + support).
+/// @brief Serializes a Pauli operator's sign and sorted support deterministically for multiset comparison.
 ///
 /// @param p Pauli operator to serialize.
 /// @return Stable string containing sign and sorted support entries.
@@ -62,7 +60,7 @@ static std::string TestStabilizerStateStabilizerGeneratorsSerializePauliOperator
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Multiset of serialized Pauli operators for order-independent equality checks.
+/// @brief Collects serialized Pauli operators into a multiset for order-independent equality checks.
 ///
 /// @param gens Pauli generators to serialize.
 /// @return Multiset of serialized generator strings.
@@ -77,7 +75,7 @@ static std::multiset<std::string> TestStabilizerStateStabilizerGeneratorsToMulti
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build an n-qubit state with coordinates `{0},{1},...,{n-1}` mapped to Stim indices `0..n-1`.
+/// @brief Builds an n-qubit state with coordinates `{0},{1},...,{n-1}` mapped to Stim indices `0..n-1`.
 ///
 /// @param numQubits Number of qubits to add to the state.
 /// @param rng Random generator forwarded to the stabilizer-state constructor.
@@ -96,7 +94,7 @@ static StabilizerState TestStabilizerStateStabilizerGeneratorsMakeRegisteredStat
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Return true iff every pair of generators multiplies in either order to the same signed Pauli.
+/// @brief Returns true iff every pair of generators multiplies in either order to the same signed Pauli.
 ///
 /// @param gens Pauli generators checked pairwise.
 /// @return True if all generator pairs commute under `MultiplyPauliOperators`.
@@ -116,15 +114,16 @@ static bool TestStabilizerStateStabilizerGeneratorsPauliGeneratorsPairwiseCommut
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Test fixture for stabilizer generator mathematical checks
+/// @class StabilizerGeneratorsMathTest
+/// @brief Fixture holding a fixed-seed random engine for the generator checks.
 ///
-/// Provides a fixed-seed RNG and uses `MakeRegisteredState` so coordinate maps
-/// align with Stim qubit indices for every test.
+/// Provides a fixed-seed random engine. Tests build states with
+/// `TestStabilizerStateStabilizerGeneratorsMakeRegisteredState` so coordinate maps align with Stim qubit indices.
 ////////////////////////////////////////////////////////////
 class StabilizerGeneratorsMathTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Initialize the per-test fixtures and test environment.
+    /// @brief Initializes the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
       rng.seed(12345);
@@ -142,7 +141,7 @@ class StabilizerGeneratorsMathTest : public ::testing::Test {
 /// Verifies multiset {+Z₀, +Z₁} and pairwise commutation for two registered qubits
 /// with no further gates applied.
 ////////////////////////////////////////////////////////////
-TEST_F(StabilizerGeneratorsMathTest, ProductStateTwoQubits_ZZGenerators) {
+TEST_F(StabilizerGeneratorsMathTest, ProductStateTwoQubitsZZGenerators) {
   StabilizerState state = TestStabilizerStateStabilizerGeneratorsMakeRegisteredState(2, rng);
   const auto& gens = state.GetStabilizerGenerators();
 
@@ -161,7 +160,7 @@ TEST_F(StabilizerGeneratorsMathTest, ProductStateTwoQubits_ZZGenerators) {
 /// Builds H(0) then CNOT(0,1) and checks exact Pauli strings and signs against
 /// the multiset {+XX, +ZZ} on coordinates {0} and {1}.
 ////////////////////////////////////////////////////////////
-TEST_F(StabilizerGeneratorsMathTest, BellPhiPlus_XXandZZ) {
+TEST_F(StabilizerGeneratorsMathTest, BellPhiPlusXXAndZZ) {
   StabilizerState state = TestStabilizerStateStabilizerGeneratorsMakeRegisteredState(2, rng);
   state.H({0});
   state.CNOT({0, 1});
@@ -183,7 +182,7 @@ TEST_F(StabilizerGeneratorsMathTest, BellPhiPlus_XXandZZ) {
 /// Circuit H(0); CNOT(0,1); CNOT(0,2). Expects +XXX and two independent Z-type
 /// rows in Stim’s canonical basis (here +Z₀Z₂ and +Z₁Z₂). Equivalent generators may differ.
 ////////////////////////////////////////////////////////////
-TEST_F(StabilizerGeneratorsMathTest, GHZState_ThreeGeneratorsCommute) {
+TEST_F(StabilizerGeneratorsMathTest, GHZStateThreeGeneratorsCommute) {
   StabilizerState state = TestStabilizerStateStabilizerGeneratorsMakeRegisteredState(3, rng);
   state.H({0});
   state.CNOT({0, 1});
@@ -207,7 +206,7 @@ TEST_F(StabilizerGeneratorsMathTest, GHZState_ThreeGeneratorsCommute) {
 ///
 /// Applies H to |0⟩ on a single registered qubit and expects one generator +X.
 ////////////////////////////////////////////////////////////
-TEST_F(StabilizerGeneratorsMathTest, PlusState_SingleXGenerator) {
+TEST_F(StabilizerGeneratorsMathTest, PlusStateSingleXGenerator) {
   StabilizerState state = TestStabilizerStateStabilizerGeneratorsMakeRegisteredState(1, rng);
   state.H({0});
 
@@ -224,7 +223,7 @@ TEST_F(StabilizerGeneratorsMathTest, PlusState_SingleXGenerator) {
 /// With both coordinates, Bell stabilizers are returned; with only one coordinate,
 /// neither +XX nor +ZZ is fully supported on that subset, so the result is empty.
 ////////////////////////////////////////////////////////////
-TEST_F(StabilizerGeneratorsMathTest, FilterByCoordinates_KeepsOnlyGeneratorsSupportedOnSubset) {
+TEST_F(StabilizerGeneratorsMathTest, FilterByCoordinatesKeepsOnlyGeneratorsSupportedOnSubset) {
   StabilizerState state = TestStabilizerStateStabilizerGeneratorsMakeRegisteredState(2, rng);
   state.H({0});
   state.CNOT({0, 1});
@@ -262,7 +261,7 @@ TEST_F(StabilizerGeneratorsMathTest, GeneratorCountMatchesQubitCountForPureStabi
 ////////////////////////////////////////////////////////////
 /// @brief H conjugates +X₀ to +Z₀ under the default convention.
 ////////////////////////////////////////////////////////////
-TEST_F(StabilizerGeneratorsMathTest, ConjugatePauliOperators_HMapsXToZ) {
+TEST_F(StabilizerGeneratorsMathTest, ConjugatePauliOperatorsHMapsXToZ) {
   const PauliOperator xPauli{false, {{{0}, 'X'}}};
   const CircuitLayout hCircuit = {{{"H", {{{0}}}}}};
   const auto conjugated = StabilizerState::ConjugatePauliOperators({xPauli}, hCircuit);
@@ -276,7 +275,7 @@ TEST_F(StabilizerGeneratorsMathTest, ConjugatePauliOperators_HMapsXToZ) {
 ////////////////////////////////////////////////////////////
 /// @brief Conjugating |00⟩ Z generators through Bell prep matches evolved stabilizers.
 ////////////////////////////////////////////////////////////
-TEST_F(StabilizerGeneratorsMathTest, ConjugatePauliOperators_MatchesEvolveStabilizers) {
+TEST_F(StabilizerGeneratorsMathTest, ConjugatePauliOperatorsMatchesEvolveStabilizers) {
   StabilizerState productState = TestStabilizerStateStabilizerGeneratorsMakeRegisteredState(2, rng);
   const auto zGenerators = productState.GetStabilizerGenerators();
 
@@ -296,7 +295,7 @@ TEST_F(StabilizerGeneratorsMathTest, ConjugatePauliOperators_MatchesEvolveStabil
 ////////////////////////////////////////////////////////////
 /// @brief Inverse tableau conjugation differs from forward on S applied to +X₀.
 ////////////////////////////////////////////////////////////
-TEST_F(StabilizerGeneratorsMathTest, ConjugatePauliOperators_InverseConvention) {
+TEST_F(StabilizerGeneratorsMathTest, ConjugatePauliOperatorsInverseConvention) {
   const PauliOperator xPauli{false, {{{0}, 'X'}}};
   const CircuitLayout sCircuit = {{{"S", {{0}}}}};
   const auto forwardConjugated = StabilizerState::ConjugatePauliOperators({xPauli}, sCircuit, false);

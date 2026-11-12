@@ -1,8 +1,8 @@
 ////////////////////////////////////////////////////////////
 /// @file Paths.cpp
-/// @brief Shared resource paths, cache invalidation helpers, and timestamp utilities.
+/// @brief Shared resource paths and cache invalidation helpers.
 ///
-/// Provides the configurable roots for resources, raw data, results and logs.
+/// Provides the resource root and its circuit and encoding folders.
 /// Cache-clear helpers track paths already invalidated in the current invocation
 /// so later work does not repeatedly delete freshly regenerated artifacts.
 ///
@@ -10,17 +10,16 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
+#include "Paths.hpp"
+
 #include <Simulation/Circuit/Circuit.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Noise/Channel/Channel.hpp>
 #include <Simulation/Noise/Localization/Localization.hpp>
-#include <Simulation/Utility/Paths.hpp>
 #include <Simulation/Utility/Strings.hpp>
 
 #include <algorithm>
-#include <chrono>
-#include <ctime>
 #include <fstream>
 #include <mutex>
 #include <stdexcept>
@@ -123,14 +122,7 @@ bool ShouldInvalidateDataCache(const std::string& module, const std::string& ide
 }
 
 bool ClearCachePath(const std::filesystem::path& path) {
-  ////////////////////////////////////////////////////////////
-  /// @brief Normalized absolute paths successfully cleared during this process.
-  ////////////////////////////////////////////////////////////
   static std::unordered_set<std::string> clearedCachePaths;
-
-  ////////////////////////////////////////////////////////////
-  /// @brief Serializes removal and successful registration for each cache path.
-  ////////////////////////////////////////////////////////////
   static std::mutex clearedCachePathsMutex;
 
   const std::string key = std::filesystem::absolute(path).lexically_normal().string();
@@ -158,43 +150,3 @@ void RemoveCacheArtifacts(
   }
 }
 
-bool FileTimestampMatches(const std::filesystem::path& referenceFile, const std::filesystem::path& timestampFile) {
-  if (!std::filesystem::exists(referenceFile) || !std::filesystem::exists(timestampFile)) {
-    return false;
-  }
-
-  auto ftime = std::filesystem::last_write_time(referenceFile);
-  auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-      ftime - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
-  std::time_t refTimestamp = std::chrono::system_clock::to_time_t(sctp);
-
-  std::time_t savedTimestamp;
-  std::ifstream fin(timestampFile, std::ios::binary);
-  if (!fin.is_open()) {
-    return false;
-  }
-  fin.read(reinterpret_cast<char*>(&savedTimestamp), sizeof(std::time_t));
-  fin.close();
-
-  return fin.good() && refTimestamp == savedTimestamp;
-}
-
-void WriteFileTimestamp(const std::filesystem::path& referenceFile, const std::filesystem::path& timestampFile) {
-  if (!std::filesystem::exists(referenceFile)) {
-    throw std::runtime_error("WriteFileTimestamp: Reference file does not exist.");
-  }
-
-  auto ftime = std::filesystem::last_write_time(referenceFile);
-  auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-      ftime - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
-  std::time_t timestamp = std::chrono::system_clock::to_time_t(sctp);
-
-  std::filesystem::create_directories(timestampFile.parent_path());
-  std::ofstream fout(timestampFile, std::ios::binary);
-  if (!fout.is_open()) {
-    throw std::runtime_error("WriteFileTimestamp: Failed to open timestamp file for writing.");
-  }
-
-  fout.write(reinterpret_cast<const char*>(&timestamp), sizeof(std::time_t));
-  fout.close();
-}

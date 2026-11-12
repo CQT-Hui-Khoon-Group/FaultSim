@@ -1,9 +1,11 @@
 ////////////////////////////////////////////////////////////
 /// @file test_encoding.cpp
-/// @brief Encoding construction, ideal-observable agreement, and identifier-parser tests.
+/// @brief Encoding construction, decoder filtering, and ideal-observable agreement tests.
 ///
-/// Identifier-parser cases inspect strings independently of encoding construction;
-/// they do not establish that the supplied argument syntax is a valid encoding.
+/// Checks that each encoding registers the decoders it accepts, that decoder filtering keeps the requested names and
+/// order (including every minimum-weight perfect matching (MWPM) mode) and reports removed names only under verbose
+/// logging, that the None encoding initializes, and that one logical circuit gives the same ideal Pauli expectation
+/// under every encoding.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -16,13 +18,10 @@
 #include <Simulation/Utility/Utility.hpp>
 
 #include <array>
-#include <filesystem>
-#include <fstream>
 #include <gtest/gtest.h>
 #include <memory>
 #include <optional>
 #include <random>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -30,50 +29,35 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for ideal expectations compared across encodings.
+////////////////////////////////////////////////////////////
+constexpr double EXPECTATION_TOLERANCE = 1e-9;
+
+////////////////////////////////////////////////////////////
 /// @brief Worst-case channel-infidelity metric used by this fixture.
 ////////////////////////////////////////////////////////////
 constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
 ////////////////////////////////////////////////////////////
-/// @brief Create and remove a temporary directory around each encoding test.
+/// @brief Groups the encoding tests; holds no state.
 ////////////////////////////////////////////////////////////
-class EncodingTest : public ::testing::Test {
-  protected:
-    ////////////////////////////////////////////////////////////
-    /// @brief Initialize the per-test fixtures and test environment.
-    ////////////////////////////////////////////////////////////
-    void SetUp() override {
-      testDir = std::filesystem::temp_directory_path() / "FaultSimEncodingTest";
-      std::filesystem::create_directories(testDir);
-    }
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Remove the fixture's temporary directory.
-    ////////////////////////////////////////////////////////////
-    void TearDown() override {
-      std::filesystem::remove_all(testDir);
-    }
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Directory holding per-test fixture files.
-    ////////////////////////////////////////////////////////////
-    std::filesystem::path testDir;
-};
+class EncodingTest : public ::testing::Test {};
 
 ////////////////////////////////////////////////////////////
+/// @class IdealExpectationProbeCircuit
 /// @brief Minimal circuit subclass exposing ideal-observable calculations to tests.
 ////////////////////////////////////////////////////////////
 class IdealExpectationProbeCircuit : public CircuitBase {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Inherit circuit construction for the ideal-expectation probe.
+    /// @brief Inherits circuit construction for the ideal-expectation probe.
     ///
     /// @copydetails CircuitBase::CircuitBase
     ////////////////////////////////////////////////////////////
     using CircuitBase::CircuitBase;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Supply the unused clone override for this ideal-expectation probe.
+    /// @brief Supplies the unused clone override for this ideal-expectation probe.
     ///
     /// @return Null; this fixture does not clone the probe.
     ////////////////////////////////////////////////////////////
@@ -83,13 +67,13 @@ class IdealExpectationProbeCircuit : public CircuitBase {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Test for basic encoding scheme construction
-///
-/// Constructs a `CliNR` instance via the public `Encoding` API with explicit
-/// subcircuit count and stabilizer-set index.
+/// @brief The `Encoding` factory builds a Clifford Noise Reduction (CliNR) encoding from an identifier with explicit
+///        subcircuit count and stabilizer-set index, and keeps that identifier.
 ////////////////////////////////////////////////////////////
 TEST_F(EncodingTest, EncodingConstruction) {
-  EXPECT_NO_THROW({ Encoding encoding("CliNR(2|1)"); });
+  const Encoding encoding("CliNR(2|1)");
+  EXPECT_NE(dynamic_cast<const CliNR*>(&encoding()), nullptr);
+  EXPECT_EQ(encoding().GetEncodingIdentifier(), "CliNR(2|1)");
 }
 
 ////////////////////////////////////////////////////////////
@@ -118,7 +102,7 @@ TEST_F(EncodingTest, DecoderCapabilitiesRequireExplicitRegistration) {
     EXPECT_EQ(encoding().GetSupportedDecoderIdentifiers(), expected);
     EXPECT_EQ(&encoding().GetSupportedDecoderIdentifiers(), &encoding().GetSupportedDecoderIdentifiers());
     if (native) {
-      // The return value indicates whether an algorithmic decoder was initialized; support is checked separately.
+      // The return value says whether a supported non-native decoder was requested; unsupported requests throw.
       EXPECT_FALSE(encoding().CheckDecoderSupport({NATIVE_DECODER_IDENTIFIER}));
     } else {
       EXPECT_THROW(encoding().CheckDecoderSupport({NATIVE_DECODER_IDENTIFIER}), std::invalid_argument);
@@ -139,18 +123,20 @@ TEST_F(EncodingTest, DecoderCapabilitiesRequireExplicitRegistration) {
     EXPECT_EQ(encoding().DecoderPreservesCodeDistance(NATIVE_DECODER_IDENTIFIER), nativeDistance);
     EXPECT_EQ(encoding().DecoderPreservesCodeDistance("MWPM"), mwpmDistance);
     EXPECT_THROW(encoding().CheckDecoderSupport({"UnknownDecoder"}), std::invalid_argument);
-    EXPECT_FALSE(encoding().DecoderPreservesCodeDistance("UnknownDecoder"));
+    EXPECT_THROW(encoding().DecoderPreservesCodeDistance("UnknownDecoder"), std::invalid_argument);
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Filtering retains aliases and ordering, stays silent by default, and reports removed names on request.
+/// @brief Filtering retains aliases and ordering, stays silent by default and at the base logging level even when a
+///        report is requested, and reports removed names on request under verbose logging.
 ////////////////////////////////////////////////////////////
 TEST_F(EncodingTest, DecoderFilteringPreservesSelectionsAndControlsWarnings) {
   Encoding surface("RotatedSurfaceCode(3)");
   Encoding none("None");
   Encoding steane("SteaneCode(1|3)");
-  const std::vector<std::string> requested{"Native", "MWPM", "Unknown", "Native"};
+  const std::vector<std::string> requested{"Native", "MWPM", "Native"};
+  EXPECT_THROW(Encoding::FilterSupportedDecoders(surface(), {"Unknown"}), std::invalid_argument);
   testing::internal::CaptureStderr();
   EXPECT_EQ(Encoding::FilterSupportedDecoders(surface(), requested), (std::vector<std::string>{"MWPM"}));
   EXPECT_EQ(Encoding::FilterSupportedDecoders(surface(), requested, false), (std::vector<std::string>{"MWPM"}));
@@ -164,20 +150,30 @@ TEST_F(EncodingTest, DecoderFilteringPreservesSelectionsAndControlsWarnings) {
   EXPECT_TRUE(Encoding::FilterSupportedDecoders(surface(), {"Native"}).empty());
   EXPECT_EQ(testing::internal::GetCapturedStderr(), "");
 
+  const Logging savedLogging = LOGGING;
+  LOGGING = Logging::INFO;
+  testing::internal::CaptureStderr();
+  EXPECT_EQ(Encoding::FilterSupportedDecoders(surface(), requested, true), (std::vector<std::string>{"MWPM"}));
+  EXPECT_TRUE(Encoding::FilterSupportedDecoders(surface(), {"Native"}, true).empty());
+  EXPECT_TRUE(Encoding::FilterSupportedDecoders(surface(), {}, true).empty());
+  EXPECT_EQ(testing::internal::GetCapturedStderr(), "");
+
+  LOGGING = Logging::VERBOSE;
   testing::internal::CaptureStderr();
   EXPECT_EQ(Encoding::FilterSupportedDecoders(surface(), requested, true), (std::vector<std::string>{"MWPM"}));
   EXPECT_EQ(
       testing::internal::GetCapturedStderr(),
-      "WARNING: RotatedSurfaceCode(3) does not support: Native, Unknown\nContinuing with: MWPM\n\n");
+      "Warning: RotatedSurfaceCode(3) does not support: Native\nContinuing with: MWPM\n\n");
   testing::internal::CaptureStderr();
   EXPECT_TRUE(Encoding::FilterSupportedDecoders(surface(), {"Native"}, true).empty());
   EXPECT_EQ(
       testing::internal::GetCapturedStderr(),
-      "WARNING: RotatedSurfaceCode(3) does not support: Native\n"
+      "Warning: RotatedSurfaceCode(3) does not support: Native\n"
       "No supported decoders remain; skipping this configuration.\n\n");
   testing::internal::CaptureStderr();
   EXPECT_TRUE(Encoding::FilterSupportedDecoders(surface(), {}, true).empty());
   EXPECT_EQ(testing::internal::GetCapturedStderr(), "No supported decoders remain; skipping this configuration.\n\n");
+  LOGGING = savedLogging;
   EXPECT_THROW(surface().CheckDecoderSupport({NATIVE_DECODER_IDENTIFIER}), std::invalid_argument);
 }
 
@@ -212,7 +208,7 @@ TEST_F(EncodingTest, DecoderFilteringRetainsAllMWPMModes) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Initialize direct encoding for a one-qubit identity circuit.
+/// @brief Initializes direct encoding for a one-qubit identity circuit.
 ////////////////////////////////////////////////////////////
 TEST_F(EncodingTest, NoneEncodingInitializes) {
   CircuitLayout trivialLayout = {{{{"I", {{0}}}}}};
@@ -227,7 +223,7 @@ TEST_F(EncodingTest, NoneEncodingInitializes) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify none encoding initialize rejects empty init obs map.
+/// @brief None encoding initialization rejects an empty initialization/observable map.
 ////////////////////////////////////////////////////////////
 TEST_F(EncodingTest, NoneEncodingInitializeRejectsEmptyInitObsMap) {
   CircuitLayout trivialLayout = {{{"I", {{0}}}}};
@@ -241,9 +237,10 @@ TEST_F(EncodingTest, NoneEncodingInitializeRejectsEmptyInitObsMap) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify same logical circuit has same ideal random Pauli projector across encodings.
+/// @brief The same logical circuit gives the same ideal expectation of a seeded random Pauli observable in every
+/// encoding.
 ////////////////////////////////////////////////////////////
-TEST_F(EncodingTest, SameLogicalCircuitHasSameIdealRandomPauliProjectorAcrossEncodings) {
+TEST_F(EncodingTest, SameLogicalCircuitHasSameIdealPauliExpectationAcrossEncodings) {
   const std::string circuitId = "SeededCliffordProjector";
   const CircuitLayout seededClifford = {
       {{"H", {{0}, {1}}}}, {{"CNOT", {{0}, {1}}}}, {{"H", {{1}}}}, {{"CNOT", {{1}, {0}}}}};
@@ -270,7 +267,6 @@ TEST_F(EncodingTest, SameLogicalCircuitHasSameIdealRandomPauliProjectorAcrossEnc
         DEFAULT_PHYSICAL_METRIC,
         encodingName,
         {},  // Ideal-expectation probe; no recovery is performed.
-        "StabilizerState",
         true);
     probe.Setup(circuitLayouts, initObs, false, false, "StabilizerState");
     const auto& idealExpectations = probe.GetIdealCircuitObservableExpectation();
@@ -280,184 +276,7 @@ TEST_F(EncodingTest, SameLogicalCircuitHasSameIdealRandomPauliProjectorAcrossEnc
     if (!referenceExpectation.has_value()) {
       referenceExpectation = expectation;
     }
-    EXPECT_NEAR(expectation, referenceExpectation.value(), 1e-9)
+    EXPECT_NEAR(expectation, referenceExpectation.value(), EXPECTATION_TOLERANCE)
         << "Ideal projector expectation drifted for " << encodingName;
   }
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Test for encoding parameter parsing and validation
-///
-/// This test checks the parameter parsing functionality for different
-/// encoding schemes. It tests the ParseParameterizedIdentifier function
-/// with various encoding configurations including:
-/// - RotatedSurfaceCode with parameters
-/// - SteaneCode without parameters
-/// - None encoding scheme
-///
-/// The test checks that the parameter parsing correctly extracts encoding
-/// types and arguments for encoding scheme
-/// initialization and configuration.
-////////////////////////////////////////////////////////////
-TEST_F(EncodingTest, EncodingParameterParsing) {
-  std::string encodingConfig = "RotatedSurfaceCode(3)";
-  auto [encodingType, encodingArgs] = ParseParameterizedIdentifier(encodingConfig);
-  EXPECT_EQ(encodingType, "RotatedSurfaceCode");
-  EXPECT_EQ(encodingArgs, "3");
-
-  std::string steaneConfig = "SteaneCode";
-  auto [steaneType, steaneArgs] = ParseParameterizedIdentifier(steaneConfig);
-  EXPECT_EQ(steaneType, "SteaneCode");
-  EXPECT_TRUE(steaneArgs.empty());
-
-  std::string noneConfig = "None";
-  auto [noneType, noneArgs] = ParseParameterizedIdentifier(noneConfig);
-  EXPECT_EQ(noneType, "None");
-  EXPECT_TRUE(noneArgs.empty());
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Parse encoding names and argument strings, including surface-code distances 3, 5, and 7.
-////////////////////////////////////////////////////////////
-TEST_F(EncodingTest, GenericParserRecognizesEncodingNamesAndDistanceArguments) {
-  std::vector<std::string> validRotatedSurfaceCodeConfigs = {
-      "RotatedSurfaceCode(3)", "RotatedSurfaceCode(5)", "RotatedSurfaceCode(7)"};
-
-  for (const auto& encoding : validRotatedSurfaceCodeConfigs) {
-    auto [type, args] = ParseParameterizedIdentifier(encoding);
-    EXPECT_EQ(type, "RotatedSurfaceCode");
-    EXPECT_FALSE(args.empty());
-  }
-
-  std::vector<std::string> validSteaneCodeConfigs = {"SteaneCode"};
-
-  for (const auto& encoding : validSteaneCodeConfigs) {
-    auto [type, args] = ParseParameterizedIdentifier(encoding);
-    EXPECT_EQ(type, "SteaneCode");
-    EXPECT_TRUE(args.empty());
-  }
-
-  std::vector<std::string> validNoneConfigs = {"None"};
-
-  for (const auto& encoding : validNoneConfigs) {
-    auto [type, args] = ParseParameterizedIdentifier(encoding);
-    EXPECT_EQ(type, "None");
-    EXPECT_TRUE(args.empty() || args == "default");
-  }
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Verify that generic parsing preserves argument text without interpreting its fields.
-////////////////////////////////////////////////////////////
-TEST_F(EncodingTest, EncodingParameterExtraction) {
-  std::string rotatedSurfaceCodeConfig = "RotatedSurfaceCode(distance=5)";
-  auto [type, args] = ParseParameterizedIdentifier(rotatedSurfaceCodeConfig);
-
-  EXPECT_EQ(type, "RotatedSurfaceCode");
-  EXPECT_EQ(args, "distance=5");
-
-  std::string steaneCodeConfig = "SteaneCode";
-  auto [steaneType, steaneArgs] = ParseParameterizedIdentifier(steaneCodeConfig);
-
-  EXPECT_EQ(steaneType, "SteaneCode");
-  EXPECT_TRUE(steaneArgs.empty());
-
-  std::string noneConfig = "None";
-  auto [noneType, noneArgs] = ParseParameterizedIdentifier(noneConfig);
-
-  EXPECT_EQ(noneType, "None");
-  EXPECT_TRUE(noneArgs.empty());
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Check parsed argument substrings and empty/default argument text.
-////////////////////////////////////////////////////////////
-TEST_F(EncodingTest, GenericParserPreservesNamedAndDefaultArgumentText) {
-  std::vector<std::string> rotatedSurfaceCodeConfigs = {
-      "RotatedSurfaceCode(distance=5)", "RotatedSurfaceCode(distance=3)", "RotatedSurfaceCode(distance=7)"};
-
-  for (const auto& config : rotatedSurfaceCodeConfigs) {
-    auto [type, args] = ParseParameterizedIdentifier(config);
-    EXPECT_EQ(type, "RotatedSurfaceCode");
-    EXPECT_FALSE(args.empty());
-    EXPECT_TRUE(args.find("distance=") != std::string::npos);
-  }
-
-  std::vector<std::string> steaneCodeConfigs = {"SteaneCode", "SteaneCode(default)"};
-
-  for (const auto& config : steaneCodeConfigs) {
-    auto [type, args] = ParseParameterizedIdentifier(config);
-    EXPECT_EQ(type, "SteaneCode");
-    EXPECT_TRUE(args.empty() || args == "default");
-  }
-
-  std::vector<std::string> noneConfigs = {"None", "None(default)"};
-
-  for (const auto& config : noneConfigs) {
-    auto [type, args] = ParseParameterizedIdentifier(config);
-    EXPECT_EQ(type, "None");
-    EXPECT_TRUE(args.empty() || args == "default");
-  }
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Check that generic parsing preserves small and large numeric argument strings.
-////////////////////////////////////////////////////////////
-TEST_F(EncodingTest, GenericParserPreservesNumericArgumentText) {
-  std::vector<std::string> edgeCaseRotatedSurfaceCodeConfigs = {
-      "RotatedSurfaceCode(distance=1)", "RotatedSurfaceCode(distance=100)", "RotatedSurfaceCode(distance=5)"};
-
-  for (const auto& encoding : edgeCaseRotatedSurfaceCodeConfigs) {
-    auto [type, args] = ParseParameterizedIdentifier(encoding);
-    EXPECT_EQ(type, "RotatedSurfaceCode");
-    EXPECT_FALSE(args.empty());
-    EXPECT_TRUE(args.find("distance=") != std::string::npos);
-  }
-
-  std::vector<std::string> edgeCaseSteaneCodeConfigs = {"SteaneCode", "SteaneCode(default)"};
-
-  for (const auto& encoding : edgeCaseSteaneCodeConfigs) {
-    auto [type, args] = ParseParameterizedIdentifier(encoding);
-    EXPECT_EQ(type, "SteaneCode");
-    EXPECT_TRUE(args.empty() || args == "default");
-  }
-
-  std::vector<std::string> edgeCaseNoneConfigs = {"None", "None(default)"};
-
-  for (const auto& encoding : edgeCaseNoneConfigs) {
-    auto [type, args] = ParseParameterizedIdentifier(encoding);
-    EXPECT_EQ(type, "None");
-    EXPECT_TRUE(args.empty() || args == "default");
-  }
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Test for encoding parameter parsing edge cases
-///
-/// This test checks the encoding system's ability to handle edge cases
-/// in parameter parsing, including:
-/// - Extra whitespace in configuration strings
-/// - Extra parentheses in parameter specifications
-/// - Empty argument lists
-/// - Malformed but parseable configurations
-///
-/// The test checks that the encoding system is tolerant of common formatting
-/// variations and can report edge cases without failing.
-/// This is important for user-friendly configuration handling.
-////////////////////////////////////////////////////////////
-TEST_F(EncodingTest, EncodingParameterParsingEdgeCases) {
-  std::string encodingWithWhitespace = " RotatedSurfaceCode(distance=5) ";
-  auto [type, args] = ParseParameterizedIdentifier(encodingWithWhitespace);
-  EXPECT_EQ(type, "RotatedSurfaceCode");
-  EXPECT_EQ(args, "distance=5");
-
-  std::string encodingWithExtraParens = "RotatedSurfaceCode((distance=5))";
-  auto [type2, args2] = ParseParameterizedIdentifier(encodingWithExtraParens);
-  EXPECT_EQ(type2, "RotatedSurfaceCode");
-  EXPECT_EQ(args2, "(distance=5)");
-
-  std::string encodingNoArgs = "SteaneCode()";
-  auto [type3, args3] = ParseParameterizedIdentifier(encodingNoArgs);
-  EXPECT_EQ(type3, "SteaneCode");
-  EXPECT_TRUE(args3.empty());
 }

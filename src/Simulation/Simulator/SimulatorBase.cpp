@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file SimulatorBase.cpp
-/// @brief Shared simulator API and Clifford gate composition logic.
+/// @brief Shared simulator application programming interface (API) and Clifford gate composition logic.
 ///
 /// Defines common gate dispatch, measurement bookkeeping and execution tracing
 /// for all backends. Composite operations expand through the same ordered execution
@@ -21,6 +21,11 @@
 #include <random>
 #include <stdexcept>
 #include <utility>
+
+////////////////////////////////////////////////////////////
+/// @brief Largest target batch checked for repeats by pairwise search, without allocating a hash set.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t SIMULATOR_REPEATED_TARGET_SCAN_LIMIT = 8;
 
 SimulatorBase::LocalizedChannel SimulatorBase::ResolveLocalizedChannel(
     const Noise& noise,
@@ -230,38 +235,9 @@ void SimulatorBase::RecordExecution(
     std::uint64_t firstNoiseCycle) {
   executionRecord->endCycle = std::max(executionRecord->endCycle, cycleIndex + circuit.cycles.size());
   for (std::size_t cycle = 0; cycle < circuit.cycles.size(); ++cycle) {
-    const auto appendFaults = [&](bool after) {
-      if (!noise) {
-        return;
-      }
-      if (!faults) {
-        const auto& indices = noise->localization().GetEncodedLocalizedScheduleIndices(firstNoiseCycle + cycle);
-        const auto& schedule = noise->localization().GetEncodedLocalizedSchedule();
-        for (const auto index : (after ? indices.second : indices.first)) {
-          const auto& [location, channelIndex] = schedule.at(index);
-          executionRecord->operations.push_back(
-              {cycleIndex + cycle,
-               noise->GetChannel(channelIndex)().GetChannelIdentifier(),
-               location.qubits,
-               false,
-               after ? 1 : -1});
-        }
-        return;
-      }
-      const auto found = faults->find(firstNoiseCycle + cycle);
-      if (found == faults->end()) {
-        return;
-      }
-      const auto& slot = (after ? found->second.second : found->second.first);
-      const auto& schedule = noise->localization().GetEncodedLocalizedSchedule();
-      const auto& labels = GetSerializedFaultOperationLabelTable();
-      for (std::size_t i = 0; i < slot.first.size(); ++i) {
-        const auto& location = schedule.at(slot.first[i]).first;
-        executionRecord->operations.push_back(
-            {cycleIndex + cycle, labels.at(slot.second.at(i)), location.qubits, false, after ? 1 : -1});
-      }
-    };
-    appendFaults(false);
+    if (noise) {
+      RecordCycleNoise(cycleIndex + cycle, faults, *noise, firstNoiseCycle + cycle, false);
+    }
     for (const auto& operations : circuit.cycles[cycle]) {
       for (const auto& operation : operations) {
         std::vector<QubitCoordinates> targets;
@@ -272,7 +248,62 @@ void SimulatorBase::RecordExecution(
             {cycleIndex + cycle, operation.operation, std::move(targets), noise == nullptr, 0});
       }
     }
-    appendFaults(true);
+    if (noise) {
+      RecordCycleNoise(cycleIndex + cycle, faults, *noise, firstNoiseCycle + cycle, true);
+    }
+  }
+}
+
+void SimulatorBase::RecordExecution(
+    const std::span<const CircuitLayout> layouts,
+    const SampledFaultConfiguration* faults,
+    const Noise& noise,
+    const std::uint64_t firstNoiseCycle) {
+  std::size_t depth = 0;
+  for (const auto& layout : layouts) {
+    depth = std::max(depth, layout.size());
+  }
+  executionRecord->endCycle = std::max(executionRecord->endCycle, cycleIndex + depth);
+  for (std::size_t cycle = 0; cycle < depth; ++cycle) {
+    RecordCycleNoise(cycleIndex + cycle, faults, noise, firstNoiseCycle + cycle, false);
+    for (const auto& layout : layouts) {
+      if (cycle >= layout.size()) {
+        continue;
+      }
+      for (const auto& [label, targets] : layout[cycle]) {
+        executionRecord->operations.push_back({cycleIndex + cycle, label, targets, false, 0});
+      }
+    }
+    RecordCycleNoise(cycleIndex + cycle, faults, noise, firstNoiseCycle + cycle, true);
+  }
+}
+
+void SimulatorBase::RecordCycleNoise(
+    const std::uint64_t cycle,
+    const SampledFaultConfiguration* faults,
+    const Noise& noise,
+    const std::uint64_t noiseCycle,
+    const bool after) {
+  const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
+  if (!faults) {
+    const auto& indices = noise.localization().GetEncodedLocalizedScheduleIndices(noiseCycle);
+    for (const auto index : (after ? indices.second : indices.first)) {
+      const auto& [location, channelIndex] = schedule.at(index);
+      executionRecord->operations.push_back(
+          {cycle, noise.GetChannel(channelIndex)().GetChannelIdentifier(), location.qubits, false, after ? 1 : -1});
+    }
+    return;
+  }
+  const auto found = faults->find(noiseCycle);
+  if (found == faults->end()) {
+    return;
+  }
+  const auto& slot = (after ? found->second.second : found->second.first);
+  const auto& labels = GetSerializedFaultOperationLabelTable();
+  for (std::size_t i = 0; i < slot.first.size(); ++i) {
+    const auto& location = schedule.at(slot.first[i]).first;
+    executionRecord->operations.push_back(
+        {cycle, labels.at(slot.second.at(i)), location.qubits, false, after ? 1 : -1});
   }
 }
 
@@ -290,7 +321,7 @@ std::uint64_t SimulatorBase::GetQubitID(const QubitCoordinates& qubit) {
     qubitCoordinateToID[qubit] = newId;
     qubitIDToCoordinate[newId] = qubit;
     if (qubitIDToCoordinate.size() > GetNumQubits()) {
-      AddQubits(GetNumQubits() / 10 + 1);
+      AddQubits(qubitIDToCoordinate.size() - GetNumQubits());
     }
   }
   return qubitCoordinateToID.at(qubit);
@@ -777,9 +808,6 @@ void SimulatorBase::CZ(const std::vector<std::uint64_t>& qubits) {
   if (ApplySequentiallyIfOverlapping(qubits, 2, [this](const auto& occurrence) { CZ(occurrence); })) {
     return;
   }
-  if (qubits.size() % 2 != 0) {
-    throw std::invalid_argument("SimulatorBase::CZ: qubits must be control-target pairs");
-  }
   std::vector<std::uint64_t> targets;
   targets.reserve(qubits.size() / 2);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
@@ -794,9 +822,6 @@ void SimulatorBase::CY(const std::vector<std::uint64_t>& qubits) {
   if (ApplySequentiallyIfOverlapping(qubits, 2, [this](const auto& occurrence) { CY(occurrence); })) {
     return;
   }
-  if (qubits.size() % 2 != 0) {
-    throw std::invalid_argument("SimulatorBase::CY: qubits must be control-target pairs");
-  }
   std::vector<std::uint64_t> targets;
   targets.reserve(qubits.size() / 2);
   for (std::size_t i = 0; i < qubits.size(); i += 2) {
@@ -810,9 +835,6 @@ void SimulatorBase::CY(const std::vector<std::uint64_t>& qubits) {
 void SimulatorBase::XCY(const std::vector<std::uint64_t>& qubits) {
   if (ApplySequentiallyIfOverlapping(qubits, 2, [this](const auto& occurrence) { XCY(occurrence); })) {
     return;
-  }
-  if (qubits.size() % 2 != 0) {
-    throw std::invalid_argument("SimulatorBase::XCY: qubits must be control-target pairs");
   }
   std::vector<std::uint64_t> controls;
   std::vector<std::uint64_t> targets;
@@ -832,9 +854,6 @@ void SimulatorBase::XCY(const std::vector<std::uint64_t>& qubits) {
 void SimulatorBase::SWAP(const std::vector<std::uint64_t>& qubits) {
   if (ApplySequentiallyIfOverlapping(qubits, 2, [this](const auto& occurrence) { SWAP(occurrence); })) {
     return;
-  }
-  if (qubits.size() % 2 != 0) {
-    throw std::invalid_argument("SimulatorBase::SWAP: qubits must be pairs");
   }
   std::vector<std::uint64_t> reversedControlTargets;
   reversedControlTargets.reserve(qubits.size());
@@ -1177,7 +1196,7 @@ bool SimulatorBase::MeasurementResult::IsRandom() const {
 }
 
 bool HasRepeatedOperationTargets(const std::vector<std::uint64_t>& targets) {
-  if (targets.size() <= 8) {
+  if (targets.size() <= SIMULATOR_REPEATED_TARGET_SCAN_LIMIT) {
     for (auto it = targets.begin(); it != targets.end(); ++it) {
       if (std::find(targets.begin(), it, *it) != it) {
         return true;
@@ -1197,11 +1216,11 @@ bool HasRepeatedOperationTargets(const std::vector<std::uint64_t>& targets) {
 
 void ValidateOperationPairs(const std::vector<std::uint64_t>& targets) {
   if (targets.size() % 2 != 0) {
-    throw std::invalid_argument("Paired operation requires an even target count.");
+    throw std::invalid_argument("ValidateOperationPairs: paired operation requires an even target count.");
   }
   for (std::size_t i = 0; i < targets.size(); i += 2) {
     if (targets[i] == targets[i + 1]) {
-      throw std::invalid_argument("Pair targets must be distinct.");
+      throw std::invalid_argument("ValidateOperationPairs: pair targets must be distinct.");
     }
   }
 }

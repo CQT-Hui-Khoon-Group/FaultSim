@@ -15,6 +15,7 @@
 #include <Simulation/Noise/Noise.hpp>
 #include <Simulation/Utility/Process.hpp>
 
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cctype>
@@ -30,15 +31,118 @@
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <numeric>
+#include <random>
 #include <set>
 #include <sstream>
+#include <string_view>
+#include <syncstream>
 #include <thread>
 #include <unordered_set>
 
 ////////////////////////////////////////////////////////////
 /// @brief Acceptance headroom for numerically resolved channel ratios near interval boundaries.
 ////////////////////////////////////////////////////////////
-constexpr double REFERENCE_COVERAGE_ACCEPTANCE_HEADROOM = 5e-3;
+static constexpr double REFERENCE_COVERAGE_ACCEPTANCE_HEADROOM = 5e-3;
+
+////////////////////////////////////////////////////////////
+/// @brief Rounding allowance when a coverage acceptance is compared with the requested minimum acceptance.
+////////////////////////////////////////////////////////////
+static constexpr double REFERENCE_COVERAGE_ACCEPTANCE_ROUNDING = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Significant digits of the normalized multipliers in a two-qubit channel localization argument.
+////////////////////////////////////////////////////////////
+static constexpr int TWO_QUBIT_MULTIPLIER_SIGNIFICANT_DIGITS = 3;
+
+////////////////////////////////////////////////////////////
+/// @brief Rounding allowance outside [0, 1] accepted for a resolved per-location fault probability.
+////////////////////////////////////////////////////////////
+static constexpr double FAULT_PROBABILITY_ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Bit pattern of negative infinity, the stored log mass of an impossible selection.
+////////////////////////////////////////////////////////////
+static constexpr std::uint64_t NEGATIVE_INFINITY_BITS = 0xfff0000000000000ULL;
+
+////////////////////////////////////////////////////////////
+/// @brief Nonzero fault-count probabilities printed per line in the verbose fault-distribution listing.
+////////////////////////////////////////////////////////////
+static constexpr int FAULT_DISTRIBUTION_ENTRIES_PER_LINE = 5;
+
+////////////////////////////////////////////////////////////
+/// @brief Seconds the verbose fault-distribution listing stays on screen before the run continues.
+////////////////////////////////////////////////////////////
+static constexpr int FAULT_DISTRIBUTION_DISPLAY_PAUSE_SECONDS = 4;
+
+////////////////////////////////////////////////////////////
+/// @brief Bisection steps used to locate a strength boundary between a valid and an invalid bound.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t STRENGTH_BISECTION_STEPS = 40;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest lower bound of the reference search domain, in the configured physical metric.
+////////////////////////////////////////////////////////////
+static constexpr double REFERENCE_SEARCH_LOWER_BOUND = 1e-9;
+
+////////////////////////////////////////////////////////////
+/// @brief Factor by which an unreachable lower search bound is raised until every channel can be built.
+////////////////////////////////////////////////////////////
+static constexpr double REFERENCE_SEARCH_LOWER_BOUND_STEP = 10.0;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute floor of the allowed difference between conditional fault-type probabilities or fault-odds ratios.
+////////////////////////////////////////////////////////////
+static constexpr double CONDITIONAL_RATIO_ABSOLUTE_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative allowed difference between conditional fault-type probabilities or fault-odds ratios.
+////////////////////////////////////////////////////////////
+static constexpr double CONDITIONAL_RATIO_RELATIVE_TOLERANCE = 1e-8;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest log-mass difference at which an adjacent fault count counts as a near tie for the rejection envelope.
+////////////////////////////////////////////////////////////
+static constexpr double ADJACENT_FAULT_COUNT_TIE_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Magnitude below which a negative log rejection envelope is set to zero.
+////////////////////////////////////////////////////////////
+static constexpr double LOG_ENVELOPE_ZERO_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Rounding allowance when a log rejection envelope is compared with the largest allowed envelope.
+////////////////////////////////////////////////////////////
+static constexpr double LOG_ENVELOPE_COMPARISON_ALLOWANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Logarithmic target probes used to bound the acceptance of candidate reference intervals.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t TARGET_PROBE_RESOLUTION = 128;
+
+////////////////////////////////////////////////////////////
+/// @brief Logarithmically spaced candidate references generated across the probe range.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t COVERAGE_CANDIDATE_REFERENCE_COUNT = 33;
+
+////////////////////////////////////////////////////////////
+/// @brief Consecutive coverage steps advancing by one quantization lane before remaining targets are covered directly.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t MAXIMUM_SINGLE_LANE_COVERAGE_STEPS = 3;
+
+////////////////////////////////////////////////////////////
+/// @brief Validation passes per selected interval; an interval still failing on the last pass shrinks to its reference.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t COVERAGE_VALIDATION_PASSES = 4;
+
+////////////////////////////////////////////////////////////
+/// @brief Logarithmic probes on each side of a reference when a selected interval is validated.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t COVERAGE_VALIDATION_PROBES_PER_SIDE = 17;
+
+////////////////////////////////////////////////////////////
+/// @brief Digits after the decimal point of physical-metric values and probability sums in error messages.
+////////////////////////////////////////////////////////////
+static constexpr int MESSAGE_SCIENTIFIC_PRECISION = 12;
 
 double SumLargestFixedCountContributions(std::vector<std::pair<double, std::size_t>> contributions, std::size_t count) {
   std::sort(contributions.begin(), contributions.end(), [](const auto& left, const auto& right) {
@@ -154,9 +258,11 @@ std::string LocalizationBase::NormalizeTwoQubitChannelArgumentFormat(const std::
   twoQubitPhysicalMetricMultiplier /= maximumMultiplier;
 
   std::ostringstream singleQubitStream;
-  singleQubitStream << std::setprecision(3) << std::defaultfloat << singleQubitPhysicalMetricMultiplier;
+  singleQubitStream << std::setprecision(TWO_QUBIT_MULTIPLIER_SIGNIFICANT_DIGITS) << std::defaultfloat
+                    << singleQubitPhysicalMetricMultiplier;
   std::ostringstream twoQubitStream;
-  twoQubitStream << std::setprecision(3) << std::defaultfloat << twoQubitPhysicalMetricMultiplier;
+  twoQubitStream << std::setprecision(TWO_QUBIT_MULTIPLIER_SIGNIFICANT_DIGITS) << std::defaultfloat
+                 << twoQubitPhysicalMetricMultiplier;
 
   const std::string singleQubitToken = singleQubitStream.str();
   const std::string twoQubitToken = twoQubitStream.str();
@@ -217,7 +323,7 @@ void LocalizationBase::ValidateFaultConfiguration(const SampledFaultConfiguratio
         }
         const auto& [location, channel] = encodedLocalizedInfo[index];
         if (location.cycleIndex != cycle || !used.insert(index).second ||
-            (GetEncodedLocalizedNoisePlacement(index) == NoisePlacement::before) != before ||
+            (GetEncodedLocalizedNoisePlacement(index) == NoisePlacement::BEFORE) != before ||
             slot.second[i] >= labels.size()) {
           throw std::invalid_argument("Replay: inconsistent or duplicated fault site.");
         }
@@ -266,7 +372,7 @@ NoisePlacement LocalizationBase::GetEncodedLocalizedNoisePlacement(std::size_t l
         "LocalizationBase::GetEncodedLocalizedNoisePlacement: localized schedule index has an invalid pre/post "
         "partition.");
   }
-  return isPreIdeal ? NoisePlacement::before : NoisePlacement::after;
+  return isPreIdeal ? NoisePlacement::BEFORE : NoisePlacement::AFTER;
 }
 
 void LocalizationBase::ConstructNoisePlacementMap(const Noise& noise) {
@@ -274,7 +380,7 @@ void LocalizationBase::ConstructNoisePlacementMap(const Noise& noise) {
   for (std::size_t siteIndex = 0; siteIndex < encodedLocalizedInfo.size(); ++siteIndex) {
     const CircuitLocation& circuitLocation = encodedLocalizedInfo[siteIndex].first;
     auto& [preIdealIndices, postIdealIndices] = encodedLocalizedScheduleIndices[circuitLocation.cycleIndex];
-    if (noise.ResolveNoisePlacement(circuitLocation.operationType) == NoisePlacement::before) {
+    if (noise.ResolveNoisePlacement(circuitLocation.operationType) == NoisePlacement::BEFORE) {
       preIdealIndices.push_back(siteIndex);
     } else {
       postIdealIndices.push_back(siteIndex);
@@ -288,7 +394,6 @@ void LocalizationBase::ConstructNoiseMap(const Encoding& encoding, const Noise& 
   samplingLocations.reserve(encodedLocalizedInfo.size());
   std::map<std::tuple<std::size_t, std::size_t, std::int64_t>, std::size_t> samplerIndices;
   operationWeights.clear();
-  quasiChannelDistributions.clear();
   eventLogProbabilityData.clear();
   ConstructNoisePlacementMap(noise);
   localizedFaultLocationSamplingCacheFile = GetLocalizationDir() / GetLocalizationIdentifier(true) /
@@ -355,7 +460,6 @@ void LocalizationBase::ConstructNoiseMap(const Encoding& encoding, const Noise& 
       }
       samplerIndices.emplace(samplerKey, operationSamplingData.size());
       operationSamplingData.push_back(std::move(samplingData));
-      quasiChannelDistributions[channelIndex][numQubits][noiseParameterLane] = quasiDistribution;
     }
     samplingLocations.push_back(
         {circuitLocation.cycleIndex, GetEncodedLocalizedNoisePlacement(i), samplerIndices.at(samplerKey)});
@@ -432,9 +536,8 @@ void LocalizationBase::UpdateLocalizedFaultProbabilities(const Noise& noise) {
     }
 
     double faultProbability = cachedFaultProbabilities.at(channelIndex).at(numQubits).at(effectiveLane);
-    const std::uint64_t faultProbabilityBits = std::bit_cast<std::uint64_t>(faultProbability);
-    if ((faultProbabilityBits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL || faultProbability < -1e-12 ||
-        faultProbability > 1.0 + 1e-12) {
+    if (!IsFiniteDistributionDouble(faultProbability) || faultProbability < -FAULT_PROBABILITY_ROUNDING_TOLERANCE ||
+        faultProbability > 1.0 + FAULT_PROBABILITY_ROUNDING_TOLERANCE) {
       throw std::runtime_error(
           "LocalizationBase::UpdateLocalizedFaultProbabilities: resolved fault probability is outside [0, 1].");
     }
@@ -498,12 +601,13 @@ void LocalizationBase::UpdateLocalizedFaultProbabilities(const Noise& noise) {
     }
     std::filesystem::create_directories(cacheDirectory);
 
-    std::uint64_t fingerprint = 1469598103934665603ULL;
+    std::uint64_t fingerprint = FNV1A_64_OFFSET_BASIS;
     const auto AddFingerprintValue = [&](std::uint64_t value) {
+      std::array<char, sizeof(value)> bytes;
       for (std::size_t byteIndex = 0; byteIndex < sizeof(value); ++byteIndex) {
-        fingerprint ^= (value >> (8 * byteIndex)) & 0xffULL;
-        fingerprint *= 1099511628211ULL;
+        bytes[byteIndex] = static_cast<char>((value >> (8 * byteIndex)) & 0xffULL);
       }
+      fingerprint = HashFnv1a64(std::string_view(bytes.data(), bytes.size()), fingerprint);
     };
     AddFingerprintValue(encodedLocalizedInfo.size());
     AddFingerprintValue(localizedAlwaysFaultCount);
@@ -595,7 +699,7 @@ void LocalizationBase::PrepareFaultLocationSampling(std::size_t sampledFaultCoun
 
   const double negativeInfinity = -std::numeric_limits<double>::infinity();
   const auto IsNegativeInfinity = [](double value) {
-    return std::bit_cast<std::uint64_t>(value) == 0xfff0000000000000ULL;
+    return std::bit_cast<std::uint64_t>(value) == NEGATIVE_INFINITY_BITS;
   };
   auto& terminalSuffix = suffixLogMasses.back();
   terminalSuffix.resize(requiredDepth + 1, negativeInfinity);
@@ -696,7 +800,7 @@ std::vector<std::size_t> LocalizationBase::SampleFaultLocations(std::size_t samp
     std::size_t remainingSelectionCount = requiredSelectionCount;
     const double negativeInfinity = -std::numeric_limits<double>::infinity();
     const auto IsNegativeInfinity = [](double value) {
-      return std::bit_cast<std::uint64_t>(value) == 0xfff0000000000000ULL;
+      return std::bit_cast<std::uint64_t>(value) == NEGATIVE_INFINITY_BITS;
     };
     for (std::size_t groupIndex = 0; groupIndex < groupCount; ++groupIndex) {
       const auto& group = localizedEqualFaultProbabilityGroups[groupIndex];
@@ -823,9 +927,7 @@ bool LocalizationBase::LoadLocalizedFaultLocationSamplingCache(
         matrix[row].resize(expectedColumnCount);
         for (double& value : matrix[row]) {
           value = ReadBinaryPod<double>(file, cacheFile);
-          const std::uint64_t valueBits = std::bit_cast<std::uint64_t>(value);
-          const bool exponentIsAllOnes = ((valueBits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL);
-          if (exponentIsAllOnes && valueBits != 0xfff0000000000000ULL) {
+          if (!IsFiniteDistributionDouble(value) && std::bit_cast<std::uint64_t>(value) != NEGATIVE_INFINITY_BITS) {
             throw std::runtime_error("Localized fault-location sampling cache contains an invalid log mass.");
           }
         }
@@ -854,62 +956,32 @@ void LocalizationBase::SaveLocalizedFaultLocationSamplingCache(
     return;
   }
 
-  std::filesystem::create_directories(cacheFile.parent_path());
-  std::filesystem::path temporaryFile = cacheFile;
-  temporaryFile += ".tmp." + std::to_string(reinterpret_cast<std::uintptr_t>(this));
-
-  std::ofstream file(temporaryFile, std::ios::binary | std::ios::trunc);
-  if (!file.is_open()) {
-    throw std::runtime_error(
-        "LocalizationBase::SaveLocalizedFaultLocationSamplingCache: unable to open temporary cache file " +
-        temporaryFile.string() + ".");
-  }
-
-  WriteBinaryPod(file, static_cast<std::uint64_t>(encodedLocalizedInfo.size()));
-  WriteBinaryPod(file, static_cast<std::uint64_t>(localizedAlwaysFaultCount));
-  WriteBinaryPod(file, static_cast<std::uint64_t>(localizedAlwaysNonFaultCount));
-  WriteBinaryPod(file, static_cast<std::uint64_t>(localizedEqualFaultProbabilityGroups.size()));
-  for (std::size_t groupIndex = 0; groupIndex < localizedEqualFaultProbabilityGroups.size(); ++groupIndex) {
-    WriteBinaryPod(file, static_cast<std::uint64_t>(localizedEqualFaultProbabilityGroups[groupIndex].size()));
-    WriteBinaryPod(file, localizedGroupFaultProbabilityLanes[groupIndex]);
-  }
-  WriteBinaryPod(file, static_cast<std::uint64_t>(state.preparedFaultDepth));
-  WriteBinaryPod(file, static_cast<std::uint64_t>(state.preparedNonFaultDepth));
-
-  const auto WriteMatrix = [&](const std::vector<std::vector<double>>& matrix) {
-    WriteBinaryPod(file, static_cast<std::uint64_t>(matrix.size()));
-    for (const auto& row : matrix) {
-      WriteBinaryPod(file, static_cast<std::uint64_t>(row.size()));
-      for (const double value : row) {
-        WriteBinaryPod(file, value);
-      }
+  WriteFileAtomically(cacheFile, [&](std::ostream& file) {
+    WriteBinaryPod(file, static_cast<std::uint64_t>(encodedLocalizedInfo.size()));
+    WriteBinaryPod(file, static_cast<std::uint64_t>(localizedAlwaysFaultCount));
+    WriteBinaryPod(file, static_cast<std::uint64_t>(localizedAlwaysNonFaultCount));
+    WriteBinaryPod(file, static_cast<std::uint64_t>(localizedEqualFaultProbabilityGroups.size()));
+    for (std::size_t groupIndex = 0; groupIndex < localizedEqualFaultProbabilityGroups.size(); ++groupIndex) {
+      WriteBinaryPod(file, static_cast<std::uint64_t>(localizedEqualFaultProbabilityGroups[groupIndex].size()));
+      WriteBinaryPod(file, localizedGroupFaultProbabilityLanes[groupIndex]);
     }
-  };
-  WriteMatrix(state.faultGroupLogMasses);
-  WriteMatrix(state.nonFaultGroupLogMasses);
-  WriteMatrix(state.faultSuffixLogMasses);
-  WriteMatrix(state.nonFaultSuffixLogMasses);
+    WriteBinaryPod(file, static_cast<std::uint64_t>(state.preparedFaultDepth));
+    WriteBinaryPod(file, static_cast<std::uint64_t>(state.preparedNonFaultDepth));
 
-  file.flush();
-  if (!file) {
-    file.close();
-    std::error_code removalError;
-    std::filesystem::remove(temporaryFile, removalError);
-    throw std::runtime_error(
-        "LocalizationBase::SaveLocalizedFaultLocationSamplingCache: failed while writing " + temporaryFile.string() +
-        ".");
-  }
-  file.close();
-
-  std::error_code renameError;
-  std::filesystem::rename(temporaryFile, cacheFile, renameError);
-  if (renameError) {
-    std::error_code removalError;
-    std::filesystem::remove(temporaryFile, removalError);
-    throw std::runtime_error(
-        "LocalizationBase::SaveLocalizedFaultLocationSamplingCache: unable to replace " + cacheFile.string() + ": " +
-        renameError.message());
-  }
+    const auto WriteMatrix = [&](const std::vector<std::vector<double>>& matrix) {
+      WriteBinaryPod(file, static_cast<std::uint64_t>(matrix.size()));
+      for (const auto& row : matrix) {
+        WriteBinaryPod(file, static_cast<std::uint64_t>(row.size()));
+        for (const double value : row) {
+          WriteBinaryPod(file, value);
+        }
+      }
+    };
+    WriteMatrix(state.faultGroupLogMasses);
+    WriteMatrix(state.nonFaultGroupLogMasses);
+    WriteMatrix(state.faultSuffixLogMasses);
+    WriteMatrix(state.nonFaultSuffixLogMasses);
+  });
 }
 
 std::pair<SampledFaultConfiguration, double> LocalizationBase::SampleCircuit() const {
@@ -980,7 +1052,7 @@ std::pair<SampledFaultConfiguration, double> LocalizationBase::SampleCircuit() c
     }
     auto& cycleFaultConfiguration = faultConfiguration[location.cycleIndex];
     auto& cycleFaults =
-        ((location.placement == NoisePlacement::before) ? cycleFaultConfiguration.first
+        ((location.placement == NoisePlacement::BEFORE) ? cycleFaultConfiguration.first
                                                         : cycleFaultConfiguration.second);
     cycleFaults.first.push_back(locationIndex);
     cycleFaults.second.push_back(samplingData.operationLabels[operationIndex]);
@@ -992,7 +1064,7 @@ std::string LocalizationBase::GetLocalizationIdentifier(bool filesystemSafe) con
   if (!filesystemSafe) {
     return localizationIdentifier;
   }
-  return FilesystemPathSanitizer(localizationIdentifier);
+  return SanitizeFilenameToken(localizationIdentifier);
 }
 
 std::vector<std::pair<std::size_t, double>> LocalizationBase::CalculateFaultDistribution(
@@ -1032,9 +1104,8 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::CalculateFaultDist
       if (samplingDistribution.contains("I")) {
         faultProbability -= samplingDistribution.at("I");
       }
-      const std::uint64_t faultProbabilityBits = std::bit_cast<std::uint64_t>(faultProbability);
-      if ((faultProbabilityBits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL || faultProbability < -1e-12 ||
-          faultProbability > 1.0 + 1e-12) {
+      if (!IsFiniteDistributionDouble(faultProbability) || faultProbability < -FAULT_PROBABILITY_ROUNDING_TOLERANCE ||
+          faultProbability > 1.0 + FAULT_PROBABILITY_ROUNDING_TOLERANCE) {
         throw std::runtime_error(
             "LocalizationBase::CalculateFaultDistribution: resolved fault probability is outside [0, 1].");
       }
@@ -1093,7 +1164,7 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::GetFaultDistributi
     double noiseParameter) const {
   std::filesystem::path dir = GetLocalizationDir() / GetLocalizationIdentifier(true) /
       noise.GetNoiseCacheIdentifier(true) / noise.GetPhysicalMetric(true) / encoding().GetEncodingIdentifier(true) /
-      FilesystemPathSanitizer(circuitIdentifier);
+      SanitizeFilenameToken(circuitIdentifier);
   std::filesystem::create_directories(dir);
   if (ShouldInvalidateCache() || ShouldInvalidateDataCache("Localization", GetLocalizationIdentifier(false))) {
     ClearCachePath(dir);
@@ -1110,15 +1181,9 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::GetFaultDistributi
         (twoQubit ? "/2/" : "/1/") + std::to_string(std::bit_cast<std::uint64_t>(encodedLocalizedMultipliers[index]));
     ++locationCounts[locationKey];
   }
-  std::uint64_t fingerprint = 14695981039346656037ULL;
-  const auto Mix = [&fingerprint](const std::string& text) {
-    for (const unsigned char byte : text) {
-      fingerprint = (fingerprint ^ byte) * 1099511628211ULL;
-    }
-  };
-  Mix(relativePhysicalMetricValues ? "relative" : "absolute");
+  std::uint64_t fingerprint = HashFnv1a64(relativePhysicalMetricValues ? "relative" : "absolute");
   for (const auto& [location, count] : locationCounts) {
-    Mix(location + "x" + std::to_string(count) + ";");
+    fingerprint = HashFnv1a64(location + "x" + std::to_string(count) + ";", fingerprint);
   }
   std::ostringstream fingerprintText;
   fingerprintText << std::hex << std::setw(16) << std::setfill('0') << fingerprint;
@@ -1126,10 +1191,20 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::GetFaultDistributi
   std::string filename = (dir / (stem + ".bin")).string();
 
   std::vector<std::pair<std::size_t, double>> faultDistribution;
-
+  bool loaded = false;
   if (std::filesystem::exists(filename)) {
-    faultDistribution = LoadFaultDistribution(filename);
-  } else {
+    try {
+      faultDistribution = LoadFaultDistribution(filename);
+      loaded = true;
+    } catch (const std::runtime_error& error) {
+      if (Verbose()) {
+        std::osyncstream(std::cerr) << "Recomputing the fault distribution because " << error.what() << " | "
+                                    << filename << '\n';
+      }
+    }
+  }
+
+  if (!loaded) {
     faultDistribution = CalculateFaultDistribution(noise, noiseParameter);
 
     SaveFaultDistribution(filename, faultDistribution);
@@ -1140,7 +1215,7 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::GetFaultDistributi
       int counter = 0;
       for (std::size_t i = 0; i < faultDistribution.size(); i++) {
         if (faultDistribution[i].second != 0) {
-          if (counter % 5 == 0) {
+          if (counter % FAULT_DISTRIBUTION_ENTRIES_PER_LINE == 0) {
             std::cout << "\n";
           }
           std::cout << "\t" << std::fixed << faultDistribution[i].first << std::scientific << " : "
@@ -1149,7 +1224,7 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::GetFaultDistributi
         }
       }
       std::cout << "\n\n";
-      std::this_thread::sleep_for(std::chrono::seconds(4));
+      std::this_thread::sleep_for(std::chrono::seconds(FAULT_DISTRIBUTION_DISPLAY_PAUSE_SECONDS));
     }
   }
 
@@ -1157,12 +1232,11 @@ std::vector<std::pair<std::size_t, double>> LocalizationBase::GetFaultDistributi
 }
 
 std::vector<double> LocalizationBase::CalculateNoiseParameters(
-    const std::string& circuitIdentifier,
     const Noise& noise,
     const Encoding& encoding,
     double minimumRejectionAcceptance) const {
   return CalculateNoiseParameterCoverage(
-      circuitIdentifier, noise, encoding, minimumRejectionAcceptance, noise.GetChannelInfidelityRange());
+      noise, encoding, minimumRejectionAcceptance, noise.GetChannelInfidelityRange());
 }
 
 bool LocalizationBase::IsStrengthReachable(const Noise& noise, double parameter) const {
@@ -1189,7 +1263,7 @@ bool LocalizationBase::IsStrengthReachable(const Noise& noise, double parameter)
 }
 
 double LocalizationBase::GetMaximumReachableStrength(const Noise& noise, double reachable, double unreachable) const {
-  for (std::size_t iteration = 0; iteration < 40 && unreachable > reachable; ++iteration) {
+  for (std::size_t iteration = 0; iteration < STRENGTH_BISECTION_STEPS && unreachable > reachable; ++iteration) {
     const double midpoint = 0.5 * (reachable + unreachable);
     (IsStrengthReachable(noise, midpoint) ? reachable : unreachable) = midpoint;
   }
@@ -1212,20 +1286,19 @@ std::pair<double, double> LocalizationBase::GetReferenceSearchRange(const Noise&
   if (!IsValid(upper)) {
     upper = GetMaximumReachableStrength(noise, requestedUpper, upper);
   }
-  double lower = std::min((requestedLower > 0.0) ? requestedLower : 1e-9, 1e-9);
+  double lower =
+      std::min((requestedLower > 0.0) ? requestedLower : REFERENCE_SEARCH_LOWER_BOUND, REFERENCE_SEARCH_LOWER_BOUND);
   while (!IsValid(lower) && lower < requestedUpper) {
-    lower = std::min(requestedUpper, lower * 10.0);
+    lower = std::min(requestedUpper, lower * REFERENCE_SEARCH_LOWER_BOUND_STEP);
   }
   return {lower, std::max(requestedUpper, upper)};
 }
 
 std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
-    const std::string& circuitIdentifier,
     const Noise& noise,
     const Encoding& encoding,
     double minimumRejectionAcceptance,
     const std::tuple<double, double, std::size_t>& constructionRange) const {
-  (void)circuitIdentifier;
   if (noise.GetChannelCount() == 0) {
     throw std::runtime_error("LocalizationBase::CalculateNoiseParameters: no channels configured.");
   }
@@ -1443,7 +1516,9 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
         const double referenceConditionalProbability = referenceProbability / referenceFaultProbability;
         const double targetConditionalProbability = targetIt->second / targetFaultProbability;
         const double allowedDifference = std::max(
-            1e-12, 1e-8 * std::max(std::abs(referenceConditionalProbability), std::abs(targetConditionalProbability)));
+            CONDITIONAL_RATIO_ABSOLUTE_TOLERANCE,
+            CONDITIONAL_RATIO_RELATIVE_TOLERANCE *
+                std::max(std::abs(referenceConditionalProbability), std::abs(targetConditionalProbability)));
         if (std::abs(referenceConditionalProbability - targetConditionalProbability) > allowedDifference) {
           return false;
         }
@@ -1461,8 +1536,9 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
         commonOddsRatio = oddsRatio;
         haveCommonOddsRatio = true;
       } else {
-        const double allowedDifference =
-            std::max(1e-12, 1e-8 * std::max(std::abs(commonOddsRatio), std::abs(oddsRatio)));
+        const double allowedDifference = std::max(
+            CONDITIONAL_RATIO_ABSOLUTE_TOLERANCE,
+            CONDITIONAL_RATIO_RELATIVE_TOLERANCE * std::max(std::abs(commonOddsRatio), std::abs(oddsRatio)));
         if (std::abs(oddsRatio - commonOddsRatio) > allowedDifference) {
           return false;
         }
@@ -1599,7 +1675,8 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
         continue;
       }
       const double adjacentTargetMass = CalculateLogFaultCountProbability(targetParameter, adjacentCount);
-      if (!std::isfinite(adjacentTargetMass) || std::abs(adjacentTargetMass - targetLogFaultCountProbability) > 1e-10) {
+      if (!std::isfinite(adjacentTargetMass) ||
+          std::abs(adjacentTargetMass - targetLogFaultCountProbability) > ADJACENT_FAULT_COUNT_TIE_TOLERANCE) {
         continue;
       }
       const double adjacentReferenceMass = CalculateLogFaultCountProbability(referenceParameter, adjacentCount);
@@ -1612,7 +1689,7 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
           logIdentityRatio + SumLargestFixedCountContributions(selectedContributions, adjacentCount) +
               adjacentReferenceMass - adjacentTargetMass);
     }
-    if (logEnvelope < 0.0 && std::abs(logEnvelope) < 1e-10) {
+    if (logEnvelope < 0.0 && std::abs(logEnvelope) < LOG_ENVELOPE_ZERO_TOLERANCE) {
       logEnvelope = 0.0;
     }
     logEnvelopeCache[cacheKey] = logEnvelope;
@@ -1625,7 +1702,8 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
       std::min(REFERENCE_COVERAGE_ACCEPTANCE_HEADROOM, 0.5 * (1.0 - minimumRejectionAcceptance));
   const double maximumAllowedLogEnvelope = -std::log(minimumRejectionAcceptance + acceptanceHeadroom);
   const auto IsCompatible = [&](double referenceParameter, double targetParameter) {
-    return CalculateLogEnvelope(referenceParameter, targetParameter) <= maximumAllowedLogEnvelope + 1e-12;
+    return CalculateLogEnvelope(referenceParameter, targetParameter) <=
+        maximumAllowedLogEnvelope + LOG_ENVELOPE_COMPARISON_ALLOWANCE;
   };
 
   std::vector<double> channelRegionTransitions;
@@ -1645,11 +1723,11 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
     const std::vector<StableChannelDistributionRegion>* stableRegions = nullptr;
     double validUpper = referenceUpperBound;
     const double requestedWrst = ResolveWrst(requestedUpperBound);
-    const double initialWrstUpper = std::max(0.1, requestedWrst);
+    const double initialWrstUpper = std::max(MINIMUM_STABLE_DISTRIBUTION_UPPER_INFIDELITY, requestedWrst);
     if (ResolveWrst(validUpper) > initialWrstUpper) {
       double lower = requestedUpperBound;
       double upper = validUpper;
-      for (std::size_t iteration = 0; iteration < 40; ++iteration) {
+      for (std::size_t iteration = 0; iteration < STRENGTH_BISECTION_STEPS; ++iteration) {
         const double midpoint = 0.5 * (lower + upper);
         if (ResolveWrst(midpoint) <= initialWrstUpper) {
           lower = midpoint;
@@ -1663,9 +1741,9 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
       try {
         stableRegions = &channel().GetStableChannelDistributionRegions(
             channelQubitArity,
-            std::max(0.1, ResolveWrst(validUpper)),
+            std::max(MINIMUM_STABLE_DISTRIBUTION_UPPER_INFIDELITY, ResolveWrst(validUpper)),
             noise.GetDecompositionApproximationTolerance(),
-            std::min(1e-9, ResolveWrst(referenceLowerBound)));
+            std::min(MINIMUM_STABLE_DISTRIBUTION_INFIDELITY, ResolveWrst(referenceLowerBound)));
         break;
       } catch (const std::runtime_error&) {
         if (validUpper <= requestedUpperBound) {
@@ -1755,6 +1833,8 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
     std::vector<std::size_t> workerIndices(activeWorkerCount);
     std::iota(workerIndices.begin(), workerIndices.end(), std::size_t{0});
     std::vector<std::exception_ptr> workerErrors(activeWorkerCount);
+    // par, not par_unseq: workers take parameters from a shared atomic counter and catch exceptions, which
+    // unsequenced execution does not permit.
     std::transform(
         std::execution::par,
         workerIndices.begin(),
@@ -1789,7 +1869,6 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
     }
   };
 
-  constexpr std::size_t TARGET_PROBE_RESOLUTION = 128;
   std::vector<double> targetProbes = GenerateRange(probeLowerBound, probeUpperBound, TARGET_PROBE_RESOLUTION, true);
   targetProbes.insert(targetProbes.end(), channelRegionTransitions.begin(), channelRegionTransitions.end());
   std::sort(targetProbes.begin(), targetProbes.end());
@@ -1867,7 +1946,8 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
         }
         return worstAcceptance;
       };
-  std::vector<double> candidateReferences = GenerateRange(probeLowerBound, probeUpperBound, 33, true);
+  std::vector<double> candidateReferences =
+      GenerateRange(probeLowerBound, probeUpperBound, COVERAGE_CANDIDATE_REFERENCE_COUNT, true);
   const auto requestedReferences = GenerateRange(requestedLowerBound, requestedUpperBound, configuredResolution);
   candidateReferences.insert(candidateReferences.end(), requestedReferences.begin(), requestedReferences.end());
   candidateReferences.insert(
@@ -2163,7 +2243,8 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
     } else {
       consecutiveSingleLaneCoverageCount = 0;
     }
-    if (consecutiveSingleLaneCoverageCount == 3 || selectedIntervals.size() >= requestedReferences.size()) {
+    if (consecutiveSingleLaneCoverageCount == MAXIMUM_SINGLE_LANE_COVERAGE_STEPS ||
+        selectedIntervals.size() >= requestedReferences.size()) {
       CoverRequestedTargets();
       break;
     }
@@ -2183,9 +2264,9 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
   bool refinedSelectedCoverage = false;
   for (auto& interval : selectedIntervals) {
     auto& [reference, lower, upper, acceptance, lowerK, upperK] = interval;
-    for (std::size_t pass = 0; pass < 4; ++pass) {
-      auto probes = GenerateRange(lower, reference, 17, true);
-      const auto upperProbes = GenerateRange(reference, upper, 17, true);
+    for (std::size_t pass = 0; pass < COVERAGE_VALIDATION_PASSES; ++pass) {
+      auto probes = GenerateRange(lower, reference, COVERAGE_VALIDATION_PROBES_PER_SIDE, true);
+      const auto upperProbes = GenerateRange(reference, upper, COVERAGE_VALIDATION_PROBES_PER_SIDE, true);
       probes.insert(probes.end(), upperProbes.begin(), upperProbes.end());
       for (const double target : requestedReferences) {
         if (target >= lower && target <= upper) {
@@ -2211,7 +2292,7 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
         break;
       }
       refinedSelectedCoverage = true;
-      if (pass == 3) {
+      if (pass == COVERAGE_VALIDATION_PASSES - 1) {
         lower = upper = reference;
         acceptance = 1.0;
         break;
@@ -2238,7 +2319,7 @@ std::vector<double> LocalizationBase::CalculateNoiseParameterCoverage(
   std::vector<double> selectedReferences;
   for (const auto& interval : selectedIntervals) {
     const auto [reference, lower, upper, acceptance, lowerK, upperK] = interval;
-    if (acceptance + 1e-12 < minimumRejectionAcceptance) {
+    if (acceptance + REFERENCE_COVERAGE_ACCEPTANCE_ROUNDING < minimumRejectionAcceptance) {
       throw std::runtime_error("LocalizationBase::CalculateNoiseParameterCoverage: invalid selected coverage.");
     }
     selectedReferences.push_back(reference);
@@ -2268,7 +2349,7 @@ std::vector<double> LocalizationBase::GetStoredNoiseReferencesCoveringRange(
   }
   const auto directory = GetLocalizationDir() / GetLocalizationIdentifier(true) / noise.GetNoiseCacheIdentifier(true) /
       noise.GetPhysicalMetric(true) / encoding().GetEncodingIdentifier(true) /
-      FilesystemPathSanitizer(circuitIdentifier) /
+      SanitizeFilenameToken(circuitIdentifier) /
       ("Acceptance_" + std::to_string(QuantizeDouble(minimumRejectionAcceptance)));
   if (!std::filesystem::exists(directory)) {
     throw std::runtime_error("Missing diagnostic reference coverage: " + directory.string());
@@ -2280,14 +2361,22 @@ std::vector<double> LocalizationBase::GetStoredNoiseReferencesCoveringRange(
         !std::all_of(stem.begin(), stem.end(), [](unsigned char c) { return std::isdigit(c); })) {
       continue;
     }
-    partitions.emplace(std::stoull(stem), entry.path());
+    partitions.emplace(
+        ParseSize(stem, "LocalizationBase::GetStoredNoiseReferencesCoveringRange rejection coverage partition"),
+        entry.path());
   }
   auto reader = Clone();
   std::set<double> selected;
   std::vector<std::pair<std::int64_t, std::int64_t>> claimed;
   for (const auto& [index, file] : partitions) {
     (void)index;
-    auto references = reader->LoadNoiseParameters(file.string());
+    std::vector<double> references;
+    try {
+      references = reader->LoadNoiseParameters(file.string(), minimumRejectionAcceptance);
+    } catch (const std::runtime_error&) {
+      std::filesystem::remove(file);
+      continue;
+    }
     std::sort(references.begin(), references.end(), [&](double left, double right) {
       return std::tie(std::get<0>(reader->coveredRanges.at(QuantizeDouble(left))), left) <
           std::tie(std::get<0>(reader->coveredRanges.at(QuantizeDouble(right))), right);
@@ -2298,11 +2387,9 @@ std::vector<double> LocalizationBase::GetStoredNoiseReferencesCoveringRange(
         return ToScientificString(reference) == ToScientificString(candidate);
       });
       const auto& [lower, upper, acceptance, lowK, highK] = reader->coveredRanges.at(QuantizeDouble(reference));
+      (void)acceptance;
       (void)lowK;
       (void)highK;
-      if (available && acceptance + 1e-12 < minimumRejectionAcceptance) {
-        throw std::runtime_error("Invalid diagnostic coverage acceptance.");
-      }
       const auto lowerLane = QuantizeDouble(lower);
       const auto first = std::max(lowerLane, QuantizeDouble(minimumPhysicalMetric));
       const auto last = std::min(QuantizeDouble(upper), QuantizeDouble(maximumPhysicalMetric));
@@ -2367,15 +2454,12 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
 
   const std::filesystem::path circuitDirectory = GetLocalizationDir() / GetLocalizationIdentifier(true) /
       noise.GetNoiseCacheIdentifier(true) / noise.GetPhysicalMetric(true) / encoding().GetEncodingIdentifier(true) /
-      FilesystemPathSanitizer(circuitIdentifier);
+      SanitizeFilenameToken(circuitIdentifier);
   const std::filesystem::path coverageDirectory =
       circuitDirectory / ("Acceptance_" + std::to_string(QuantizeDouble(minimumRejectionAcceptance)));
   const bool invalidate =
       (ShouldInvalidateCache() || ShouldInvalidateDataCache("Localization", GetLocalizationIdentifier(false)));
 
-  ////////////////////////////////////////////////////////////
-  /// @brief Opens numbered coverage partitions, applying invalidation.
-  ////////////////////////////////////////////////////////////
   const auto PreparePartitions = [&](const std::filesystem::path& circuitDirectory) {
     const auto coverageDirectory =
         circuitDirectory / ("Acceptance_" + std::to_string(QuantizeDouble(minimumRejectionAcceptance)));
@@ -2418,9 +2502,10 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
       const auto lane = QuantizeDouble(reference);
       const auto& range = coveredRanges.at(lane);
       const auto [lower, upper, acceptance, lowerK, upperK] = range;
-      if (acceptance + 1e-12 < minimumRejectionAcceptance) {
+      if (acceptance + REFERENCE_COVERAGE_ACCEPTANCE_ROUNDING < minimumRejectionAcceptance) {
         throw std::runtime_error(
-            "LocalizationBase::GetNoiseParameters: cached rejection coverage does not meet the requested acceptance.");
+            "LocalizationBase::GetNoiseParameters: constructed rejection coverage does not meet the requested "
+            "acceptance.");
       }
       const auto lowerLane = QuantizeDouble(lower);
       const auto upperLane = QuantizeDouble(upper);
@@ -2453,11 +2538,26 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
     }
   };
 
-  for (const auto& [index, file] : partitions) {
-    (void)index;
-    const auto references = LoadNoiseParameters(file.string());
-    AssignPartition(references);
-  }
+  // A stored partition that fails to load is deleted; the targets it covered are rebuilt below as uncovered targets.
+  const auto LoadStoredPartitions = [&](std::vector<std::pair<std::size_t, std::filesystem::path>>& stored,
+                                        const bool assign) {
+    std::vector<std::pair<std::size_t, std::filesystem::path>> loaded;
+    for (const auto& partition : stored) {
+      std::vector<double> references;
+      try {
+        references = LoadNoiseParameters(partition.second.string(), minimumRejectionAcceptance);
+      } catch (const std::runtime_error&) {
+        std::filesystem::remove(partition.second);
+        continue;
+      }
+      if (assign) {
+        AssignPartition(references);
+      }
+      loaded.push_back(partition);
+    }
+    stored = std::move(loaded);
+  };
+  LoadStoredPartitions(partitions, true);
 
   std::vector<double> missingTargets;
   for (const double target : targets) {
@@ -2476,7 +2576,8 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
     coveredRanges = std::move(establishedRanges);
     throw std::runtime_error(
         "LocalizationBase::GetNoiseParameters: no reference with raw data covers requested physical metric " +
-        ToScientificString(missingTargets.front(), 12) + " for circuit " + circuitIdentifier + ".");
+        ToScientificString(missingTargets.front(), MESSAGE_SCIENTIFIC_PRECISION) + " for circuit " + circuitIdentifier +
+        ".");
   }
 
   // Construct consecutive uncovered target groups; earlier assignments remain authoritative.
@@ -2490,11 +2591,7 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
       ++last;
     }
     const auto references = CalculateNoiseParameterCoverage(
-        circuitIdentifier,
-        noise,
-        encoding,
-        minimumRejectionAcceptance,
-        {targets[first], targets[last], last - first + 1});
+        noise, encoding, minimumRejectionAcceptance, {targets[first], targets[last], last - first + 1});
     const auto destination = coverageDirectory / (std::to_string(nextPartition++) + ".bin");
     SaveNoiseParameters(destination.string(), references);
     partitions.emplace_back(nextPartition - 1, destination);
@@ -2509,16 +2606,13 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
   }
   if (!availableReferences) {
     for (const auto& component : componentCircuitIdentifiers) {
-      const auto componentDirectory = circuitDirectory.parent_path() / FilesystemPathSanitizer(component);
+      const auto componentDirectory = circuitDirectory.parent_path() / SanitizeFilenameToken(component);
       if (componentDirectory == circuitDirectory) {
         continue;
       }
       auto componentPartitions = PreparePartitions(componentDirectory);
       std::size_t nextComponentPartition = (componentPartitions.empty() ? 0 : componentPartitions.back().first + 1);
-      for (const auto& [index, file] : componentPartitions) {
-        (void)index;
-        LoadNoiseParameters(file.string());
-      }
+      LoadStoredPartitions(componentPartitions, false);
       for (const auto& [index, source] : partitions) {
         (void)index;
         const bool alreadyStored =
@@ -2528,27 +2622,30 @@ std::vector<double> LocalizationBase::GetNoiseParameters(
               }
               std::ifstream sourceStream(source, std::ios::binary);
               std::ifstream destinationStream(partition.second, std::ios::binary);
-              if (!sourceStream || !destinationStream) {
-                throw std::runtime_error("Cannot compare rejection coverage partitions.");
-              }
-              const bool equal = std::equal(
-                  std::istreambuf_iterator<char>(sourceStream),
-                  std::istreambuf_iterator<char>(),
-                  std::istreambuf_iterator<char>(destinationStream),
-                  std::istreambuf_iterator<char>());
-              if (sourceStream.bad() || destinationStream.bad()) {
-                throw std::runtime_error("Failed to read rejection coverage partitions.");
-              }
-              return equal;
+              // An unreadable copy counts as absent; the source is copied again under a new index.
+              const bool equal =
+                  (sourceStream && destinationStream &&
+                   std::equal(
+                       std::istreambuf_iterator<char>(sourceStream),
+                       std::istreambuf_iterator<char>(),
+                       std::istreambuf_iterator<char>(destinationStream),
+                       std::istreambuf_iterator<char>()));
+              return (equal && !sourceStream.bad() && !destinationStream.bad());
             });
         if (alreadyStored) {
           continue;
         }
         const auto destination =
             componentDirectory / coverageDirectory.filename() / (std::to_string(nextComponentPartition) + ".bin");
-        const auto temporary = destination.string() + ".tmp";
-        std::filesystem::copy_file(source, temporary, std::filesystem::copy_options::overwrite_existing);
-        std::filesystem::rename(temporary, destination);
+        WriteFileAtomically(destination, [&](std::ostream& output) {
+          std::ifstream input(source, std::ios::binary);
+          std::string contents(std::filesystem::file_size(source), '\0');
+          input.read(contents.data(), static_cast<std::streamsize>(contents.size()));
+          if (!input) {
+            throw std::runtime_error("Cannot read rejection coverage partition: " + source.string());
+          }
+          output.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+        });
         componentPartitions.emplace_back(nextComponentPartition++, destination);
       }
     }
@@ -3061,42 +3158,64 @@ bool LocalizationBase::UseTwoQubitChannels() const {
 std::vector<std::pair<std::size_t, double>> LocalizationBase::LoadFaultDistribution(const std::string& filename) const {
   std::ifstream file(filename, std::ios::binary);
   if (!file.is_open()) {
-    throw std::runtime_error("Failed to open file: " + filename);
+    throw std::runtime_error("the file cannot be opened");
   }
 
-  std::size_t faultCounts;
-  file.read(reinterpret_cast<char*>(&faultCounts), sizeof(std::size_t));
-  std::vector<std::pair<std::size_t, double>> faultDistribution(faultCounts);
-  for (std::size_t i = 0; i < faultCounts; i++) {
-    std::size_t faultCount = 0;
-    double probability;
-    file.read(reinterpret_cast<char*>(&faultCount), sizeof(std::size_t));
-    file.read(reinterpret_cast<char*>(&probability), sizeof(double));
-    faultDistribution[i] = {faultCount, probability};
+  constexpr std::size_t entryBytes = sizeof(std::size_t) + sizeof(double);
+  const auto fileSize = std::filesystem::file_size(filename);
+  if (fileSize < sizeof(std::size_t)) {
+    throw std::runtime_error("the file has no entry count");
   }
-  file.close();
+  const auto entryCount = ReadBinaryPod<std::size_t>(file, filename);
+  const auto payloadSize = fileSize - sizeof(std::size_t);
+  if (payloadSize % entryBytes != 0 || payloadSize / entryBytes != entryCount) {
+    throw std::runtime_error("the file size does not match its entry count");
+  }
+  const std::size_t locationCount = encodedLocalizedInfo.size();
+  if (entryCount != locationCount + 1) {
+    throw std::runtime_error(
+        "the file has " + std::to_string(entryCount) + " entries for " + std::to_string(locationCount) + " locations");
+  }
 
+  std::vector<bool> faultCountSeen(entryCount, false);
+  std::vector<std::pair<std::size_t, double>> faultDistribution;
+  faultDistribution.reserve(entryCount);
+  double probabilitySum = 0.0;
+  for (std::size_t entry = 0; entry < entryCount; ++entry) {
+    const auto faultCount = ReadBinaryPod<std::size_t>(file, filename);
+    const auto probability = ReadBinaryPod<double>(file, filename);
+    if (faultCount > locationCount || faultCountSeen[faultCount]) {
+      throw std::runtime_error("fault count " + std::to_string(faultCount) + " is out of range or repeated");
+    }
+    if (!std::isfinite(probability) || probability < 0.0 || probability > 1.0) {
+      throw std::runtime_error("the probability of fault count " + std::to_string(faultCount) + " is outside [0, 1]");
+    }
+    faultCountSeen[faultCount] = true;
+    probabilitySum += probability;
+    faultDistribution.emplace_back(faultCount, probability);
+  }
+  if (std::abs(probabilitySum - 1.0) > FAULT_DISTRIBUTION_CACHE_SUM_TOLERANCE) {
+    throw std::runtime_error(
+        "the probabilities sum to " + ToScientificString(probabilitySum, MESSAGE_SCIENTIFIC_PRECISION));
+  }
   return faultDistribution;
 }
 
 void LocalizationBase::SaveFaultDistribution(
     const std::string& filename,
     const std::vector<std::pair<std::size_t, double>>& faultDistribution) const {
-  std::ofstream file(filename, std::ios::binary);
-  if (!file.is_open()) {
-    throw std::runtime_error("Failed to create file: " + filename);
-  }
-
-  std::size_t faultCounts = faultDistribution.size();
-  file.write(reinterpret_cast<const char*>(&faultCounts), sizeof(std::size_t));
-  for (const auto& [faultCount, probability] : faultDistribution) {
-    file.write(reinterpret_cast<const char*>(&faultCount), sizeof(std::size_t));
-    file.write(reinterpret_cast<const char*>(&probability), sizeof(double));
-  }
-  file.close();
+  WriteFileAtomically(filename, [&](std::ostream& file) {
+    WriteBinaryPod(file, faultDistribution.size());
+    for (const auto& [faultCount, probability] : faultDistribution) {
+      WriteBinaryPod(file, faultCount);
+      WriteBinaryPod(file, probability);
+    }
+  });
 }
 
-std::vector<double> LocalizationBase::LoadNoiseParameters(const std::string& filename) const {
+std::vector<double> LocalizationBase::LoadNoiseParameters(
+    const std::string& filename,
+    double minimumRejectionAcceptance) const {
   std::vector<double> noiseParameters;
 
   std::ifstream file(filename, std::ios::binary);
@@ -3142,7 +3261,9 @@ std::vector<double> LocalizationBase::LoadNoiseParameters(const std::string& fil
     file.read(reinterpret_cast<char*>(&upperFaultCount), sizeof(std::size_t));
     if (!file || !std::isfinite(referenceParameter) || !std::isfinite(lowerBound) || !std::isfinite(upperBound) ||
         !std::isfinite(worstAcceptance) || lowerBound < 0.0 || lowerBound > upperBound || worstAcceptance < 0.0 ||
-        worstAcceptance > 1.0 || QuantizeDouble(referenceParameter) < QuantizeDouble(lowerBound) ||
+        worstAcceptance > 1.0 ||
+        worstAcceptance + REFERENCE_COVERAGE_ACCEPTANCE_ROUNDING < minimumRejectionAcceptance ||
+        QuantizeDouble(referenceParameter) < QuantizeDouble(lowerBound) ||
         QuantizeDouble(referenceParameter) > QuantizeDouble(upperBound) ||
         coveredRanges.contains(QuantizeDouble(referenceParameter))) {
       throw std::runtime_error("Invalid rejection coverage entry in " + filename);
@@ -3164,38 +3285,27 @@ std::vector<double> LocalizationBase::LoadNoiseParameters(const std::string& fil
 }
 
 void LocalizationBase::SaveNoiseParameters(const std::string& filename, const std::vector<double>& data) const {
-  const std::string temporaryFilename = filename + ".tmp";
-  std::ofstream file(temporaryFilename, std::ios::binary);
-  if (!file.is_open()) {
-    throw std::runtime_error("Failed to open file: " + filename);
-  }
+  WriteFileAtomically(filename, [&](std::ostream& file) {
+    std::size_t numParameters = data.size();
+    file.write(reinterpret_cast<const char*>(&numParameters), sizeof(std::size_t));
+    for (std::size_t i = 0; i < data.size(); i++) {
+      double parameter = data[i];
+      file.write(reinterpret_cast<const char*>(&parameter), sizeof(double));
+    }
 
-  std::size_t numParameters = data.size();
-  file.write(reinterpret_cast<const char*>(&numParameters), sizeof(std::size_t));
-  for (std::size_t i = 0; i < data.size(); i++) {
-    double parameter = data[i];
-    file.write(reinterpret_cast<const char*>(&parameter), sizeof(double));
-  }
-
-  std::size_t rangeSize = coveredRanges.size();
-  file.write(reinterpret_cast<const char*>(&rangeSize), sizeof(std::size_t));
-  for (const auto& [lane, range] : coveredRanges) {
-    const auto& [lowerBound, upperBound, worstAcceptance, lowerFaultCount, upperFaultCount] = range;
-    const double referenceParameter = RepresentativeDouble(lane);
-    file.write(reinterpret_cast<const char*>(&referenceParameter), sizeof(double));
-    file.write(reinterpret_cast<const char*>(&lowerBound), sizeof(double));
-    file.write(reinterpret_cast<const char*>(&upperBound), sizeof(double));
-    file.write(reinterpret_cast<const char*>(&worstAcceptance), sizeof(double));
-    file.write(reinterpret_cast<const char*>(&lowerFaultCount), sizeof(std::size_t));
-    file.write(reinterpret_cast<const char*>(&upperFaultCount), sizeof(std::size_t));
-  }
-
-  file.close();
-  if (!file) {
-    std::filesystem::remove(temporaryFilename);
-    throw std::runtime_error("Failed to write rejection coverage: " + filename);
-  }
-  std::filesystem::rename(temporaryFilename, filename);
+    std::size_t rangeSize = coveredRanges.size();
+    file.write(reinterpret_cast<const char*>(&rangeSize), sizeof(std::size_t));
+    for (const auto& [lane, range] : coveredRanges) {
+      const auto& [lowerBound, upperBound, worstAcceptance, lowerFaultCount, upperFaultCount] = range;
+      const double referenceParameter = RepresentativeDouble(lane);
+      file.write(reinterpret_cast<const char*>(&referenceParameter), sizeof(double));
+      file.write(reinterpret_cast<const char*>(&lowerBound), sizeof(double));
+      file.write(reinterpret_cast<const char*>(&upperBound), sizeof(double));
+      file.write(reinterpret_cast<const char*>(&worstAcceptance), sizeof(double));
+      file.write(reinterpret_cast<const char*>(&lowerFaultCount), sizeof(std::size_t));
+      file.write(reinterpret_cast<const char*>(&upperFaultCount), sizeof(std::size_t));
+    }
+  });
 }
 
 std::filesystem::path GetLocalizationDir() {
@@ -3215,26 +3325,37 @@ void LocalizationBase::RegisterChannelCacheDependencies(const Noise& noise) cons
     channels.insert(noise.GetChannel(index)().GetChannelIdentifier());
   }
   const nlohmann::json dependencies = channels;
-  if (std::ifstream input(path); input && nlohmann::json::parse(input) == dependencies) {
+  if (std::ifstream input(path); input && nlohmann::json::parse(input, nullptr, false) == dependencies) {
     return;
   }
-  std::filesystem::create_directories(directory);
-  std::ofstream output(path);
-  output << dependencies.dump() << '\n';
-  output.close();
-  if (!output) {
-    throw std::runtime_error("Cannot write localization channel dependencies: " + path.string());
-  }
+  WriteFileAtomically(path, [&](std::ostream& output) { output << dependencies.dump() << '\n'; });
 }
 
-void ClearChannelDependentLocalizationCaches(const std::string& seedIdentifier) {
+void ClearChannelDependentLocalizationCaches(const std::string& familyIdentifier) {
+  ////////////////////////////////////////////////////////////
+  /// @brief Serializes dependent-cache clearing by concurrent channel constructors.
+  ////////////////////////////////////////////////////////////
+  static std::mutex clearedFamiliesMutex;
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Localization directory and family identifier of every family already cleared in this process.
+  ////////////////////////////////////////////////////////////
+  static std::set<std::pair<std::string, std::string>> clearedFamilies;
+
+  const std::lock_guard lock(clearedFamiliesMutex);
   const auto root = GetLocalizationDir();
-  if (!std::filesystem::exists(root)) {
+  const std::pair<std::string, std::string> familyKey = {
+      std::filesystem::absolute(root).lexically_normal().string(), familyIdentifier};
+  if (clearedFamilies.contains(familyKey)) {
     return;
   }
-  const auto token = FilesystemPathSanitizer(seedIdentifier);
-  const auto DependsOnSeed = [&](const std::string& identifier) {
-    const auto name = FilesystemPathSanitizer(identifier);
+  if (!std::filesystem::exists(root)) {
+    clearedFamilies.insert(familyKey);
+    return;
+  }
+  const auto token = SanitizeFilenameToken(familyIdentifier);
+  const auto DependsOnFamily = [&](const std::string& identifier) {
+    const auto name = SanitizeFilenameToken(identifier);
     const auto position = name.find(token);
     return (position != std::string::npos && (position == 0 || name[position - 1] == '_'));
   };
@@ -3249,10 +3370,14 @@ void ClearChannelDependentLocalizationCaches(const std::string& seedIdentifier) 
       }
       bool affected = false;
       if (std::ifstream input(noiseEntry.path() / "ChannelDependencies.json"); input) {
-        const auto channels = nlohmann::json::parse(input).get<std::vector<std::string>>();
-        affected = std::any_of(channels.begin(), channels.end(), DependsOnSeed);
+        const auto channels = nlohmann::json::parse(input, nullptr, false);
+        // A damaged record cannot rule the family out, so its caches are cleared and rebuilt.
+        affected =
+            (!channels.is_array() || std::any_of(channels.begin(), channels.end(), [&](const nlohmann::json& channel) {
+              return (!channel.is_string() || DependsOnFamily(channel.get<std::string>()));
+            }));
       } else if (!localizationEntry.path().filename().string().starts_with("LocalizationFile_")) {
-        affected = DependsOnSeed(noiseEntry.path().filename().string());
+        affected = DependsOnFamily(noiseEntry.path().filename().string());
       }
       if (affected) {
         paths.push_back(noiseEntry.path());
@@ -3262,4 +3387,5 @@ void ClearChannelDependentLocalizationCaches(const std::string& seedIdentifier) 
   for (const auto& path : paths) {
     ClearCachePath(path);
   }
+  clearedFamilies.insert(familyKey);
 }

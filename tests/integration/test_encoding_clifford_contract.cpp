@@ -8,7 +8,7 @@
 /// operation fails the test.
 /// Surface-code cases also compare literal Clifford/reset fault calibration with
 /// physical replay and matching recovery. A seeded brickwork circuit separately
-/// checks fault-free detectors; Bell ZZ supplies exhaustive circuit-level recovery.
+/// checks fault-free detectors; an opt-in Bell ZZ test supplies exhaustive circuit-level recovery.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -34,13 +34,20 @@
 #include <vector>
 
 ////////////////////////////////////////////////////////////
-/// @brief Run a noiseless logical gate through the complete encoding workflow.
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Runs a noiseless logical gate through the complete encoding workflow.
 ///
 /// @param scheme Concrete encoding identifier.
 /// @param operation Logical single-qubit gate label.
 /// @param preparation Signed Pauli eigenstate to prepare.
 /// @param axis Pauli axis to read out.
-/// @return Accepted native-decoder projector expectation.
+/// @return Accepted projector expectation from the code's decoder: minimum-weight perfect matching (MWPM) for the
+///         surface code, Native otherwise.
+/// @throws std::runtime_error If the decoder has no accepted trial for the circuit.
 ////////////////////////////////////////////////////////////
 static double RunLogicalGateContract(
     const std::string& scheme,
@@ -50,19 +57,21 @@ static double RunLogicalGateContract(
   const std::string id = "GateContract_" + operation;
   Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
   noise.localization().UpdateNoiseParameter(0.0, 0);
-  Encoding encoding(scheme, "StabilizerState");
+  Encoding encoding(scheme);
   const PauliEigenstate initialization{{{0}, preparation}};
   const PauliOperator observable{false, {{{0}, axis}}};
   encoding().Initialize(
       {{id, {{{operation, {{0}}}}}}}, {{initialization, {{observable, id}}}}, noise, false, false, "StabilizerState");
   noise.localization().Initialize(encoding, noise);
   noise.localization().ConstructNoiseMap(encoding, noise);
-  Decoding decoding({NATIVE_DECODER_IDENTIFIER});
-  const auto trace = encoding().TraceFaultConfiguration(id, {}, noise, decoding, "StabilizerState", 424242);
-  if (!trace.accepted) {
+  const std::string decoderName = (scheme.starts_with("RotatedSurfaceCode") ? "MWPM" : NATIVE_DECODER_IDENTIFIER);
+  Decoding decoding({decoderName});
+  const auto results = encoding().Run(noise, decoding);
+  const auto accepted = results.acceptedTrials.find(decoderName);
+  if (accepted == results.acceptedTrials.end() || !accepted->second.contains(id)) {
     throw std::runtime_error("Noiseless Clifford attempt was rejected");
   }
-  return trace.expectations.at(NATIVE_DECODER_IDENTIFIER);
+  return accepted->second.at(id).at(0).trialExpectation;
 }
 
 ////////////////////////////////////////////////////////////
@@ -97,7 +106,10 @@ TEST_P(EncodingCliffordContract, DeclaredSingleQubitVocabularyMatchesUnencodedAc
           SCOPED_TRACE(
               scheme + " " + operation + " input=" + inputAxis + (positive ? "+" : "-") + " output=" + outputAxis);
           const double expected = RunLogicalGateContract("None", operation, {inputAxis, positive}, outputAxis);
-          EXPECT_NEAR(RunLogicalGateContract(scheme, operation, {inputAxis, positive}, outputAxis), expected, 1e-12);
+          EXPECT_NEAR(
+              RunLogicalGateContract(scheme, operation, {inputAxis, positive}, outputAxis),
+              expected,
+              ROUNDING_TOLERANCE);
         }
       }
     }
@@ -105,7 +117,8 @@ TEST_P(EncodingCliffordContract, DeclaredSingleQubitVocabularyMatchesUnencodedAc
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Runs the contract for Steane, FourTwoTwo, CliNR, both repetition axes and the rotated surface code.
+/// @brief Runs the contract for Steane, FourTwoTwo, Clifford Noise Reduction (CliNR), both repetition axes and the
+///        rotated surface code.
 ////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(
     AllEncodings,
@@ -133,7 +146,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgerySignedReadout) {
       EXPECT_NEAR(
           RunLogicalGateContract("RotatedSurfaceCode(3)", operation, {input, positive}, output),
           RunLogicalGateContract("None", operation, {input, positive}, output),
-          1e-12);
+          ROUNDING_TOLERANCE);
     }
   }
 }
@@ -142,8 +155,8 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgerySignedReadout) {
 /// @brief Surgery preparation and destructive readout share the simulation/replay byproduct path.
 ///
 /// Zero-strength physical noise isolates encoding correctness while retaining
-/// the noisy initialization/readout layouts. Y preparation and Y readout use
-/// physical surgery without a transversal phase shortcut or postselection.
+/// the noisy initialization/readout layouts. Y preparation and Y readout run
+/// through physical surgery, and every attempt is accepted.
 ////////////////////////////////////////////////////////////
 TEST(EncodingCliffordContractSmoke, SurfaceSurgeryNoisyPreparationAndReadout) {
   for (const bool prepare : {false, true}) {
@@ -164,19 +177,18 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgeryNoisyPreparationAndReadout) {
           const std::string id = "SurfaceNoisyBoundaryContract";
           Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
           noise.localization().UpdateNoiseParameter(0.0, 0);
-          Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+          Encoding encoding("RotatedSurfaceCode(3)");
           encoding().Initialize(
               {{id, layout}}, {{initial, {{observable, id}}}}, noise, prepare, readout, "StabilizerState");
           noise.localization().Initialize(encoding, noise);
           noise.localization().ConstructNoiseMap(encoding, noise);
-          Decoding decoding({NATIVE_DECODER_IDENTIFIER});
-          for (const std::uint64_t seed : {17, 31, 53}) {
-            const auto trace = encoding().TraceFaultConfiguration(id, {}, noise, decoding, "StabilizerState", seed);
-            ASSERT_TRUE(trace.accepted);
+          Decoding decoding({"MWPM"});
+          for (int repetition = 0; repetition < 3; ++repetition) {
+            const auto results = encoding().Run(noise, decoding);
             EXPECT_NEAR(
-                trace.expectations.at(NATIVE_DECODER_IDENTIFIER),
+                results.acceptedTrials.at("MWPM").at(id).at(0).trialExpectation,
                 ((operation == "H") ? !positive : positive) ? 1.0 : 0.0,
-                1e-12);
+                ROUNDING_TOLERANCE);
           }
         }
       }
@@ -205,7 +217,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgeryFaultCalibration) {
     }
     Noise noise("Depolarizing[CodeCapacity]", {1e-3, 1e-3, 1});
     noise.localization().UpdateNoiseParameter(1e-3, 0);
-    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(3)");
     encoding().Initialize(
         {{gate, circuit}}, {{initialization, {{observable, gate}}}}, noise, false, false, "StabilizerState");
     noise.localization().Initialize(encoding, noise);
@@ -227,7 +239,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgeryFaultCalibration) {
       EXPECT_FALSE(parity);
       total += outcome.probability;
     }
-    EXPECT_NEAR(total, 1.0, 1e-12);
+    EXPECT_NEAR(total, 1.0, ROUNDING_TOLERANCE);
   }
 }
 
@@ -245,7 +257,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgerySparseFaultReplay) {
     const PauliOperator observable{false, {{{0}, (gate == "H") ? 'Z' : 'Y'}}};
     Noise noise("Depolarizing[CircuitLevel(0)]", {1e-3, 1e-3, 1});
     noise.localization().UpdateNoiseParameter(1e-3, 0);
-    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(3)");
     encoding().Initialize(
         {{gate, {{{gate, {{0}}}}}}}, {{initial, {{observable, gate}}}}, noise, false, false, "StabilizerState");
     noise.localization().Initialize(encoding, noise);
@@ -261,7 +273,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgerySparseFaultReplay) {
       SampledFaultConfiguration faults;
       auto& cycle = faults[location.cycleIndex];
       auto& slot =
-          ((noise.localization().GetEncodedLocalizedNoisePlacement(index) == NoisePlacement::before) ? cycle.first
+          ((noise.localization().GetEncodedLocalizedNoisePlacement(index) == NoisePlacement::BEFORE) ? cycle.first
                                                                                                      : cycle.second);
       slot.first.push_back(index);
       slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at(label));
@@ -270,17 +282,18 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgerySparseFaultReplay) {
       configurations.push_back(std::move(faults));
       ASSERT_EQ(events.back().outcomes.size(), 1U) << "Pauli faults must have branch-independent corrected parity";
     }
-    Decoding native({NATIVE_DECODER_IDENTIFIER});
+    Decoding matching({"MWPM"});
     for (std::size_t index = 0; index < events.size(); ++index) {
       const auto& outcome = events[index].outcomes.front();
       for (const auto seed : {17, 31}) {
         const auto trace =
-            surface.TraceFaultConfiguration(gate, configurations[index], noise, native, "StabilizerState", seed);
+            surface.TraceFaultConfiguration(gate, configurations[index], noise, matching, "StabilizerState", seed);
         ASSERT_TRUE(trace.accepted);
-        const auto& diagnostic = trace.decoders.at(NATIVE_DECODER_IDENTIFIER);
+        const auto& diagnostic = trace.decoders.at("MWPM");
         std::set<std::string> observed;
         std::set<std::string> calibrated;
-        for (const auto& detector : diagnostic.detectors) {
+        for (const auto row : diagnostic.flips) {
+          const auto& detector = diagnostic.detectors.at(row);
           observed.insert(FaultOutcomeDetectorKey(detector));
           for (const auto& [site, cycles] : detector) {
             for (const auto cycle : cycles) {
@@ -303,7 +316,14 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgerySparseFaultReplay) {
             logicalFlip ^= (letter != observable.second.at({0}));
           }
         }
-        const auto raw = trace.expectations.at(NATIVE_DECODER_IDENTIFIER);
+        bool decoderFlip = false;
+        if (diagnostic.predictedFlips.contains({0})) {
+          for (const auto letter : diagnostic.predictedFlips.at({0})) {
+            decoderFlip ^= (letter != 'I' && letter != observable.second.at({0}));
+          }
+        }
+        const double corrected = trace.expectations.at("MWPM");
+        const double raw = (decoderFlip ? 1.0 - corrected : corrected);
         EXPECT_DOUBLE_EQ(raw, logicalFlip ? 0.0 : 1.0);
       }
     }
@@ -313,9 +333,10 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgerySparseFaultReplay) {
 ////////////////////////////////////////////////////////////
 /// @brief Checks calibration, replay and matching for a complete single-qubit stabilizer-fault model.
 ///
-/// Every positive physical outcome branch is decoded. Direct replay covers all
-/// sites for code capacity, or early/middle/late sites of each arity for circuit
-/// noise. Random reset/Clifford branches need not fire detectors; their joint
+/// Every positive physical outcome branch is decoded. Uncorrected outcomes are recovered from the MWPM trace by
+/// undoing its predicted logical flips. Direct replay covers every
+/// site when @p replayEverySite is set, otherwise the first, middle and last site of
+/// each arity. Random reset/Clifford branches need not fire detectors; their joint
 /// detector/logical signature must instead belong to the calibrated distribution.
 ///
 /// @param encoding Initialized distance-three surgery encoding.
@@ -324,7 +345,8 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgerySparseFaultReplay) {
 /// @param initial Logical product-state preparation.
 /// @param observable Signed deterministic output projector.
 /// @param replayEverySite Whether direct replay visits every localized site.
-/// @param checkMatching Whether to build and validate the full graph after the zero-fault checks.
+/// @param checkMatching Whether to build the full graph and replay zero-fault and single-fault traces through it;
+///        when false, only the calibrated zero-fault outcome is checked.
 ////////////////////////////////////////////////////////////
 static void CheckSurfaceSurgeryStabilizerFaults(
     Encoding& encoding,
@@ -337,14 +359,14 @@ static void CheckSurfaceSurgeryStabilizerFaults(
   auto& surface = dynamic_cast<RotatedSurfaceCode&>(encoding());
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
   ASSERT_FALSE(schedule.empty());
-  const auto detectorKeys = [](const std::vector<Detector>& detectors) {
+  const auto DetectorKeys = [](const std::vector<Detector>& detectors) {
     std::set<std::string> keys;
     for (const auto& detector : detectors) {
       keys.insert(FaultOutcomeDetectorKey(detector));
     }
     return keys;
   };
-  const auto logicalFlip = [&](const auto& flips) {
+  const auto LogicalFlip = [&](const auto& flips) {
     bool parity = false;
     for (const auto& [qubit, letters] : flips) {
       if (observable.second.contains(qubit)) {
@@ -355,22 +377,15 @@ static void CheckSurfaceSurgeryStabilizerFaults(
     }
     return parity;
   };
-  Decoding native({NATIVE_DECODER_IDENTIFIER});
   const auto emptyOutcomes = surface.ComputeFaultConfigurationOutcomes({}, noise, initial, observable);
   ASSERT_FALSE(emptyOutcomes.empty());
   double emptyMass = 0.0;
   for (const auto& outcome : emptyOutcomes) {
     ASSERT_TRUE(outcome.detectors.empty());
-    ASSERT_FALSE(logicalFlip(outcome.observables));
+    ASSERT_FALSE(LogicalFlip(outcome.observables));
     emptyMass += outcome.probability;
   }
-  EXPECT_NEAR(emptyMass, 1.0, 1e-12);
-  for (std::uint64_t seed = 0; seed < 16; ++seed) {
-    const auto trace = surface.TraceFaultConfiguration(id, {}, noise, native, "StabilizerState", seed);
-    ASSERT_TRUE(trace.accepted);
-    ASSERT_TRUE(trace.decoders.at(NATIVE_DECODER_IDENTIFIER).detectors.empty()) << "seed=" << seed;
-    ASSERT_DOUBLE_EQ(trace.expectations.at(NATIVE_DECODER_IDENTIFIER), 1.0) << "seed=" << seed;
-  }
+  EXPECT_NEAR(emptyMass, 1.0, ROUNDING_TOLERANCE);
   if (!checkMatching) {
     return;
   }
@@ -380,6 +395,12 @@ static void CheckSurfaceSurgeryStabilizerFaults(
   Decoding matching({"MWPM"});
   ASSERT_NO_THROW(matching.Initialize(encoding, noise, id));
   EXPECT_TRUE(matching.Decode({}).at("MWPM").empty());
+  for (std::uint64_t seed = 0; seed < 16; ++seed) {
+    const auto trace = surface.TraceFaultConfiguration(id, {}, noise, matching, "StabilizerState", seed);
+    ASSERT_TRUE(trace.accepted);
+    ASSERT_TRUE(trace.decoders.at("MWPM").flips.empty()) << "seed=" << seed;
+    ASSERT_DOUBLE_EQ(trace.expectations.at("MWPM"), 1.0) << "seed=" << seed;
+  }
   const auto& events = surface.GetFaultOutcomes(noise, id);
   ASSERT_FALSE(events.empty());
   std::map<std::size_t, std::vector<std::size_t>> sitesByArity;
@@ -417,41 +438,46 @@ static void CheckSurfaceSurgeryStabilizerFaults(
     for (const auto& outcome : event.outcomes) {
       ASSERT_GT(outcome.probability, 0.0);
       mass += outcome.probability;
-      const auto keys = detectorKeys(outcome.detectors);
+      const auto keys = DetectorKeys(outcome.detectors);
       auto [prediction, inserted] = decodedParities.try_emplace(keys);
       if (inserted) {
-        prediction->second = logicalFlip(matching.Decode(outcome.detectors).at("MWPM"));
+        prediction->second = LogicalFlip(matching.Decode(outcome.detectors).at("MWPM"));
       }
-      ASSERT_EQ(prediction->second, logicalFlip(outcome.observables)) << "branch=" << outcome.branchId;
+      ASSERT_EQ(prediction->second, LogicalFlip(outcome.observables)) << "branch=" << outcome.branchId;
       ++branches;
       detected += !keys.empty();
     }
-    EXPECT_NEAR(mass, 1.0, 1e-12);
+    EXPECT_NEAR(mass, 1.0, ROUNDING_TOLERANCE);
     if (!replaySites.contains(site)) {
       continue;
     }
     SampledFaultConfiguration faults;
     auto& cycle = faults[event.circuitLocation.cycleIndex];
     auto& slot =
-        ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) ? cycle.first
+        ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::BEFORE) ? cycle.first
                                                                                                   : cycle.second);
     slot.first.push_back(site);
     slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at(event.faultOperationType));
     for (const std::uint64_t seed : {17, 31, 53, 97}) {
-      const auto trace = surface.TraceFaultConfiguration(id, faults, noise, native, "StabilizerState", seed);
+      const auto trace = surface.TraceFaultConfiguration(id, faults, noise, matching, "StabilizerState", seed);
       ASSERT_TRUE(trace.accepted);
-      const auto& detectors = trace.decoders.at(NATIVE_DECODER_IDENTIFIER).detectors;
-      const auto keys = detectorKeys(detectors);
-      const double raw = trace.expectations.at(NATIVE_DECODER_IDENTIFIER);
+      const auto& diagnostic = trace.decoders.at("MWPM");
+      std::vector<Detector> detectors;
+      for (const auto row : diagnostic.flips) {
+        detectors.push_back(diagnostic.detectors.at(row));
+      }
+      const auto keys = DetectorKeys(detectors);
+      const double corrected = trace.expectations.at("MWPM");
+      const double raw = (LogicalFlip(diagnostic.predictedFlips) ? 1.0 - corrected : corrected);
       EXPECT_TRUE(
           std::any_of(
               event.outcomes.begin(),
               event.outcomes.end(),
               [&](const auto& outcome) {
-                return detectorKeys(outcome.detectors) == keys && raw == (logicalFlip(outcome.observables) ? 0.0 : 1.0);
+                return DetectorKeys(outcome.detectors) == keys && raw == (LogicalFlip(outcome.observables) ? 0.0 : 1.0);
               }))
           << "Replay detector/logical signature absent from calibration; seed=" << seed;
-      const bool correction = logicalFlip(matching.Decode(detectors).at("MWPM"));
+      const bool correction = LogicalFlip(matching.Decode(detectors).at("MWPM"));
       EXPECT_DOUBLE_EQ(correction ? 1.0 - raw : raw, 1.0);
       ++replayed;
     }
@@ -471,7 +497,7 @@ static void CheckSurfaceSurgeryStabilizerFaults(
 /// @brief H/S matching corrects all 23 nonidentity Cliffords and six signed resets at input sites.
 ///
 /// Code-capacity localization makes exhaustive per-site replay inexpensive.
-/// Circuit-level Bell coverage below also tests interior surgery faults.
+/// The opt-in circuit-level Bell test below covers interior surgery faults.
 ////////////////////////////////////////////////////////////
 TEST(EncodingCliffordContractSmoke, SurfaceSurgeryMatchingRecovery) {
   for (const std::string gate : {"H", "S"}) {
@@ -480,7 +506,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgeryMatchingRecovery) {
     const PauliOperator observable{false, {{{0}, (gate == "H") ? 'Z' : 'Y'}}};
     Noise noise("StochasticStabilizer(29|0|1|1|0)[CodeCapacity]", {1e-3, 1e-3, 1});
     noise.localization().UpdateNoiseParameter(1e-3, 0);
-    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(3)");
     encoding().Initialize(
         {{gate, {{{gate, {{0}}}}}}}, {{initial, {{observable, gate}}}}, noise, false, false, "StabilizerState");
     noise.localization().Initialize(encoding, noise);
@@ -513,10 +539,10 @@ TEST(EncodingCliffordContractSmoke, SurfaceSurgeryMatchingRecovery) {
 ////////////////////////////////////////////////////////////
 /// @brief Checks fault-free seeded two-qubit brickwork in both independent output bases.
 ///
-/// Uses the production brickwork pattern (random SQ layer, CNOT, random SQ layer)
-/// with a local seeded generator, avoiding persistent random-circuit caches.
+/// Uses the production brickwork pattern (random single-qubit layer, CNOT, random single-qubit layer)
+/// with a local seeded generator, so no persistent random-circuit cache is used.
 /// Both independent output stabilizers are checked without building the exhaustive
-/// fault graph. Bell preparation below supplies the circuit-level matching test.
+/// fault graph. The opt-in Bell test below supplies circuit-level matching.
 ////////////////////////////////////////////////////////////
 static void CheckSurfaceBrickworkNoFaultModel() {
   std::vector<std::string> labels(SQ_CLIFFORD_OPERATIONS.begin(), SQ_CLIFFORD_OPERATIONS.end());
@@ -547,7 +573,7 @@ static void CheckSurfaceBrickworkNoFaultModel() {
     SCOPED_TRACE(id);
     Noise noise("StochasticStabilizer(29|0|1|1|0)[CircuitLevel(0)]", {1e-3, 1e-3, 1});
     noise.localization().UpdateNoiseParameter(1e-3, 0);
-    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(3)");
     encoding().Initialize(
         {{id, circuit}}, {{initial, {{observables[probe], id}}}}, noise, false, false, "StabilizerState");
     noise.localization().Initialize(encoding, noise);
@@ -571,6 +597,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceBrickworkNoFaultDetectors) {
 /// circuit-level single-qubit Clifford/reset faults, including idle locations.
 /// ZZ checks only Bell parity. The separate
 /// random-brickwork zero-fault test still checks both output generators.
+///
 /// @param checkMatching Whether to calibrate all literal single faults and verify MWPM recovery.
 /// @param codeCapacity Whether to use the smaller input-fault model and repeat recovery with a warm cache.
 ////////////////////////////////////////////////////////////
@@ -583,7 +610,7 @@ static void CheckSurfaceBellFaultModel(bool checkMatching, bool codeCapacity = f
       std::string("StochasticStabilizer(29|0|1|1|0)[") + (codeCapacity ? "CodeCapacity]" : "CircuitLevel(0)]"),
       {1e-3, 1e-3, 1});
   noise.localization().UpdateNoiseParameter(1e-3, 0);
-  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(3)");
   encoding().Initialize({{id, circuit}}, {{initial, {{observable, id}}}}, noise, false, false, "StabilizerState");
   noise.localization().Initialize(encoding, noise);
   noise.localization().ConstructNoiseMap(encoding, noise);
@@ -609,7 +636,8 @@ TEST(EncodingCliffordContractSmoke, SurfaceBellJointParityWarmRecovery) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Selects the retained conditioned-branch oracle without a production configuration switch.
+/// @class SurfaceCalibrationOracle
+/// @brief Lets a test switch a surface code between symbolic and conditioned-branch fault calibration.
 ////////////////////////////////////////////////////////////
 class SurfaceCalibrationOracle : public RotatedSurfaceCode {
   public:
@@ -635,11 +663,11 @@ class SurfaceCalibrationOracle : public RotatedSurfaceCode {
 ////////////////////////////////////////////////////////////
 /// @brief Joint detector/logical distributions agree for all single-qubit Clifford/reset labels.
 ///
-/// Compares probabilities across representations; branch IDs are representation-local.
+/// Compares probabilities across representations; branch identifiers (IDs) are representation-local.
 /// Idle memory, H and S cover both detector models and distinct logical readout bases.
 ////////////////////////////////////////////////////////////
 TEST(EncodingCliffordContractSmoke, SurfaceSymbolicCalibrationMatchesConditionedBranches) {
-  const auto distribution = [](const std::vector<FaultOutcome>& outcomes) {
+  const auto Distribution = [](const std::vector<FaultOutcome>& outcomes) {
     std::map<std::pair<std::set<std::string>, std::map<QubitCoordinates, std::vector<char>>>, double> result;
     for (const auto& outcome : outcomes) {
       std::set<std::string> detectors;
@@ -661,7 +689,7 @@ TEST(EncodingCliffordContractSmoke, SurfaceSymbolicCalibrationMatchesConditioned
       const PauliOperator observable{false, {{{0}, (gate == "H") ? 'Z' : (gate == "S") ? 'Y' : 'X'}}};
       Noise noise("StochasticStabilizer(29|0|1|1|0)[CodeCapacity]", {1e-3, 1e-3, 1});
       noise.localization().UpdateNoiseParameter(1e-3, 0);
-      Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+      Encoding encoding("RotatedSurfaceCode(3)");
       CircuitLayout circuit{{{gate, {{0}}}}};
       if (noisyEnds) {
         circuit.insert(circuit.begin(), {{"R_X", {{0}}}});
@@ -672,20 +700,20 @@ TEST(EncodingCliffordContractSmoke, SurfaceSymbolicCalibrationMatchesConditioned
               {{gate, circuit}}, {{initial, {{observable, gate}}}}, noise, noisyEnds, noisyEnds, "StabilizerState"));
       noise.localization().Initialize(encoding, noise);
       noise.localization().ConstructNoiseMap(encoding, noise);
-      SurfaceCalibrationOracle oracle("3", "StabilizerState");
+      SurfaceCalibrationOracle oracle("3");
       static_cast<RotatedSurfaceCode&>(oracle) = dynamic_cast<RotatedSurfaceCode&>(encoding());
       const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
       ASSERT_GE(schedule.size(), 3U);
-      const auto compare = [&](const SampledFaultConfiguration& faults) {
+      const auto Compare = [&](const SampledFaultConfiguration& faults) {
         oracle.symbolic = false;
         std::vector<FaultOutcome> expected;
         std::vector<FaultOutcome> actual;
         ASSERT_NO_THROW(expected = oracle.ComputeFaultConfigurationOutcomes(faults, noise, initial, observable));
         oracle.symbolic = true;
         ASSERT_NO_THROW(actual = oracle.ComputeFaultConfigurationOutcomes(faults, noise, initial, observable));
-        EXPECT_EQ(distribution(actual), distribution(expected));
+        EXPECT_EQ(Distribution(actual), Distribution(expected));
       };
-      compare({});
+      Compare({});
       for (const auto site : {std::size_t{0}, schedule.size() / 2, schedule.size() - 1}) {
         const auto& [location, channel] = schedule[site];
         for (const auto& label : FaultOutcomeOperationLabels(noise, location, channel, 1.0, 1e-3)) {
@@ -693,26 +721,25 @@ TEST(EncodingCliffordContractSmoke, SurfaceSymbolicCalibrationMatchesConditioned
           SampledFaultConfiguration faults;
           auto& cycle = faults[location.cycleIndex];
           auto& slot =
-              ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) ? cycle.first
+              ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::BEFORE) ? cycle.first
                                                                                                         : cycle.second);
           slot.first.push_back(site);
           slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at(label));
-          compare(faults);
+          Compare(faults);
         }
       }
-      // Literal multi-fault configurations can change the measurement rank; they
-      // must be evolved jointly; XORing singleton outcome tables would lose their correlations.
+      // Literal multi-fault configurations can change the measurement rank, so they are evolved jointly.
       SampledFaultConfiguration joint;
       for (std::size_t i = 0; i < 3; ++i) {
         const auto site = ((i == 0) ? 0 : (i == 1) ? schedule.size() / 2 : schedule.size() - 1);
         auto& cycle = joint[schedule[site].first.cycleIndex];
         auto& slot =
-            ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) ? cycle.first
+            ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::BEFORE) ? cycle.first
                                                                                                       : cycle.second);
         slot.first.push_back(site);
         slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at(std::array{"H", "RX", "WZ"}[i]));
       }
-      compare(joint);
+      Compare(joint);
     }
   }
 }
@@ -731,14 +758,15 @@ TEST(EncodingCliffordContractSmoke, DISABLED_SurfaceBellStabilizerFaultMatching)
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Execute a two-block gate, optionally after changing the control frame.
+/// @brief Executes a two-block gate, optionally after changing the control frame.
 ///
 /// @param scheme Concrete encoding identifier.
 /// @param operation Two-qubit Clifford gate label.
 /// @param controlHadamard Whether a logical H precedes the gate on qubit zero.
 /// @param input Product-state preparation axes for logical qubits zero and one.
 /// @param output Pauli readout axes, with I omitting a logical qubit.
-/// @return Accepted native-decoder projector expectation.
+/// @return Accepted projector expectation from the code's decoder (MWPM for the surface code, Native otherwise).
+/// @throws std::runtime_error If the decoder has no accepted trial for the circuit.
 ////////////////////////////////////////////////////////////
 static double RunTwoBlockGateContract(
     const std::string& scheme,
@@ -762,21 +790,23 @@ static double RunTwoBlockGateContract(
   }
   Noise noise("Depolarizing[CodeCapacity]", {0.0, 0.0, 1});
   noise.localization().UpdateNoiseParameter(0.0, 0);
-  Encoding encoding(scheme, "StabilizerState");
+  Encoding encoding(scheme);
   encoding().Initialize(
       {{id, circuit}}, {{initialization, {{observable, id}}}}, noise, false, false, "StabilizerState");
   noise.localization().Initialize(encoding, noise);
   noise.localization().ConstructNoiseMap(encoding, noise);
-  Decoding decoding({NATIVE_DECODER_IDENTIFIER});
-  const auto trace = encoding().TraceFaultConfiguration(id, {}, noise, decoding, "StabilizerState", 424242);
-  if (!trace.accepted) {
+  const std::string decoderName = (scheme.starts_with("RotatedSurfaceCode") ? "MWPM" : NATIVE_DECODER_IDENTIFIER);
+  Decoding decoding({decoderName});
+  const auto results = encoding().Run(noise, decoding);
+  const auto accepted = results.acceptedTrials.find(decoderName);
+  if (accepted == results.acceptedTrials.end() || !accepted->second.contains(id)) {
     throw std::runtime_error("Noiseless two-block attempt was rejected");
   }
-  return trace.expectations.at(NATIVE_DECODER_IDENTIFIER);
+  return accepted->second.at(id).at(0).trialExpectation;
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check two-block gates with directional, phase and mixed-frame inputs.
+/// @brief Checks two-block gates with directional, phase and mixed-frame inputs.
 ///
 /// Single-qubit and joint observables prevent a correct marginal from hiding a
 /// wrong entangling operation. Explicitly unsupported repetition gates remain
@@ -796,7 +826,8 @@ TEST_P(EncodingCliffordContract, TwoBlockVocabularyMatchesUnencodedAction) {
            {"XI", "YI", "ZI", "IX", "IY", "IZ", "XX", "XY", "XZ", "YX", "YY", "YZ", "ZX", "ZY", "ZZ"}) {
         SCOPED_TRACE(scheme + " " + operation + " input=" + input + " output=" + output);
         const double expected = RunTwoBlockGateContract("None", gate, controlHadamard, input, output);
-        EXPECT_NEAR(RunTwoBlockGateContract(scheme, gate, controlHadamard, input, output), expected, 1e-12);
+        EXPECT_NEAR(
+            RunTwoBlockGateContract(scheme, gate, controlHadamard, input, output), expected, ROUNDING_TOLERANCE);
       }
     }
   }

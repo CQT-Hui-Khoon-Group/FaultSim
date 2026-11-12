@@ -2,6 +2,8 @@
 /// @file ScaledComposition.hpp
 /// @brief Defines ordered channel composition at weighted reference infidelities.
 ///
+/// WRST and AVG denote worst-case and average channel infidelity; PTM is the Pauli transfer matrix.
+///
 /// Combines ordered child channels at independently weighted reference
 /// infidelities and exposes the result as one channel. The scalar strength is the
 /// reference child infidelity; reported infidelity describes the composite map.
@@ -30,6 +32,13 @@
 /// Children execute in argument order without normalizing weights or rescaling
 /// the resulting channel. Infidelity-based getters use the achieved composite
 /// WRST infidelity; GetStrength() recovers s on the supported numerical branch.
+/// The leftmost child therefore acts first, the opposite of JointComposition, whose rightmost child acts first;
+/// the two orders are deliberate. For example, `ScaledComposition(0.5|AmplitudeDamping|1|Depolarizing)` applies
+/// damping at 0.5*s and then depolarizing at s.
+///
+/// The configured physical metric selects the child metric. An explicit `AVG|` or `WRST|` prefix fixes it in the
+/// identifier, and a localized channel's prefix must then match the configured physical metric. Only one- and
+/// two-qubit compositions are supported.
 ////////////////////////////////////////////////////////////
 class ScaledComposition : public ChannelBase {
   public:
@@ -52,6 +61,9 @@ class ScaledComposition : public ChannelBase {
     ///
     /// @param args Optional metric prefix followed by multiplier/channel pairs.
     /// @return Canonical arguments with any explicit metric prefix retained.
+    /// @throws std::invalid_argument If parentheses are unmatched, fewer than two multiplier/channel pairs follow the
+    ///         prefix, a multiplier is not a finite nonnegative number, a child channel is unknown, or no multiplier
+    ///         is positive.
     ////////////////////////////////////////////////////////////
     static std::string NormalizeArgumentFormat(const std::string& args);
 
@@ -77,6 +89,7 @@ class ScaledComposition : public ChannelBase {
     ///
     /// @param numQubits Channel arity (one or two).
     /// @return Maximum supported reference child infidelity.
+    /// @throws std::invalid_argument If @p numQubits is not one or two.
     /// @throws std::runtime_error If no nonconstant branch is found.
     ////////////////////////////////////////////////////////////
     double GetMaximumStrength(std::size_t numQubits) const override;
@@ -113,7 +126,8 @@ class ScaledComposition : public ChannelBase {
     ///
     /// @param channels Channel/infidelity pairs in execution order; no ownership is transferred.
     /// @param numQubits Channel arity (one or two).
-    /// @return Product of child PTMs, with the first child rightmost; identity for an empty list.
+    /// @return Product of child Pauli transfer matrices (PTMs), with the first child rightmost; identity for an
+    ///         empty list.
     /// @throws std::invalid_argument If the arity or a child infidelity is unsupported.
     ////////////////////////////////////////////////////////////
     static Eigen::MatrixXd ComposePTM(const std::vector<std::pair<Channel, double>>& channels, std::size_t numQubits);
@@ -124,6 +138,7 @@ class ScaledComposition : public ChannelBase {
     ///
     /// @param args Scaled-composition argument string.
     /// @return Ordered terms separated by top-level pipes.
+    /// @throws std::invalid_argument If the parentheses in @p args are unmatched.
     ////////////////////////////////////////////////////////////
     static std::vector<std::string> SplitTerms(const std::string& args);
 
@@ -159,16 +174,10 @@ class ScaledComposition : public ChannelBase {
     /// @param referenceChannelInfidelity Reference child infidelity s.
     /// @param numQubits Channel arity (one or two).
     /// @return Ordered composite PTM.
+    /// @throws std::invalid_argument If @p referenceChannelInfidelity is negative or nonfinite, @p numQubits is not one
+    ///         or two, or a weighted child target is nonfinite or exceeds one.
     ////////////////////////////////////////////////////////////
     Eigen::MatrixXd BuildPTM(double referenceChannelInfidelity, std::size_t numQubits) const;
 };
-
-////////////////////////////////////////////////////////////
-/// @brief Tests finiteness without relying on fast-math-sensitive floating-point comparisons.
-///
-/// @param value Scalar to validate.
-/// @return True unless value is infinite or NaN.
-////////////////////////////////////////////////////////////
-bool ScaledCompositionIsFinite(double value);
 
 #endif  // SCALED_COMPOSITION_HPP

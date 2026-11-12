@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file DecoderFaultModel.cpp
-/// @brief Implements fixed MWPM priors and equivalent-effect aggregation.
+/// @brief Implements fixed minimum-weight perfect matching (MWPM) priors and equivalent-effect aggregation.
 ///
 /// Reduces the uniform Clifford mixture while retaining literal reset maps.
 /// Canonical endpoint distributions preserve categorical and joint effects.
@@ -9,7 +9,8 @@
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include <Simulation/Decoding/DecoderFaultModel.hpp>
+#include "DecoderFaultModel.hpp"
+
 #include <Simulation/Encoding/ErrorCorrectionCodeBase.hpp>
 #include <Simulation/Noise/Channel/ChannelCalculations.hpp>
 #include <Simulation/Noise/Noise.hpp>
@@ -24,17 +25,27 @@
 #include <stdexcept>
 #include <tuple>
 
+////////////////////////////////////////////////////////////
+/// @brief Roundoff by which a resolved uniform mixture parameter may exceed one before the target is unreachable.
+////////////////////////////////////////////////////////////
+static constexpr double UNIFORM_MIXTURE_PARAMETER_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest deviation from one of the outcome probability mass of one literal calibration operation.
+////////////////////////////////////////////////////////////
+static constexpr double UNIFORM_CALIBRATION_MASS_TOLERANCE = 1e-10;
+
 DecoderFaultModelMode ParseDecoderFaultModel(const std::string& identifier) {
   const auto [name, argument] = ParseParameterizedIdentifier(identifier);
   if (name == "MWPM") {
     if (argument.empty() || argument == "Adaptive") {
-      return DecoderFaultModelMode::adaptive;
+      return DecoderFaultModelMode::ADAPTIVE;
     }
     if (argument == "UniformGeneral") {
-      return DecoderFaultModelMode::uniformGeneral;
+      return DecoderFaultModelMode::UNIFORM_GENERAL;
     }
     if (argument == "UniformPauli") {
-      return DecoderFaultModelMode::uniformPauli;
+      return DecoderFaultModelMode::UNIFORM_PAULI;
     }
   }
   throw std::invalid_argument("Unsupported MWPM mode: " + identifier);
@@ -42,18 +53,18 @@ DecoderFaultModelMode ParseDecoderFaultModel(const std::string& identifier) {
 
 std::string DecoderFaultModelIdentifier(DecoderFaultModelMode mode) {
   switch (mode) {
-    case DecoderFaultModelMode::adaptive:
+    case DecoderFaultModelMode::ADAPTIVE:
       return "MWPM";
-    case DecoderFaultModelMode::uniformGeneral:
+    case DecoderFaultModelMode::UNIFORM_GENERAL:
       return "MWPM(UniformGeneral)";
-    case DecoderFaultModelMode::uniformPauli:
+    case DecoderFaultModelMode::UNIFORM_PAULI:
       return "MWPM(UniformPauli)";
   }
   throw std::invalid_argument("Unknown decoder fault model.");
 }
 
 std::map<std::string, double> DecoderUniformEndpoint(DecoderFaultModelMode mode, int arity, bool fullCatalogue) {
-  if ((arity != 1 && arity != 2) || mode == DecoderFaultModelMode::adaptive) {
+  if ((arity != 1 && arity != 2) || mode == DecoderFaultModelMode::ADAPTIVE) {
     throw std::invalid_argument("Uniform decoder catalogue requires one or two qubits and a uniform mode.");
   }
   const double paulis = ((arity == 1) ? 4.0 : 16.0);
@@ -61,7 +72,7 @@ std::map<std::string, double> DecoderUniformEndpoint(DecoderFaultModelMode mode,
   const double resets = ((arity == 1) ? 6.0 : 30.0);
   const double count = cliffords - 1.0 + resets;
   std::map<std::string, double> result;
-  if (fullCatalogue && mode == DecoderFaultModelMode::uniformGeneral) {
+  if (fullCatalogue && mode == DecoderFaultModelMode::UNIFORM_GENERAL) {
     for (const auto& [label, layout] : GetStabilizerChannelCircuitLayouts(arity)) {
       result[label] = ((label == "I") ? 0.0 : 1.0 / count);
     }
@@ -69,12 +80,12 @@ std::map<std::string, double> DecoderUniformEndpoint(DecoderFaultModelMode mode,
   }
   for (const auto& [label, matrix] : GetOrderedPauliBasis(arity)) {
     result[label] =
-        ((mode == DecoderFaultModelMode::uniformPauli)
+        ((mode == DecoderFaultModelMode::UNIFORM_PAULI)
              ? ((label == "I") ? 0.0 : 1.0 / (paulis - 1.0))
              : ((label == "I") ? (cliffords / paulis - 1.0) / count : cliffords / paulis / count));
   }
-  if (mode == DecoderFaultModelMode::uniformGeneral) {
-    // Keep exactly the reset catalogue's axis/sign convention, including its 2Q translation.
+  if (mode == DecoderFaultModelMode::UNIFORM_GENERAL) {
+    // Use the reset catalogue's exact axis/sign labels, including its two-qubit form.
     if (arity == 1) {
       for (const auto& axis : {"X", "Y", "Z"}) {
         for (const auto& prefix : {"R", "R_"}) {
@@ -133,13 +144,13 @@ double DecoderUniformMixtureParameter(
   if (metric != "ChannelInfidelity(AVG)" && metric != "ChannelInfidelity(WRST)") {
     throw std::invalid_argument("Uniform MWPM requires ChannelInfidelity(AVG) or ChannelInfidelity(WRST).");
   }
-  if ((std::bit_cast<std::uint64_t>(infidelity) & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL || infidelity < 0.0) {
+  if (!IsFiniteDistributionDouble(infidelity) || infidelity < 0.0) {
     throw std::invalid_argument("Uniform MWPM requires finite nonnegative local infidelity.");
   }
   const double endpoint = ComputeUniformEndpointInfidelity(mode, arity, metric == "ChannelInfidelity(WRST)");
   // For (1-q)I+qE, pure-state infidelity and its average/maximum scale exactly with q.
   const double parameter = infidelity / endpoint;
-  if (parameter > 1.0 + 1e-12) {
+  if (parameter > 1.0 + UNIFORM_MIXTURE_PARAMETER_TOLERANCE) {
     throw std::invalid_argument("Uniform MWPM target exceeds the fixed catalogue's physical range.");
   }
   return std::min(parameter, 1.0);
@@ -173,8 +184,7 @@ std::vector<FaultEvent> CanonicalizeDecoderFaults(const DecoderFaultCalibration&
       }
       double mass = 0.0;
       for (const auto& outcome : event->outcomes) {
-        if ((std::bit_cast<std::uint64_t>(outcome.probability) & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL ||
-            outcome.probability < 0.0) {
+        if (!IsFiniteDistributionDouble(outcome.probability) || outcome.probability < 0.0) {
           throw std::invalid_argument("Invalid uniform calibration branch probability.");
         }
         Signature signature;
@@ -196,7 +206,7 @@ std::vector<FaultEvent> CanonicalizeDecoderFaults(const DecoderFaultCalibration&
         effects[signature] += priors.at(event->faultOperationType) * outcome.probability;
         mass += outcome.probability;
       }
-      if (std::abs(mass - 1.0) > 1e-10) {
+      if (std::abs(mass - 1.0) > UNIFORM_CALIBRATION_MASS_TOLERANCE) {
         throw std::invalid_argument("Uniform calibration loses conditional probability mass.");
       }
     }

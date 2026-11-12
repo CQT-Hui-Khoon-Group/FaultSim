@@ -46,6 +46,10 @@ inline const std::array<std::string, 5> LOCALIZATION_SUBMODULES = {
 /// localization strategies for use in quantum error correction or noise modeling.
 /// It holds a unique pointer to an object derived from LocalizationBase,
 /// representing the chosen localization scheme.
+///
+/// A new localization is registered in this file and Localization.cpp: its header include and its name in
+/// LOCALIZATION_SUBMODULES, and branches in the constructor and in ConstructLocalizationIdentifier, which applies
+/// the localization's NormalizeArgumentFormat().
 ////////////////////////////////////////////////////////////
 class Localization {
   public:
@@ -72,11 +76,8 @@ class Localization {
     /// An empty scheme selects CircuitLevel. Unknown scheme names are preserved here and rejected
     /// only when constructing the localization implementation.
     ///
-    /// Note:
-    ///   - Supported localization schemes may include parameters and are normalized into canonical
-    ///     identifiers by scheme-specific argument-format handlers.
-    ///   - If you add new localization schemes with parameters, update this function so identifier
-    ///     normalization remains stable for file naming and plotting labels.
+    /// When adding a localization scheme with parameters, add its argument normalization here so identifiers
+    /// stay stable for file names and plot labels.
     ///
     /// @param localizationScheme Name or configuration string of the localization scheme.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.
@@ -87,7 +88,7 @@ class Localization {
         bool filesystemSafe = false);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Copy Constructor.
+    /// @brief Copy constructor.
     ///
     /// This constructor initializes the Localization object based on
     /// an existing Localization object.
@@ -134,7 +135,7 @@ class Localization {
     /// its methods via dot-syntax (e.g. `loc().SomeMethod()`).
     ///
     /// @return Reference to the underlying LocalizationBase object.
-    /// @throws std::runtime_error if the Localization has not been initialized.
+    /// @throws std::runtime_error If the wrapper holds no localization implementation.
     ////////////////////////////////////////////////////////////
     LocalizationBase& operator()();
 
@@ -145,13 +146,13 @@ class Localization {
     /// to the contained LocalizationBase, for calling only `const`-qualified methods.
     ///
     /// @return Const reference to the underlying LocalizationBase object.
-    /// @throws std::runtime_error if the Localization has not been initialized.
+    /// @throws std::runtime_error If the wrapper holds no localization implementation.
     ////////////////////////////////////////////////////////////
     const LocalizationBase& operator()() const;
 
   private:
     ////////////////////////////////////////////////////////////
-    /// Unique pointer to the localization implementation.
+    /// @brief Unique pointer to the localization implementation.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<LocalizationBase> localizationBase;
 };

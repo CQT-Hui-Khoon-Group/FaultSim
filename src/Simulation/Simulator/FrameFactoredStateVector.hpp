@@ -95,7 +95,7 @@ class StableSum {
 /// Physical Clifford gates update the frame; general channels act coherently
 /// on promoted virtual coordinates. Inherited composite gates and resets use
 /// these same primitives; direct noise follows the existing localization schedule.
-/// Kraus sampling preserves the channel up to floating-point error without Pauli twirling.
+/// Kraus sampling preserves the channel up to floating-point error.
 /// Storage is exponential in active width, which can reach physical width.
 ////////////////////////////////////////////////////////////
 class FrameFactoredStateVector : public SimulatorBase {
@@ -109,7 +109,7 @@ class FrameFactoredStateVector : public SimulatorBase {
     FrameFactoredStateVector(std::uint64_t numQubits = 1, std::mt19937 rng = std::mt19937(std::random_device{}()));
 
     ////////////////////////////////////////////////////////////
-    /// @brief Copies physical state and RNG without copying disposable workspaces.
+    /// @brief Copies physical state and random number generator (RNG) without copying disposable workspaces.
     ///
     /// Call @c ReseedMeasurementRNG when the copy represents an independent trial.
     ///
@@ -173,18 +173,28 @@ class FrameFactoredStateVector : public SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Executes a readable layout with direct noise.
     ///
+    /// Prepares the layout before execution, so every coordinate it names must already be registered; the other
+    /// backends' noisy readable-layout overloads instead register new layout coordinates as they execute. Coordinates
+    /// that only direct channels target are registered when those channels apply.
+    ///
     /// @param circuit Readable circuit layout.
     /// @param faults Ignored by direct channel evolution.
     /// @param noise Localized direct channels.
+    /// @throws std::invalid_argument If the layout names an unregistered or out-of-range coordinate.
     ////////////////////////////////////////////////////////////
     void Evolve(const CircuitLayout& circuit, const SampledFaultConfiguration& faults, const Noise& noise) override;
 
     ////////////////////////////////////////////////////////////
     /// @brief Executes interleaved layouts with direct noise.
     ///
+    /// Prepares the layouts before execution, so every coordinate they name must already be registered; the other
+    /// backends' noisy readable-layout overloads instead register new layout coordinates as they execute. Coordinates
+    /// that only direct channels target are registered when those channels apply.
+    ///
     /// @param circuits Layouts sharing an instruction-cycle clock.
     /// @param faults Ignored by direct channel evolution.
     /// @param noise Localized direct channels.
+    /// @throws std::invalid_argument If a layout names an unregistered or out-of-range coordinate.
     ////////////////////////////////////////////////////////////
     void Evolve(const std::vector<CircuitLayout>& circuits, const SampledFaultConfiguration& faults, const Noise& noise)
         override;
@@ -192,7 +202,7 @@ class FrameFactoredStateVector : public SimulatorBase {
     ////////////////////////////////////////////////////////////
     /// @brief Updates the frame by ordered Hadamard gates.
     ///
-    /// @param qubits Physical target IDs.
+    /// @param qubits Physical target identifiers (IDs).
     ////////////////////////////////////////////////////////////
     void H(const std::vector<std::uint64_t>& qubits) override;
 
@@ -207,6 +217,7 @@ class FrameFactoredStateVector : public SimulatorBase {
     /// @brief Updates the frame by ordered controlled-X gates.
     ///
     /// @param controlTargets Flattened, distinct control/target pairs.
+    /// @throws std::invalid_argument If @p controlTargets has odd length or a pair repeats a target.
     ////////////////////////////////////////////////////////////
     void CNOT(const std::vector<std::uint64_t>& controlTargets) override;
 
@@ -246,8 +257,8 @@ class FrameFactoredStateVector : public SimulatorBase {
     ///
     /// @param pauli Coordinate-labelled Pauli; stored sign is handled upstream.
     ///        Unknown nonidentity coordinates may be registered despite const access.
-    ///
     /// @return Expectation of its Pauli letters.
+    /// @throws std::invalid_argument If @p pauli contains a letter other than I, X, Y or Z.
     ////////////////////////////////////////////////////////////
     double PeekPauliExpectation(const PauliOperator& pauli) const override;
 
@@ -255,12 +266,13 @@ class FrameFactoredStateVector : public SimulatorBase {
     /// @brief Appends dormant zero coordinates without expanding amplitudes.
     ///
     /// @param additionalQubits Number of physical qubits to append.
+    /// @throws std::overflow_error If the enlarged register size would not fit in @c std::size_t.
     ////////////////////////////////////////////////////////////
     void AddQubits(std::uint64_t additionalQubits) override;
 
   private:
     ////////////////////////////////////////////////////////////
-    /// @brief SIMD Pauli representation with exact Hermitian sign.
+    /// @brief Single-instruction, multiple-data (SIMD) Pauli representation with exact Hermitian sign.
     ////////////////////////////////////////////////////////////
     using Pauli = stim::PauliString<stim::MAX_BITWORD_WIDTH>;
 
@@ -356,6 +368,7 @@ class FrameFactoredStateVector : public SimulatorBase {
     /// @param term Local masks; its scalar coefficient is not included in the result.
     /// @param targets Physical targets in canonical tensor order.
     /// @return Signed virtual Pauli.
+    /// @throws std::logic_error If the mapped product carries an odd power of i, so it is not Hermitian.
     ////////////////////////////////////////////////////////////
     Pauli MapPauli(const KrausPauliTerm& term, const std::vector<std::uint64_t>& targets) const;
 
@@ -378,6 +391,7 @@ class FrameFactoredStateVector : public SimulatorBase {
     /// @brief Rejects an unallocated physical target.
     ///
     /// @param qubit Physical target ID.
+    /// @throws std::out_of_range If @p qubit is not below the physical register size.
     ////////////////////////////////////////////////////////////
     void CheckTarget(std::uint64_t qubit) const;
 
@@ -399,7 +413,8 @@ class FrameFactoredStateVector : public SimulatorBase {
     /// @param gate H, S, D (inverse S), C (CNOT), W (SWAP), or X.
     /// @param first First virtual target.
     /// @param second Second virtual target for C/W; ignored otherwise.
-    /// @param paulis Paulis expressed in the old virtual coordinates.
+    /// @param paulis Virtual Paulis, conjugated in place into the new coordinates.
+    /// @throws std::logic_error If @p gate is not H, S, D, C, W or X.
     ////////////////////////////////////////////////////////////
     void ChangeCoordinates(char gate, std::size_t first, std::size_t second, std::vector<Pauli>& paulis);
 
@@ -407,6 +422,7 @@ class FrameFactoredStateVector : public SimulatorBase {
     /// @brief Localizes dormant flip directions and promotes their independent axes.
     ///
     /// @param paulis Coherently applied Paulis, updated to the new coordinates.
+    /// @throws std::length_error If another active axis would exceed the addressable amplitude-vector size.
     ////////////////////////////////////////////////////////////
     void Promote(std::vector<Pauli>& paulis);
 
@@ -423,6 +439,7 @@ class FrameFactoredStateVector : public SimulatorBase {
     ///
     /// @param pauli Signed virtual observable.
     /// @param outcome Required eigenvalue, +1 or -1.
+    /// @throws std::runtime_error If the surviving branch has zero or non-finite mass.
     ////////////////////////////////////////////////////////////
     void ProjectPauli(Pauli pauli, std::int8_t outcome);
 
@@ -493,6 +510,9 @@ class FrameFactoredStateVector : public SimulatorBase {
     ///
     /// @param expansion Original ordered channel decomposition.
     /// @param targets Physical IDs in leftmost-tensor-factor-first order.
+    /// @throws std::runtime_error If a branch probability is non-finite or negative, the probabilities exceed one or
+    ///         fall short of it by more than SIMULATOR_KRAUS_PROBABILITY_TOLERANCE, or the selected branch has zero
+    ///         norm.
     ////////////////////////////////////////////////////////////
     void ApplyChannel(const KrausPauliExpansion& expansion, const std::vector<std::uint64_t>& targets);
 
@@ -507,4 +527,4 @@ class FrameFactoredStateVector : public SimulatorBase {
     void ApplyLocalizedChannels(const Noise& noise, double strength, const std::vector<std::size_t>& indices);
 };
 
-#endif
+#endif  // FRAME_FACTORED_STATE_VECTOR_HPP

@@ -2,8 +2,8 @@
 /// @file NonunitaryWithDilutedUnitaryKraus.cpp
 /// @brief Implements an identity-diluted random-unitary noise channel.
 ///
-/// This file implements angle parsing, indexed random-axis persistence,
-/// ensemble-scoped invalidation, and fixed-angle diluted Kraus construction for
+/// This file implements angle parsing, identifier-derived random-axis generation,
+/// ensemble-scoped cache clearing, and fixed-angle diluted Kraus construction for
 /// @c NonunitaryWithDilutedUnitaryKraus.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -18,9 +18,18 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
-#include <fstream>
 #include <limits>
 #include <random>
+
+////////////////////////////////////////////////////////////
+/// @brief Rounding tolerance in radians when an angle is compared with the default angle or with pi.
+////////////////////////////////////////////////////////////
+static constexpr double ANGLE_ROUNDOFF_TOLERANCE = 64.0 * std::numeric_limits<double>::epsilon() * M_PI;
+
+////////////////////////////////////////////////////////////
+/// @brief Character capacity of the buffer that holds a formatted angle.
+////////////////////////////////////////////////////////////
+static constexpr std::size_t ANGLE_FORMAT_BUFFER_SIZE = 128;
 
 NonunitaryWithDilutedUnitaryKraus::NonunitaryWithDilutedUnitaryKraus(
     const std::string& channelArgs,
@@ -30,7 +39,8 @@ NonunitaryWithDilutedUnitaryKraus::NonunitaryWithDilutedUnitaryKraus(
           noiseRange) {
   const std::string normalizedArgs = NormalizeArgumentFormat(channelArgs);
   ParseArgs(normalizedArgs);
-  SetRandomAxes();
+  ClearRequestedFamilyCaches(GetBaseIdentifier());
+  GenerateRandomAxes();
 }
 
 std::string NonunitaryWithDilutedUnitaryKraus::NormalizeArgumentFormat(const std::string& channelArgs) {
@@ -55,8 +65,7 @@ std::string NonunitaryWithDilutedUnitaryKraus::NormalizeArgumentFormat(const std
 
   const double angle = ParseAngle(tokens[2]);
   const double defaultAngle = M_PI / 2.0;
-  const double defaultTolerance = 64.0 * std::numeric_limits<double>::epsilon() * M_PI;
-  if (std::abs(angle - defaultAngle) <= defaultTolerance) {
+  if (std::abs(angle - defaultAngle) <= ANGLE_ROUNDOFF_TOLERANCE) {
     return baseArgs;
   }
   return baseArgs + "|" + FormatAngle(angle);
@@ -107,15 +116,14 @@ double NonunitaryWithDilutedUnitaryKraus::ParseAngle(const std::string& token) {
     angle = coefficient * M_PI / denominator;
   }
 
-  const double rangeTolerance = 64.0 * std::numeric_limits<double>::epsilon() * M_PI;
-  if (angle <= 0.0 || angle > M_PI + rangeTolerance) {
+  if (angle <= 0.0 || angle > M_PI + ANGLE_ROUNDOFF_TOLERANCE) {
     throw std::invalid_argument("NonunitaryWithDilutedUnitaryKraus fixed angle must lie in (0, PI].");
   }
   return std::min(angle, M_PI);
 }
 
 std::string NonunitaryWithDilutedUnitaryKraus::FormatAngle(double angle) {
-  char buffer[128];
+  char buffer[ANGLE_FORMAT_BUFFER_SIZE];
   const auto result = std::to_chars(std::begin(buffer), std::end(buffer), angle, std::chars_format::general);
   if (result.ec != std::errc{}) {
     throw std::runtime_error("NonunitaryWithDilutedUnitaryKraus::FormatAngle: failed to format angle.");
@@ -123,105 +131,27 @@ std::string NonunitaryWithDilutedUnitaryKraus::FormatAngle(double angle) {
   return std::string(buffer, result.ptr);
 }
 
-void NonunitaryWithDilutedUnitaryKraus::SetRandomAxes() {
-  const std::string baseArgs = std::to_string(numUnitaryBranches) + "|" + std::to_string(identifier);
-  const std::string seedIdentifier = ConstructParameterizedIdentifier("NonunitaryWithDilutedUnitaryKraus", baseArgs);
-  const std::filesystem::path seedDirectory =
-      GetChannelDir() / ConstructParameterizedIdentifier("NonunitaryWithDilutedUnitaryKraus", baseArgs, "()", true);
-  const std::filesystem::path seedFile = seedDirectory / "RandomAxes.bin";
-
-  if (ShouldInvalidateDataCache("Channel", GetChannelIdentifier(false)) ||
-      ShouldInvalidateDataCache("Channel", seedIdentifier)) {
-    InvalidateEnsembleCaches();
-  }
-
-  if (std::filesystem::exists(seedFile)) {
-    LoadRandomAxesFromFile(seedFile);
-    return;
-  }
-
-  std::filesystem::create_directories(seedDirectory);
-  GenerateRandomAxes();
-  SaveRandomAxesToFile(seedFile);
+std::string NonunitaryWithDilutedUnitaryKraus::GetBaseIdentifier() const {
+  return ConstructParameterizedIdentifier(
+      "NonunitaryWithDilutedUnitaryKraus", std::to_string(numUnitaryBranches) + "|" + std::to_string(identifier));
 }
 
 void NonunitaryWithDilutedUnitaryKraus::GenerateRandomAxes() {
-  std::random_device randomDevice;
-  std::mt19937 generator(randomDevice());
-  std::normal_distribution<double> normalDistribution(0.0, 1.0);
+  std::mt19937_64 engine(DeriveSeed(GetBaseIdentifier()));
 
   randomAxes.clear();
   randomAxes.reserve(numUnitaryBranches);
   while (randomAxes.size() < numUnitaryBranches) {
-    Eigen::Vector3d axis(normalDistribution(generator), normalDistribution(generator), normalDistribution(generator));
+    Eigen::Vector3d axis;
+    for (Eigen::Index component = 0; component < axis.size(); ++component) {
+      axis(component) = DrawStandardNormal(engine);
+    }
     const double norm = axis.norm();
-    if (norm <= 1e-12) {
+    if (norm <= MINIMUM_AXIS_NORM) {
       continue;
     }
     randomAxes.push_back(axis / norm);
   }
-}
-
-void NonunitaryWithDilutedUnitaryKraus::SaveRandomAxesToFile(const std::filesystem::path& filePath) const {
-  std::ofstream file(filePath, std::ios::binary | std::ios::trunc);
-  if (!file) {
-    throw std::runtime_error(
-        "NonunitaryWithDilutedUnitaryKraus::SaveRandomAxesToFile: unable to open " + filePath.string());
-  }
-
-  const std::uint64_t count =
-      CheckedIntegerCast<std::uint64_t>(randomAxes.size(), "NonunitaryWithDilutedUnitaryKraus axis count");
-  file.write(reinterpret_cast<const char*>(&count), sizeof(count));
-  for (const Eigen::Vector3d& axis : randomAxes) {
-    for (Eigen::Index component = 0; component < axis.size(); ++component) {
-      const double value = axis(component);
-      file.write(reinterpret_cast<const char*>(&value), sizeof(value));
-    }
-  }
-  if (!file) {
-    throw std::runtime_error(
-        "NonunitaryWithDilutedUnitaryKraus::SaveRandomAxesToFile: failed while writing " + filePath.string());
-  }
-}
-
-void NonunitaryWithDilutedUnitaryKraus::LoadRandomAxesFromFile(const std::filesystem::path& filePath) {
-  std::ifstream file(filePath, std::ios::binary);
-  if (!file) {
-    throw std::runtime_error(
-        "NonunitaryWithDilutedUnitaryKraus::LoadRandomAxesFromFile: unable to open " + filePath.string());
-  }
-
-  std::uint64_t storedCount = 0;
-  file.read(reinterpret_cast<char*>(&storedCount), sizeof(storedCount));
-  if (!file || storedCount != numUnitaryBranches) {
-    throw std::runtime_error("NonunitaryWithDilutedUnitaryKraus::LoadRandomAxesFromFile: invalid axis count.");
-  }
-
-  randomAxes.clear();
-  randomAxes.reserve(numUnitaryBranches);
-  for (std::size_t axisIndex = 0; axisIndex < numUnitaryBranches; ++axisIndex) {
-    Eigen::Vector3d axis;
-    for (Eigen::Index component = 0; component < axis.size(); ++component) {
-      double value = 0.0;
-      file.read(reinterpret_cast<char*>(&value), sizeof(value));
-      axis(component) = value;
-    }
-    const double norm = axis.norm();
-    if (!file || !ChannelBaseIsFiniteChannelDouble(norm) || std::abs(norm - 1.0) > 1e-10) {
-      throw std::runtime_error("NonunitaryWithDilutedUnitaryKraus::LoadRandomAxesFromFile: invalid axis data.");
-    }
-    randomAxes.push_back(axis);
-  }
-
-  char trailingByte = 0;
-  if (file.read(&trailingByte, 1) || !file.eof()) {
-    throw std::runtime_error("NonunitaryWithDilutedUnitaryKraus::LoadRandomAxesFromFile: unexpected trailing data.");
-  }
-}
-
-void NonunitaryWithDilutedUnitaryKraus::InvalidateEnsembleCaches() const {
-  const std::string baseArgs = std::to_string(numUnitaryBranches) + "|" + std::to_string(identifier);
-  ClearSeedFamilyCaches(ConstructParameterizedIdentifier("NonunitaryWithDilutedUnitaryKraus", baseArgs));
 }
 
 std::vector<Eigen::MatrixXcd> NonunitaryWithDilutedUnitaryKraus::GenerateKrausOperators(
@@ -237,7 +167,7 @@ std::vector<Eigen::MatrixXcd> NonunitaryWithDilutedUnitaryKraus::GenerateKrausOp
   }
   if (randomAxes.size() != numUnitaryBranches) {
     throw std::runtime_error(
-        "NonunitaryWithDilutedUnitaryKraus::GenerateKrausOperators: channel seed is not initialized.");
+        "NonunitaryWithDilutedUnitaryKraus::GenerateKrausOperators: random axes are not initialized.");
   }
 
   const Eigen::Index dimension = Eigen::Index{1} << numQubits;

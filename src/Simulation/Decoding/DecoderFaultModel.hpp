@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file DecoderFaultModel.hpp
-/// @brief Fixed noise assumptions for MWPM calibration.
+/// @brief Fixed noise assumptions for minimum-weight perfect matching (MWPM) calibration.
 ///
 /// Supplies uniform operation priors and combines equivalent joint effects.
 /// The simulated physical noise remains owned by Noise.
@@ -26,19 +26,19 @@ class Noise;
 ////////////////////////////////////////////////////////////
 enum class DecoderFaultModelMode {
   ////////////////////////////////////////////////////////////
-  /// @brief Use the configured physical channel decomposition.
+  /// @brief Uses the configured physical channel decomposition; selected by `MWPM` or `MWPM(Adaptive)`.
   ////////////////////////////////////////////////////////////
-  adaptive,
+  ADAPTIVE,
 
   ////////////////////////////////////////////////////////////
-  /// @brief Uniform full stabilizer catalogue, represented by its exact reduction.
+  /// @brief Uniform full stabilizer catalogue, represented by its exact reduction; selected by `MWPM(UniformGeneral)`.
   ////////////////////////////////////////////////////////////
-  uniformGeneral,
+  UNIFORM_GENERAL,
 
   ////////////////////////////////////////////////////////////
-  /// @brief Uniform nonidentity Pauli catalogue.
+  /// @brief Uniform nonidentity Pauli catalogue; selected by `MWPM(UniformPauli)`.
   ////////////////////////////////////////////////////////////
-  uniformPauli
+  UNIFORM_PAULI
 };
 
 ////////////////////////////////////////////////////////////
@@ -57,7 +57,7 @@ struct DecoderFaultCalibration {
     std::vector<FaultEvent> events;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Select the full General catalogue as an equivalence-test oracle.
+    /// @brief Selects the full General catalogue as an equivalence-test oracle.
     ////////////////////////////////////////////////////////////
     bool fullCatalogue = false;
 };
@@ -88,9 +88,9 @@ std::string DecoderFaultModelIdentifier(DecoderFaultModelMode mode);
 ///
 /// @param mode Uniform decoder policy.
 /// @param arity Local noise arity, one or two.
-/// @param fullCatalogue Enumerate the unreduced General mixture.
+/// @param fullCatalogue Whether to enumerate the unreduced General mixture.
 /// @return Ordered operation probabilities, including identity.
-/// @throws std::invalid_argument For Adaptive or an arity other than one or two.
+/// @throws std::invalid_argument If @p mode is Adaptive or @p arity is not one or two.
 ////////////////////////////////////////////////////////////
 std::map<std::string, double> DecoderUniformEndpoint(DecoderFaultModelMode mode, int arity, bool fullCatalogue = false);
 
@@ -102,8 +102,8 @@ std::map<std::string, double> DecoderUniformEndpoint(DecoderFaultModelMode mode,
 /// @param infidelity Configured local scalar infidelity.
 /// @param metric Configured ChannelInfidelity(AVG) or ChannelInfidelity(WRST).
 /// @return Mixture parameter in [0,1].
-/// @throws std::invalid_argument For a nonfinite, negative or unreachable target,
-/// unsupported metric, Adaptive policy or unsupported arity.
+/// @throws std::invalid_argument If @p metric is unsupported, @p infidelity is nonfinite, negative or beyond the
+/// catalogue's physical range, @p mode is Adaptive or @p arity is not one or two.
 ////////////////////////////////////////////////////////////
 double DecoderUniformMixtureParameter(
     DecoderFaultModelMode mode,
@@ -136,4 +136,4 @@ std::vector<FaultEvent> CanonicalizeDecoderFaults(const DecoderFaultCalibration&
 ////////////////////////////////////////////////////////////
 double ComputeUniformEndpointInfidelity(DecoderFaultModelMode mode, int arity, bool worst);
 
-#endif
+#endif  // DECODER_FAULT_MODEL_HPP

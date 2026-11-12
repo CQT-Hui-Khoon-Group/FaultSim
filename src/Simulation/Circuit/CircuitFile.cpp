@@ -2,9 +2,9 @@
 /// @file CircuitFile.cpp
 /// @brief Implementation of file-backed quantum circuit loading.
 ///
-/// Loads supported Stim and OpenQASM instructions into the common circuit layout.
-/// Parsing helpers resolve qubit labels, initialization and readout metadata, and
-/// reject unsupported instructions or conflicting targets within a cycle. Parsed
+/// Loads supported instructions of the text format of Stim, a stabilizer-circuit simulator, and of OpenQASM (Open
+/// Quantum Assembly Language) into the common circuit layout. Parsing helpers resolve qubit labels, initialization and
+/// readout metadata, and reject unsupported instructions or conflicting targets within a cycle. Parsed
 /// content identifies downstream artifacts; exact persisted identities validate
 /// hash-based lookups before those artifacts can be reused.
 ///
@@ -29,6 +29,11 @@
 #include <unordered_set>
 #include <utility>
 
+////////////////////////////////////////////////////////////
+/// @brief Largest number of randomly named staging directories tried when publishing a circuit identity.
+////////////////////////////////////////////////////////////
+static constexpr unsigned CIRCUIT_IDENTITY_STAGING_ATTEMPTS = 32;
+
 CircuitFile::CircuitFile(
     const std::string& circuitIdentifier,
     const std::string& noiseScheme,
@@ -47,7 +52,6 @@ CircuitFile::CircuitFile(
           physicalMetric,
           encodingScheme,
           decoderNames,
-          simulatorIdentifier,
           quickSimulation,
           noisePlacement,
           decompositionApproximationTolerance) {
@@ -71,15 +75,12 @@ CircuitFile::CircuitFile(
 }
 
 std::string CircuitFile::GetFilesystemIdentifier(const std::string& circuitIdentifier, const CircuitLayout& layout) {
-  // JSON object keys have deterministic ordering, including unordered instruction maps.
+  // JavaScript Object Notation (JSON) object keys have deterministic ordering, including unordered instruction maps.
   const auto bytes = nlohmann::json(layout).dump();
-  std::uint64_t fingerprint = 14695981039346656037ULL;
-  for (const unsigned char byte : bytes) {
-    fingerprint = (fingerprint ^ byte) * 1099511628211ULL;
-  }
+  const std::uint64_t fingerprint = HashFnv1a64(bytes);
   std::ostringstream suffix;
   suffix << std::hex << fingerprint;
-  const auto identifier = FilesystemPathSanitizer(circuitIdentifier) + "_Content_" + suffix.str();
+  const auto identifier = SanitizeFilenameToken(circuitIdentifier) + "_Content_" + suffix.str();
   for (const auto& root : {DATA_PATH, RESULTS_PATH / "CollatedData", GetCircuitsPath() / "ContentIdentities"}) {
     ValidatePersistedIdentity(root / identifier, bytes);
   }
@@ -89,25 +90,23 @@ std::string CircuitFile::GetFilesystemIdentifier(const std::string& circuitIdent
 void CircuitFile::ValidatePersistedIdentity(
     const std::filesystem::path& directory,
     const std::string& canonicalLayout) {
-  const auto matches = [&] {
+  const auto Matches = [&] {
     std::ifstream input(directory / "circuit-identity.json", std::ios::binary);
-    if (!input) {
-      throw std::runtime_error("Circuit identity is missing or unreadable: " + directory.string());
-    }
     std::string stored(canonicalLayout.size(), '\0');
     input.read(stored.data(), static_cast<std::streamsize>(stored.size()));
-    if (!input || stored != canonicalLayout || input.peek() != std::char_traits<char>::eof()) {
-      throw std::runtime_error("Circuit content does not match persisted artifacts: " + directory.string());
-    }
+    return (input && stored == canonicalLayout && input.peek() == std::char_traits<char>::eof());
   };
   if (std::filesystem::exists(directory)) {
-    matches();
-    return;
+    if (Matches()) {
+      return;
+    }
+    // A hash match alone never establishes reuse, so artifacts without a matching identity are discarded.
+    std::filesystem::remove_all(directory);
   }
   std::filesystem::create_directories(directory.parent_path());
   std::random_device random;
   std::filesystem::path staging;
-  for (unsigned attempt = 0; attempt < 32; ++attempt) {
+  for (unsigned attempt = 0; attempt < CIRCUIT_IDENTITY_STAGING_ATTEMPTS; ++attempt) {
     std::ostringstream name;
     name << ".circuit-identity-" << std::hex << random() << random() << random();
     const auto candidate = directory.parent_path() / name.str();
@@ -133,7 +132,9 @@ void CircuitFile::ValidatePersistedIdentity(
       if (!std::filesystem::exists(directory)) {
         throw std::filesystem::filesystem_error("Publish circuit identity", staging, directory, error);
       }
-      matches();
+      if (!Matches()) {
+        throw std::runtime_error("Circuit content does not match persisted artifacts: " + directory.string());
+      }
       std::filesystem::remove_all(staging);
     }
   } catch (...) {
@@ -380,11 +381,9 @@ std::filesystem::path CircuitFile::ResolveCircuitFilePath(const std::string& cir
     throw std::invalid_argument("CircuitFile: empty circuit file path.");
   }
 
-  const std::filesystem::path currentDir = std::filesystem::current_path();
   const std::filesystem::path projectRoot = GetProjectRootPath();
   const std::vector<std::filesystem::path> candidatePaths = {
       rawPath,
-      currentDir / rawPath,
       GetCircuitsPath() / rawPath,
       GetCircuitFileDir() / rawPath,
       projectRoot / rawPath,
@@ -462,6 +461,10 @@ std::vector<std::string> SplitCommaSeparated(const std::string& value) {
 std::vector<QubitCoordinates> ParseStimTargets(
     const std::vector<std::string>& tokens,
     const std::string& rawInstruction) {
+  ////////////////////////////////////////////////////////////
+  /// @brief Recognizes a plain decimal Stim qubit target.
+  ////////////////////////////////////////////////////////////
+  static const std::regex qubitTargetRegex(R"([0-9]+)");
   std::vector<QubitCoordinates> targets;
   targets.reserve(tokens.size());
   for (const auto& token : tokens) {
@@ -471,7 +474,7 @@ std::vector<QubitCoordinates> ParseStimTargets(
           "FaultSim is not compatible with classically controlled operations. Found Stim target '" + token +
           "' in instruction: " + rawInstruction);
     }
-    if (!std::regex_match(token, std::regex(R"([0-9]+)"))) {
+    if (!std::regex_match(token, qubitTargetRegex)) {
       throw std::invalid_argument(
           "CircuitFile: unsupported Stim target '" + token + "' in instruction: " + rawInstruction);
     }
@@ -483,23 +486,9 @@ std::vector<QubitCoordinates> ParseStimTargets(
 
 bool IsKnownNonCliffordStimGate(const std::string& gateName) {
   ////////////////////////////////////////////////////////////
-  /// @brief Stim gate names explicitly rejected by this importer, including unsupported Clifford forms.
+  /// @brief Non-Clifford gate names rejected with the non-Clifford message.
   ////////////////////////////////////////////////////////////
-  static const std::unordered_set<std::string> nonCliffordStimGates = {
-      "T",
-      "T_DAG",
-      "SQRT_Y",
-      "SQRT_Y_DAG",
-      "SQRT_Z",
-      "SQRT_Z_DAG",
-      "CCX",
-      "CCZ",
-      "TOFFOLI",
-      "ISWAP",
-      "RZ",
-      "MXX",
-      "MYY",
-      "MZZ"};
+  static const std::unordered_set<std::string> nonCliffordStimGates = {"T", "T_DAG", "CCX", "CCZ", "TOFFOLI"};
   return nonCliffordStimGates.contains(gateName);
 }
 
@@ -508,12 +497,29 @@ std::string MapStimGate(const std::string& gateName, std::size_t numTargets) {
   /// @brief Supported Stim gate spellings mapped to FaultSim operation labels.
   ////////////////////////////////////////////////////////////
   static const std::unordered_map<std::string, std::string> gateMap = {
-      {"I", "I"},     {"H", "H"},       {"S", "S"},          {"S_DAG", "St"},
-      {"X", "X"},     {"Y", "Y"},       {"Z", "Z"},          {"R", "RZ"},
-      {"RX", "RX"},   {"RY", "RY"},     {"M", "MZ"},         {"MZ", "MZ"},
-      {"MX", "MX"},   {"MY", "MY"},     {"SQRT_X", "SqrtX"}, {"SQRT_X_DAG", "SqrtXt"},
-      {"CX", "CNOT"}, {"CNOT", "CNOT"}, {"CZ", "CZ"},        {"CY", "CY"},
-      {"XCY", "XCY"}, {"SWAP", "SWAP"},
+      {"I", "I"},
+      {"H", "H"},
+      {"S", "S"},
+      {"S_DAG", "St"},
+      {"X", "X"},
+      {"Y", "Y"},
+      {"Z", "Z"},
+      {"R", "RZ"},
+      {"RZ", "RZ"},
+      {"RX", "RX"},
+      {"RY", "RY"},
+      {"M", "MZ"},
+      {"MZ", "MZ"},
+      {"MX", "MX"},
+      {"MY", "MY"},
+      {"SQRT_X", "SqrtX"},
+      {"CX", "CNOT"},
+      {"CNOT", "CNOT"},
+      {"CZ", "CZ"},
+      {"CY", "CY"},
+      {"XCY", "XCY"},
+      {"SWAP", "SWAP"},
+      {"SQRT_X_DAG", "SqrtXt"},
   };
 
   const auto gateIt = gateMap.find(gateName);
@@ -699,7 +705,6 @@ CircuitLayout ParseQasmCircuit(const std::filesystem::path& filePath) {
   }
 
   RegisterSizes qubitRegisters;
-  RegisterSizes classicalRegisters;
   RegisterOffsets qubitRegisterOffsets;
   std::vector<std::string> statements;
   std::size_t nextQubitOffset = 0;
@@ -764,7 +769,7 @@ CircuitLayout ParseQasmCircuit(const std::filesystem::path& filePath) {
   static const std::regex resetRegex(R"(^reset\s+(.+)$)", std::regex::icase);
 
   ////////////////////////////////////////////////////////////
-  /// @brief Recognizes barrier statements used to delimit execution cycles.
+  /// @brief Recognizes barrier statements, which are skipped.
   ////////////////////////////////////////////////////////////
   static const std::regex barrierRegex(R"(^barrier\b.*$)", std::regex::icase);
 
@@ -804,8 +809,6 @@ CircuitLayout ParseQasmCircuit(const std::filesystem::path& filePath) {
         qubitRegisters[registerName] = registerSize;
         qubitRegisterOffsets[registerName] = nextQubitOffset;
         nextQubitOffset += registerSize;
-      } else {
-        classicalRegisters[registerName] = registerSize;
       }
       continue;
     }
@@ -818,8 +821,6 @@ CircuitLayout ParseQasmCircuit(const std::filesystem::path& filePath) {
         qubitRegisters[registerName] = registerSize;
         qubitRegisterOffsets[registerName] = nextQubitOffset;
         nextQubitOffset += registerSize;
-      } else {
-        classicalRegisters[registerName] = registerSize;
       }
       continue;
     }

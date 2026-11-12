@@ -41,7 +41,6 @@ Random::Random(
           physicalMetric,
           encodingScheme,
           decoderNames,
-          simulatorIdentifier,
           quickSimulation,
           noisePlacement,
           decompositionApproximationTolerance) {
@@ -255,6 +254,11 @@ bool Random::ComponentsShareCircuitBody(const std::string& randomConfig, Noise& 
 std::pair<std::string, std::uint64_t> Random::ExtractAttribute(
     const std::string& randomConfig,
     const std::string& attributeName) {
+  if (attributeName != "QubitCount" && attributeName != "Depth") {
+    throw std::invalid_argument(
+        "Random::ExtractAttribute: unsupported sweep attribute '" + attributeName +
+        "'; supported attributes are QubitCount and Depth.");
+  }
   std::string circuitIdentifierWithoutAttribute;
 
   const auto attributes = ParseAttributes(randomConfig);
@@ -272,7 +276,7 @@ std::pair<std::string, std::uint64_t> Random::ExtractAttribute(
       }
       circuitIdentifierWithoutAttribute += value;
     } else if (skipAttribute) {
-      attributeValue = ParseUInt64(value, "Random::RemoveSweepAttribute attribute value");
+      attributeValue = ParseUInt64(value, "Random::ExtractAttribute attribute value");
     }
   }
 
@@ -291,25 +295,30 @@ std::vector<std::vector<double>> Random::AggregateData(
 CircuitLayout Random::GenerateRandomCliffordUnitaryCircuit(
     std::uint64_t numQubits,
     unsigned int optimizationLevel,
-    std::optional<std::uint64_t> seed) {
+    std::uint64_t seed) {
   return GenerateCliffordUnitaryCircuit(numQubits, optimizationLevel, seed);
+}
+
+std::vector<std::string> Random::SortedSingleQubitCliffordGates() {
+  std::vector<std::string> gates(SQ_CLIFFORD_OPERATIONS.begin(), SQ_CLIFFORD_OPERATIONS.end());
+  std::sort(gates.begin(), gates.end());
+  return gates;
 }
 
 CircuitLayout Random::GenerateRandomUniformCliffordCircuit(
     std::uint64_t numQubits,
     std::uint64_t circuitDepth,
-    bool enforceNearestNeighbor) {
+    bool enforceNearestNeighbor,
+    std::uint64_t seed) {
   if (numQubits == 0U) {
     throw std::invalid_argument("Random(Uniform): numQubits must be >0\n");
   }
   if (circuitDepth == 0U) {
     throw std::invalid_argument("Random(Uniform): circuitDepth must be >0\n");
   }
-  std::random_device rd;
-  std::mt19937 rng(rd());
-  std::uniform_real_distribution<double> coin(0.0, 1.0);
-  std::vector<std::string> sqGates(SQ_CLIFFORD_OPERATIONS.begin(), SQ_CLIFFORD_OPERATIONS.end());
-  std::uniform_int_distribution<std::size_t> sqPick(0, sqGates.size() - 1);
+  std::mt19937_64 engine(seed);
+  const std::vector<std::string> sqGates = SortedSingleQubitCliffordGates();
+  const auto FairCoin = [&engine]() { return DrawIndex(engine, 2) == 0; };
 
   CircuitLayout circuitLayout;
 
@@ -319,13 +328,16 @@ CircuitLayout Random::GenerateRandomUniformCliffordCircuit(
 
     std::vector<std::uint64_t> qubitOrder(numQubits);
     std::iota(qubitOrder.begin(), qubitOrder.end(), std::uint64_t{0});
-    std::shuffle(qubitOrder.begin(), qubitOrder.end(), rng);
+    // Fisher-Yates shuffle with portable draws; std::shuffle's algorithm differs between standard libraries.
+    for (std::size_t position = qubitOrder.size() - 1; position > 0; --position) {
+      std::swap(qubitOrder[position], qubitOrder[DrawIndex(engine, position + 1)]);
+    }
     for (const std::uint64_t q : qubitOrder) {
       if (occupied[q]) {
         continue;
       }
 
-      bool chooseTwoQubit = (coin(rng) < 0.5);
+      bool chooseTwoQubit = FairCoin();
       if (numQubits == 1U) {
         chooseTwoQubit = false;
       }
@@ -337,7 +349,7 @@ CircuitLayout Random::GenerateRandomUniformCliffordCircuit(
       }
 
       if (!chooseTwoQubit) {
-        std::string gate = sqGates[sqPick(rng)];
+        const std::string& gate = sqGates[DrawIndex(engine, sqGates.size())];
         cycle[gate].push_back(EncodeFlatQubitIndex(q));
         occupied[q] = true;
       } else {
@@ -360,14 +372,13 @@ CircuitLayout Random::GenerateRandomUniformCliffordCircuit(
           }
         }
         if (candidates.empty()) {
-          std::string gate = sqGates[sqPick(rng)];
+          const std::string& gate = sqGates[DrawIndex(engine, sqGates.size())];
           cycle[gate].push_back(EncodeFlatQubitIndex(q));
           occupied[q] = true;
         } else {
-          std::uniform_int_distribution<std::size_t> partnerPick(0, candidates.size() - 1);
           std::vector<std::uint64_t> vectorizedCandidates(candidates.begin(), candidates.end());
-          const std::uint64_t r = vectorizedCandidates[partnerPick(rng)];
-          bool qIsControl = (coin(rng) < 0.5);
+          const std::uint64_t r = vectorizedCandidates[DrawIndex(engine, vectorizedCandidates.size())];
+          const bool qIsControl = FairCoin();
           if (qIsControl) {
             cycle["CNOT"].push_back(EncodeFlatQubitIndex(q));
             cycle["CNOT"].push_back(EncodeFlatQubitIndex(r));
@@ -386,17 +397,18 @@ CircuitLayout Random::GenerateRandomUniformCliffordCircuit(
   return circuitLayout;
 }
 
-CircuitLayout Random::GenerateBrickworkCliffordCircuit(std::uint64_t numQubits, std::uint64_t circuitDepth) {
+CircuitLayout Random::GenerateBrickworkCliffordCircuit(
+    std::uint64_t numQubits,
+    std::uint64_t circuitDepth,
+    std::uint64_t seed) {
   if (numQubits == 0U) {
     throw std::invalid_argument("Random(Brickwork): numQubits must be >0\n");
   }
   if (circuitDepth == 0U) {
     throw std::invalid_argument("Random(Brickwork): circuitDepth must be >0\n");
   }
-  std::random_device rd;
-  std::mt19937 rng(rd());
-  std::vector<std::string> sqGates(SQ_CLIFFORD_OPERATIONS.begin(), SQ_CLIFFORD_OPERATIONS.end());
-  std::uniform_int_distribution<std::size_t> gatePick(0, sqGates.size() - 1);
+  std::mt19937_64 engine(seed);
+  const std::vector<std::string> sqGates = SortedSingleQubitCliffordGates();
 
   CircuitLayout circuitLayout;
 
@@ -404,8 +416,7 @@ CircuitLayout Random::GenerateBrickworkCliffordCircuit(std::uint64_t numQubits, 
     if (layer % 2U == 0U) {
       InstructionCycle sqCycle;
       for (std::uint64_t q = 0; q < numQubits; ++q) {
-        std::string g = sqGates[gatePick(rng)];
-        sqCycle[g].push_back(EncodeFlatQubitIndex(q));
+        sqCycle[sqGates[DrawIndex(engine, sqGates.size())]].push_back(EncodeFlatQubitIndex(q));
       }
       circuitLayout.push_back(std::move(sqCycle));
     } else {
@@ -466,77 +477,71 @@ std::vector<std::pair<std::string, std::string>> Random::ParseAttributes(const s
 
 std::tuple<CircuitLayout, std::uint64_t, std::uint64_t> Random::GetRandomCircuit(
     const std::vector<std::pair<std::string, std::string>>& attributes) {
-  std::filesystem::create_directories(GetRandomCircuitDir());
+  const std::string& genType = attributes.at(0).second;
+  std::size_t expectedFieldCount = 0;
+  if (genType == "Uniform") {
+    expectedFieldCount = 5;
+  } else if (genType == "Brickwork") {
+    expectedFieldCount = 4;
+  } else if (genType == "Unitary") {
+    expectedFieldCount = 3;
+  } else {
+    throw std::invalid_argument("Unknown random circuit type: " + genType);
+  }
+  if (attributes.size() != expectedFieldCount) {
+    throw std::invalid_argument(genType + ": needs " + std::to_string(expectedFieldCount) + " fields");
+  }
 
-  CircuitLayout randomLayout;
-  std::uint64_t numQubits = 0;
+  const std::uint64_t numQubits = ParseUInt64(attributes[1].second, "Random::GetRandomCircuit qubit count");
+  const std::uint64_t circuitID =
+      ParseUInt64(attributes[expectedFieldCount - 1].second, "Random::GetRandomCircuit circuit ID");
   std::uint64_t depth = 0;
   bool restrictNN = false;
-
-  std::string filename;
-  for (const auto& [name, value] : attributes) {
-    if (!filename.empty()) {
-      filename += "_";
+  std::vector<std::string> canonicalFields = {genType, std::to_string(numQubits)};
+  if (genType != "Unitary") {
+    depth = ParseUInt64(attributes[2].second, "Random::GetRandomCircuit depth");
+    canonicalFields.push_back(std::to_string(depth));
+  }
+  if (genType == "Uniform") {
+    if (attributes[3].second != "0" && attributes[3].second != "1") {
+      throw std::invalid_argument("Random::GetRandomCircuit: Uniform nearest-neighbor flag must be 0 or 1");
     }
-    filename += value;
+    restrictNN = (attributes[3].second == "1");
+    canonicalFields.push_back(restrictNN ? "1" : "0");
   }
-  filename += ".bin";
-  std::filesystem::path cacheFile = GetRandomCircuitDir() / filename;
-  std::vector<std::string> randomConfigFields;
-  randomConfigFields.reserve(attributes.size());
-  for (const auto& [name, value] : attributes) {
-    (void)(name);
-    randomConfigFields.push_back(value);
-  }
+  canonicalFields.push_back(std::to_string(circuitID));
+
   const std::string randomCircuitIdentifier =
-      ConstructParameterizedIdentifier("Random", JoinStrings(randomConfigFields, "|"));
+      ConstructParameterizedIdentifier("Random", JoinStrings(canonicalFields, "|"));
+  const std::filesystem::path cacheFile = GetRandomCircuitDir() / (JoinStrings(canonicalFields, "_") + ".bin");
   if (ShouldInvalidateDataCache("Circuit", randomCircuitIdentifier)) {
     ClearCachePath(cacheFile);
   }
 
-  const std::string& genType = attributes[0].second;
-  if (genType == "Uniform") {
-    if (attributes.size() != 5) {
-      throw std::invalid_argument("Uniform: needs 5 fields");
-    }
-    numQubits = ParseUInt64(attributes[1].second, "Random::GetRandomCircuit qubit count");
-    depth = ParseUInt64(attributes[2].second, "Random::GetRandomCircuit depth");
-    restrictNN = (attributes[3].second == "1");
-    if (std::filesystem::exists(cacheFile)) {
+  std::optional<CircuitLayout> randomLayout;
+  if (std::filesystem::exists(cacheFile)) {
+    try {
       randomLayout = LoadCircuitLayout(cacheFile);
+    } catch (const std::runtime_error&) {
+      std::filesystem::remove(cacheFile);
+    }
+  }
+  if (!randomLayout) {
+    const std::uint64_t seed = DeriveSeed(randomCircuitIdentifier);
+    if (genType == "Uniform") {
+      randomLayout = GenerateRandomUniformCliffordCircuit(numQubits, depth, restrictNN, seed);
+    } else if (genType == "Brickwork") {
+      randomLayout = GenerateBrickworkCliffordCircuit(numQubits, depth, seed);
     } else {
-      randomLayout = GenerateRandomUniformCliffordCircuit(numQubits, depth, restrictNN);
-      SaveCircuitLayout(randomLayout, cacheFile);
+      randomLayout = GenerateRandomCliffordUnitaryCircuit(numQubits, 1, seed);
     }
-  } else if (genType == "Brickwork") {
-    if (attributes.size() != 4) {
-      throw std::invalid_argument("Brickwork: needs 4 fields");
-    }
-    numQubits = ParseUInt64(attributes[1].second, "Random::GetRandomCircuit qubit count");
-    depth = ParseUInt64(attributes[2].second, "Random::GetRandomCircuit depth");
-    if (std::filesystem::exists(cacheFile)) {
-      randomLayout = LoadCircuitLayout(cacheFile);
-    } else {
-      randomLayout = GenerateBrickworkCliffordCircuit(numQubits, depth);
-      SaveCircuitLayout(randomLayout, cacheFile);
-    }
-  } else if (genType == "Unitary") {
-    if (attributes.size() != 3) {
-      throw std::invalid_argument("Unitary: needs 3 fields");
-    }
-    numQubits = ParseUInt64(attributes[1].second, "Random::GetRandomCircuit qubit count");
-    if (std::filesystem::exists(cacheFile)) {
-      randomLayout = LoadCircuitLayout(cacheFile);
-    } else {
-      randomLayout = GenerateRandomCliffordUnitaryCircuit(numQubits);
-      SaveCircuitLayout(randomLayout, cacheFile);
-    }
-    depth = randomLayout.size();
-  } else {
-    throw std::invalid_argument("Unknown random circuit type: " + genType);
+    SaveCircuitLayout(*randomLayout, cacheFile);
+  }
+  if (genType == "Unitary") {
+    depth = randomLayout->size();
   }
 
-  return {randomLayout, numQubits, depth};
+  return {std::move(*randomLayout), numQubits, depth};
 }
 
 std::unique_ptr<CircuitBase> Random::Clone() const {

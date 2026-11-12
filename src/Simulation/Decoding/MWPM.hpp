@@ -76,7 +76,7 @@ struct MWPMColumnDescriptor {
     double outcomeProbability = 1.0;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether this column is an artificial boundary-support helper.
+    /// @brief Whether this column is an artificial boundary-support helper, copied from the event's @c synthetic flag.
     ////////////////////////////////////////////////////////////
     bool syntheticBoundary = false;
 };
@@ -87,14 +87,14 @@ struct MWPMColumnDescriptor {
 ///
 /// Each edge connects two detector-node rows, or one detector-node row to the
 /// boundary sentinel.  Logical observable rows are attached directly to the
-/// PyMatching edge; physical @c columns are retained for probability merging
-/// and diagnostics.
+/// PyMatching (sparse-blossom matching library) edge; physical @c columns are
+/// retained for probability merging and diagnostics.
 ////////////////////////////////////////////////////////////
 struct MWPMEdgeSpec {
     ////////////////////////////////////////////////////////////
     /// @brief Detector family whose matching graph owns this edge.
     ////////////////////////////////////////////////////////////
-    DetectorFamily detectorFamily = DetectorFamily::Generic;
+    DetectorFamily detectorFamily = DetectorFamily::GENERIC;
 
     ////////////////////////////////////////////////////////////
     /// @brief First detector-node row in the MWPM graph.
@@ -143,8 +143,24 @@ struct MWPMFaultProbabilityContext {
 ///
 /// Owns compact detector/observable topology and noise-dependent edge weights
 /// used to decode detector defects into logical correction predictions.
+///
+/// Three modes set the edge weights; the simulation always keeps the configured channel:
+/// - `MWPM`, also written `MWPM(Adaptive)`, weights each fault by its share of the total sampling probability of
+///   the configured channel at the decoder's reference strength.
+/// - `MWPM(UniformGeneral)` assumes a uniform mixture of the nonidentity Clifford and reset operations at each site.
+/// - `MWPM(UniformPauli)` assumes a uniform mixture of the nonidentity Pauli operators at each site.
+///
+/// The uniform modes use each localized site's one- or two-qubit arity and its average (`ChannelInfidelity(AVG)`)
+/// or worst-case (`ChannelInfidelity(WRST)`) infidelity. Every encoding that supports MWPM accepts all three modes.
+/// The uniform modes have their own result and cache identifiers and no distance-preservation guarantee.
+/// For explicit Pauli readouts, corrections that the requested parities cannot distinguish share one label.
+///
 /// Non-graphlike models first lift unambiguous single-fault syndromes to their
 /// calibrated parity; other syndromes use correlated projected matching.
+/// Graphlike models first match with every real edge at weight one. Let L be the fewest real edges in a
+/// loop that flips a logical observable, and t = (L - 1) / 2. If each detector family has at most 2t
+/// defects and that matching uses at most t weight-one edges per family, its correction is returned.
+/// Otherwise, and whenever an edge weight is negative, the correlated two-pass matching decides.
 ////////////////////////////////////////////////////////////
 class MWPM : public DecoderBase {
   public:
@@ -156,6 +172,7 @@ class MWPM : public DecoderBase {
     /// @param defects Observed detector events.
     /// @param diagnostic Destination for the matching graph and chosen recovery diagnostics.
     /// @return Logical correction representatives preserving the requested readout parities.
+    /// @throws std::runtime_error If the matching graph is not initialized.
     ////////////////////////////////////////////////////////////
     QubitPauliCorrections DecodeWithDiagnostics(const std::vector<Detector>& defects, DecoderDiagnostic& diagnostic)
         override;
@@ -163,10 +180,13 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs MWPM from encoding context and decoder-derived caches.
     ///
-    /// Obtains cached or generated fault outcomes from @p encoding and validates
-    /// available topology against their assembled detector and logical columns.
-    /// Absent, stale, or corrupt topology is rebuilt; weights are always recomputed.
-    /// Workers sharing one cache path wait for one rebuild and reuse its result.
+    /// Reuses the cached topology directly when its validation record matches the encoding's
+    /// fault-calibration identity and the topology file checksum. Otherwise obtains cached or
+    /// generated fault outcomes from @p encoding, checks the topology against their detector and
+    /// logical columns, and rebuilds it when absent, stale, or corrupt. Weights are always recomputed.
+    /// Workers sharing one cache path wait for one rebuild and reuse its result. The topology and then its
+    /// validation record are each replaced atomically, and the record names the checksum of the topology bytes this
+    /// process wrote or parsed, so a reader in another process never validates a half-published pair.
     /// No reference to the encoding's outcome vector is retained.
     ///
     /// @param encoding Initialized encoding supplying cached or generated fault outcomes.
@@ -178,13 +198,15 @@ class MWPM : public DecoderBase {
         const Encoding& encoding,
         const Noise& noise,
         const std::string& circuitIdentifier,
-        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
+        DecoderFaultModelMode mode = DecoderFaultModelMode::ADAPTIVE);
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs MWPM directly from a concrete encoding implementation.
     ///
     /// This overload lets encodings request decoder-derived caches for a
     /// component circuit context without going back through the owning wrapper.
+    /// Each mode keeps its own topology cache folder. `ClearData = MWPM(UniformGeneral)` or
+    /// `ClearData = MWPM(UniformPauli)` clears that mode's folder; `MWPM` or `Decoding` clears every mode's folder.
     ///
     /// @param encoding Concrete encoding that owns fault-outcome generation.
     /// @param noise Active noise model used to validate topology and weight edges.
@@ -195,7 +217,7 @@ class MWPM : public DecoderBase {
         const EncodingBase& encoding,
         const Noise& noise,
         const std::string& circuitIdentifier,
-        DecoderFaultModelMode mode = DecoderFaultModelMode::adaptive);
+        DecoderFaultModelMode mode = DecoderFaultModelMode::ADAPTIVE);
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs MWPM from transient fault events for tests/benchmarks.
@@ -236,12 +258,16 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Decodes parity with single-fault lifting, the edge-count check, or correlated two-pass matching.
     ///
-    /// Repeated defects cancel in pairs. Matching includes negative-weight cycles at empty parity;
-    /// an unregistered detector throws std::invalid_argument.
+    /// Repeated defects cancel in pairs. An empty parity is matched like any other: its correction is
+    /// empty unless negative edge weights give a nonempty edge set with that parity a lower total weight.
+    /// `Decoding::Decode` does not call this decoder for a defect-free shot without diagnostic output; it
+    /// returns an empty correction for it instead.
     ///
     /// @param defects Detector identities observed in one shot.
     /// @return Logical correction representatives by qubit coordinate; full-frame labels
     ///         for fidelity contexts, otherwise equivalent for every requested Pauli readout.
+    /// @throws std::runtime_error If the matching graph is not initialized.
+    /// @throws std::invalid_argument If a defect is not registered in the topology.
     ////////////////////////////////////////////////////////////
     QubitPauliCorrections Decode(const std::vector<Detector>& defects) override;
 
@@ -253,10 +279,11 @@ class MWPM : public DecoderBase {
     std::unique_ptr<DecoderBase> Clone() const override;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Recomputes noise-dependent graph weights and rebuilds the live graph.
+    /// @brief Recomputes column probabilities for the active noise and rebuilds what they change.
     ///
-    /// The compact topology is preserved.  Only effective column probabilities,
-    /// merged edge weights, and the live PyMatching graph are refreshed.
+    /// Unchanged probabilities leave everything as it is. Otherwise the merged edge weights and the
+    /// live PyMatching graph are rebuilt; when the set of columns with nonzero probability changes,
+    /// the single-fault lifts and the edge-count graph are rebuilt too. The compact topology is preserved.
     ///
     /// @param noise Active noise model/parameter lane.
     ////////////////////////////////////////////////////////////
@@ -266,7 +293,7 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Probability and calibration policy retained through cloning and refresh.
     ////////////////////////////////////////////////////////////
-    DecoderFaultModelMode faultModelMode = DecoderFaultModelMode::adaptive;
+    DecoderFaultModelMode faultModelMode = DecoderFaultModelMode::ADAPTIVE;
 
     ////////////////////////////////////////////////////////////
     /// @brief Requested joint Pauli parities; empty preserves full-frame decoding.
@@ -282,19 +309,22 @@ class MWPM : public DecoderBase {
     /// @brief Builds a binary-linear projection preserving every requested Pauli parity.
     ///
     /// Uses Pauli anticommutation without assuming an output state. The representative
-    /// is expressed in existing correction rows so the decoder's return type is unchanged.
+    /// uses only the decoder's correction rows.
+    ///
+    /// @throws std::invalid_argument If a requested observable contains a letter other than I, X, Y or Z.
     ////////////////////////////////////////////////////////////
     void BuildLogicalRowProjection();
 
     ////////////////////////////////////////////////////////////
     /// @brief Removes correction distinctions invisible to the requested observables.
+    ///
     /// @param rows Raw correction rows with odd parity.
     /// @return Canonical rows with the same requested parity vector, or unchanged full-frame rows.
     ////////////////////////////////////////////////////////////
     std::set<std::size_t> ProjectLogicalRows(const std::set<std::size_t>& rows) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Rebuild unambiguous original-fault parity lifts for non-graphlike models.
+    /// @brief Rebuilds unambiguous original-fault parity lifts for non-graphlike models.
     ///
     /// Conflicting single-fault explanations retain ordinary correlated matching.
     ////////////////////////////////////////////////////////////
@@ -303,7 +333,7 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Original column matching a nonempty observed syndrome, if parity is unambiguous.
     ///
-    /// @param rows Detector rows with odd observed parity.
+    /// @param rows Detector rows with odd observed parity, in ascending order as DefectsToRows() returns them.
     /// @return Representative calibrated fault column, or no lift.
     ////////////////////////////////////////////////////////////
     std::optional<std::size_t> SingleFaultLift(const std::vector<std::uint64_t>& rows) const;
@@ -358,18 +388,20 @@ class MWPM : public DecoderBase {
     /// Registers detector rows, observable rows, column descriptors, logical
     /// observable columns, and graph edge specs.  The resulting state is
     /// sufficient for later graph rebuilds and weight refreshes.
-    /// Independent column construction uses par_unseq; worker exceptions are rethrown
+    /// Independent column construction runs with std::execution::par; worker exceptions are rethrown
     /// after each parallel stage; callbacks retain exceptions until then.
     ///
     /// @param faultEvents Fault outcomes produced or loaded by the encoding.
-    /// @param noise Unused; topology is derived entirely from the supplied outcomes.
+    /// @throws std::invalid_argument If an event has an empty operation type, an outcome probability is not finite
+    ///         and in [0, 1], or a logical observable is not X or Z.
     ////////////////////////////////////////////////////////////
-    void BuildTopologyFromFaultEvents(const std::vector<FaultEvent>& faultEvents, const Noise& noise);
+    void BuildTopologyFromFaultEvents(const std::vector<FaultEvent>& faultEvents);
 
     ////////////////////////////////////////////////////////////
     /// @brief Rebuilds the live joint PyMatching graph from edge specs/weights.
     ///
-    /// @param rebuildLifts False retains lifts when the active column support is unchanged.
+    /// @param rebuildLifts True also rebuilds the single-fault lifts and the edge-count graph; false keeps
+    ///        them, for refreshes that leave the nonzero-probability columns unchanged.
     ////////////////////////////////////////////////////////////
     void BuildUserGraph(bool rebuildLifts = true);
 
@@ -381,34 +413,48 @@ class MWPM : public DecoderBase {
     ///
     /// @param weights Edge-class weights aligned with @c edgeSpecs.
     /// @param columnProbabilities Probabilities aligned with decoder columns.
+    /// @param mergedEdgeProbabilities ComputeEdgeProbabilities of @p columnProbabilities, aligned with
+    ///        @c edgeSpecs; read only when @p populateCorrelations is true.
     /// @param representatives Optional output mapping edge classes to their parity-carrying backend edges.
     /// @param populateCorrelations False omits the two-pass metadata for single-pass matching.
     /// @return Newly constructed joint graph.
+    /// @throws std::invalid_argument If @p weights does not match the edge count.
     ////////////////////////////////////////////////////////////
     std::unique_ptr<pm::UserGraph> CreateUserGraph(
         const std::vector<double>& weights,
         const std::vector<double>& columnProbabilities,
+        const std::vector<double>& mergedEdgeProbabilities,
         std::vector<std::pair<std::uint64_t, std::uint64_t>>* representatives = nullptr,
         bool populateCorrelations = true) const;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Computes one merged MWPM weight for each cached edge spec.
+    /// @brief Merges column probabilities into the probability that each graph edge fires.
     ///
-    /// Uses @c effectiveColumnProbabilities and stores weights aligned with
-    /// @c edgeSpecs.
-    ////////////////////////////////////////////////////////////
-    void ComputeMergedEdgeWeights();
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Computes edge-class weights from arbitrary column probabilities.
+    /// Each edge is merged by MergeEquivalentColumnProbabilities. Edges are independent and run with
+    /// std::execution::par; worker exceptions are rethrown after the loop.
     ///
     /// @param columnProbabilities Probabilities aligned with decoder columns.
-    /// @return Weights aligned with @c edgeSpecs.
+    /// @return Probabilities aligned with @c edgeSpecs; an edge without columns receives zero.
+    /// @throws std::invalid_argument If @p columnProbabilities does not match the column count, or a probability
+    ///         is not finite and in [0, 1].
+    /// @throws std::out_of_range If an edge names a column outside @p columnProbabilities.
+    /// @throws std::runtime_error If one outcome identity carries conflicting probabilities.
     ////////////////////////////////////////////////////////////
-    std::vector<double> ComputeEdgeWeights(const std::vector<double>& columnProbabilities) const;
+    std::vector<double> ComputeEdgeProbabilities(const std::vector<double>& columnProbabilities) const;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Converts merged edge probabilities into edge-class weights.
+    ///
+    /// @param mergedEdgeProbabilities ComputeEdgeProbabilities output aligned with @c edgeSpecs.
+    /// @return Weights aligned with @c edgeSpecs; an edge without columns receives weight zero.
+    /// @throws std::invalid_argument If @p mergedEdgeProbabilities does not match the edge count.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> ComputeEdgeWeights(const std::vector<double>& mergedEdgeProbabilities) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Rebuilds the inverse column-to-edge-component index.
+    ///
+    /// @throws std::out_of_range If an edge names a column outside the column descriptors.
     ////////////////////////////////////////////////////////////
     void RebuildColumnEdgeIndex();
 
@@ -420,6 +466,8 @@ class MWPM : public DecoderBase {
     /// set of graph components produced by each @c (operationLabel, branchId) state. The resulting
     /// metadata is consumed by PyMatching's correlated two-pass search graph.
     ///
+    /// A is an edge the first pass selected and B another edge that can fire in the same fault as A;
+    /// @f$P(B)@f$ is B's own edge probability and @f$Q=P(B\mid A)@f$ the probability that B fires given A fired.
     /// A rewrite preserves the sign of the edge it changes. With @f$Q=P(B\mid A)@f$, an edge with
     /// nonnegative weight receives @f$\ln((1-\min(Q,1/2))/\min(Q,1/2))@f$; an edge with
     /// @f$P(B)>1/2@f$ is unchanged for @f$Q\ge P(B)@f$, receives @f$\ln((1-Q)/Q)@f$ for
@@ -428,31 +476,30 @@ class MWPM : public DecoderBase {
     /// @param graph Graph whose representative weighted edges are populated.
     /// @param representativeEdges Graph endpoints aligned with @c edgeSpecs.
     /// @param columnProbabilities Probabilities aligned with decoder columns.
+    /// @param mergedEdgeProbabilities ComputeEdgeProbabilities of @p columnProbabilities, used as each
+    ///        edge's own probability @f$P(B)@f$.
+    /// @throws std::invalid_argument If any input does not match the topology size.
+    /// @throws std::runtime_error If one outcome identity carries conflicting probabilities.
     ////////////////////////////////////////////////////////////
     void PopulateCorrelationMetadata(
         pm::UserGraph& graph,
         const std::vector<std::pair<std::uint64_t, std::uint64_t>>& representativeEdges,
-        const std::vector<double>& columnProbabilities) const;
-
-    ////////////////////////////////////////////////////////////
-    /// @brief Recomputes weights from @p noise without reading persisted weights.
-    ///
-    /// Resolving channel probabilities may read or populate channel caches.
-    ///
-    /// @param noise Active noise model/parameter lane.
-    ////////////////////////////////////////////////////////////
-    void LoadOrComputeWeights(const Noise& noise);
+        const std::vector<double>& columnProbabilities,
+        const std::vector<double>& mergedEdgeProbabilities) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Computes column probabilities and merged edge weights for @p noise.
     ///
-    /// Cached-topology instances resolve independent columns with par_unseq after
+    /// Cached-topology instances resolve independent columns with std::execution::par after
     /// building the probability context serially. Worker exceptions propagate afterward.
     /// Resolved probabilities are then divided by their sum over non-boundary columns, so
     /// weights follow each fault's share of the total rather than the overall noise strength.
     /// Synthetic boundary columns are not divided and keep their fixed outcome probability.
+    /// The merged edge probabilities are computed once into @c edgeProbabilities, and both
+    /// @c edgeWeights and the graph's correlation metadata are derived from them.
     ///
     /// @param noise Active noise model used to resolve current operation probabilities.
+    /// @throws std::runtime_error If the topology does not cover the active localized fault events.
     ////////////////////////////////////////////////////////////
     void ComputeWeights(const Noise& noise);
 
@@ -476,14 +523,14 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Builds current fault-operation probability lookup from @p noise.
     ///
-    /// Uses the configured sampling labels without Pauli substitution. Each column
-    /// retains its original operation and conditional measurement-branch probability.
-    /// For signed decompositions these probabilities describe the proposal distribution; they do not define a CPTP
-    /// fault model.
+    /// Adaptive mode keys each site's configured sampling distribution by operation label; for signed
+    /// decompositions these are proposal probabilities, not a completely positive trace-preserving fault model.
+    /// Uniform modes give each site its uniform mixture parameter under the UniformEffects label.
     ///
     /// @param noise Active noise model whose localization schedule is initialized.
     /// @return Lookup used by @c ResolveColumnProbability.
     /// @throws std::invalid_argument If a sampling probability is nonfinite or outside [0, 1].
+    /// @throws std::runtime_error If the localized schedule and its multipliers differ in size.
     ////////////////////////////////////////////////////////////
     MWPMFaultProbabilityContext BuildFaultProbabilityContext(const Noise& noise) const;
 
@@ -512,11 +559,15 @@ class MWPM : public DecoderBase {
     /// Reads the native binary layout documented by SaveTopology. Checks context,
     /// outcome probabilities, flags, column/edge references, truncation, and trailing
     /// bytes. This checks structure; circuit equivalence requires separate verification.
+    /// The checksum is taken from the same open file that is parsed, so it describes the parsed bytes even when
+    /// another process replaces @p topologyPath meanwhile.
     ///
     /// @param topologyPath Path to @c Topology.bin.
     /// @param expectedContextKey Cache context key expected for this decoder.
+    /// @return 64-bit FNV-1a (Fowler-Noll-Vo) checksum of the parsed file, as TopologyChecksum() computes it.
+    /// @throws std::runtime_error If the file cannot be read or fails a structural check.
     ////////////////////////////////////////////////////////////
-    void LoadTopology(const std::filesystem::path& topologyPath, const std::string& expectedContextKey);
+    std::uint64_t LoadTopology(const std::filesystem::path& topologyPath, const std::string& expectedContextKey);
 
     ////////////////////////////////////////////////////////////
     /// @brief Checks cached columns against the current assembled fault outcomes.
@@ -526,8 +577,8 @@ class MWPM : public DecoderBase {
     /// The constructor rebuilds on a mismatch or an unregistered row.
     ///
     /// @param faultEvents Current decoder-training outcomes, including logical probe assembly.
-    /// @return True when every cached column matches its current source outcome.
-    /// @throws std::out_of_range If a source detector or logical row is absent.
+    /// @return True when every cached column matches its current source outcome; false on any mismatch,
+    ///         including a source detector or logical row absent from the topology.
     ////////////////////////////////////////////////////////////
     bool TopologyMatchesFaultEvents(const std::vector<FaultEvent>& faultEvents) const;
 
@@ -540,11 +591,15 @@ class MWPM : public DecoderBase {
     /// family, endpoints, logical rows, and column references. Counts/row ids use
     /// uint64_t, probabilities double, flags uint8_t, and observable labels char;
     /// nested strings, coordinates, and detectors use the shared native binary helpers.
-    /// Creates parent directories and checks the final stream state.
+    /// Serializes in memory, then replaces the file atomically (WriteFileAtomically()), creating parent
+    /// directories, so concurrent readers in other processes see either the previous or the complete new topology.
     ///
     /// @param topologyPath Path to write @c Topology.bin.
+    /// @return 64-bit FNV-1a (Fowler-Noll-Vo) checksum of the written bytes, as TopologyChecksum() computes it.
+    /// @throws std::runtime_error If serializing or writing fails.
+    /// @throws std::filesystem::filesystem_error If the folder cannot be created or the rename fails.
     ////////////////////////////////////////////////////////////
-    void SaveTopology(const std::filesystem::path& topologyPath) const;
+    std::uint64_t SaveTopology(const std::filesystem::path& topologyPath) const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Converts structured defect detectors into PyMatching node rows.
@@ -560,6 +615,7 @@ class MWPM : public DecoderBase {
     ///
     /// @param observableParity Logical-observable parity rows returned by PyMatching.
     /// @return Logical qubit coordinates mapped to flipped Pauli observables.
+    /// @throws std::invalid_argument If @p observableParity does not match the logical-observable row count.
     ////////////////////////////////////////////////////////////
     QubitPauliCorrections ObservableRowsToLogicalFlips(const std::vector<std::uint8_t>& observableParity) const;
 
@@ -651,6 +707,9 @@ class MWPM : public DecoderBase {
     /// @param columnProbabilities Current probability for each decoder column.
     /// @param descriptors Compact metadata aligned with @p columnProbabilities.
     /// @return Effective probability for the merged edge class.
+    /// @throws std::out_of_range If a column lies outside @p columnProbabilities or @p descriptors.
+    /// @throws std::invalid_argument If a column probability is not finite and in [0, 1].
+    /// @throws std::runtime_error If one label/branch state carries conflicting probabilities.
     ////////////////////////////////////////////////////////////
     static double MergeEquivalentColumnProbabilities(
         const std::vector<std::size_t>& columns,
@@ -721,15 +780,13 @@ class MWPM : public DecoderBase {
     ////////////////////////////////////////////////////////////
     /// @brief Returns the active scalar noise parameter used for decoder probabilities.
     ///
-    /// @param noise Noise model whose active parameter is being cached.
+    /// @param noise Noise model whose active parameter is read.
     /// @return Current positive parameter, or the configured upper range endpoint otherwise.
     ////////////////////////////////////////////////////////////
     static double ActiveNoiseParameter(const Noise& noise);
 
     ////////////////////////////////////////////////////////////
     /// @brief Sentinel node id used to represent PyMatching boundary edges.
-    ///
-    /// @return Boundary sentinel node id.
     ////////////////////////////////////////////////////////////
     static constexpr std::uint64_t BOUNDARY_NODE = std::numeric_limits<std::uint64_t>::max();
 
@@ -797,6 +854,12 @@ class MWPM : public DecoderBase {
     std::vector<double> effectiveColumnProbabilities;
 
     ////////////////////////////////////////////////////////////
+    /// @brief Current probability that each graph edge fires, merged from @c effectiveColumnProbabilities
+    ///        by ComputeEdgeProbabilities and aligned with @c edgeSpecs.
+    ////////////////////////////////////////////////////////////
+    std::vector<double> edgeProbabilities;
+
+    ////////////////////////////////////////////////////////////
     /// @brief Current merged graph-edge weights, aligned with @c edgeSpecs.
     ////////////////////////////////////////////////////////////
     std::vector<double> edgeWeights;
@@ -817,7 +880,8 @@ class MWPM : public DecoderBase {
     std::string topologyContextKey;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Whether this instance is allowed to use decoder-derived caches.
+    /// @brief Whether ComputeWeights resolves column probabilities in parallel; true only for instances built
+    ///        with a topology cache root.
     ////////////////////////////////////////////////////////////
     bool cacheEnabled = false;
 };
@@ -825,11 +889,14 @@ class MWPM : public DecoderBase {
 ////////////////////////////////////////////////////////////
 /// @brief Detects changes to a previously validated topology, including readable corruption.
 ///
-/// This noncryptographic checksum detects accidental corruption and offers no protection against deliberate tampering.
+/// Hashes the complete file with the 64-bit FNV-1a (Fowler-Noll-Vo) hash (HashFnv1a64()); this is the checksum that
+/// @c Topology.validation records. This noncryptographic checksum detects accidental corruption and offers no
+/// protection against deliberate tampering.
 ///
 /// @param path Serialized decoder topology file.
 /// @return Checksum of the complete file contents.
+/// @throws std::runtime_error If the file cannot be opened or read to its end.
 ////////////////////////////////////////////////////////////
 std::uint64_t TopologyChecksum(const std::filesystem::path& path);
 
-#endif
+#endif  // MWPM_HPP

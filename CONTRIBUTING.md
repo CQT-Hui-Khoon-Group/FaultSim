@@ -1,709 +1,377 @@
 # Contributing to FaultSim
 
-Thank you for your interest in contributing to FaultSim! This document outlines the coding standards, documentation requirements, and contribution process that align with the project's established patterns and conventions.
+This guide sets the code, documentation and test style for FaultSim and the steps for submitting a change.
+Installation and build steps are in [README.md](README.md).
 
-## 📋 Table of Contents
+## Formatting
 
-- <a href="#code-style-and-standards">Code Style and Standards</a>
-- <a href="#documentation-standards">Documentation Standards</a>
-- <a href="#naming-conventions">Naming Conventions</a>
-- <a href="#file-organization">File Organization</a>
-- <a href="#testing-requirements">Testing Requirements</a>
-- <a href="#pull-request-process">Pull Request Process</a>
-- <a href="#development-workflow">Development Workflow</a>
+Format the code you change with `clang-format` (Clang's code formatter, configured by the repository's
+`.clang-format`). It sets 2-space indentation, the 120-column limit, `const std::string& name` alignment, one
+parameter per line when a signature wraps, and include order. Use line feed (LF) line endings. Do not reformat code
+you are not changing. clang-format adds neither braces nor parentheses, so apply these two rules by hand.
 
-## 🎨 Code Style and Standards
-
-### General Formatting
-
-- **Indentation**: Use **2 spaces** (not tabs)
-- **Line Endings**: Unix-style (LF)
-
-Parenthesize comparison and logical expressions used as assignment values, including
-variable initializers and compound assignments. Also parenthesize ternary assignment
-values and comparison/logical conditions within ternary expressions. Preserve existing
-parentheses and avoid redundant pairs.
-
-### C++ Standards
-
-- **C++ Standard**: C++23
-- **Compiler**: GCC 12+ or Clang 18+ with libstdc++ and TBB (Homebrew GCC on macOS)
-- **Build System**: CMake 3.28+ with Ninja
-
-### Parallel Execution
-
-Use standard execution policies for parallel loops. Prefer
-`std::execution::par_unseq` when the complete callback is safe for unsequenced
-execution; otherwise use `std::execution::par` and document the synchronization
-or other restriction requiring it. In particular, ALGLIB fits and mutex-protected
-fault extraction require `par`. Private allocations alone do not rule out
-`par_unseq`. Preserve independent output ownership and required sample order.
-Catch callback exceptions and rethrow after the algorithm when errors must reach
-the caller; exceptions escaping a standard-policy callback terminate the process.
-TBB may remain linked as the standard library's parallel backend.
-`Parallel` controls only core simulation trials. Collation and visualization use
-parallel policies unconditionally; do not add worker-count settings or serial
-switches for those stages. Serial reference implementations belong in tests.
-Use `RunShellCommand` for external renderer commands: `std::system` can serialize
-concurrent calls on macOS. Wait for each specific child and retain failure checks.
-
-### Code Structure
-
-#### Header Files (.hpp)
+Brace every `if`, `else`, `for`, `while` and `do` body, even a single statement:
 
 ```cpp
-////////////////////////////////////////////////////////////
-/// @file MyComponent.hpp
-/// @brief Brief description of the component.
-///
-/// Detailed description explaining the purpose, functionality,
-/// and usage of this component. Include any important design
-/// decisions or architectural considerations.
-///
-/// Author: Your Name
-/// Tabsize: 2 spaces
-////////////////////////////////////////////////////////////
+if (trials == 0) {
+  return {};
+}
+```
 
-#ifndef MY_COMPONENT_HPP
-#define MY_COMPONENT_HPP
+Parenthesize a comparison, logical expression or ternary that forms a whole initializer or assigned value, and a
+comparison used as a ternary condition:
 
-#include <Simulation/Relevant/Header.hpp>
+```cpp
+const bool resolved = (acceptedTrials > 0);
+weightSum += (accepted ? weight : 0.0);
+const std::size_t rounds = ((fields.size() == 3) ? ParsePositiveSize(fields[2], "rounds") : distance);
+return (axis == 'Z') ? 'X' : 'Z';
+```
 
-#include <unordered_map>
-#include <filesystem>
+## Files
+
+- Write C++23.
+- A component folder holds `<Component>Base.hpp` (the interface), one `.hpp`/`.cpp` pair per implementation, and
+  `<Component>.hpp` (the factory that builds an implementation from its identifier): `Encoding/EncodingBase.hpp`,
+  `Encoding/SteaneCode.hpp`, `Encoding/Encoding.hpp`.
+- Declare and document functions in the component header and put non-template bodies in the matching `.cpp`.
+  Template bodies stay in the header or in a `.tpp` file included at the end of it.
+- Put code in the component that owns the behavior; do not add a file for a single helper.
+- No namespaces, including anonymous ones. File-local helpers in a `.cpp` file are `static`.
+- Include guards are `#ifndef`/`#define` of the file name in upper snake case with its extension, closed with a
+  comment: `CircuitTrace.hpp` uses `CIRCUIT_TRACE_HPP` and ends with `#endif  // CIRCUIT_TRACE_HPP`.
+- After the banner and guard come the includes, then forward declarations, aliases and types in dependency order,
+  then functions grouped by topic.
+
+Includes form four blocks separated by blank lines:
+
+1. in a `.cpp` file, its own header, quoted;
+2. project headers as `<Simulation/...>`;
+3. all other angle-bracket headers: libraries, the standard library, `<gtest/gtest.h>`, test helpers;
+4. other quoted headers, relative to the including file.
+
+```cpp
+#include "RepetitionCode.hpp"
+
+#include <Simulation/Decoding/Decoding.hpp>
+#include <Simulation/Noise/Noise.hpp>
+
 #include <algorithm>
 #include <stdexcept>
-#include <iostream>
-#include <fstream>
-#include <sstream>
-#include <utility>
-#include <memory>
-#include <string>
+```
+
+### Adding a module
+
+- Add a circuit, encoding, channel, localization or decoder to its factory dispatch and to the submodule list in the
+  factory header (`CIRCUIT_SUBMODULES`, `ENCODING_SUBMODULES`, `CHANNEL_SUBMODULES`, `LOCALIZATION_SUBMODULES`,
+  `DECODING_SUBMODULES`).
+- Clear a cache that can be rebuilt when `ShouldInvalidateCache()` is true (`--clear-cache`). Clear files that define a
+  run, such as stored trials, only when `ShouldInvalidateDataCache(module, identifier)` is true
+  (`--clear-data`). Delete through `ClearCachePath`, which removes a path at most once per process.
+
+## Naming
+
+| Item | Style | Example |
+| --- | --- | --- |
+| Classes, structs, functions, named lambdas | PascalCase | `RotatedSurfaceCode`, `GetNoiseParameters()`, `IsSpace` |
+| Variables, parameters, members, function-scope constants | camelCase, no prefix or suffix | `batchSize` |
+| Global and file-scope constants, macros, enum values | UPPER_SNAKE_CASE, no `k` prefix | `DOUBLE_CACHE_QUANTUM`, `Logging::VERBOSE` |
+| Source files | PascalCase, after the main class or topic | `RotatedSurfaceCode.hpp`, `Utility.hpp` |
+| Test files | `test_` and snake_case | `tests/unit/test_fault_count_data.cpp` |
+| Test suites and test names | PascalCase, no underscores | `TEST(BatchPlanner, RejectsZeroBatches)` |
+
+## Types and constants
+
+- `std::size_t` for counts, sizes, indexes and loop counters; `int` only for signed values (signs, measurement
+  outcomes, sentinels, external signed application programming interfaces (APIs)).
+- `QubitCoordinates` stores `std::uint16_t`. Narrow with `CheckedIntegerCast` (`Utility/Numeric.hpp`), also before
+  passing a value to an external API that takes `int` or a fixed-width type.
+- Binary files store counts as `std::uint64_t`.
+- Parse numbers from text with `ParseSize`, `ParsePositiveSize`, `ParseUInt64` or `ParseFloatingPoint`
+  (`Utility/Strings.hpp`), not `std::stod` or `std::stoul`.
+- Pass text as `const std::string&`. Use `std::string_view` only to avoid copying slices of large text, as in Portable
+  Document Format (PDF) batching, and document how long the viewed text must live.
+- Use `enum class`.
+- Give every tolerance, limit, size or tuning value a documented named constant: in the header (`inline constexpr`,
+  or `inline const` for a type that cannot be `constexpr`), or at the top of the `.cpp` file when only that file uses
+  it. Structural values (0, 1, 2, a sign) and test inputs need no name.
+
+```cpp
+////////////////////////////////////////////////////////////
+/// @brief Multiplicative interval tolerance used when refining rejection-range boundaries.
+////////////////////////////////////////////////////////////
+inline constexpr double REJECTION_RANGE_BOUNDARY_LOG_TOLERANCE = 1e-6;
+```
+
+## Documentation
+
+Doxygen (the documentation generator behind the `docs` target) reads the `///` blocks.
+
+- Document every declaration in a header (functions, classes, structs, members, enum values, aliases, constants,
+  destructors), every file-local helper and every test with a block framed by two lines of 60 slashes, directly above
+  it and indented with it. Leave one blank line before the next block. Do not use `///<` or unframed `///` lines.
+- Start the block with `@brief`, or with `@file`, `@class Name`, `@struct Name` or `@enum Name` followed by `@brief`.
+  Write in the third person: `@brief Builds the decoder graph.`, not `@brief Build the decoder graph.`
+  Add a paragraph after a blank `///` line when units, ownership, lifetime, ordering, side effects, cache validity or
+  numerical assumptions need it.
+- After another blank `///` line, with no blank lines between them, give `@tparam` and `@param` for every named
+  parameter, `@return` for every function that returns a value, and `@throws std::type If condition.` for each
+  exception the function throws itself.
+- An override whose contract is the base contract may use `@copydoc Base::Function`.
+- Do not repeat a header block at the `.cpp` definition. A `using Base::Function;` that exposes inherited overloads
+  takes a plain `//` comment, because Doxygen would attach a block to one overload only.
+- Write `//` comments only for what the code cannot show: a non-obvious reason, an invariant or a numerical
+  assumption. Do not narrate.
+- Describe the code as it is: no history or comparison with removed code ("now", "no longer", "previously", "new",
+  "legacy"), no internal study labels, and every abbreviation spelled out at first use. State behavior first and
+  limits explicitly, without promotional or rhetorical wording. Do not change behavior to make a comment true.
+
+Every file starts with a banner: `@file`, `@brief`, an overview of what the file holds and where its job ends, and
+the author and tab-size lines. A header:
+
+```cpp
+////////////////////////////////////////////////////////////
+/// @file BatchPlanner.hpp
+/// @brief Splits a trial budget into batches.
+///
+/// Declares the planner experiments use to size their batches. Running the trials stays with the caller.
+///
+/// Author: Mark Myers II with the aid of Codex
+/// Tabsize: 2 spaces
+////////////////////////////////////////////////////////////
+
+#ifndef BATCH_PLANNER_HPP
+#define BATCH_PLANNER_HPP
+
+#include <cstddef>
 #include <vector>
-#include <tuple>
-#include <regex>
-#include <map>
 
 ////////////////////////////////////////////////////////////
-/// @brief Number of iterations to run of the circuit.
-///
-/// Optional detailed description. 
+/// @brief Largest number of trials in one batch.
 ////////////////////////////////////////////////////////////
-const int NUM_ITERATIONS = 100000;
+inline constexpr std::size_t MAX_BATCH_SIZE = 100000;
 
 ////////////////////////////////////////////////////////////
-/// @class MyComponent
-/// @brief Brief description of the class.
-///
-/// Detailed description of the class, its responsibilities,
-/// and how it fits into the overall architecture.
+/// @enum BatchOrder
+/// @brief Order of the batch sizes returned by BatchPlanner::Plan.
 ////////////////////////////////////////////////////////////
-class MyComponent : public MyBaseComponent {
+enum class BatchOrder {
+  ////////////////////////////////////////////////////////////
+  /// @brief Largest batch first.
+  ////////////////////////////////////////////////////////////
+  LARGEST_FIRST,
+
+  ////////////////////////////////////////////////////////////
+  /// @brief Smallest batch first.
+  ////////////////////////////////////////////////////////////
+  SMALLEST_FIRST
+};
+
+////////////////////////////////////////////////////////////
+/// @class BatchPlanner
+/// @brief Splits a trial budget into batches of at most MAX_BATCH_SIZE trials.
+////////////////////////////////////////////////////////////
+class BatchPlanner {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Brief description of the method.
+    /// @brief Constructs a planner.
     ///
-    /// Detailed description of what the method does, including
-    /// any important implementation details or side effects.
-    ///
-    /// @param paramName Description of the parameter.
-    /// @return Description of the return value.
-    /// @throws std::runtime_error Description of when this exception is thrown.
+    /// @param batchOrder Order of the sizes returned by Plan().
     ////////////////////////////////////////////////////////////
-    ReturnType MethodName(
-        const ParamType& paramName);
+    explicit BatchPlanner(BatchOrder batchOrder);
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Destroys the planner.
+    ////////////////////////////////////////////////////////////
+    ~BatchPlanner() = default;
+
+    ////////////////////////////////////////////////////////////
+    /// @brief Splits @p trials into @p batchCount batch sizes.
+    ///
+    /// The sizes sum to @p trials and differ by at most one.
+    ///
+    /// @param trials Total number of trials.
+    /// @param batchCount Number of batches.
+    /// @return Batch sizes in the configured order.
+    /// @throws std::invalid_argument If @p batchCount is zero or a batch would exceed MAX_BATCH_SIZE.
+    ////////////////////////////////////////////////////////////
+    std::vector<std::size_t> Plan(std::size_t trials, std::size_t batchCount) const;
 
   private:
     ////////////////////////////////////////////////////////////
-    /// @brief Brief description of the member variable.
+    /// @brief Order of the sizes returned by Plan().
     ////////////////////////////////////////////////////////////
-    MemberType memberVariable; 
+    BatchOrder order;
 };
 
-#endif // MY_COMPONENT_HPP
+#endif  // BATCH_PLANNER_HPP
 ```
 
-#### Source Files (.cpp)
+Its source file:
 
 ```cpp
 ////////////////////////////////////////////////////////////
-/// @file MyComponent.cpp
-/// @brief Implementation of the MyComponent class.
+/// @file BatchPlanner.cpp
+/// @brief Batch splitting for BatchPlanner.
 ///
-/// This file contains the implementation of the MyComponent class,
-/// including all method definitions and internal helper functions.
+/// Spreads the remainder over the first batches, then applies the configured order.
 ///
-/// Author: Your Name
+/// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
 ////////////////////////////////////////////////////////////
 
-#include "MyComponent.hpp"
+#include "BatchPlanner.hpp"
 
-ReturnType MyComponent::MethodName(
-    const ParamType& paramName) {
-  // Implementation here
-  return returnValue;
-}
-```
-
-### Braces and Spacing
-
-Brace every `if`, `else`, `for`, `while` and `do` body, including a single statement: the
-opening brace ends the statement's line and the closing brace stands on its own line.
-
-```cpp
-// Function definitions
-void FunctionName(
-    const std::string& parameter) {
-  // Function body
-}
-
-// Class definitions
-class MyClass {
-  public:
-    // Public members
-  private:
-    // Private members
-};
-
-// Control structures
-if (condition) {
-  // Code block
-} else {
-  // Alternative code block
-}
-
-for (const auto& item : container) {
-  // Loop body
-}
-
-// Named lambda expressions use PascalCase
-auto TransformValue = [](const auto& param) {
-  return param * 2;
-};
-```
-
-### Comments
-
-- Use `///` for documentation (Doxygen)
-- Use `//` only for what the code does not show: the reason for a non-obvious choice, an
-  invariant, or a numerical assumption. Do not narrate what a statement or loop already says.
-- Use direct, specific language. Avoid stock contrast formulas, rhetorical disclaimers,
-  promotional adjectives, and sentences that merely announce an explanation. State the
-  behavior first and describe any limitation explicitly; preserve safety requirements
-  and scientific uncertainty.
-
-### Dynamic Module Registration
-
-- When adding a circuit, encoding, channel, localization, or decoder implementation, update both the factory dispatch and the matching inline submodule array, such as `CIRCUIT_SUBMODULES`, `ENCODING_SUBMODULES`, or `CHANNEL_SUBMODULES`.
-- `--clear-cache` should only remove regenerable derived caches.
-- `--clear-data` targets exact-case module, submodule, or full identifier strings and is allowed to remove persisted run-defining artifacts only when explicitly requested.
-- Use `ClearCachePath(...)` for clear-cache and clear-data deletion so a regenerated path is not removed again later in the same process.
-
-## 📚 Documentation Standards
-
-### File Organization and Declarations
-
-Keep tightly coupled implementation in the same component: circuit page generation
-and PDF composition belong in `CircuitVisualization`, frame composition and renderer
-scratch in `VisualizationHelpers`, and saved-trial selection/replay in `CircuitTrace`.
-Complete plot workflows, including fault-count sweeps, belong in `Visualization`;
-their reusable styling and drawing helpers belong in `VisualizationHelpers`.
-Do not split a helper into a separate file merely because it has its own function.
-
-Place includes first, followed by forward declarations, independent aliases, and
-related type definitions in dependency order. Keep these out of the middle of the
-function API or implementation; group related functions together below them.
-
-Use conventional `#ifndef`/`#define` include guards. Derive the
-guard from the filename in uppercase with underscores between words, including
-the extension: `CircuitTrace.hpp` uses `CIRCUIT_TRACE_HPP`. Do not add
-namespaces. Declare and document functions in their component header and implement
-non-template bodies in the corresponding implementation file. Template definitions
-remain visible in headers or their included `.tpp` files. Keep test cases in their
-GoogleTest source files. Use internal linkage for file-local test helpers.
-
-Document functions at their header declarations; do not repeat those documentation
-blocks at the corresponding `.cpp` definitions. Keep documentation at the definition
-for file-local helpers that have no header declaration.
-
-Keep includes together at the start of the file, after the file banner and header
-guard. Do not interleave includes with declarations or definitions. Preserve required
-conditional guards and configuration-macro ordering for conditional includes.
-Template implementation includes (`.tpp`) belong after the class declarations they
-define.
-Group consecutive declarations under one shared feature guard.
-Document destructors too, including explicitly defaulted destructors. Use a short
-description unless resource cleanup or lifetime behavior needs explanation.
-
-Prefer `const std::string&` for ordinary text. Retain `std::string_view` only where
-source slices avoid material allocation/copy costs: PDF batching references slices
-of retained TeX source. Frame streaming passes reusable owned strings by const
-reference, without allocating a string for each write. Document the lifetime/consumption contract at those APIs.
-
-Keep a function signature on one line when it fits. Keep its return type and function
-name together; if parameters need to wrap, put each parameter on its own line. Preserve explicit
-comparison/conditional parentheses. Prefer descriptive identifiers over comments
-that narrate statements; retain concise explanations of non-obvious invariants,
-numerical assumptions, ownership, or rendering-equivalence requirements.
-
-File banners identify `Mark Myers II with the aid of Codex` and `Tabsize: 2 spaces`.
-Every file banner also has a short overview after its `@brief`, separated by a blank
-`///` line. Explain what the file contains and where its responsibilities end,
-adding context beyond the brief. Separate the overview from the author lines in the same way.
-
-### Documentation Block Format
-
-Throughout `src` and `tests`, place documentation in standalone `///` blocks
-immediately before the documented declaration, definition, or test. Enclose every
-block with matching slash-only separator lines, including single-line descriptions.
-
-Leave one blank line between a declaration or definition and the next documentation
-block, including adjacent member variables, constants, aliases, and functions.
-
-Within function documentation, separate the brief/description from the first
-`@param` or `@tparam` entry with a blank `///` line. Keep the parameter entries
-together without blank lines between them.
-
-Separate a brief from any explanatory paragraph with a blank `///` line too.
-For types, members and functions, add that paragraph when ownership, lifetime,
-units, ordering, side effects, cache validity or numerical assumptions need context.
-Keep self-explanatory fields brief; extra prose is not required for every declaration.
-Put explanatory paragraphs before the parameter/return entries so the contract reads
-in order: summary, context, then individual inputs and outputs.
-
-Document every named function parameter with `@param`, including private helpers,
-overloads, callbacks, and parameters with default values. Describe its role and any
-relevant units, ownership, and output behavior.
-
-```cpp
-////////////////////////////////////////////////////////////
-/// @brief Description of the documented item.
-////////////////////////////////////////////////////////////
-```
-
-Apply this format to file headers, classes, structs, functions, tests, helpers,
-members, enum values, type aliases, and globals/constants. Indent the entire block
-to match its declaration. Give each member its own preceding block; do not use
-trailing `///<` comments or unframed `/// @brief` lines. Ordinary implementation
-comments explaining local logic may continue to use `//` without separators.
-
-Use an ordinary comment for a `using` declaration that exposes inherited overloads;
-their contracts belong to the base declarations. Do not attach one overload's
-parameter documentation to the entire overload set.
-
-### Required Documentation Tags
-
-Every public interface must include:
-
-#### For Files
-```cpp
-////////////////////////////////////////////////////////////
-/// @file MyComponent.cpp
-/// @brief Implementation of the MyComponent class.
-///
-/// This file contains the implementation of the MyComponent class,
-/// including all method definitions and internal helper functions.
-///
-/// Author: Your Name
-/// Tabsize: 2 spaces
-////////////////////////////////////////////////////////////
-```
-
-#### For Classes and Structs
-```cpp
-////////////////////////////////////////////////////////////
-/// @class ClassName
-/// @brief Brief description of the class.
-///
-/// Detailed description of the class, its responsibilities,
-/// and how it fits into the overall architecture.
-////////////////////////////////////////////////////////////
-```
-
-Use `@struct` for a struct. Describe what a record represents and document each field,
-including units, index ordering, and storage constraints where relevant. Type aliases
-must explain the meaning and order of their elements; constants must explain what
-their values represent. Keep these contracts aligned with the implementation rather
-than implying validation, fallbacks, or library equivalence that the code does not provide.
-
-### For Class and Struct Members
-
-```cpp
-  private:
-    ////////////////////////////////////////////////////////////
-    /// @brief description of member variable aMember
-    ////////////////////////////////////////////////////////////
-    int aMember;
-```
-
-#### For Functions/Methods
-```cpp
-////////////////////////////////////////////////////////////
-/// @brief Brief description of what the function does.
-///
-/// Detailed description of the function's behavior, including
-/// any important implementation details, side effects, or
-/// performance characteristics.
-///
-/// @param paramName Description of the parameter, including type and purpose.
-/// @return Description of the return value and its meaning.
-/// @throws std::exception_type Description of when and why this exception is thrown. [only include manually thrown exceptions]
-/// @note Important notes about usage, limitations, or implementation details. [Not required]
-////////////////////////////////////////////////////////////
-```
-
-#### For Enums
-```cpp
-////////////////////////////////////////////////////////////
-/// @enum EnumName
-/// @brief Brief description of the enumeration.
-///
-/// Detailed description of the enumeration's purpose and usage.
-////////////////////////////////////////////////////////////
-```
-
-### Documentation Examples
-
-#### Good Documentation
-
-The following illustrates a hypothetical API contract; document actual functions
-according to their implementation, including their fidelity convention.
-
-```cpp
-////////////////////////////////////////////////////////////
-/// @brief Computes the fidelity between two quantum states.
-///
-/// Uses the squared Uhlmann fidelity convention:
-/// \f$F(\rho,\sigma) = (\operatorname{Tr}\sqrt{\sqrt{\rho}\sigma\sqrt{\rho}})^2\f$.
-/// Both inputs must be normalized density matrices.
-///
-/// @param rho First density matrix (must be Hermitian and positive semidefinite).
-/// @param sigma Second density matrix (must be Hermitian and positive semidefinite).
-/// @return Fidelity value in the range [0,1], where 1 indicates identical states.
-/// @throws std::invalid_argument if matrices have different dimensions.
-/// @throws std::runtime_error if matrix operations fail (e.g., non-positive eigenvalues).
-////////////////////////////////////////////////////////////
-double ComputeFidelity(
-    const Eigen::MatrixXcd& rho, 
-    const Eigen::MatrixXcd& sigma);
-```
-
-#### Poor Documentation
-```cpp
-/// Computes fidelity
-double ComputeFidelity(const Eigen::MatrixXcd& rho, const Eigen::MatrixXcd& sigma);
-```
-
-## 🏷️ Naming Conventions
-
-### Classes and Structs
-- **PascalCase**: `RotatedSurfaceCode`, `SteaneCode`, `AmplitudeDamping`
-- **Descriptive**: Names should clearly indicate the purpose
-- **Consistent**: Use established patterns in the codebase
-
-### Functions and Methods
-- **PascalCase**: `Setup()`, `EncodeCircuit()`, `GetNoiseParameters()`
-- **Verbs**: Start with action words (Get, Set, Compute, Initialize, Check, etc.)
-- **Clear purpose**: Function names should indicate what they do
-
-### Variables
-- **camelCase**: `circuitLayout`, `noiseParameter`, `batchSize`
-- **Descriptive**: Avoid abbreviations unless very common
-- **Counts and indexes**: Use `std::size_t` for in-memory counts, container indexes, and loop counters that cannot be negative.
-- **Compact coordinates**: Keep `std::uint16_t` for `QubitCoordinates` storage and use checked conversion when narrowing from a wider runtime value.
-- **Binary schemas**: Prefer explicit fixed-width fields such as `std::uint64_t` for stable owned binary count fields; ordinary transient container sizes that are read back as `std::size_t` may remain `std::size_t`.
-- **External APIs**: Use the API-required type at the boundary, and use `CheckedIntegerCast` before narrowing to `int` or fixed-width integer types.
-- **Parsing**: Use shared string parsers such as `ParseSize`, `ParsePositiveSize`, `ParseUInt64`, and `ParseFloatingPoint`; avoid local standard-library string-to-number parsing.
-- **Signed domains**: Keep `int` for real signed values such as sentinels, measurement signs/outcomes, enum display, signed plotting ranges, and external signed APIs.
-- **Constants**:
-  - **`UPPER_SNAKE_CASE`** for global constants, file-scope constants, and macros (e.g. `MAX_ITERATIONS`, `DEFAULT_CONFIG_FILE`, `DOUBLE_CACHE_QUANTUM`)
-  - **`camelCase`** for function-scope immutable values and ordinary local variables (e.g. `convergenceThreshold`, `sampleCount`)
-  - **Do not** use a leading `k` + `PascalCase` prefix (Chromium/Google style such as `kSkippedNoData`); name global constants in `UPPER_SNAKE_CASE` instead (`SKIPPED_NO_DATA`)
-  - **Enum enumerators** follow the same `camelCase` rule when they are project-defined (e.g. `CombinedPlotResult::skippedNoData`)
-
-### Files
-- **PascalCase**: `RotatedSurfaceCode.hpp`, `MinimumWeightPerfectMatching.cpp`
-- **Consistent**: Match the primary class/function name in the file or describe the purpose of the file (e.g. Utility.hpp)
-
-### Examples
-
-```cpp
-// Classes
-class RotatedSurfaceCode : public EncodingBase { };
-class AmplitudeDamping : public ChannelBase { };
-
-// Functions
-void Setup();
-void EncodeCircuit(
-    const Noise& noise);
-std::vector<double> GetNoiseParameters() const;
-
-// Variables
-std::string circuitIdentifier;
-std::size_t batchSize;
-double convergenceThreshold;
-
-// Constants (module-level globals)
-const std::string DEFAULT_CONFIG_FILE = "Configs/Default.ini";
-const std::size_t MAX_ITERATIONS = 1000;
-
-// Constants (constexpr / file-scope immutable)
-inline constexpr double DOUBLE_CACHE_QUANTUM = 1e-15;
-constexpr std::size_t SHOTS_PER_CASE = 3;
-
-// Files
-RotatedSurfaceCode.hpp
-AmplitudeDamping.hpp
-```
-
-## 📁 File Organization
-
-### Directory Structure
-Follow the established pattern:
-
-```
-src/Simulation/
-├── ComponentType/
-│   ├── ComponentBase.hpp      # Abstract base class
-│   ├── SpecificComponent.hpp  # Concrete implementation
-│   └── AnotherComponent.hpp   # Another implementation
-```
-
-### Include Guards
-Use the pattern: `COMPONENT_NAME_HPP`
-
-```cpp
-#ifndef ROTATED_SURFACE_CODE_HPP
-#define ROTATED_SURFACE_CODE_HPP
-// ... content ...
-#endif // ROTATED_SURFACE_CODE_HPP
-```
-
-### Include Order
-
-Use the repository's `.clang-format` configuration as the authority. Its include groups are:
-
-1. The corresponding header for a source file, when applicable
-2. Project headers written as `<Simulation/...>`
-3. Quoted GoogleTest headers (`"gtest/..."`) in tests
-4. Remaining angle-bracket headers, including third-party and standard-library headers
-5. Remaining quoted local headers
-
-```cpp
-#include <Simulation/Encoding/EncodingBase.hpp>
-
-#include <alglib/interpolation.h>
-#include <Eigen/Dense>
-
-#include <unordered_map>
-#include <filesystem>
 #include <algorithm>
 #include <stdexcept>
-#include <iostream>
-#include <fstream>
-#include <sstream>
-#include <utility>
-#include <memory>
-#include <string>
-#include <vector>
-#include <tuple>
-#include <regex>
-#include <map>
+
+BatchPlanner::BatchPlanner(BatchOrder batchOrder) : order(batchOrder) {
+}
+
+std::vector<std::size_t> BatchPlanner::Plan(std::size_t trials, std::size_t batchCount) const {
+  if (batchCount == 0) {
+    throw std::invalid_argument("BatchPlanner::Plan: batch count is zero");
+  }
+  std::vector<std::size_t> sizes(batchCount, trials / batchCount);
+  for (std::size_t batch = 0; batch < trials % batchCount; ++batch) {
+    ++sizes[batch];
+  }
+  if (sizes.front() > MAX_BATCH_SIZE) {
+    throw std::invalid_argument("BatchPlanner::Plan: a batch exceeds MAX_BATCH_SIZE");
+  }
+  if (order == BatchOrder::SMALLEST_FIRST) {
+    std::reverse(sizes.begin(), sizes.end());
+  }
+  return sizes;
+}
 ```
 
-Use `clang-format` for code formatting and include ordering.
-For documentation-only changes, avoid reformatting unrelated code. The formatter
-preserves explicit parentheses and does not insert braces, so add them as described under
-Braces and Spacing.
+## Runtime output and files
 
-## 🧪 Testing Requirements
+- Errors throw a standard exception whose message names the function and the failed condition; `main` prints it at
+  every logging level.
+- Warnings and notices go to `std::cerr` only inside `if (Verbose())`, and warnings start with `Warning:`. Write from
+  parallel code through `std::osyncstream`.
+- Write every file FaultSim reads back to a temporary file in the same folder and rename it over the target
+  (`WriteFileAtomically` in `Utility/DataIO.hpp`).
+- When such a file fails to load or validate, delete it and everything derived from it, rebuild it, and print a
+  notice only in verbose mode; do not stop the run. Files a user writes, such as initialization (INI) configurations,
+  noise JavaScript Object Notation (JSON) files and circuit files, raise errors instead.
 
-Configure the native project, build the excluded test target explicitly, and run both registered CTest entries:
+```cpp
+ExperimentStats stats;
+try {
+  stats = ReadExperimentStatsFromFile(statsPath);
+} catch (const std::runtime_error&) {
+  stats = RebuildExperimentStatsFromTrialFiles(dataPath, rejectedPath, lengths, tracksAcceptance);
+  if (Verbose()) {
+    std::osyncstream(std::cerr) << "Note: rebuilt unreadable " << statsPath.string() << '\n';
+  }
+}
+WriteExperimentStatsToFile(statsPath, stats);
+```
+
+## Parallel code
+
+- Use standard execution policies. Use `std::execution::par_unseq` when the whole callback is safe unsequenced;
+  private allocations alone do not rule it out. Otherwise use `par` and say why in a comment (a lock, caught
+  exceptions, a shared random generator).
+- Catch exceptions inside the callback and rethrow after the loop; an exception escaping the callback terminates the
+  process. Keep each output slot owned by one iteration, and keep sample order where results depend on it.
+- The `Parallel` setting controls only simulation trials. Do not add worker-count settings or serial switches to other
+  stages; serial reference versions belong in tests.
+- Size explicit worker pools with `UsableCoreCount()` (`Utility/Process.hpp`), not
+  `std::thread::hardware_concurrency()`.
+- Run external programs with `RunShellCommand`, not `std::system`, which can serialize concurrent calls on macOS. Wait
+  for each child and check its status.
+
+## Tests
+
+- Tests use GoogleTest (Google's C++ test framework). Unit tests go in `tests/unit/`, tests across components in
+  `tests/integration/`, and benchmarks in `tests/performance/`; the folder decides the label of the suite's CTest
+  (CMake's test runner) entry.
+- Each suite runs as its own CTest entry in its own working folder, `build/Testing/Suites/<suite>/`, possibly at the
+  same time as other suites, so a suite must not depend on files another suite writes. A suite whose tests are each
+  long can get one entry per test by adding it to `FAULTSIM_PER_TEST_SUITES` in `CMakeLists.txt`.
+- Test files carry the file banner. Every test has a framed `@brief` stating the behavior it checks; fixtures and
+  helpers are documented like other code.
+- Tests write only under `Testing/` in their working folder. Put a test's own files in a subfolder of
+  `GetTestScratchPath()` and read the copied inputs (`tests/unit/data`, `Configs`) from `GetTestFixturesPath()`, the
+  build's `build/Testing/Fixtures/`. FaultSim's output goes to the redirected paths (`GetTestResultsPath()`,
+  `GetTestDataPath()`).
+- Before each test, `test_main.cpp` points `RESOURCES_PATH`, `RESULTS_PATH`, `DATA_PATH`, `LOGGING_PATH` and
+  `NOISE_CONFIG_DIR` back at their `Testing/` folders, sets `LOGGING` to `Logging::INFO`, sets `RESET_CACHE` to
+  false and empties `CLEAR_DATA_TARGETS`. It does not empty those folders.
+- Check results, not only that a cache or fast path was taken: compare with an independent reference, and cover reuse,
+  invalidation and rebuilding after a damaged file.
+
+```cpp
+////////////////////////////////////////////////////////////
+/// @brief A zero batch count is rejected.
+////////////////////////////////////////////////////////////
+TEST(BatchPlanner, RejectsZeroBatches) {
+  const BatchPlanner planner(BatchOrder::SMALLEST_FIRST);
+  EXPECT_THROW(planner.Plan(10, 0), std::invalid_argument);
+}
+```
+
+Build and run the tests as described under Testing in README.md. While developing, run the suites a change can
+affect; run the full suite before a pull request:
 
 ```bash
-cmake -S . -B build -G Ninja
 cmake --build build --target tests
-ctest --test-dir build --output-on-failure
+(cd build && ./FaultSimTests --gtest_filter='BatchPlanner*:Collation*')
+ctest --test-dir build -j 6 --output-on-failure
 ```
 
-The application and tests require no Python, Qiskit, or pybind11. Run the test binary
-directly with `(cd build && ./FaultSimTests)` to retain CTest's working directory.
-
-Native Clifford tests compare signed Pauli-generator images against independent
-retained-layer interpretations. State comparisons from all-zero input alone are
-insufficient. They also check exact small-group coverage and sampling weights,
-declared register width for empty or partially touched bodies, and cache reuse.
-Keep these tests mandatory across runtime environments. Native seeded
-outputs are checked for reproducibility and unitary action. The large-register benchmark reports timing without imposing
-a machine-dependent timing threshold.
-
-For collation optimizations, test numerical results as well as reuse behavior.
-Confidence-bound selection must preserve fitted-sample alignment across fault counts.
-Same-run reuse must still check expected outputs, input metadata, and analysis settings, preserve each
-parent's aggregate, and allow regeneration after a failed attempt. Keep completion
-tracking local to one invocation; changed analysis settings must invalidate its entries.
-Metadata-based input freshness is not a content checksum: tests and documentation
-must not claim detection of same-size edits that preserve timestamps.
-Circuit-rendering tests should compare cached vector-page assembly with direct
-rendering, including page order and dimensions, controls, measurement outcomes,
-wire lifetimes, and both themes. Shared page caches are invocation-local; retain
-the complete TeX source so each diagram can also be compiled independently.
-Saved-record indexes must preserve uniform selection across unequal batch sizes,
-replay seeds and fault configurations. Test concurrent cache publication, source
-append/rewrite invalidation, corrupt sidecars, and propagation of malformed source data.
-Report batch wall time separately from overlapping worker-phase timings.
-The numeric-page compositor reuses TikZ symbol artwork and emits straight vector paths.
-Keep its accepted syntax narrow: unknown commands, coordinate systems, styles, scopes,
-and unsupported anchor routes must fall back to the original page, never be dropped.
-Compare optimized PDFs against standalone TeX, including bounds, text, colors and wires.
-For the required Cairo/Poppler backend, also compare imported glyphs, common-width
-assembly, both backgrounds, and unsupported-page fallbacks. Native composition
-must preserve circuit pages as vector artwork.
-Shared-symbol tests must cover concurrent requests, reordered local symbol identifiers,
-and theme isolation. Fallback-page tests must cover exact reuse, changed content/themes,
-concurrent requests and failed-compilation retries. Share immutable atlas bytes; keep mutable drawing objects private.
-
-When public documentation changes, also verify the documentation target:
+When headers or Markdown files change, build the documentation (`scripts/install-deps.sh --docs` installs its tools;
+rerun `cmake` afterwards) and check that `build/doxygen-warnings.txt` is empty:
 
 ```bash
 cmake --build build --target docs
 ```
 
-Review the output for warnings as well as checking the exit status. The default
-Doxygen configuration uses `EXTRACT_ALL = YES`, which suppresses missing-member
-warnings. For a documentation audit, use a temporary configuration with
-`EXTRACT_ALL = NO`, `EXTRACT_PRIVATE = YES`, `EXTRACT_STATIC = YES`,
-`EXTRACT_ANON_NSPACES = YES`, and `WARN_NO_PARAMDOC = YES` to
-check internal helpers too. Include both `src` and `tests` in that audit's `INPUT`;
-the normal documentation target does not include the test sources. Local function-scope
-records, aliases, and static variables still need source review.
-Treat implementation behavior as authoritative: document assumptions, fallback
-conditions, return-value ordering, and serialization details without adding runtime
-changes merely to make an existing comment true.
+The target reads `src`, `README.md` and `CONTRIBUTING.md` with `EXTRACT_ALL = YES`, which hides missing-documentation
+warnings. For a full check, run Doxygen on a copy of `build/Doxyfile` with `EXTRACT_ALL = NO` and `tests` added to
+`INPUT`.
 
-## 🔄 Pull Request Process
+## Commits and pull requests
 
-### Before Submitting
+- Work on a branch, keep each commit and pull request to one change, and rebase before opening the pull request:
 
-1. **Code Review**: Review your own code for:
-   - Adherence to style guidelines
-   - Complete documentation
-   - Proper error handling
-   - Performance considerations
+  ```bash
+  git remote add upstream <web address of the main FaultSim repository>
+  git checkout -b fix/worker-pool-size
+  git fetch upstream
+  git rebase upstream/main
+  ```
 
-2. **Documentation**: Update relevant documentation
-   - README.md if adding new features
-   - Code comments for new interfaces
-   - Configuration examples if needed
+- Commit messages are `type(scope): subject`, followed by one short paragraph or a few `- ` bullets:
 
-### Pull Request (PR) Template
+  ```text
+  fix(parallel): size worker pools from the cores the process may use
 
-```markdown
-## Description
-Brief description of the changes and their purpose.
+  - add UsableCoreCount, which follows a job's core set and processor quota
+  - use it for trial, localization and renderer workers
+  ```
 
-## Type of Change
-- [ ] Bug fix (non-breaking change which fixes an issue)
-- [ ] New feature (non-breaking change which adds functionality)
-- [ ] Breaking change (fix or feature that would cause existing functionality to not work as expected)
-- [ ] Documentation update
+- A maintainer reviews and approves every pull request. Describe it with this template:
 
-## Testing
-- [ ] Relevant targeted tests completed
-- [ ] Full CTest suite completed
+  ```markdown
+  ## Summary
+  What changed and why.
 
-## Documentation
-- [ ] Code documentation updated
-- [ ] README updated (if applicable)
-- [ ] Configuration examples updated (if applicable)
+  ## Tests
+  - [ ] Suites the change affects pass
+  - [ ] `ctest --test-dir build -j 6 --output-on-failure` passes
+  - [ ] `docs` builds with an empty `build/doxygen-warnings.txt` (when headers or Markdown changed)
 
-## Checklist
-- [ ] Code follows the established style guidelines
-- [ ] All public interfaces are documented
-- [ ] Error handling is implemented where appropriate
-- [ ] Performance considerations have been addressed
-- [ ] No compiler warnings
-- [ ] No memory leaks (checked with valgrind/sanitizers)
+  ## Checklist
+  - [ ] Follows this guide
+  - [ ] No compiler warnings
+  - [ ] README.md and `Configs/` updated where they describe changed behavior
 
-## Related Issues
-Closes #(issue number)
-```
+  Closes #(issue number)
+  ```
 
-### Review Process
-
-1. **Manual Review**: At least one maintainer reviews:
-   - Code quality and style
-   - Documentation completeness
-   - Architectural consistency
-   - Performance implications
-
-2. **Approval**: PR requires approval from at least one maintainer
-
-## 🚀 Development Workflow
-
-### Setting Up Development Environment
-
-1. **Fork the repository**
-2. **Clone your fork**
-   ```bash
-   git clone https://github.com/your-username/FaultSim.git
-   cd FaultSim
-   ```
-
-3. **Install the dependencies and build** (see Installation in `README.md`)
-   ```bash
-   scripts/install-deps.sh
-   cmake -S . -B build -G Ninja
-   cmake --build build
-   ```
-
-4. **Create a feature branch**
-   ```bash
-   git checkout -b feature/your-feature-name
-   ```
-
-### Development Guidelines
-
-1. **Small, Focused Changes**: Keep commits and PRs focused on a single feature or fix
-
-2. **Regular Commits**: Commit frequently with descriptive messages
-   ```bash
-   git commit -m "Add RotatedSurfaceCode encoding implementation
-
-   - Implements logical-to-physical qubit mapping
-   - Adds syndrome extraction circuits
-   - Includes error handling for documented failure modes
-   - Updates documentation with usage examples"
-   ```
-
-3. **Rebase Before PR**: Keep your branch up to date
-   ```bash
-   git fetch origin
-   git rebase origin/main
-   ```
-
-4. **Test Locally**: Always test your changes before submitting
-
-### Code Review Checklist
-
-Before submitting for review, ensure:
-
-- [ ] Code compiles without warnings
-- [ ] Documentation is complete and accurate
-- [ ] Error handling is appropriate
-- [ ] Performance is acceptable
-- [ ] Code follows established patterns
-- [ ] No hardcoded values or magic numbers
-- [ ] No memory leaks or resource leaks
-
-## 🤝 Getting Help
-
-If you have questions about contributing:
-
-1. **Check existing documentation**: README.md, code comments, and this file
-2. **Contact maintainers**: Email [mbmyersii@u.nus.edu](mailto:mbmyersii@u.nus.edu)
-
----
-
-Thank you for contributing to FaultSim! Your contributions help advance quantum computing research and improve the framework.
+Questions: Mark Myers II, [markbmyersii@nus.edu.sg](mailto:markbmyersii@nus.edu.sg).

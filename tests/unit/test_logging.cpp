@@ -1,6 +1,6 @@
 ////////////////////////////////////////////////////////////
 /// @file test_logging.cpp
-/// @brief Tests for logging levels, file output, and global logging configuration
+/// @brief Tests for logging levels and global logging configuration
 ///
 /// Uses isolated temporary directories and restores prior `LOGGING` / `LOGGING_PATH` state
 /// so tests do not leak configuration into other translation units.
@@ -12,12 +12,11 @@
 #include <Simulation/Logging/Logging.hpp>
 
 #include <filesystem>
-#include <fstream>
 #include <gtest/gtest.h>
-#include <iostream>
-#include <sstream>
+#include <test_paths.hpp>
 
 ////////////////////////////////////////////////////////////
+/// @class LoggingTest
 /// @brief Test fixture for Logging tests
 ///
 /// Backs up global logging state and redirects file output into a temporary directory.
@@ -25,20 +24,20 @@
 class LoggingTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Initialize the per-test fixtures and test environment.
+    /// @brief Initializes the per-test fixtures and test environment.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
       originalLogging = LOGGING;
       originalLoggingPath = LOGGING_PATH;
 
-      testLoggingPath = std::filesystem::temp_directory_path() / "test_logging";
+      testLoggingPath = GetTestScratchPath() / "test_logging";
       LOGGING_PATH = testLoggingPath;
 
       std::filesystem::create_directories(testLoggingPath);
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Release per-test fixtures and restore the saved test environment.
+    /// @brief Releases per-test fixtures and restores the saved test environment.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
       LOGGING = originalLogging;
@@ -94,22 +93,4 @@ TEST_F(LoggingTest, LoggingLevelTransitions) {
   LOGGING = Logging::NONE;
   EXPECT_TRUE(Quiet());
   EXPECT_FALSE(Verbose());
-}
-
-////////////////////////////////////////////////////////////
-/// @brief The configured logging directory can hold a nonempty output file.
-////////////////////////////////////////////////////////////
-TEST_F(LoggingTest, ConfiguredLoggingDirectoryAcceptsFileWrites) {
-  EXPECT_TRUE(LOGGING_PATH.is_absolute() || LOGGING_PATH.is_relative());
-
-  std::filesystem::path testFile = LOGGING_PATH / "test_file.txt";
-  std::ofstream file(testFile);
-  EXPECT_TRUE(file.is_open());
-  file << "Test logging content" << std::endl;
-  file.close();
-
-  EXPECT_TRUE(std::filesystem::exists(testFile));
-  EXPECT_GT(std::filesystem::file_size(testFile), 0);
-
-  std::filesystem::remove(testFile);
 }

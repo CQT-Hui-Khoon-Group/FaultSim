@@ -2,8 +2,8 @@
 /// @file test_encoding_bell_observable.cpp
 /// @brief Bell preparation, fidelity and correlation execution across encodings and backends.
 ///
-/// Covers BellPair readouts, SPAM layouts, injected Paulis and depolarizing noise,
-/// plus direct signed-ZZ encoding fixtures for None and CliNR.
+/// Covers BellPair readouts, state preparation and measurement (SPAM) layouts, injected Paulis and depolarizing noise,
+/// plus direct signed-ZZ encoding fixtures for None and Clifford Noise Reduction (CliNR).
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -23,6 +23,16 @@
 #include <test_paths.hpp>
 #include <tuple>
 #include <vector>
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Binomial standard deviations allowed between a sampled mean and its density-matrix reference.
+////////////////////////////////////////////////////////////
+constexpr double BINOMIAL_STANDARD_DEVIATIONS = 6.0;
 
 ////////////////////////////////////////////////////////////
 /// @brief All Bell targets/readouts return one at zero noise on each selectable simulator.
@@ -48,7 +58,8 @@ TEST(BellPairIntegration, IdealTargetsAcrossDirectBackends) {
         circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
         for (int shot = 0; shot < 4; ++shot) {
           const auto result = circuit().Run(backend);
-          EXPECT_NEAR(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0).trialExpectation, 1, 1e-12);
+          EXPECT_NEAR(
+              result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0).trialExpectation, 1, ROUNDING_TOLERANCE);
         }
       }
     }
@@ -58,8 +69,8 @@ TEST(BellPairIntegration, IdealTargetsAcrossDirectBackends) {
 ////////////////////////////////////////////////////////////
 /// @brief Encoded fidelity and YY readout preserve all four signed Bell inputs.
 ///
-/// Checks Native on CliNR, Steane and FourTwoTwo, and MWPM on surface d=3 at zero noise.
-/// Empty-fault Phi+/Psi- MWPM traces test context handling; correction performance is untested.
+/// Checks Native on CliNR, Steane and FourTwoTwo, and minimum-weight perfect matching (MWPM) on surface d=3 at
+/// zero noise. Empty-fault Phi+/Psi- MWPM traces test context handling; correction performance is untested.
 ////////////////////////////////////////////////////////////
 TEST(BellPairIntegration, EncodedSignedTargetsAndSurfaceMwpm) {
   for (const std::string encoding : {"CliNR(2|1)", "SteaneCode(1|3)", "FourTwoTwoCode(1)", "RotatedSurfaceCode(3)"}) {
@@ -81,7 +92,7 @@ TEST(BellPairIntegration, EncodedSignedTargetsAndSurfaceMwpm) {
         circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
         for (int shot = 0; shot < 4; ++shot) {
           const auto result = circuit().Run("StabilizerState");
-          EXPECT_NEAR(result.acceptedTrials.at(decoder).at(id).at(0).trialExpectation, 1, 1e-12);
+          EXPECT_NEAR(result.acceptedTrials.at(decoder).at(id).at(0).trialExpectation, 1, ROUNDING_TOLERANCE);
         }
       }
     }
@@ -187,16 +198,24 @@ TEST(BellPairIntegration, ExplicitPreparationAndAnalysisAcrossBackends) {
       for (const std::string suffix : {"", "|YY"}) {
         const auto id = "BellPair(" + target + suffix + ")";
         SCOPED_TRACE(id + " " + encoding + " " + backend);
-        // Surface preparation/readout is checked through the internal uncorrected
-        // baseline; this zero-fault test does not require decoder calibration.
-        const std::vector<std::string> decoders =
-            (encoding.starts_with("RotatedSurfaceCode") ? std::vector<std::string>{}
-                                                        : std::vector<std::string>{NATIVE_DECODER_IDENTIFIER});
-        Circuit circuit(id, noiseId, {0, 0, 1}, "ChannelInfidelity(WRST)", encoding, decoders, backend, false);
+        // Surface runs decode with MWPM; defect-free shots need no decoder calibration, so the
+        // circuit is built without a decoder and run with an uninitialized one.
+        const bool surface = encoding.starts_with("RotatedSurfaceCode");
+        const std::string decoderName = (surface ? "MWPM" : NATIVE_DECODER_IDENTIFIER);
+        Circuit circuit(
+            id,
+            noiseId,
+            {0, 0, 1},
+            "ChannelInfidelity(WRST)",
+            encoding,
+            (surface ? std::vector<std::string>{} : std::vector<std::string>{decoderName}),
+            backend,
+            false);
         circuit().noise.localization().UpdateNoiseParameter(0, 0);
         circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
-        const auto result = circuit().Run(backend);
-        EXPECT_NEAR(result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0).trialExpectation, 1, 1e-12);
+        Decoding decoding({decoderName});
+        const auto result = circuit().encoding().Run(circuit().noise, decoding, backend);
+        EXPECT_NEAR(result.acceptedTrials.at(decoderName).at(id).at(0).trialExpectation, 1, ROUNDING_TOLERANCE);
       }
     }
   }
@@ -249,22 +268,35 @@ TEST(BellPairIntegration, DepolarizingFidelityMatchesDensityReference) {
         circuit().noise.localization().UpdateNoiseParameter(strength, 0);
         const auto distribution = circuit().noise.localization().CalculateFaultDistribution(circuit().noise, strength);
         circuit().noise.localization().ConstructNoiseMap(circuit().encoding, circuit().noise);
-        std::vector<double> probabilities;
+        double totalProbability = 0.0;
         for (const auto& [k, probability] : distribution) {
-          probabilities.push_back(probability);
+          totalProbability += probability;
         }
-        std::discrete_distribution<std::size_t> sample(probabilities.begin(), probabilities.end());
         std::mt19937_64 rng(731);
+        const auto DrawFaultCount = [&]() {
+          const double target = DrawUnitInterval(rng) * totalProbability;
+          double cumulative = 0.0;
+          for (const auto& [k, probability] : distribution) {
+            cumulative += probability;
+            if (target < cumulative) {
+              return k;
+            }
+          }
+          return distribution.back().first;
+        };
         double sum = 0;
         for (std::size_t shot = 0; shot < shots; ++shot) {
-          const auto k = ((backend == "StabilizerState") ? distribution.at(sample(rng)).first : 0);
+          const auto k = ((backend == "StabilizerState") ? DrawFaultCount() : 0);
           circuit().noise.localization().UpdateNoiseParameter(strength, k);
           const auto result = circuit().Run(backend);
           const auto& trial = result.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at(id).at(0);
           EXPECT_DOUBLE_EQ(trial.trialWeight, 1.0);
           sum += trial.trialExpectation;
         }
-        EXPECT_NEAR(sum / shots, reference, 6 * std::sqrt(reference * (1 - reference) / shots) + 1.0 / shots);
+        EXPECT_NEAR(
+            sum / shots,
+            reference,
+            BINOMIAL_STANDARD_DEVIATIONS * std::sqrt(reference * (1 - reference) / shots) + 1.0 / shots);
       }
     }
   }
@@ -276,7 +308,7 @@ TEST(BellPairIntegration, DepolarizingFidelityMatchesDensityReference) {
 constexpr const char* BELL_PLUS_ZZ_CIRCUIT_ID = "BellPhiPlus_PlusZZ";
 
 ////////////////////////////////////////////////////////////
-/// @brief Build H on qubit {0} followed by CNOT from {0} to {1}.
+/// @brief Builds H on qubit {0} followed by CNOT from {0} to {1}.
 ///
 /// @return Bell-preparation circuit body.
 ////////////////////////////////////////////////////////////
@@ -288,7 +320,7 @@ static CircuitLayout TestEncodingBellObservableBuildLogicalBellPrepBody() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build positive ZZ on the two logical qubits.
+/// @brief Builds positive ZZ on the two logical qubits.
 ///
 /// @return Pauli operator with a positive global sign.
 ////////////////////////////////////////////////////////////
@@ -297,7 +329,7 @@ static PauliOperator TestEncodingBellObservableMakeObservablePlusZZ() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build negative ZZ on the two logical qubits.
+/// @brief Builds negative ZZ on the two logical qubits.
 ///
 /// @return Pauli operator with a negative global sign.
 ////////////////////////////////////////////////////////////
@@ -306,42 +338,25 @@ static PauliOperator TestEncodingBellObservableMakeObservableMinusZZ() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build the two logical coordinates {0} and {1}.
-///
-/// @return Two-coordinate register.
-////////////////////////////////////////////////////////////
-static std::vector<QubitCoordinates> TestEncodingBellObservableMakeTwoLogicalQubits() {
-  return {{{0}}, {{1}}};
-}
-
-////////////////////////////////////////////////////////////
-/// @brief Populate circuit, initialization/observable, register, and count maps for the Bell fixture.
+/// @brief Populates the circuit and initialization/observable maps for the Bell +ZZ fixture.
 ///
 /// @param circuitLayouts Circuit identifiers mapped to their instruction layouts.
 /// @param initObs Preparation maps mapped to observable/circuit pairs.
-/// @param logicalQubits Logical register coordinates keyed by circuit identifier.
-/// @param circuitInfo Circuit identifiers mapped to declared logical-qubit counts.
 /// @param body Logical circuit body.
 ////////////////////////////////////////////////////////////
 static void TestEncodingBellObservableBuildBellPlusZZInitializeInputs(
     std::unordered_map<std::string, CircuitLayout>& circuitLayouts,
     CircuitConfigurationMap& initObs,
-    std::unordered_map<std::string, std::vector<QubitCoordinates>>& logicalQubits,
-    std::unordered_map<std::string, int>& circuitInfo,
     const CircuitLayout& body) {
   circuitLayouts.clear();
   initObs.clear();
-  logicalQubits.clear();
-  circuitInfo.clear();
 
   circuitLayouts[BELL_PLUS_ZZ_CIRCUIT_ID] = body;
   initObs[PauliEigenstate{}] = {{TestEncodingBellObservableMakeObservablePlusZZ(), BELL_PLUS_ZZ_CIRCUIT_ID}};
-  logicalQubits[BELL_PLUS_ZZ_CIRCUIT_ID] = TestEncodingBellObservableMakeTwoLogicalQubits();
-  circuitInfo[BELL_PLUS_ZZ_CIRCUIT_ID] = 2;
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Construct the fixture's depolarizing noise with a zero physical parameter and zero faults.
+/// @brief Constructs the fixture's depolarizing noise with a zero physical parameter and zero faults.
 ///
 /// @return Zero-strength noise object.
 ////////////////////////////////////////////////////////////
@@ -353,13 +368,14 @@ static Noise TestEncodingBellObservableMakeNoiselessDepolarizing() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Run one accepted native-decoder trial and require its circuit entry to exist.
+/// @brief Runs one accepted native-decoder trial and requires its circuit entry to exist.
 ///
 /// @param enc Encoding wrapper used by the fixture.
 /// @param noise Noise object used by the fixture.
 /// @param circuitConfig Circuit configuration identifier.
 /// @param simulatorIdentifier Simulator backend identifier.
 /// @return Accepted trial's signed-observable +1 outcome probability.
+/// @throws std::runtime_error If the run has no native-decoder result or no result for @p circuitConfig.
 ////////////////////////////////////////////////////////////
 static double TestEncodingBellObservableRunSingleShot(
     Encoding& enc,
@@ -379,33 +395,27 @@ static double TestEncodingBellObservableRunSingleShot(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Remove the encoding/circuit fixture path beneath the encoding resource directory.
+/// @brief Deletes all persisted CliNR stabilizer sets for one circuit name beneath GetEncodingsPath().
 ///
-/// @param encodingScheme Encoding identifier.
-/// @param circuitConfigName Circuit configuration identifier used in the resource path.
+/// @param circuitConfigName Circuit configuration identifier used in the CliNR cache path.
 ////////////////////////////////////////////////////////////
-static void TestEncodingBellObservableRemoveCliNRStabilizerCache(
-    const std::string& encodingScheme,
-    const std::string& circuitConfigName) {
-  const std::filesystem::path path =
-      GetEncodingsPath() / FilesystemPathSanitizer(encodingScheme) / FilesystemPathSanitizer(circuitConfigName);
+static void TestEncodingBellObservableRemoveCliNRStabilizerCache(const std::string& circuitConfigName) {
+  const std::filesystem::path path = GetEncodingsPath() / "CliNR" / SanitizeFilenameToken(circuitConfigName);
   std::error_code ec;
   (void)std::filesystem::remove_all(path, ec);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify unit probability for the +ZZ projector on a noiseless Bell state.
+/// @brief Verifies unit probability for the +ZZ projector on a noiseless Bell state.
 ////////////////////////////////////////////////////////////
-TEST(NoneEncodingBellObservable, PhiPlus_PlusZZ_NoiselessExpectationOne) {
+TEST(NoneEncodingBellObservable, PhiPlusPositiveZZNoiselessExpectationOne) {
   Noise noise = TestEncodingBellObservableMakeNoiselessDepolarizing();
   Encoding enc("None");
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   CircuitConfigurationMap initObs;
-  std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
-  std::unordered_map<std::string, int> circuitInfo;
   TestEncodingBellObservableBuildBellPlusZZInitializeInputs(
-      circuitLayouts, initObs, logicalQubits, circuitInfo, TestEncodingBellObservableBuildLogicalBellPrepBody());
+      circuitLayouts, initObs, TestEncodingBellObservableBuildLogicalBellPrepBody());
 
   enc().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(enc, noise);
@@ -419,21 +429,17 @@ TEST(NoneEncodingBellObservable, PhiPlus_PlusZZ_NoiselessExpectationOne) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify zero probability for the -ZZ projector on a noiseless Bell state.
+/// @brief Verifies zero probability for the -ZZ projector on a noiseless Bell state.
 ////////////////////////////////////////////////////////////
-TEST(NoneEncodingBellObservable, PhiPlus_MinusZZ_NoiselessExpectationZero) {
+TEST(NoneEncodingBellObservable, PhiPlusNegativeZZNoiselessExpectationZero) {
   Noise noise = TestEncodingBellObservableMakeNoiselessDepolarizing();
   Encoding enc("None");
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   CircuitConfigurationMap initObs;
-  std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
-  std::unordered_map<std::string, int> circuitInfo;
 
   circuitLayouts[BELL_PLUS_ZZ_CIRCUIT_ID] = TestEncodingBellObservableBuildLogicalBellPrepBody();
   initObs[PauliEigenstate{}] = {{TestEncodingBellObservableMakeObservableMinusZZ(), BELL_PLUS_ZZ_CIRCUIT_ID}};
-  logicalQubits[BELL_PLUS_ZZ_CIRCUIT_ID] = TestEncodingBellObservableMakeTwoLogicalQubits();
-  circuitInfo[BELL_PLUS_ZZ_CIRCUIT_ID] = 2;
 
   enc().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(enc, noise);
@@ -452,22 +458,20 @@ TEST(NoneEncodingBellObservable, PhiPlus_MinusZZ_NoiselessExpectationZero) {
 class CliNREncodingBellObservableTest : public ::testing::TestWithParam<std::string> {};
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify CliNR preserves the noiseless Bell state's +ZZ probability.
+/// @brief Verifies CliNR preserves the noiseless Bell state's +ZZ probability.
 ////////////////////////////////////////////////////////////
-TEST_P(CliNREncodingBellObservableTest, PhiPlus_PlusZZ_NoiselessExpectationOne) {
+TEST_P(CliNREncodingBellObservableTest, PhiPlusPositiveZZNoiselessExpectationOne) {
   const std::string& encodingScheme = GetParam();
   SCOPED_TRACE("encodingScheme=" + encodingScheme);
-  TestEncodingBellObservableRemoveCliNRStabilizerCache(encodingScheme, BELL_PLUS_ZZ_CIRCUIT_ID);
+  TestEncodingBellObservableRemoveCliNRStabilizerCache(BELL_PLUS_ZZ_CIRCUIT_ID);
 
   Noise noise = TestEncodingBellObservableMakeNoiselessDepolarizing();
   Encoding enc(encodingScheme);
 
   std::unordered_map<std::string, CircuitLayout> circuitLayouts;
   CircuitConfigurationMap initObs;
-  std::unordered_map<std::string, std::vector<QubitCoordinates>> logicalQubits;
-  std::unordered_map<std::string, int> circuitInfo;
   TestEncodingBellObservableBuildBellPlusZZInitializeInputs(
-      circuitLayouts, initObs, logicalQubits, circuitInfo, TestEncodingBellObservableBuildLogicalBellPrepBody());
+      circuitLayouts, initObs, TestEncodingBellObservableBuildLogicalBellPrepBody());
 
   enc().Initialize(circuitLayouts, initObs, noise, false, false);
   noise.localization().Initialize(enc, noise);
@@ -481,7 +485,7 @@ TEST_P(CliNREncodingBellObservableTest, PhiPlus_PlusZZ_NoiselessExpectationOne) 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Register the CliNR identifiers used by the Bell-observable tests.
+/// @brief Registers the CliNR identifiers used by the Bell-observable tests.
 ////////////////////////////////////////////////////////////
 INSTANTIATE_TEST_SUITE_P(
     SubcircuitCount,

@@ -3,7 +3,7 @@
 /// @brief Unit tests for RotatedSurfaceCode geometry, encoding, and decoding.
 ///
 /// Validates rotated patch geometry, syndrome scheduling, logical readout and
-/// MWPM integration. Fault-outcome and cache regressions check detector labels
+/// minimum-weight perfect matching (MWPM) integration. Fault-outcome and cache tests check detector labels
 /// and correction behavior for supported memory experiments.
 ///
 /// Author: Mark Myers II with the aid of Codex
@@ -11,7 +11,6 @@
 ////////////////////////////////////////////////////////////
 
 #include <Simulation/Circuit/Memory.hpp>
-#include <Simulation/Configurator/Configurator.hpp>
 #include <Simulation/Decoding/Decoding.hpp>
 #include <Simulation/Encoding/Encoding.hpp>
 #include <Simulation/Encoding/ErrorCorrectionCodeBase.hpp>
@@ -44,6 +43,31 @@
 #include <unordered_set>
 
 ////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values that differ from their expected value only by double-precision rounding.
+////////////////////////////////////////////////////////////
+constexpr double ROUNDING_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute tolerance for values whose computation accumulates rounding over many floating-point operations.
+////////////////////////////////////////////////////////////
+constexpr double ACCUMULATED_ROUNDING_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Squared-area Gram determinant at or below which a wall triangle counts as degenerate and is skipped.
+////////////////////////////////////////////////////////////
+constexpr double DEGENERATE_TRIANGLE_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Slack on the barycentric coordinates of a cap corner inside a wall triangle.
+////////////////////////////////////////////////////////////
+constexpr double BARYCENTRIC_TOLERANCE = 1e-10;
+
+////////////////////////////////////////////////////////////
+/// @brief Largest squared distance between a cap corner and a wall triangle's plane counted as lying on the wall.
+////////////////////////////////////////////////////////////
+constexpr double PLANE_RESIDUAL_SQUARED_TOLERANCE = 1e-18;
+
+////////////////////////////////////////////////////////////
 /// @brief Y-boundary construction rejects unsupported or unrepresentable patch sizes.
 ////////////////////////////////////////////////////////////
 TEST(RotatedSurfaceSurgery, YTransitionValidatesDistance) {
@@ -65,7 +89,7 @@ TEST(RotatedSurfaceSpacetime, IdealMemoryBoundaries) {
       const PauliEigenstate initial{{{0}, {axis, positive}}};
       const PauliOperator observable{false, {{{0}, axis}}};
       Noise noise("Depolarizing[CircuitLevel(0)]", {.001, .001, 1});
-      Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+      Encoding encoding("RotatedSurfaceCode(3)");
       encoding().Initialize(
           {{"arbitrary-name", {{{"I", {{0}}}}}}},
           {{initial, {{observable, "arbitrary-name"}}}},
@@ -142,7 +166,7 @@ TEST(RotatedSurfaceSpacetime, HadamardHasFourContinuousCornerPaths) {
   for (const int distance : {3, 5, 7}) {
     SCOPED_TRACE(distance);
     Noise noise("Depolarizing[CircuitLevel(0)]", {.001, .001, 1});
-    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")");
     const PauliEigenstate initial{{{0}, {'Z', true}}};
     const PauliOperator observable{false, {{{0}, 'X'}}};
     encoding().Initialize(
@@ -206,7 +230,7 @@ TEST(RotatedSurfaceSpacetime, NoisyMemoryBoundaries) {
     const PauliOperator observable{false, {{{0}, axis}}};
     const CircuitLayout body{{{std::string("R") + axis, {{0}}}}, {{"I", {{0}}}}, {{std::string("M") + axis, {{0}}}}};
     Noise noise("Depolarizing[CircuitLevel(0)]", {.001, .001, 1});
-    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(3)");
     encoding().Initialize(
         {{"memory", body}}, {{initial, {{observable, "memory"}}}}, noise, true, true, "StabilizerState");
     noise.localization().Initialize(encoding, noise);
@@ -236,7 +260,7 @@ TEST(RotatedSurfaceSpacetime, YReadoutTopologyClosesWithoutBranchesOrCapHoles) {
     for (const bool noisy : {false, true}) {
       SCOPED_TRACE(std::to_string(distance) + (noisy ? " noisy Y" : " S"));
       Noise noise("Depolarizing[CircuitLevel(0)]", {.001, .001, 1});
-      Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
+      Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")");
       const PauliEigenstate initial{{{0}, {noisy ? 'Y' : 'X', true}}};
       const PauliOperator observable{false, {{{0}, 'Y'}}};
       const CircuitLayout circuit =
@@ -285,7 +309,7 @@ TEST(RotatedSurfaceSpacetime, PartialAndJointObservation) {
   for (const PauliOperator& observable :
        std::vector<PauliOperator>{{false, {{{0}, 'X'}}}, {true, {{{0}, 'X'}, {{1}, 'X'}}}, {false, {}}}) {
     Noise noise("Depolarizing[CodeCapacity]", {0, 0, 1});
-    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(3)");
     encoding().Initialize(
         {{"Bell", body}}, {{initial, {{observable, "Bell"}}}}, noise, false, false, "StabilizerState");
     noise.localization().Initialize(encoding, noise);
@@ -456,8 +480,7 @@ TEST(RotatedSurfaceSpacetime, PrefixReadoutClosesVolume) {
     if (!cap.temporal || cap.vertices.size() != 4 || cap.vertices.front()[2] == 0) {
       continue;
     }
-    // Every cap corner must meet a spatial wall at that exact cycle. This
-    // catches the floating top faces visible in a rotated native model.
+    // Every cap corner must meet a spatial wall at that exact cycle, so no cap floats above the volume.
     for (const auto& corner : cap.vertices) {
       EXPECT_TRUE(
           std::any_of(
@@ -476,10 +499,10 @@ TEST(RotatedSurfaceSpacetime, PrefixReadoutClosesVolume) {
                     v[j] = wall.vertices[k + 1][j] - wall.vertices[0][j];
                     w[j] = corner[j] - wall.vertices[0][j];
                   }
-                  const auto dot = [](const auto& a, const auto& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
-                  const double uu = dot(u, u), uv = dot(u, v), vv = dot(v, v), uw = dot(u, w), vw = dot(v, w);
+                  const auto Dot = [](const auto& a, const auto& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+                  const double uu = Dot(u, u), uv = Dot(u, v), vv = Dot(v, v), uw = Dot(u, w), vw = Dot(v, w);
                   const double denominator = uu * vv - uv * uv;
-                  if (denominator <= 1e-12) {
+                  if (denominator <= DEGENERATE_TRIANGLE_TOLERANCE) {
                     continue;
                   }
                   const double a = (vv * uw - uv * vw) / denominator;
@@ -488,7 +511,8 @@ TEST(RotatedSurfaceSpacetime, PrefixReadoutClosesVolume) {
                   for (std::size_t j = 0; j < 3; ++j) {
                     residual += std::pow(w[j] - a * u[j] - b * v[j], 2);
                   }
-                  if (a >= -1e-10 && b >= -1e-10 && a + b <= 1 + 1e-10 && residual < 1e-18) {
+                  if (a >= -BARYCENTRIC_TOLERANCE && b >= -BARYCENTRIC_TOLERANCE &&
+                      a + b <= 1 + BARYCENTRIC_TOLERANCE && residual < PLANE_RESIDUAL_SQUARED_TOLERANCE) {
                     return true;
                   }
                 }
@@ -503,8 +527,7 @@ TEST(RotatedSurfaceSpacetime, PrefixReadoutClosesVolume) {
 /// @brief Hadamard deformation retains local physical motion and restores the input data footprint.
 ///
 /// Every two-qubit operation is a nearest-neighbor CNOT and each physical layer
-/// uses a site at most once. Boundary holds retain distance rounds; no routing
-/// permutation or measurement postselection substitutes for the return swaps.
+/// uses a site at most once. Boundary holds retain distance rounds.
 ////////////////////////////////////////////////////////////
 TEST(RotatedSurfaceSurgery, HadamardStagesPreserveLocalGeometry) {
   EXPECT_THROW(RotatedSurfaceCode::BuildHadamardSurgery(1), std::invalid_argument);
@@ -561,13 +584,13 @@ TEST(RotatedSurfaceSurgery, HadamardStagesPreserveLocalGeometry) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Compiled H/S/Bell use only their live data and primitive workspace.
+/// @brief Compiled H, S, Bell and S-CX-St circuits use only their live data and primitive workspace.
 ///
-/// Prevents eager resource patches, CNOT-based phase injection and avoidable
-/// Bell routing from returning. Complete emitted layers must remain conflict-free
-/// on a degree-four nearest-neighbor grid, including concurrent idle checks.
+/// No stage is a resource patch, only two-block circuits prepare a CNOT X ancilla, and one-block
+/// circuits add no serial idle cycles. Every emitted layer is conflict-free on a degree-four
+/// nearest-neighbor grid, including concurrent idle checks.
 ////////////////////////////////////////////////////////////
-TEST(RotatedSurfaceSurgery, CompactCompilerRetainsOnlyRequiredWorkspace) {
+TEST(RotatedSurfaceSurgery, CliffordSurgeryUsesOnlyLiveDataAndPrimitiveWorkspace) {
   EXPECT_THROW(RotatedSurfaceCode::BuildPhaseSurgery(2), std::invalid_argument);
   EXPECT_THROW(RotatedSurfaceCode::BuildPhaseSurgery(16385), std::overflow_error);
   for (const std::size_t d : {3, 5, 7}) {
@@ -631,8 +654,8 @@ TEST(RotatedSurfaceSurgery, CompactCompilerRetainsOnlyRequiredWorkspace) {
 ////////////////////////////////////////////////////////////
 /// @brief H, S and CNOT surgery implement every logical generator with signed byproducts.
 ///
-/// Checks the entire physical schedule on arbitrary input states using Stim's
-/// exact unsigned flow verification, then checks the resolved sign with 256 fixed-
+/// Checks the entire physical schedule on arbitrary input states using the exact unsigned flow verification of
+/// Stim, a stabilizer-circuit simulator, then checks the resolved sign with 256 fixed-
 /// seed trials. Geometry tests and independent circuit-noise distance diagnostics
 /// cover locality and protection separately from this logical-action contract.
 ////////////////////////////////////////////////////////////
@@ -744,13 +767,13 @@ TEST(RotatedSurfaceSurgery, CliffordStagesPreserveSignedLogicalAction) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Native surgery detectors retain deterministic signs across random merge outcomes.
+/// @brief Lattice-surgery detectors retain deterministic signs across random merge outcomes.
 ///
 /// Ideal input checks are prepared independently from the physical schedule.
 /// Exact unsigned flows and fixed-seed signed checks cover every emitted detector
 /// and open terminal reference for H, S, CNOT and direct Y preparation, including products of checks
 /// that survive a boundary change only jointly. Independent circuit-noise graphs
-/// must retain distance three for both logical generators. All individual error
+/// must retain distance three for every logical generator. All individual error
 /// signatures, including non-graphlike ones, must also exclude one- and two-fault
 /// logical paths. Artificial components from matching-graph decomposition are
 /// not physical fault mechanisms and must not be used for this distance test.
@@ -789,7 +812,7 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
         }
       }
     }
-    auto convert = [&](const PauliOperator& pauli) {
+    auto Convert = [&](const PauliOperator& pauli) {
       stim::PauliString<width> value(indices.size());
       value.sign = pauli.first;
       for (const auto& [site, axis] : pauli.second) {
@@ -800,7 +823,7 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
     };
     std::vector<stim::PauliString<width>> checks;
     for (const auto& pauli : initial) {
-      checks.push_back(convert(pauli));
+      checks.push_back(Convert(pauli));
     }
     std::ostringstream text;
     text << "R";
@@ -826,20 +849,20 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
       }
     }
     std::vector<stim::Flow<width>> flows;
-    auto append = [&](const PauliOperator& output, const RotatedMeasurementParity& parity) {
+    auto Append = [&](const PauliOperator& output, const RotatedMeasurementParity& parity) {
       stim::PauliString<width> input(indices.size());
       input.sign = parity.negative;
       std::vector<std::int32_t> measured;
       for (const auto& record : parity.measurements) {
         measured.push_back(records.at(record));
       }
-      flows.push_back({input, convert(output), measured, {}});
+      flows.push_back({input, Convert(output), measured, {}});
     };
     for (const auto& detector : model.detectors) {
-      append({false, {}}, detector);
+      Append({false, {}}, detector);
     }
     for (const auto& [pauli, parity] : model.outputChecks) {
-      append(pauli, parity);
+      Append(pauli, parity);
     }
     const stim::Circuit circuit(text.str());
     EXPECT_EQ(
@@ -896,7 +919,7 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
       const auto logical = RotatedSurfaceCode::GetSurgeryMeasurementParity(physical, input, output);
       auto preparedChecks = checks;
       if (!input.second.empty()) {
-        preparedChecks.push_back(convert(input));
+        preparedChecks.push_back(Convert(input));
       }
       std::ostringstream noisy;
       if (!preparedChecks.empty()) {
@@ -911,7 +934,7 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
         }
         for (const auto& [name, targets] : layer) {
           const auto noiseName = (TWO_QUBIT_OPERATIONS.contains(name) ? "DEPOLARIZE2(0.001)" : "DEPOLARIZE1(0.001)");
-          const auto emit = [&](const std::string& gate) {
+          const auto Emit = [&](const std::string& gate) {
             noisy << gate;
             for (const auto& site : targets) {
               noisy << ' ' << indices.at(site);
@@ -919,11 +942,11 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
             noisy << '\n';
           };
           if (name[0] == 'M') {
-            emit(noiseName);
+            Emit(noiseName);
           }
-          emit((name == "CNOT") ? "CX" : (name == "SqrtXt") ? "SQRT_X_DAG" : (name == "SqrtX") ? "SQRT_X" : name);
+          Emit((name == "CNOT") ? "CX" : (name == "SqrtXt") ? "SQRT_X_DAG" : (name == "SqrtX") ? "SQRT_X" : name);
           if (name[0] != 'M') {
-            emit(noiseName);
+            Emit(noiseName);
           }
           for (const auto& site : targets) {
             idle.erase(site);
@@ -939,13 +962,13 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
         noisy << "TICK\n";
       }
       std::size_t measuredCount = records.size();
-      const auto emitParity = [&](const RotatedMeasurementParity& parity) {
+      const auto EmitParity = [&](const RotatedMeasurementParity& parity) {
         for (const auto& term : parity.measurements) {
           noisy << " rec[" << static_cast<std::int64_t>(records.at(term)) - static_cast<std::int64_t>(measuredCount)
                 << ']';
         }
       };
-      const auto measure = [&](const PauliOperator& pauli) {
+      const auto Measure = [&](const PauliOperator& pauli) {
         noisy << "MPP ";
         bool first = true;
         for (const auto& [site, letter] : pauli.second) {
@@ -957,18 +980,18 @@ TEST(RotatedSurfaceSurgery, DetectorProductsAndTerminalReferencesAreSignedFlows)
       };
       for (const auto& detector : model.detectors) {
         noisy << "DETECTOR";
-        emitParity(detector);
+        EmitParity(detector);
         noisy << '\n';
       }
       for (const auto& [pauli, parity] : model.outputChecks) {
-        measure(pauli);
+        Measure(pauli);
         noisy << "DETECTOR rec[-1]";
-        emitParity(parity);
+        EmitParity(parity);
         noisy << '\n';
       }
-      measure(output);
+      Measure(output);
       noisy << "OBSERVABLE_INCLUDE(0) rec[-1]";
-      emitParity(logical);
+      EmitParity(logical);
       noisy << '\n';
       const auto errorModel = stim::ErrorAnalyzer::circuit_to_detector_error_model(
           stim::Circuit(noisy.str()), false, true, false, 0.0, false, false);
@@ -1253,12 +1276,12 @@ TEST(RotatedSurfaceSurgery, DirectYPreparationIsLocalAndPreparesY) {
 static constexpr std::tuple<double, double, std::size_t> ROTATED_TEST_NOISE_RANGE = {1e-5, 1e-3, 3};
 
 ////////////////////////////////////////////////////////////
-/// @brief Worst-case channel-infidelity metric used by this fixture.
+/// @brief Worst-case channel-infidelity metric used by these tests.
 ////////////////////////////////////////////////////////////
 static constexpr const char* DEFAULT_PHYSICAL_METRIC = "ChannelInfidelity(WRST)";
 
 ////////////////////////////////////////////////////////////
-/// @brief Build the single-qubit identity body used for rotated-code memory.
+/// @brief Builds the single-qubit identity body used for rotated-code memory.
 ///
 /// @return One-cycle memory layout.
 ////////////////////////////////////////////////////////////
@@ -1267,10 +1290,11 @@ static CircuitLayout BuildRotatedMemoryBody() {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Initialize a rotated-code fixture with the requested logical body and ideal SPAM.
+/// @brief Initializes a rotated-code encoding with the requested logical body and ideal state preparation and
+/// measurement (SPAM).
 ///
-/// @param encoding Encoding wrapper used by the fixture.
-/// @param noise Noise object used by the fixture.
+/// @param encoding Encoding wrapper to initialize.
+/// @param noise Noise object to initialize.
 /// @param body Logical circuit body.
 /// @param initialization Logical preparation map.
 /// @param observable Signed logical Pauli observable.
@@ -1295,11 +1319,11 @@ static void InitializeRotatedEncoding(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Initialize the rotated-code decoder using encoding geometry and fault outcomes.
+/// @brief Initializes the rotated-code decoder using encoding geometry and fault outcomes.
 ///
-/// @param encoding Encoding wrapper used by the fixture.
-/// @param noise Noise object used by the fixture.
-/// @param decoding Decoder collection used by the fixture.
+/// @param encoding Encoding wrapper that supplies the fault outcomes.
+/// @param noise Noise object for the fault outcomes and decoder initialization.
+/// @param decoding Decoder collection to initialize.
 /// @param circuitId Circuit identifier.
 ////////////////////////////////////////////////////////////
 static void InitializeRotatedDecoding(
@@ -1315,29 +1339,30 @@ static void InitializeRotatedDecoding(
 }
 
 ////////////////////////////////////////////////////////////
+/// @class RotatedValidationAccessor
 /// @brief Rotated-code probe that executes explicit faults and optional conditioned measurement branches.
 ////////////////////////////////////////////////////////////
 class RotatedValidationAccessor : public RotatedSurfaceCode {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Inherit rotated-code construction for explicit-fault validation.
+    /// @brief Inherits rotated-code construction for explicit-fault validation.
     ///
     /// @copydetails RotatedSurfaceCode::RotatedSurfaceCode
     ////////////////////////////////////////////////////////////
     using RotatedSurfaceCode::RotatedSurfaceCode;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Expose logical-probe joining for distribution-consistency regression tests.
+    /// @brief Exposes logical-probe joining for distribution-consistency tests.
     ///
     /// @copydetails RotatedSurfaceCode::CombineMemoryProbeOutcomes
     ////////////////////////////////////////////////////////////
     using RotatedSurfaceCode::CombineMemoryProbeOutcomes;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Execute explicit faults from ideal initialization, optionally condition random branches, and decode with
+    /// @brief Executes explicit faults from ideal initialization, optionally condition random branches, and decode with
     /// MWPM.
     ///
-    /// @param decoding Decoder collection used by the fixture.
+    /// @param decoding Decoder collection that corrects the trial.
     /// @param initialization Logical preparation map.
     /// @param observable Signed logical Pauli observable.
     /// @param faultConfiguration Sampled pre/post fault locations and operation-label indices.
@@ -1345,6 +1370,7 @@ class RotatedValidationAccessor : public RotatedSurfaceCode {
     /// @param conditionedMeasurementOutcomes Optional random-branch decisions: false selects +1 and true selects -1;
     ///        empty uses ordinary sampling.
     /// @return Unit-weight trial containing the injected configuration and corrected projector expectation.
+    /// @throws std::runtime_error If the encoding is not initialized or uses noisy initialization.
     ////////////////////////////////////////////////////////////
     TrialData RunConfiguredTrial(
         Decoding& decoding,
@@ -1413,9 +1439,9 @@ class RotatedValidationAccessor : public RotatedSurfaceCode {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Retain a non-owning pointer to the noise object used by validation trials.
+    /// @brief Retains a non-owning pointer to the noise object used by validation trials.
     ///
-    /// @param noise Noise object used by the fixture.
+    /// @param noise Noise object for validation trials.
     ////////////////////////////////////////////////////////////
     void SetValidationNoise(Noise& noise) {
       validationNoise = &noise;
@@ -1449,14 +1475,16 @@ class RotatedValidationAccessor : public RotatedSurfaceCode {
 };
 
 ////////////////////////////////////////////////////////////
+/// @class ScopedRotatedResourcesRoot
 /// @brief Isolated rotated-code resource scope with restored cache and logging settings.
 ////////////////////////////////////////////////////////////
 class ScopedRotatedResourcesRoot {
   public:
     ////////////////////////////////////////////////////////////
-    /// @brief Save the resource/cache settings and select this scope's test directory, clearing its existing contents.
+    /// @brief Saves the resource/cache settings and selects this scope's test directory, clearing its existing
+    ///        contents.
     ///
-    /// @param resourcesPath Isolated resource directory used by the fixture.
+    /// @param resourcesPath Isolated resource directory for this scope.
     ////////////////////////////////////////////////////////////
     explicit ScopedRotatedResourcesRoot(const std::filesystem::path& resourcesPath)
         : priorResourcesPath(RESOURCES_PATH),
@@ -1471,7 +1499,7 @@ class ScopedRotatedResourcesRoot {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Restore the saved resource/cache settings and remove this scope's fixture directory.
+    /// @brief Restores the saved resource/cache settings and removes this scope's fixture directory.
     ////////////////////////////////////////////////////////////
     ~ScopedRotatedResourcesRoot() {
       RESET_CACHE = priorResetCache;
@@ -1481,12 +1509,12 @@ class ScopedRotatedResourcesRoot {
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Disable copying of the scope guard to preserve single ownership of cleanup.
+    /// @brief Disables copying of the scope guard to preserve single ownership of cleanup.
     ////////////////////////////////////////////////////////////
     ScopedRotatedResourcesRoot(const ScopedRotatedResourcesRoot&) = delete;
 
     ////////////////////////////////////////////////////////////
-    /// @brief Disable assignment of the scope guard to preserve single ownership of cleanup.
+    /// @brief Disables assignment of the scope guard to preserve single ownership of cleanup.
     ////////////////////////////////////////////////////////////
     ScopedRotatedResourcesRoot& operator=(const ScopedRotatedResourcesRoot&) = delete;
 
@@ -1513,7 +1541,7 @@ class ScopedRotatedResourcesRoot {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Search the resource tree for a path containing all required fragments.
+/// @brief Searches the resource tree for a path containing all required fragments.
 ///
 /// @param root Root directory to search.
 /// @param requiredFragments Substrings that must all occur in the path.
@@ -1548,11 +1576,11 @@ static bool RotatedPathContainingExists(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Initialize encoding, validation accessor, and localized noise for the rotated-code fixture.
+/// @brief Initializes encoding, validation accessor, and localized noise for a rotated-code experiment.
 ///
-/// @param encoding Encoding wrapper used by the fixture.
+/// @param encoding Encoding wrapper to initialize.
 /// @param rotatedAccessor Rotated-code validation accessor.
-/// @param noise Noise object used by the fixture.
+/// @param noise Noise object to initialize.
 /// @param circuitLayouts Circuit identifiers mapped to their instruction layouts.
 /// @param initializationObservableConfigs Preparation maps mapped to observable/circuit pairs.
 /// @param simulatorIdentifier Simulator backend identifier.
@@ -1572,9 +1600,9 @@ static void InitializeRotatedExperiment(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Require the encoding wrapper to contain a rotated surface code.
+/// @brief Requires the encoding wrapper to contain a rotated surface code.
 ///
-/// @param encoding Encoding wrapper used by the fixture.
+/// @param encoding Encoding wrapper to inspect.
 /// @return Read-only code reference; a mismatched type throws std::bad_cast.
 ////////////////////////////////////////////////////////////
 static const RotatedSurfaceCode& AsRotatedSurfaceCode(const Encoding& encoding) {
@@ -1582,7 +1610,7 @@ static const RotatedSurfaceCode& AsRotatedSurfaceCode(const Encoding& encoding) 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Evaluate the expected eight-cycle, distance-round memory site count.
+/// @brief Evaluates the expected eight-cycle, distance-round memory site count.
 ///
 /// @param distance Code distance.
 /// @return ((2 * distance^2) - 1) * 8 * distance.
@@ -1592,7 +1620,7 @@ static std::size_t ExpectedCircuitLevelMemoryFaultLocations(const std::size_t di
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Count stored pre- and post-operation fault locations.
+/// @brief Counts stored pre- and post-operation fault locations.
 ///
 /// @param trialData Trial record containing sampled configurations.
 /// @return Total number of location indices, including any explicitly stored identity labels.
@@ -1610,9 +1638,9 @@ static std::size_t CountSampledFaultLocations(const TrialData& trialData) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Resolve sampled site indices and label indices into diagnostic text.
+/// @brief Resolves sampled site indices and label indices into diagnostic text.
 ///
-/// @param noise Noise object used by the fixture.
+/// @param noise Noise object whose localized schedule resolves the site indices.
 /// @param trialData Trial record containing sampled configurations.
 /// @return Readable description of all stored pre/post faults.
 ////////////////////////////////////////////////////////////
@@ -1656,7 +1684,7 @@ static std::string DescribeSampledFaults(const Noise& noise, const TrialData& tr
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Canonicalize detector family, coordinates, and sorted measurement cycles.
+/// @brief Canonicalizes detector family, coordinates, and sorted measurement cycles.
 ///
 /// @param detector Detector incidence and family.
 /// @return Stable textual detector key.
@@ -1685,7 +1713,7 @@ static std::string RotatedDetectorKey(const Detector& detector) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Canonicalize a collection by sorting its detector keys.
+/// @brief Canonicalizes a collection by sorting its detector keys.
 ///
 /// @param detectors Detector collection.
 /// @return Order-independent collection key.
@@ -1705,7 +1733,7 @@ static std::string RotatedDetectorSetKey(const std::vector<Detector>& detectors)
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Serialize a physical location's cycle, operation, and ordered targets.
+/// @brief Serializes a physical location's cycle, operation, and ordered targets.
 ///
 /// @param location Physical circuit location.
 /// @return Location key preserving target order.
@@ -1724,7 +1752,7 @@ static std::string RotatedLocationKey(const CircuitLocation& location) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Combine a location key with its localized fault label.
+/// @brief Combines a location key with its localized fault label.
 ///
 /// @param location Physical circuit location.
 /// @param faultOperation Localized operation label to inject.
@@ -1735,7 +1763,7 @@ static std::string RotatedFaultOutcomeKey(const CircuitLocation& location, const
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Canonicalize a logical coordinate and its Pauli-letter list.
+/// @brief Canonicalizes a logical coordinate and its Pauli-letter list.
 ///
 /// @param logicalQubit Logical coordinate.
 /// @param pauliLetters Pauli letters acting on one logical coordinate.
@@ -1756,7 +1784,7 @@ static std::string RotatedObservableKey(const QubitCoordinates& logicalQubit, co
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Sort serialized fault/outcome records for cache comparisons, excluding branch identifiers.
+/// @brief Sorts serialized fault/outcome records for cache comparisons, excluding branch identifiers.
 ///
 /// @param faultEvents Localized fault events and their conditional outcomes.
 /// @return Canonical text representation for comparison; provides no cryptographic integrity guarantee.
@@ -1802,6 +1830,7 @@ static std::string RotatedFaultOutcomesCanonicalDigest(const std::vector<FaultEv
 }
 
 ////////////////////////////////////////////////////////////
+/// @struct RotatedFaultOutcomeLookup
 /// @brief Non-owning first-outcome lookup and available labels for localized fault sites.
 ////////////////////////////////////////////////////////////
 struct RotatedFaultOutcomeLookup {
@@ -1817,7 +1846,7 @@ struct RotatedFaultOutcomeLookup {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Index nonempty singleton outcomes by physical location and fault label.
+/// @brief Indexes nonempty singleton outcomes by physical location and fault label.
 ///
 /// @param faultEvents Localized fault events and their conditional outcomes.
 /// @return Label lists per location and non-owning pointers to each event's first outcome.
@@ -1843,7 +1872,7 @@ static RotatedFaultOutcomeLookup BuildRotatedFaultOutcomeLookup(const std::vecto
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief XOR one detector into the active-detector map.
+/// @brief Exclusive-or (XOR) one detector into the active-detector map.
 ///
 /// @param activeDetectors Canonical detector keys mapped to currently odd detector incidences.
 /// @param detector Detector incidence and family.
@@ -1905,7 +1934,7 @@ static void ToggleRotatedFaultOutcome(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Evaluate commutation parity of accumulated X/Z flip labels with a readout axis.
+/// @brief Evaluates commutation parity of accumulated X/Z flip labels with a readout axis.
 ///
 /// @param logicalFlips Logical coordinates mapped to accumulated Pauli flip letters.
 /// @param logicalQubit Logical coordinate.
@@ -1933,9 +1962,9 @@ static bool RotatedLogicalFlipsAnticommuteWithAxis(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Determine whether the location uses the configured two-qubit channel.
+/// @brief Determines whether the location uses the configured two-qubit channel.
 ///
-/// @param noise Noise object used by the fixture.
+/// @param noise Noise object whose two-qubit channel setting is checked.
 /// @param location Physical circuit location.
 /// @return Two for a supported enabled two-qubit location, otherwise one.
 ////////////////////////////////////////////////////////////
@@ -1948,15 +1977,17 @@ static int RotatedFaultChannelArity(const Noise& noise, const CircuitLocation& l
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Uniformly sample supported nonidentity labels at every site and decode the XOR of their first outcomes.
+/// @brief Uniformly samples supported nonidentity labels at every site and decodes the XOR of their first outcomes.
 ///
-/// @param decoding Decoder collection used by the fixture.
-/// @param noise Noise object used by the fixture.
+/// @param decoding Decoder collection that corrects each sample.
+/// @param noise Noise object supplying the localized schedule and channel distributions.
 /// @param faultEvents Localized fault events and their conditional outcomes.
 /// @param observableAxis Logical readout axis.
 /// @param sampleCount Number of samples.
-/// @param rng Random engine used by the fixture.
+/// @param rng Random engine for sampling.
 /// @return Mean corrected projector expectation in this approximation; sampleCount must be positive.
+/// @throws std::runtime_error If the localized schedule and multipliers differ in size, a site has no fault labels or
+///         outcome, or the MWPM result is missing.
 ////////////////////////////////////////////////////////////
 static double SampleRotatedKMaxMeanExpectationFromFaultEvents(
     Decoding& decoding,
@@ -1964,7 +1995,7 @@ static double SampleRotatedKMaxMeanExpectationFromFaultEvents(
     const std::vector<FaultEvent>& faultEvents,
     const char observableAxis,
     const std::size_t sampleCount,
-    std::mt19937& rng) {
+    std::mt19937_64& rng) {
   const auto& schedule = noise.localization().GetEncodedLocalizedSchedule();
   const auto& weights = noise.localization().GetEncodedLocalizedMultipliers();
   if (schedule.size() != weights.size()) {
@@ -2004,8 +2035,8 @@ static double SampleRotatedKMaxMeanExpectationFromFaultEvents(
         throw std::runtime_error(
             "SampleRotatedKMaxMeanExpectationFromFaultEvents: missing fault labels for " + locationKey);
       }
-      std::uniform_int_distribution<std::size_t> labelDistribution(0, sampledLabels.size() - 1);
-      const std::string& faultOperation = sampledLabels[labelDistribution(rng)];
+      std::sort(sampledLabels.begin(), sampledLabels.end());
+      const std::string& faultOperation = sampledLabels[DrawIndex(rng, sampledLabels.size())];
       const auto outcomeIt = lookup.outcomeByFaultKey.find(RotatedFaultOutcomeKey(location, faultOperation));
       if (outcomeIt == lookup.outcomeByFaultKey.end()) {
         throw std::runtime_error(
@@ -2039,7 +2070,7 @@ static double SampleRotatedKMaxMeanExpectationFromFaultEvents(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Parse the preparation part of memory arguments, omitting implicit +Z.
+/// @brief Parses the preparation part of memory arguments, omitting implicit +Z.
 ///
 /// @param memoryArgs Memory preparation/readout arguments, separated by |.
 /// @return Initialization map on logical coordinate {0, 0}.
@@ -2057,7 +2088,7 @@ static PauliEigenstate BuildRotatedMemoryInitialization(const std::string& memor
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Parse the readout part of memory arguments, defaulting to the preparation label.
+/// @brief Parses the readout part of memory arguments, defaulting to the preparation label.
 ///
 /// @param memoryArgs Memory preparation/readout arguments, separated by |.
 /// @return Signed Pauli observable on logical coordinate {0, 0}.
@@ -2073,7 +2104,7 @@ static PauliOperator BuildRotatedMemoryObservable(const std::string& memoryArgs)
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Evaluate the overlap of the preparation and readout Pauli eigenstates.
+/// @brief Evaluates the overlap of the preparation and readout Pauli eigenstates.
 ///
 /// @param memoryArgs Memory preparation/readout arguments, separated by |.
 /// @return One for matching labels, zero for opposite signs on the same axis, otherwise one half.
@@ -2090,7 +2121,7 @@ static double IdealRotatedMemoryProjectorExpectation(const std::string& memoryAr
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Resolve the readout axis from memory arguments.
+/// @brief Resolves the readout axis from memory arguments.
 ///
 /// @param memoryArgs Memory preparation/readout arguments, separated by |.
 /// @return Readout axis, or the input axis when readout is omitted.
@@ -2104,7 +2135,7 @@ static char RotatedMemoryProjectionAxis(const std::string& memoryArgs) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Build a positive eigenstate label in the readout basis for decoder initialization.
+/// @brief Builds a positive eigenstate label in the readout basis for decoder initialization.
 ///
 /// @param projectionAxis Decoder projection axis.
 /// @return Preparation map for the chosen projection axis.
@@ -2113,15 +2144,10 @@ static PauliEigenstate BuildRotatedProjectionDecoderInitialization(const char pr
   return BuildRotatedMemoryInitialization("+" + std::string(1, projectionAxis));
 }
 
-////////////////////////////////////////////////////////////
-/// @brief Extract the argument string from a parameterized memory identifier.
-///
-/// @param circuitId Circuit identifier.
-/// @return Memory arguments returned by the identifier parser.
-////////////////////////////////////////////////////////////
 static std::string MemoryEigenstateFromCircuitId(const std::string& circuitId);
 
 ////////////////////////////////////////////////////////////
+/// @struct RotatedCircuitLevelProjectionFaultOutcomeSnapshot
 /// @brief Localized sites, axis-specific fault events, and a canonical comparison digest.
 ////////////////////////////////////////////////////////////
 struct RotatedCircuitLevelProjectionFaultOutcomeSnapshot {
@@ -2142,13 +2168,13 @@ struct RotatedCircuitLevelProjectionFaultOutcomeSnapshot {
 };
 
 ////////////////////////////////////////////////////////////
-/// @brief Construct projected memory fault outcomes and capture their canonical identities.
+/// @brief Constructs projected memory fault outcomes and captures their canonical identities.
 ///
-/// @param noisePlacement Before/after placement used in the fixture's cache identity.
+/// @param noisePlacement Before/after noise placement, which enters the fault-outcome cache identity.
 /// @return Localized site keys, fault events grouped by projection axis, and a canonical digest.
 ////////////////////////////////////////////////////////////
 static RotatedCircuitLevelProjectionFaultOutcomeSnapshot BuildRotatedCircuitLevelProjectionFaultOutcomeSnapshot(
-    NoisePlacement noisePlacement = NoisePlacement::after) {
+    NoisePlacement noisePlacement = NoisePlacement::AFTER) {
   constexpr double noiseParameter = 1e-3;
   const std::tuple<double, double, std::size_t> fixedNoiseRange{noiseParameter, noiseParameter, 1};
   const std::vector<std::string> memoryComponents = Memory::GetComponentCircuitConfigurations(MEMORY_WRST);
@@ -2163,8 +2189,8 @@ static RotatedCircuitLevelProjectionFaultOutcomeSnapshot BuildRotatedCircuitLeve
     initializationObservableConfigs[initialization].push_back({observable, circuitId});
   }
 
-  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-  RotatedValidationAccessor rotatedAccessor("3", "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(3)");
+  RotatedValidationAccessor rotatedAccessor("3");
   Noise noise("Depolarizing[CircuitLevel]", fixedNoiseRange, DEFAULT_PHYSICAL_METRIC, noisePlacement);
   noise.localization().UpdateNoiseParameter(noiseParameter, 1);
   InitializeRotatedExperiment(
@@ -2188,18 +2214,18 @@ static RotatedCircuitLevelProjectionFaultOutcomeSnapshot BuildRotatedCircuitLeve
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Construct the projected-memory snapshot and select its digest.
+/// @brief Constructs the projected-memory snapshot and selects its digest.
 ///
-/// @param noisePlacement Before/after placement used in the fixture's cache identity.
+/// @param noisePlacement Before/after noise placement, which enters the fault-outcome cache identity.
 /// @return Canonical outcome digest for the selected noise placement.
 ////////////////////////////////////////////////////////////
 static std::string BuildRotatedCircuitLevelProjectionFaultOutcomeDigest(
-    NoisePlacement noisePlacement = NoisePlacement::after) {
+    NoisePlacement noisePlacement = NoisePlacement::AFTER) {
   return BuildRotatedCircuitLevelProjectionFaultOutcomeSnapshot(noisePlacement).digest;
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Extract the argument string from a parameterized memory identifier.
+/// @brief Extracts the argument string from a parameterized memory identifier.
 ///
 /// @param circuitId Circuit identifier.
 /// @return Memory arguments returned by the identifier parser.
@@ -2210,12 +2236,14 @@ static std::string MemoryEigenstateFromCircuitId(const std::string& circuitId) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Convert one localized schedule site and operation label into a sampled fault record.
+/// @brief Converts one localized schedule site and operation label into a sampled fault record.
 ///
-/// @param noise Noise object used by the fixture.
+/// @param noise Noise object whose localized schedule holds the site.
 /// @param siteIndex Index into the encoded localized schedule.
 /// @param faultOperation Localized operation label to inject.
-/// @return Configuration in the schedule's resolved pre/post slot; invalid sites throw.
+/// @return Configuration in the schedule's resolved pre/post slot.
+/// @throws std::out_of_range If @p siteIndex is past the end of the schedule.
+/// @throws std::runtime_error If @p faultOperation has no serialized label index.
 ////////////////////////////////////////////////////////////
 static SampledFaultConfiguration BuildFaultConfigurationFromScheduleSite(
     const Noise& noise,
@@ -2248,7 +2276,7 @@ static SampledFaultConfiguration BuildFaultConfigurationFromScheduleSite(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Append source pre/post site and label vectors into the target without deduplication.
+/// @brief Appends source pre/post site and label vectors into the target without deduplication.
 ///
 /// @param target Configuration receiving appended records.
 /// @param source Configuration to append.
@@ -2276,9 +2304,9 @@ static void AppendFaultConfiguration(SampledFaultConfiguration& target, const Sa
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Select distinct idle data sites suitable for the requested readout and insert faults.
+/// @brief Selects distinct idle data sites suitable for the requested readout and inserts faults.
 ///
-/// @param noise Noise object used by the fixture.
+/// @param noise Noise object whose localized schedule supplies the idle sites.
 /// @param targetFaultCount Number of faults to insert.
 /// @param faultOperation Localized operation label to inject.
 /// @param observableAxis Logical readout axis.
@@ -2324,13 +2352,14 @@ static SampledFaultConfiguration BuildIdleDataFaultConfiguration(
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Enumerate bounded-weight Pauli supports with trivial syndrome and nontrivial logical parity.
+/// @brief Enumerates bounded-weight Pauli supports with trivial syndrome and nontrivial logical parity.
 ///
 /// @param patch Rotated-patch geometry with at most 64 data qubits.
 /// @param stabilizers Stabilizer generators or check specifications.
 /// @param errorType Pauli error axis to enumerate.
 /// @param maxWeight Largest Pauli support weight to enumerate.
 /// @return Minimum discovered logical weight, or maxWeight + 1 if none is found.
+/// @throws std::runtime_error If a stabilizer or logical support qubit is not a data qubit.
 ////////////////////////////////////////////////////////////
 static std::size_t RotatedMinimumLogicalWeightByEnumeration(
     const RotatedPatchGeometry& patch,
@@ -2398,30 +2427,31 @@ static std::size_t RotatedMinimumLogicalWeightByEnumeration(
 }
 
 ////////////////////////////////////////////////////////////
+/// @class RotatedSurfaceCodeTest
 /// @brief Rotated-code geometry and decoding fixture with per-test logging restoration.
 ////////////////////////////////////////////////////////////
 class RotatedSurfaceCodeTest : public ::testing::Test {
   protected:
     ////////////////////////////////////////////////////////////
-    /// @brief Save the logging level and silence this test.
+    /// @brief Saves the logging level and silences this test.
     ////////////////////////////////////////////////////////////
     void SetUp() override {
-      savedLogging_ = LOGGING;
+      savedLogging = LOGGING;
       LOGGING = Logging::NONE;
     }
 
     ////////////////////////////////////////////////////////////
-    /// @brief Restore the logging level saved by SetUp.
+    /// @brief Restores the logging level saved by SetUp.
     ////////////////////////////////////////////////////////////
     void TearDown() override {
-      LOGGING = savedLogging_;
+      LOGGING = savedLogging;
     }
 
   private:
     ////////////////////////////////////////////////////////////
     /// @brief Logging level saved for restoration.
     ////////////////////////////////////////////////////////////
-    Logging savedLogging_ = Logging::INFO;
+    Logging savedLogging = Logging::INFO;
 };
 
 ////////////////////////////////////////////////////////////
@@ -2430,8 +2460,8 @@ class RotatedSurfaceCodeTest : public ::testing::Test {
 TEST_F(RotatedSurfaceCodeTest, ExplicitPairOutcomesMatchPauliCompositionAndPreserveReferenceCache) {
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
   const PauliOperator observable{false, {{{0}, 'Z'}}};
-  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-  RotatedValidationAccessor accessor("3", "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(3)");
+  RotatedValidationAccessor accessor("3");
   Noise noise("Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1});
   const std::unordered_map<std::string, CircuitLayout> circuits{{"PairTest", BuildRotatedMemoryBody()}};
   const CircuitConfigurationMap contexts{{initialization, {{observable, "PairTest"}}}};
@@ -2446,7 +2476,7 @@ TEST_F(RotatedSurfaceCodeTest, ExplicitPairOutcomesMatchPauliCompositionAndPrese
     SampledFaultConfiguration configuration;
     auto& cycle = configuration[schedule[site].first.cycleIndex];
     auto& slot =
-        ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) ? cycle.first
+        ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::BEFORE) ? cycle.first
                                                                                                   : cycle.second);
     slot.first.push_back(site);
     slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at("X"));
@@ -2532,8 +2562,8 @@ TEST_F(RotatedSurfaceCodeTest, ExplicitPairOutcomesMatchPauliCompositionAndPrese
 TEST_F(RotatedSurfaceCodeTest, ExplicitCliffordOutcomesResolveRandomLogicalReadout) {
   const PauliEigenstate initialization{{{0, 0}, {'X', true}}};
   const PauliOperator observable{false, {{{0, 0}, 'X'}}};
-  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-  RotatedValidationAccessor accessor("3", "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(3)");
+  RotatedValidationAccessor accessor("3");
   Noise noise("Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1});
   const std::unordered_map<std::string, CircuitLayout> circuits{{"Memory(+X)", {{{"I", {{0, 0}}}}}}};
   const CircuitConfigurationMap contexts{{initialization, {{observable, "Memory(+X)"}}}};
@@ -2549,7 +2579,7 @@ TEST_F(RotatedSurfaceCodeTest, ExplicitCliffordOutcomesResolveRandomLogicalReado
     }
     auto& cycle = faults[location.cycleIndex];
     auto& slot =
-        ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) ? cycle.first
+        ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::BEFORE) ? cycle.first
                                                                                                   : cycle.second);
     slot.first.push_back(site);
     slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at("WX"));
@@ -2607,8 +2637,8 @@ TEST_F(RotatedSurfaceCodeTest, ExplicitCliffordPairRetainsMeasuredNoFlipBranch) 
     }
     const PauliOperator observable{false, {{{0, 0}, axis}}};
     const std::string identifier = "Memory(+" + std::string(1, axis) + ")";
-    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-    RotatedValidationAccessor accessor("3", "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(3)");
+    RotatedValidationAccessor accessor("3");
     Noise noise("Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1});
     const std::unordered_map<std::string, CircuitLayout> circuits{{identifier, {{{"I", {{0, 0}}}}}}};
     const CircuitConfigurationMap contexts{{initialization, {{observable, identifier}}}};
@@ -2623,7 +2653,7 @@ TEST_F(RotatedSurfaceCodeTest, ExplicitCliffordPairRetainsMeasuredNoFlipBranch) 
       }
       auto& cycle = faults[location.cycleIndex];
       auto& slot =
-          ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::before) ? cycle.first
+          ((noise.localization().GetEncodedLocalizedNoisePlacement(site) == NoisePlacement::BEFORE) ? cycle.first
                                                                                                     : cycle.second);
       slot.first.push_back(site);
       slot.second.push_back(GetSerializedFaultOperationLabelIndexMap().at("WX"));
@@ -2663,18 +2693,18 @@ TEST_F(RotatedSurfaceCodeTest, ExplicitCliffordPairRetainsMeasuredNoFlipBranch) 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify constructs through factory and normalizes arguments.
+/// @brief Verifies constructs through factory and normalizes arguments.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, ConstructsThroughFactoryAndNormalizesArguments) {
-  EXPECT_NO_THROW({ Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState"); });
+  EXPECT_NO_THROW({ Encoding encoding("RotatedSurfaceCode(3)"); });
   EXPECT_EQ(Encoding::ConstructEncodingIdentifier("RotatedSurfaceCode"), "RotatedSurfaceCode(3)");
   EXPECT_EQ(Encoding::ConstructEncodingIdentifier("RotatedSurfaceCode(distance=5)"), "RotatedSurfaceCode(5)");
-  EXPECT_THROW({ Encoding encoding("RotatedSurfaceCode(2)", "StabilizerState"); }, std::invalid_argument);
-  EXPECT_THROW({ Encoding encoding("RotatedSurfaceCode(1)", "StabilizerState"); }, std::invalid_argument);
+  EXPECT_THROW({ Encoding encoding("RotatedSurfaceCode(2)"); }, std::invalid_argument);
+  EXPECT_THROW({ Encoding encoding("RotatedSurfaceCode(1)"); }, std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Surface circuits accept MWPM and reject Native, including mixed decoder lists.
+/// @brief Surface circuits accept MWPM and reject Native, including mixed decoder lists and direct runs.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, DecoderSupportRejectsNative) {
   for (const std::string scheme : {"RotatedSurfaceCode(3)", "RotatedSurfaceCode(5)"}) {
@@ -2703,6 +2733,17 @@ TEST_F(RotatedSurfaceCodeTest, DecoderSupportRejectsNative) {
     Encoding encoding(scheme);
     EXPECT_FALSE(encoding().CheckDecoderSupport({NATIVE_DECODER_IDENTIFIER}));
   }
+  Encoding encoding("RotatedSurfaceCode(3)");
+  Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
+  InitializeRotatedEncoding(
+      encoding,
+      noise,
+      BuildRotatedMemoryBody(),
+      PauliEigenstate{{{0}, {'Z', true}}},
+      PauliOperator{false, {}},
+      "Memory(+Z)");
+  Decoding native({NATIVE_DECODER_IDENTIFIER});
+  EXPECT_THROW((void)encoding().Run(noise, native), std::invalid_argument);
 }
 
 ////////////////////////////////////////////////////////////
@@ -2711,7 +2752,7 @@ TEST_F(RotatedSurfaceCodeTest, DecoderSupportRejectsNative) {
 TEST_F(RotatedSurfaceCodeTest, CodeCapacityMemoryRetainsOneRoundAndDataNoise) {
   for (const std::size_t distance : {3, 5, 7}) {
     Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
-    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")");
     InitializeRotatedEncoding(encoding, noise, BuildRotatedMemoryBody(), {{{0}, {'Y', true}}}, {false, {{{0}, 'Y'}}});
     const auto& batches = encoding().GetEncodedCircuit();
     ASSERT_EQ(batches.size(), 1U);
@@ -2743,7 +2784,7 @@ TEST_F(RotatedSurfaceCodeTest, DirectNoisyYPreparationPreservesLogicalSigns) {
       for (const bool noisyReadout : {false, true}) {
         SCOPED_TRACE(operation + (negative ? " -Y" : " +Y") + (noisyReadout ? " noisy" : " ideal"));
         Noise noise("Depolarizing[CircuitLevel(0)]", {0, 0, 1});
-        Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+        Encoding encoding("RotatedSurfaceCode(3)");
         PauliEigenstate initial{{{0}, {'Y', !negative}}};
         PauliOperator observable{negative != (operation == "H"), {{{0}, 'Y'}}};
         CircuitLayout body{{{negative ? "R_Y" : "RY", {{0}}}}, {{operation, {{0}}}}};
@@ -2766,11 +2807,10 @@ TEST_F(RotatedSurfaceCodeTest, DirectNoisyYPreparationPreservesLogicalSigns) {
         const auto description = encoding().DescribeCircuit("test", noise, "StabilizerState");
         EXPECT_FALSE(description.cachedPreparation);
         EXPECT_EQ(description.idealReadout, !noisyReadout);
-        Decoding decoding({"Native"});
+        Decoding decoding({"MWPM"});
         for (int sample = 0; sample < 16; ++sample) {
           const auto results = encoding().Run(noise, decoding);
-          EXPECT_NEAR(
-              results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("test").at(0).trialExpectation, 1.0, 1e-12);
+          EXPECT_NEAR(results.acceptedTrials.at("MWPM").at("test").at(0).trialExpectation, 1.0, ROUNDING_TOLERANCE);
         }
       }
     }
@@ -2782,7 +2822,7 @@ TEST_F(RotatedSurfaceCodeTest, DirectNoisyYPreparationPreservesLogicalSigns) {
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, ParallelYPreparationsRemainIndependent) {
   Noise noise("Depolarizing[CircuitLevel(0)]", {0, 0, 1});
-  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(3)");
   const PauliEigenstate initial{{{0}, {'Y', true}}, {{1}, {'Y', false}}};
   const PauliOperator observable{true, {{{0}, 'Y'}, {{1}, 'Y'}}};
   const CircuitLayout body{{{"RY", {{0}}}, {"R_Y", {{1}}}}, {{"I", {{0}, {1}}}}};
@@ -2803,48 +2843,41 @@ TEST_F(RotatedSurfaceCodeTest, ParallelYPreparationsRemainIndependent) {
     }
   }
   EXPECT_EQ(caps, 4U);
-  Decoding decoding({"Native"});
+  Decoding decoding({"MWPM"});
   for (int sample = 0; sample < 16; ++sample) {
-    EXPECT_DOUBLE_EQ(
-        encoding().Run(noise, decoding).acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("test").at(0).trialExpectation,
-        1.0);
+    EXPECT_DOUBLE_EQ(encoding().Run(noise, decoding).acceptedTrials.at("MWPM").at("test").at(0).trialExpectation, 1.0);
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Direct noisy Y memory agrees with independent state-vector evolution for both signs.
+/// @brief Direct noisy-path Y memory on the StateVector backend returns unit fidelity for both signs.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, DirectYMemoryStateVectorAgrees) {
   for (const bool negative : {false, true}) {
     Noise noise("Depolarizing[CircuitLevel(0)]", {0, 0, 1});
-    Encoding encoding("RotatedSurfaceCode(3)", "StateVector");
+    Encoding encoding("RotatedSurfaceCode(3)");
     const PauliEigenstate initial{{{0}, {'Y', !negative}}};
     const PauliOperator observable{negative, {{{0}, 'Y'}}};
     const CircuitLayout body{{{negative ? "R_Y" : "RY", {{0}}}}, {{"I", {{0}}}}, {{"MY", {{0}}}}};
     encoding().Initialize({{"test", body}}, {{initial, {{observable, "test"}}}}, noise, true, true, "StateVector");
     noise.localization().Initialize(encoding, noise);
     noise.localization().ConstructNoiseMap(encoding, noise);
-    Decoding decoding({"Native"});
+    Decoding decoding({"MWPM"});
     for (int sample = 0; sample < 4; ++sample) {
       EXPECT_NEAR(
-          encoding()
-              .Run(noise, decoding, "StateVector")
-              .acceptedTrials.at(NATIVE_DECODER_IDENTIFIER)
-              .at("test")
-              .at(0)
-              .trialExpectation,
+          encoding().Run(noise, decoding, "StateVector").acceptedTrials.at("MWPM").at("test").at(0).trialExpectation,
           1.0,
-          1e-10);
+          ACCUMULATED_ROUNDING_TOLERANCE);
     }
   }
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify builds distance three and five patch geometry.
+/// @brief Verifies builds distance three and five patch geometry.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, BuildsDistanceThreeAndFivePatchGeometry) {
   for (const auto& encodingName : {std::string("RotatedSurfaceCode(3)"), std::string("RotatedSurfaceCode(5)")}) {
-    Encoding encoding(encodingName, "StabilizerState");
+    Encoding encoding(encodingName);
     Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
     InitializeRotatedEncoding(
         encoding, noise, BuildRotatedMemoryBody(), PauliEigenstate{{{0}, {'Z', true}}}, PauliOperator{false, {}});
@@ -2866,11 +2899,11 @@ TEST_F(RotatedSurfaceCodeTest, BuildsDistanceThreeAndFivePatchGeometry) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify rotated patch stabilizers have requested CSS distance.
+/// @brief Verifies rotated patch stabilizers have requested Calderbank-Shor-Steane (CSS) distance.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, RotatedPatchStabilizersHaveRequestedCssDistance) {
   for (const std::size_t distance : {std::size_t{3}, std::size_t{5}}) {
-    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")");
     Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
     InitializeRotatedEncoding(
         encoding, noise, BuildRotatedMemoryBody(), PauliEigenstate{{{0}, {'Z', true}}}, PauliOperator{false, {}});
@@ -2898,11 +2931,11 @@ TEST_F(RotatedSurfaceCodeTest, RotatedPatchStabilizersHaveRequestedCssDistance) 
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify uses mirrored hook safe CNOT schedule including boundaries.
+/// @brief Verifies uses mirrored hook safe CNOT schedule including boundaries.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, UsesMirroredHookSafeCnotScheduleIncludingBoundaries) {
   for (const std::size_t distance : {std::size_t{3}, std::size_t{5}}) {
-    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")");
     Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
     InitializeRotatedEncoding(
         encoding, noise, BuildRotatedMemoryBody(), PauliEigenstate{{{0}, {'Z', true}}}, PauliOperator{false, {}});
@@ -2949,10 +2982,10 @@ TEST_F(RotatedSurfaceCodeTest, UsesMirroredHookSafeCnotScheduleIncludingBoundari
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify fault-free memory returns a native result with unit fidelity.
+/// @brief Verifies fault-free memory decoded by MWPM has unit fidelity.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, FaultFreeMemoryProducesUnitFidelity) {
-  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(3)");
   Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
   InitializeRotatedEncoding(
       encoding,
@@ -2962,18 +2995,18 @@ TEST_F(RotatedSurfaceCodeTest, FaultFreeMemoryProducesUnitFidelity) {
       PauliOperator{false, {}},
       "Memory(+Z)");
 
-  Decoding decoding({"Native"});
+  Decoding decoding({"MWPM"});
   const auto results = encoding().Run(noise, decoding);
-  ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
-  ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("Memory(+Z)"));
-  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("Memory(+Z)").at(0).trialExpectation, 1.0);
+  ASSERT_TRUE(results.acceptedTrials.contains("MWPM"));
+  ASSERT_TRUE(results.acceptedTrials.at("MWPM").contains("Memory(+Z)"));
+  EXPECT_DOUBLE_EQ(results.acceptedTrials.at("MWPM").at("Memory(+Z)").at(0).trialExpectation, 1.0);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify ideal initialization completes on the StateVector backend.
+/// @brief Verifies ideal initialization completes on the StateVector backend.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, StateVectorIdealInitializationSucceeds) {
-  Encoding encoding("RotatedSurfaceCode(3)", "StateVector");
+  Encoding encoding("RotatedSurfaceCode(3)");
   Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
   const PauliEigenstate initialization{{{0}, {'Z', true}}};
   const PauliOperator observable{false, {}};
@@ -2985,10 +3018,10 @@ TEST_F(RotatedSurfaceCodeTest, StateVectorIdealInitializationSucceeds) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify syndrome rounds contain data ancilla couplings.
+/// @brief Verifies syndrome rounds contain data ancilla couplings.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, SyndromeRoundsContainDataAncillaCouplings) {
-  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(3)");
   Noise noise("Depolarizing[Phenomenological]", ROTATED_TEST_NOISE_RANGE);
   InitializeRotatedEncoding(
       encoding,
@@ -3025,7 +3058,7 @@ TEST_F(RotatedSurfaceCodeTest, SyndromeRoundsContainDataAncillaCouplings) {
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify circuit level memory components use eight cycle syndrome rounds.
+/// @brief Verifies circuit level memory components use eight cycle syndrome rounds.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, CircuitLevelMemoryComponentsUseEightCycleSyndromeRounds) {
   const auto memoryComponents = Memory::GetComponentCircuitConfigurations(MEMORY_WRST);
@@ -3058,11 +3091,10 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMemoryComponentsUseEightCycleSyndrome
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify circuit level projection fault outcomes are cold cache deterministic.
+/// @brief Verifies circuit level projection fault outcomes are cold cache deterministic.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, CircuitLevelProjectionFaultOutcomesAreColdCacheDeterministic) {
-  const ScopedRotatedResourcesRoot resourcesRoot(
-      std::filesystem::temp_directory_path() / "FaultSimRotatedProjectionDeterminismTest");
+  const ScopedRotatedResourcesRoot resourcesRoot(GetTestScratchPath() / "FaultSimRotatedProjectionDeterminismTest");
 
   const std::string firstDigest = BuildRotatedCircuitLevelProjectionFaultOutcomeDigest();
   std::filesystem::remove_all(RESOURCES_PATH);
@@ -3073,13 +3105,13 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelProjectionFaultOutcomesAreColdCacheDe
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify concurrent fault-outcome cache misses return matching outcome digests.
+/// @brief Verifies concurrent fault-outcome cache misses return matching outcome digests.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, ConcurrentFaultOutcomeCacheMissesReturnMatchingOutcomes) {
   const ScopedRotatedResourcesRoot resourcesRoot(GetTestResourcesPath() / "RotatedConcurrentFaultOutcomeCacheTest");
   const auto BuildDigest = [] {
     constexpr double noiseParameter = 1e-3;
-    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(3)");
     Noise noise("Depolarizing[CodeCapacity]", {noiseParameter, noiseParameter, 1});
     InitializeRotatedEncoding(
         encoding,
@@ -3120,14 +3152,13 @@ TEST_F(RotatedSurfaceCodeTest, ConcurrentFaultOutcomeCacheMissesReturnMatchingOu
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify circuit level projection fault outcomes depend on noise placement.
+/// @brief Verifies circuit level projection fault outcomes depend on noise placement.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, CircuitLevelProjectionFaultOutcomesDependOnNoisePlacement) {
-  const ScopedRotatedResourcesRoot resourcesRoot(
-      std::filesystem::temp_directory_path() / "FaultSimRotatedProjectionPlacementTest");
+  const ScopedRotatedResourcesRoot resourcesRoot(GetTestScratchPath() / "FaultSimRotatedProjectionPlacementTest");
 
-  const auto before = BuildRotatedCircuitLevelProjectionFaultOutcomeSnapshot(NoisePlacement::before);
-  const auto after = BuildRotatedCircuitLevelProjectionFaultOutcomeSnapshot(NoisePlacement::after);
+  const auto before = BuildRotatedCircuitLevelProjectionFaultOutcomeSnapshot(NoisePlacement::BEFORE);
+  const auto after = BuildRotatedCircuitLevelProjectionFaultOutcomeSnapshot(NoisePlacement::AFTER);
 
   EXPECT_EQ(before.localizedSites, after.localizedSites);
   EXPECT_NE(before.digest, after.digest)
@@ -3143,8 +3174,8 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelProjectionFaultOutcomesDependOnNoiseP
       afterByFaultKey.emplace(RotatedFaultOutcomeKey(event.circuitLocation, event.faultOperationType), &event);
     }
 
-    Noise beforeNoise("Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1}, DEFAULT_PHYSICAL_METRIC, NoisePlacement::before);
-    Noise afterNoise("Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1}, DEFAULT_PHYSICAL_METRIC, NoisePlacement::after);
+    Noise beforeNoise("Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1}, DEFAULT_PHYSICAL_METRIC, NoisePlacement::BEFORE);
+    Noise afterNoise("Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1}, DEFAULT_PHYSICAL_METRIC, NoisePlacement::AFTER);
     Decoding beforeDecoding({"MWPM"});
     Decoding afterDecoding({"MWPM"});
     beforeDecoding.Initialize(beforeEvents, beforeNoise);
@@ -3189,9 +3220,9 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelProjectionFaultOutcomesDependOnNoiseP
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify MWPM corrects selected idle-data faults through t for all memory components.
+/// @brief Verifies MWPM corrects selected idle-data faults through t for all memory components.
 ////////////////////////////////////////////////////////////
-TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmMemoryCorrectsSampledIdleDataFaultsThroughT) {
+TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmMemoryCorrectsSelectedIdleDataFaultsThroughT) {
   constexpr double noiseParameter = 1e-3;
   const std::tuple<double, double, std::size_t> fixedNoiseRange{noiseParameter, noiseParameter, 1};
   const std::vector<std::string> memoryComponents = Memory::GetComponentCircuitConfigurations(MEMORY_WRST);
@@ -3209,8 +3240,8 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmMemoryCorrectsSampledIdleDataFaul
       initializationObservableConfigs[initialization].push_back({observable, circuitId});
     }
 
-    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
-    RotatedValidationAccessor rotatedAccessor(std::to_string(distance), "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")");
+    RotatedValidationAccessor rotatedAccessor(std::to_string(distance));
     Noise noise("Depolarizing[CircuitLevel]", fixedNoiseRange);
     noise.localization().UpdateNoiseParameter(noiseParameter, 1);
     InitializeRotatedExperiment(
@@ -3251,9 +3282,9 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmMemoryCorrectsSampledIdleDataFaul
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify the AVG decoder context corrects selected idle-data faults through t.
+/// @brief Verifies the average (AVG) decoder context corrects selected idle-data faults through t.
 ////////////////////////////////////////////////////////////
-TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmAverageMemoryCorrectsSampledIdleDataFaultsThroughT) {
+TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmAverageMemoryCorrectsSelectedIdleDataFaultsThroughT) {
   constexpr double noiseParameter = 1e-3;
   const std::tuple<double, double, std::size_t> fixedNoiseRange{noiseParameter, noiseParameter, 1};
   const std::vector<std::string> memoryComponents = Memory::GetComponentCircuitConfigurations(MEMORY_AVG);
@@ -3271,8 +3302,8 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmAverageMemoryCorrectsSampledIdleD
       initializationObservableConfigs[initialization].push_back({observable, circuitId});
     }
 
-    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
-    RotatedValidationAccessor rotatedAccessor(std::to_string(distance), "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")");
+    RotatedValidationAccessor rotatedAccessor(std::to_string(distance));
     Noise noise("Depolarizing[CircuitLevel]", fixedNoiseRange);
     noise.localization().UpdateNoiseParameter(noiseParameter, 1);
     InitializeRotatedExperiment(
@@ -3304,7 +3335,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmAverageMemoryCorrectsSampledIdleD
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify MWPM corrects all returned nonsynthetic single-fault outcomes at distance three.
+/// @brief Verifies MWPM corrects all returned nonsynthetic single-fault outcomes at distance three.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmCorrectsAllEnumeratedSingleFaultOutcomesAtDistanceThree) {
   const ScopedRotatedResourcesRoot resourcesRoot(GetTestResourcesPath() / "RotatedSingleStabilizerFaultTest");
@@ -3323,8 +3354,8 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmCorrectsAllEnumeratedSingleFaultO
     initializationObservableConfigs[initialization].push_back({observable, circuitId});
   }
 
-  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-  RotatedValidationAccessor rotatedAccessor("3", "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(3)");
+  RotatedValidationAccessor rotatedAccessor("3");
   Noise noise("Depolarizing[CircuitLevel]", fixedNoiseRange);
   noise.localization().UpdateNoiseParameter(noiseParameter, 1);
   InitializeRotatedExperiment(
@@ -3346,12 +3377,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmCorrectsAllEnumeratedSingleFaultO
     std::size_t failedFaultOutcomes = 0;
     std::string firstFailure;
     for (const FaultEvent& faultEvent : faultEvents) {
-      const bool syntheticBoundary =
-          (!faultEvent.outcomes.empty() &&
-           std::all_of(faultEvent.outcomes.begin(), faultEvent.outcomes.end(), [](const FaultOutcome& outcome) {
-             return outcome.probability <= 1e-12;
-           }));
-      if (syntheticBoundary) {
+      if (faultEvent.synthetic) {
         continue;
       }
       checkedLabels.insert(faultEvent.faultOperationType);
@@ -3372,7 +3398,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmCorrectsAllEnumeratedSingleFaultO
           if (firstFailure.empty()) {
             const std::size_t xChecks =
                 std::count_if(outcome.detectors.begin(), outcome.detectors.end(), [](const Detector& detector) {
-                  return detector.family == DetectorFamily::XCheck;
+                  return detector.family == DetectorFamily::X_CHECK;
                 });
             const std::size_t zChecks = outcome.detectors.size() - xChecks;
             std::ostringstream failure;
@@ -3456,7 +3482,7 @@ TEST_F(RotatedSurfaceCodeTest, MemoryProbeJoinRejectsIncompatibleDistributions) 
   const Detector b{{{2, 2}, {0}}};
   const FaultEvent event{"H", {0, "I", {{1, 1}}}, {{0.5, {a}, {}, 0}, {0.5, {b}, {}, 1}}};
   auto changed = event;
-  changed.outcomes[0].detectors[0].family = DetectorFamily::XCheck;
+  changed.outcomes[0].detectors[0].family = DetectorFamily::X_CHECK;
   EXPECT_THROW(
       RotatedValidationAccessor::CombineMemoryProbeOutcomes({event}, {changed}, {event}, {}), std::runtime_error);
   changed = event;
@@ -3500,8 +3526,8 @@ TEST_F(RotatedSurfaceCodeTest, LiteralWZProbeLabelsAgreeAcrossMemoryAxes) {
     const std::string circuitId = "Memory(+" + std::string(1, axis) + ")";
     const auto initialization = BuildRotatedProjectionDecoderInitialization(axis);
     const auto observable = BuildRotatedMemoryObservable("+" + std::string(1, axis));
-    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-    RotatedValidationAccessor accessor("3", "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(3)");
+    RotatedValidationAccessor accessor("3");
     Noise noise("Depolarizing[CircuitLevel]", {1e-3, 1e-3, 1});
     noise.localization().UpdateNoiseParameter(1e-3, 1);
     InitializeRotatedExperiment(
@@ -3558,8 +3584,8 @@ TEST_F(RotatedSurfaceCodeTest, LiteralStochasticPriorsCorrectEverySingleFaultAtD
       const std::string channel =
           "StochasticStabilizer(" + std::to_string(n) + "|" + std::to_string(index) + ")[CircuitLevel]";
       SCOPED_TRACE(channel);
-      Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-      RotatedValidationAccessor accessor("3", "StabilizerState");
+      Encoding encoding("RotatedSurfaceCode(3)");
+      RotatedValidationAccessor accessor("3");
       Noise noise(channel, {1e-3, 1e-3, 1});
       noise.localization().UpdateNoiseParameter(1e-3, 1);
       InitializeRotatedExperiment(encoding, accessor, noise, circuits, contexts, "StabilizerState");
@@ -3640,8 +3666,8 @@ TEST_F(RotatedSurfaceCodeTest, LiteralStochasticPriorsCorrectEverySingleFaultAtD
 ////////////////////////////////////////////////////////////
 /// @brief MWPM corrects every positive single-fault branch of two-qubit gate channels at distance three.
 ///
-/// Covers direct Pauli constructions with fixed and strength-dependent fault mixes, two-qubit
-/// stabilizer channels without Pauli operations, and stable-region decompositions whose two-qubit
+/// Covers direct Pauli constructions with fixed and strength-dependent fault mixes, stochastic stabilizer
+/// mixtures whose labels are drawn at random in each run, and stable-region decompositions whose two-qubit
 /// support contains compound Clifford operations. All six memory preparations are checked.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, TwoQubitGateChannelsCorrectEverySingleFaultAtDistanceThree) {
@@ -3665,8 +3691,8 @@ TEST_F(RotatedSurfaceCodeTest, TwoQubitGateChannelsCorrectEverySingleFaultAtDist
         "Unitary(Z)",
         "AmplitudeDamping"}) {
     SCOPED_TRACE(channelName);
-    Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
-    RotatedValidationAccessor accessor("3", "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(3)");
+    RotatedValidationAccessor accessor("3");
     Noise noise(channelName + "[GateLevel(1)]", {1e-3, 1e-3, 1});
     noise.localization().UpdateNoiseParameter(1e-3, 1);
     InitializeRotatedExperiment(encoding, accessor, noise, circuits, contexts, "StabilizerState");
@@ -3744,7 +3770,7 @@ TEST_F(RotatedSurfaceCodeTest, TwoQubitGateChannelsCorrectEverySingleFaultAtDist
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check seeded Clifford/reset faults through the code's correction order using conditioned branches.
+/// @brief Checks seeded Clifford/reset faults through the code's correction order using conditioned branches.
 ///
 /// @param distance Code distance.
 ////////////////////////////////////////////////////////////
@@ -3778,8 +3804,8 @@ static void ValidateCircuitLevelMwpmCorrectsSampledStabilizerFaultsThroughT(cons
     initializationObservableConfigs[initialization].push_back({observable, circuitId});
   }
 
-  Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
-  RotatedValidationAccessor rotatedAccessor(std::to_string(distance), "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")");
+  RotatedValidationAccessor rotatedAccessor(std::to_string(distance));
   Noise noise("Depolarizing[CircuitLevel]", fixedNoiseRange);
   noise.localization().UpdateNoiseParameter(noiseParameter, 1);
   InitializeRotatedExperiment(
@@ -3797,19 +3823,17 @@ static void ValidateCircuitLevelMwpmCorrectsSampledStabilizerFaultsThroughT(cons
     const PauliEigenstate initialization = BuildRotatedMemoryInitialization("+" + std::string(1, axis));
     const PauliOperator observable = BuildRotatedMemoryObservable("+" + std::string(1, axis));
     for (std::size_t sampledFaultCount = 1; sampledFaultCount <= correctableFaultCount; ++sampledFaultCount) {
-      std::mt19937 rng(
+      std::mt19937_64 rng(
           0x51ab1eU ^ (static_cast<std::uint32_t>(distance) << 16U) ^ (static_cast<std::uint32_t>(axis) << 8U) ^
           static_cast<std::uint32_t>(sampledFaultCount));
-      std::uniform_int_distribution<std::size_t> siteDistribution(0, siteCount - 1U);
-      std::bernoulli_distribution measurementOutcomeDistribution(0.5);
 
       for (std::size_t sample = 0; sample < samplesPerAxisAndFaultCount; ++sample) {
         SampledFaultConfiguration faultConfiguration;
         std::unordered_set<std::size_t> selectedSites;
         for (std::size_t faultIndex = 0; faultIndex < sampledFaultCount; ++faultIndex) {
-          std::size_t siteIndex = siteDistribution(rng);
+          std::size_t siteIndex = DrawIndex(rng, siteCount);
           while (!selectedSites.insert(siteIndex).second) {
-            siteIndex = siteDistribution(rng);
+            siteIndex = DrawIndex(rng, siteCount);
           }
           const std::size_t labelIndex = ((sample * sampledFaultCount) + faultIndex) % faultLabels.size();
           const std::string& faultLabel = faultLabels[labelIndex];
@@ -3820,7 +3844,7 @@ static void ValidateCircuitLevelMwpmCorrectsSampledStabilizerFaultsThroughT(cons
 
         std::vector<bool> forcedOutcomes(forcedMeasurementDecisions, false);
         for (std::size_t outcomeIndex = 0; outcomeIndex < forcedOutcomes.size(); ++outcomeIndex) {
-          forcedOutcomes[outcomeIndex] = measurementOutcomeDistribution(rng);
+          forcedOutcomes[outcomeIndex] = (DrawIndex(rng, 2) == 1);
         }
         const TrialData trial = rotatedAccessor.RunConfiguredTrial(
             decoding, initialization, observable, faultConfiguration, "StabilizerState", forcedOutcomes);
@@ -3859,7 +3883,7 @@ TEST_F(RotatedSurfaceCodeTest, DISABLED_CircuitLevelMwpmCorrectsSampledStabilize
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Check near-randomized readout in the all-sites singleton-XOR approximation.
+/// @brief Checks near-randomized readout in the all-sites singleton-XOR approximation.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmSingletonXorKMaxSamplesAreNonIdeal) {
   constexpr double noiseParameter = 1e-3;
@@ -3880,8 +3904,8 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmSingletonXorKMaxSamplesAreNonIdea
       initializationObservableConfigs[initialization].push_back({observable, circuitId});
     }
 
-    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")", "StabilizerState");
-    RotatedValidationAccessor rotatedAccessor(std::to_string(distance), "StabilizerState");
+    Encoding encoding("RotatedSurfaceCode(" + std::to_string(distance) + ")");
+    RotatedValidationAccessor rotatedAccessor(std::to_string(distance));
     Noise noise("Depolarizing[CircuitLevel]", fixedNoiseRange);
     InitializeRotatedExperiment(
         encoding, rotatedAccessor, noise, circuitLayouts, initializationObservableConfigs, "StabilizerState");
@@ -3907,7 +3931,7 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmSingletonXorKMaxSamplesAreNonIdea
         }
         ++checkedMemoryComponents;
         const double idealExpectation = IdealRotatedMemoryProjectorExpectation(eigenstate);
-        std::mt19937 rng(
+        std::mt19937_64 rng(
             0x5eed0000U ^ (static_cast<std::uint32_t>(distance) << 16U) ^
             (static_cast<std::uint32_t>(decoderAxis) << 8U) ^ static_cast<std::uint32_t>(componentIndex));
         const double meanExpectation = SampleRotatedKMaxMeanExpectationFromFaultEvents(
@@ -3932,10 +3956,10 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMwpmSingletonXorKMaxSamplesAreNonIdea
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify logical hadamard maps z preparation to x observable.
+/// @brief Verifies logical hadamard maps z preparation to x observable.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, LogicalHadamardMapsZPreparationToXObservable) {
-  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(3)");
   Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
   InitializeRotatedEncoding(
       encoding,
@@ -3945,18 +3969,18 @@ TEST_F(RotatedSurfaceCodeTest, LogicalHadamardMapsZPreparationToXObservable) {
       PauliOperator{false, {{{0}, 'X'}}},
       "HMapsZToX");
 
-  Decoding decoding({"Native"});
+  Decoding decoding({"MWPM"});
   const auto results = encoding().Run(noise, decoding);
-  ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
-  ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("HMapsZToX"));
-  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("HMapsZToX").at(0).trialExpectation, 1.0);
+  ASSERT_TRUE(results.acceptedTrials.contains("MWPM"));
+  ASSERT_TRUE(results.acceptedTrials.at("MWPM").contains("HMapsZToX"));
+  EXPECT_DOUBLE_EQ(results.acceptedTrials.at("MWPM").at("HMapsZToX").at(0).trialExpectation, 1.0);
 }
 
 ////////////////////////////////////////////////////////////
 /// @brief Physical phase surgery maps logical X preparation to the positive Y eigenstate.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, PhaseSurgeryImplementsLogicalYObservable) {
-  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(3)");
   Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
   InitializeRotatedEncoding(
       encoding,
@@ -3966,35 +3990,35 @@ TEST_F(RotatedSurfaceCodeTest, PhaseSurgeryImplementsLogicalYObservable) {
       PauliOperator{false, {{{0}, 'Y'}}},
       "SMapsXToY");
 
-  Decoding decoding({"Native"});
+  Decoding decoding({"MWPM"});
   const auto results = encoding().Run(noise, decoding);
-  ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
-  ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("SMapsXToY"));
-  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("SMapsXToY").at(0).trialExpectation, 1.0);
+  ASSERT_TRUE(results.acceptedTrials.contains("MWPM"));
+  ASSERT_TRUE(results.acceptedTrials.at("MWPM").contains("SMapsXToY"));
+  EXPECT_DOUBLE_EQ(results.acceptedTrials.at("MWPM").at("SMapsXToY").at(0).trialExpectation, 1.0);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify CNOT creates Bell stabilizer expectation.
+/// @brief Verifies CNOT creates Bell stabilizer expectation.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, CnotCreatesBellStabilizerExpectation) {
-  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(3)");
   Noise noise("Depolarizing[CodeCapacity]", ROTATED_TEST_NOISE_RANGE);
   CircuitLayout body = {{{"H", {{0}}}}, {{"CNOT", {{0}, {1}}}}};
   PauliEigenstate initialization = {{{0}, {'Z', true}}, {{1}, {'Z', true}}};
   PauliOperator xxObservable = {false, {{{0}, 'X'}, {{1}, 'X'}}};
   InitializeRotatedEncoding(encoding, noise, body, initialization, xxObservable, "BellXX");
 
-  Decoding decoding({"Native"});
+  Decoding decoding({"MWPM"});
   const auto results = encoding().Run(noise, decoding);
-  ASSERT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
-  ASSERT_TRUE(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).contains("BellXX"));
-  EXPECT_DOUBLE_EQ(results.acceptedTrials.at(NATIVE_DECODER_IDENTIFIER).at("BellXX").at(0).trialExpectation, 1.0);
+  ASSERT_TRUE(results.acceptedTrials.contains("MWPM"));
+  ASSERT_TRUE(results.acceptedTrials.at("MWPM").contains("BellXX"));
+  EXPECT_DOUBLE_EQ(results.acceptedTrials.at("MWPM").at("BellXX").at(0).trialExpectation, 1.0);
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify circuit level memory wrs generates fault outcomes for plus x.
+/// @brief Memory(WRST) at circuit level generates fault outcomes for +X.
 ////////////////////////////////////////////////////////////
-TEST_F(RotatedSurfaceCodeTest, CircuitLevelMemoryWrsGeneratesFaultOutcomesForPlusX) {
+TEST_F(RotatedSurfaceCodeTest, CircuitLevelMemoryWrstGeneratesFaultOutcomesForPlusX) {
   const std::tuple<double, double, std::size_t> noiseRange{1e-5, 1e-2, 3};
   Memory memory(
       "Memory(WRST)",
@@ -4016,11 +4040,10 @@ TEST_F(RotatedSurfaceCodeTest, CircuitLevelMemoryWrsGeneratesFaultOutcomesForPlu
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify diagnostic memory plus z minus y uses input initialization cache context.
+/// @brief Verifies memory plus z minus y uses input initialization cache context.
 ////////////////////////////////////////////////////////////
-TEST_F(RotatedSurfaceCodeTest, DiagnosticMemoryPlusZMinusYUsesInputInitializationCacheContext) {
-  const ScopedRotatedResourcesRoot resourcesRoot(
-      std::filesystem::temp_directory_path() / "FaultSimRotatedMemoryContextDiagnosticTest");
+TEST_F(RotatedSurfaceCodeTest, MemoryPlusZMinusYUsesInputInitializationCacheContext) {
+  const ScopedRotatedResourcesRoot resourcesRoot(GetTestScratchPath() / "FaultSimRotatedMemoryContextTest");
   constexpr const char* circuitId = "Memory(+Z|-Y)";
   const std::tuple<double, double, std::size_t> noiseRange{1e-5, 1e-5, 1};
 
@@ -4045,21 +4068,20 @@ TEST_F(RotatedSurfaceCodeTest, DiagnosticMemoryPlusZMinusYUsesInputInitializatio
        "PauliFrame",
        "FaultOutcomes.bin"});
   EXPECT_TRUE(foundInputContextFaultOutcomes)
-      << "Diagnostic: Memory(+Z|-Y) should store ideal decoder fault outcomes under the "
+      << "Memory(+Z|-Y) should store ideal decoder fault outcomes under the "
       << "input initialization and PauliFrame observable context while sharing Memory.";
   const bool foundFullCircuitFaultOutcomes = RotatedPathContainingExists(
-      RESOURCES_PATH, {FilesystemPathSanitizer(circuitId), "SingleQubitStabilizerFaults", "FaultOutcomes.bin"});
-  EXPECT_FALSE(foundFullCircuitFaultOutcomes)
-      << "Diagnostic: Memory fault outcomes should not be stored under the full "
-      << "parameterized circuit identity.";
+      RESOURCES_PATH, {SanitizeFilenameToken(circuitId), "SingleQubitStabilizerFaults", "FaultOutcomes.bin"});
+  EXPECT_FALSE(foundFullCircuitFaultOutcomes) << "Memory fault outcomes should not be stored under the full "
+                                              << "parameterized circuit identity.";
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify diagnostic ideal spam memory cache identity is not full circuit id.
+/// @brief MWPM decoder files for ideal-SPAM Memory(+Z|-Y) are stored under the shared Memory identity with its
+///        initialization and observable context, not under the full circuit identifier (ID).
 ////////////////////////////////////////////////////////////
-TEST_F(RotatedSurfaceCodeTest, DiagnosticIdealSpamMemoryCacheIdentityIsNotFullCircuitId) {
-  const ScopedRotatedResourcesRoot resourcesRoot(
-      std::filesystem::temp_directory_path() / "FaultSimRotatedMemoryCacheIdentityDiagnosticTest");
+TEST_F(RotatedSurfaceCodeTest, IdealSpamMemoryCacheIdentityIsNotFullCircuitId) {
+  const ScopedRotatedResourcesRoot resourcesRoot(GetTestScratchPath() / "FaultSimRotatedMemoryCacheIdentityTest");
   constexpr const char* circuitId = "Memory(+Z|-Y)";
   const std::tuple<double, double, std::size_t> noiseRange{1e-5, 1e-5, 1};
 
@@ -4075,23 +4097,20 @@ TEST_F(RotatedSurfaceCodeTest, DiagnosticIdealSpamMemoryCacheIdentityIsNotFullCi
   (void)memory;
 
   const bool foundFullCircuitDecoderPath =
-      RotatedPathContainingExists(RESOURCES_PATH, {FilesystemPathSanitizer(circuitId), "MWPM", "Topology.bin"});
-  EXPECT_FALSE(foundFullCircuitDecoderPath)
-      << "Diagnostic: memory decoding artifacts should not be stored under the full "
-      << "parameterized circuit identity.";
+      RotatedPathContainingExists(RESOURCES_PATH, {SanitizeFilenameToken(circuitId), "MWPM", "Topology.bin"});
+  EXPECT_FALSE(foundFullCircuitDecoderPath) << "Memory decoding artifacts should not be stored under the full "
+                                            << "parameterized circuit identity.";
   const bool foundSharedMemoryDecoderPath = RotatedPathContainingExists(
       RESOURCES_PATH, {"Memory", "MWPM", "InitIdeal", "Z", "ObservableIdeal", "PauliFrame", "Topology.bin"});
   EXPECT_TRUE(foundSharedMemoryDecoderPath)
       << "Ideal-SPAM memory decoding artifacts should be shared under the plain Memory "
       << "cache identity with explicit init/observable context.";
-  EXPECT_FALSE(RotatedPathContainingExists(RESOURCES_PATH, {"DecoderDerived"}));
-  EXPECT_FALSE(RotatedPathContainingExists(RESOURCES_PATH, {"Weights"}));
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify diagnostic worst case aggregation uses reference physical metric point.
+/// @brief Verifies worst case aggregation uses reference physical metric point.
 ////////////////////////////////////////////////////////////
-TEST_F(RotatedSurfaceCodeTest, DiagnosticWorstCaseAggregationUsesReferencePhysicalMetricPoint) {
+TEST_F(RotatedSurfaceCodeTest, WorstCaseAggregationUsesReferencePhysicalMetricPoint) {
   std::unordered_map<std::string, std::vector<std::vector<double>>> componentResults;
   constexpr const char* lateSpikeComponent = "Memory(+X)";
   for (const std::string& componentConfig : Memory::GetComponentCircuitConfigurations(MEMORY_WRST)) {
@@ -4102,17 +4121,15 @@ TEST_F(RotatedSurfaceCodeTest, DiagnosticWorstCaseAggregationUsesReferencePhysic
   const auto aggregated = Memory::AggregateData(MEMORY_WRST, componentResults, {-1, -1, -1}, 95.0);
   ASSERT_GE(aggregated.size(), 2U);
   ASSERT_EQ(aggregated[1].size(), 2U);
-  EXPECT_GT(aggregated[1][1], 0.35)
-      << "Diagnostic: WRST should select the high-physical-metric reference point when that point "
-      << "contains the first large component spread.";
+  EXPECT_GT(aggregated[1][1], 0.35) << "WRST should select the high-physical-metric reference point when that point "
+                                    << "contains the first large component spread.";
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify diagnostic average memory fault outcomes deduplicate training contexts.
+/// @brief Verifies average memory fault outcomes deduplicate training contexts.
 ////////////////////////////////////////////////////////////
-TEST_F(RotatedSurfaceCodeTest, DiagnosticAverageMemoryFaultOutcomesDeduplicateTrainingContexts) {
-  const ScopedRotatedResourcesRoot resourcesRoot(
-      std::filesystem::temp_directory_path() / "FaultSimRotatedMemoryDuplicateContextDiagnosticTest");
+TEST_F(RotatedSurfaceCodeTest, AverageMemoryFaultOutcomesDeduplicateTrainingContexts) {
+  const ScopedRotatedResourcesRoot resourcesRoot(GetTestScratchPath() / "FaultSimRotatedMemoryDuplicateContextTest");
   const std::tuple<double, double, std::size_t> noiseRange{1e-5, 1e-5, 1};
 
   Memory memory(
@@ -4149,12 +4166,12 @@ TEST_F(RotatedSurfaceCodeTest, DiagnosticAverageMemoryFaultOutcomesDeduplicateTr
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify MWPM initializes from detector and observable fault outcomes.
+/// @brief Verifies MWPM initializes from detector and observable fault outcomes.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, MwpmInitializesFromDetectorAndObservableFaultOutcomes) {
   const ScopedRotatedResourcesRoot resourcesRoot(
-      std::filesystem::temp_directory_path() / "FaultSimRotatedAmplitudeDampingFaultOutcomeTest");
-  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+      GetTestScratchPath() / "FaultSimRotatedAmplitudeDampingFaultOutcomeTest");
+  Encoding encoding("RotatedSurfaceCode(3)");
   Noise noise("AmplitudeDamping[Phenomenological]", ROTATED_TEST_NOISE_RANGE);
   InitializeRotatedEncoding(
       encoding,
@@ -4172,19 +4189,14 @@ TEST_F(RotatedSurfaceCodeTest, MwpmInitializesFromDetectorAndObservableFaultOutc
   std::size_t observableColumns = 0;
   bool foundBranchedReset = false;
   for (const FaultEvent& faultEvent : faultEvents) {
-    const bool syntheticBoundary =
-        (!faultEvent.outcomes.empty() &&
-         std::all_of(faultEvent.outcomes.begin(), faultEvent.outcomes.end(), [](const FaultOutcome& outcome) {
-           return outcome.probability <= 1e-12;
-         }));
-    if (!syntheticBoundary) {
+    if (!faultEvent.synthetic) {
       double totalConditionalProbability = 0.0;
       std::set<std::uint64_t> branchIds;
       for (const FaultOutcome& outcome : faultEvent.outcomes) {
         totalConditionalProbability += outcome.probability;
         EXPECT_TRUE(branchIds.insert(outcome.branchId).second);
       }
-      EXPECT_NEAR(totalConditionalProbability, 1.0, 1e-12);
+      EXPECT_NEAR(totalConditionalProbability, 1.0, ROUNDING_TOLERANCE);
       if (faultEvent.faultOperationType == "RX" || faultEvent.faultOperationType == "RY" ||
           faultEvent.faultOperationType == "RZ" || faultEvent.faultOperationType == "R_X" ||
           faultEvent.faultOperationType == "R_Y" || faultEvent.faultOperationType == "R_Z") {
@@ -4195,7 +4207,7 @@ TEST_F(RotatedSurfaceCodeTest, MwpmInitializesFromDetectorAndObservableFaultOutc
       if (!outcome.detectors.empty()) {
         ++detectorColumns;
         for (const Detector& detector : outcome.detectors) {
-          EXPECT_TRUE(detector.family == DetectorFamily::XCheck || detector.family == DetectorFamily::ZCheck);
+          EXPECT_TRUE(detector.family == DetectorFamily::X_CHECK || detector.family == DetectorFamily::Z_CHECK);
         }
       }
       if (!outcome.observables.empty()) {
@@ -4212,10 +4224,10 @@ TEST_F(RotatedSurfaceCodeTest, MwpmInitializesFromDetectorAndObservableFaultOutc
 }
 
 ////////////////////////////////////////////////////////////
-/// @brief Verify decode observables includes MWPM results.
+/// @brief MWPM runs record only MWPM results; no Native series is added.
 ////////////////////////////////////////////////////////////
 TEST_F(RotatedSurfaceCodeTest, DecodeObservablesIncludesMwpmResults) {
-  Encoding encoding("RotatedSurfaceCode(3)", "StabilizerState");
+  Encoding encoding("RotatedSurfaceCode(3)");
   Noise noise("Depolarizing[Phenomenological]", ROTATED_TEST_NOISE_RANGE);
   constexpr const char* circuitId = "MemoryMwpmRun";
   InitializeRotatedEncoding(
@@ -4230,7 +4242,7 @@ TEST_F(RotatedSurfaceCodeTest, DecodeObservablesIncludesMwpmResults) {
   InitializeRotatedDecoding(encoding, noise, decoding, circuitId);
   const auto results = encoding().Run(noise, decoding);
 
-  EXPECT_TRUE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
+  EXPECT_FALSE(results.acceptedTrials.contains(NATIVE_DECODER_IDENTIFIER));
   EXPECT_TRUE(results.acceptedTrials.contains("MWPM"));
   EXPECT_FALSE(results.acceptedTrials.at("MWPM").empty());
 }

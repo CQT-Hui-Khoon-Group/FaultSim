@@ -25,7 +25,7 @@
 ////////////////////////////////////////////////////////////
 /// @brief Built-in decoder identifier for native encoding-level correction.
 ////////////////////////////////////////////////////////////
-constexpr std::string NATIVE_DECODER_IDENTIFIER = "NATIVE";
+inline constexpr std::string NATIVE_DECODER_IDENTIFIER = "NATIVE";
 
 ////////////////////////////////////////////////////////////
 /// @brief Decoder submodule names that own clearable decoder artifacts.
@@ -45,6 +45,12 @@ class Noise;
 /// The `Decoding` class owns the registered decoder implementations selected by the
 /// user and returns each decoder's predicted logical-observable flips for the same
 /// observed detector defects.
+///
+/// A new decoder needs a construction branch in both `Initialize` overloads and in
+/// `BuildDecoderForContext`, an entry in `DECODING_SUBMODULES`, and its identifier in the
+/// `supportedDecoderIdentifiers` set that each accepting encoding fills in its constructor
+/// (and in `distancePreservingDecoderIdentifiers` where it preserves the code distance).
+/// `Encoding::FilterSupportedDecoders` drops configured decoders an encoding does not list.
 ////////////////////////////////////////////////////////////
 class Decoding {
   public:
@@ -75,9 +81,11 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a Decoding object with the available decoder names.
     ///
-    /// Normalizes native aliases and stores identifiers for later initialization.
+    /// Normalizes native aliases and stores identifiers for later initialization. Names that normalize to the same
+    /// identifier are kept once, in the order first given.
     ///
     /// @param decoderNames A vector of strings representing the decoder types to initialize.
+    /// @throws std::invalid_argument If a name is rejected by ConstructDecoderIdentifier().
     ////////////////////////////////////////////////////////////
     explicit Decoding(const std::vector<std::string>& decoderNames);
 
@@ -89,7 +97,8 @@ class Decoding {
     ///
     /// @param faultEvents Fault-event descriptions used to initialize each decoder.
     /// @param noise Noise object used to resolve operation probabilities.
-    /// @throws std::invalid_argument If a decoder name is not implemented or not integrated.
+    /// @throws std::invalid_argument If a decoder name is not implemented or not integrated, or names a uniform
+    ///         minimum-weight perfect matching (MWPM) mode, which needs encoding context.
     ////////////////////////////////////////////////////////////
     void Initialize(const std::vector<FaultEvent>& faultEvents, const Noise& noise);
 
@@ -133,7 +142,9 @@ class Decoding {
     /// This method runs all initialized decoders on the given defect vector,
     /// returning Pauli correction labels by logical qubit. A readout-specific
     /// decoder may return an equivalent representative preserving the requested
-    /// observable parities without reconstructing the complete error frame.
+    /// observable parities without reconstructing the complete error frame. With no
+    /// defects and no diagnostic output, each configured non-native decoder returns an
+    /// empty correction without being consulted, so it need not be initialized.
     ///
     /// @param defects Structured detector identities observed in a shot.
     /// @return Decoder names mapped to logical-qubit Pauli correction labels.
@@ -145,7 +156,8 @@ class Decoding {
     ///
     /// Context decoders are created lazily and retained for reuse.  This is used
     /// when an aggregate circuit shares one noisy body but has distinct logical
-    /// observable contexts.
+    /// observable contexts. Defect-free shots without diagnostic output use Decode()
+    /// and build no context decoder.
     ///
     /// @param encoding Concrete encoding that owns the context fault outcomes.
     /// @param noise Noise model used when constructing a missing context decoder.
@@ -163,8 +175,8 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     /// @brief Updates weights in retained decoders, including lazily created readout contexts.
     ///
-    /// Encoding and localized operation support must be unchanged. Call Initialize
-    /// when changing the circuit/model; an uninitialized facade initializes here.
+    /// Encoding and localized operation support must be unchanged. An uninitialized facade, or one
+    /// initialized for a different circuit identifier, initializes here instead of refreshing.
     ///
     /// @param encoding Encoding wrapper that owns the active fault outcomes.
     /// @param noise Noise object used to resolve operation probabilities.
@@ -173,26 +185,24 @@ class Decoding {
     void RefreshDecoderWeights(const Encoding& encoding, const Noise& noise, const std::string& circuitIdentifier);
 
     ////////////////////////////////////////////////////////////
-    /// @brief Retrieves the list of decoders used in the Decoding class.
+    /// @brief Retrieves the configured decoder identifiers.
     ///
-    /// This function returns the list of decoder names stored in the object.
-    ///
-    /// @param ensureNative Whether to append the native decoder sentinel when it is not already
-    ///        present. When false, the configured identifiers are returned unchanged.
-    /// @return Configured decoder identifiers, optionally guaranteed to contain the native sentinel.
+    /// @return Configured decoder identifiers, in configuration order; Native appears only when configured.
     ////////////////////////////////////////////////////////////
-    std::vector<std::string> GetDecoderIdentifiers(bool ensureNative = false) const;
+    std::vector<std::string> GetDecoderIdentifiers() const;
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a standardized decoder identifier.
     ///
     /// Maps case-insensitive native/none aliases to the native sentinel and validates
     /// MWPM modes. Bare MWPM and MWPM(Adaptive) share the MWPM identifier.
-    /// Other names are preserved, with optional filename sanitization.
+    /// Other registered names are preserved, with optional filename sanitization.
     ///
     /// @param decoderName Registered decoder name or native-correction identifier.
     /// @param filesystemSafe Whether to sanitize the identifier for path usage.
     /// @return A string representing the unique decoder identifier.
+    /// @throws std::invalid_argument If @p decoderName is neither a native/none alias nor a decoder family listed in
+    ///         DECODING_SUBMODULES (the family name is case-sensitive), or names an unknown MWPM mode.
     ////////////////////////////////////////////////////////////
     static std::string ConstructDecoderIdentifier(const std::string& decoderName, bool filesystemSafe = false);
 
@@ -204,6 +214,7 @@ class Decoding {
     /// @param decoderNames Vector of decoder names or configurations.
     /// @param filesystemSafe Whether to sanitize identifiers for path usage.
     /// @return Normalized identifiers, one per input entry.
+    /// @throws std::invalid_argument If an entry is rejected by ConstructDecoderIdentifier().
     ////////////////////////////////////////////////////////////
     static std::vector<std::string> ConstructDecoderIdentifiers(
         const std::vector<std::string>& decoderNames,
@@ -239,11 +250,10 @@ class Decoding {
     ////////////////////////////////////////////////////////////
     /// @brief Builds the cache key for a context-specific decoder.
     ///
-    /// @param encoding Concrete encoding; retained for the context-key interface.
     /// @param circuitIdentifier Circuit layout identifier.
     /// @return Sanitized constituent circuit identifier, retaining preparation and readout identity.
     ////////////////////////////////////////////////////////////
-    static std::string BuildContextDecoderKey(const EncodingBase& encoding, const std::string& circuitIdentifier);
+    static std::string BuildContextDecoderKey(const std::string& circuitIdentifier);
 
     ////////////////////////////////////////////////////////////
     /// @brief Constructs a decoder for a specific encoding/circuit context.
@@ -253,7 +263,7 @@ class Decoding {
     /// @param noise Active noise model.
     /// @param circuitIdentifier Circuit layout identifier.
     /// @return Context decoder instance.
-    /// @throws std::invalid_argument if the decoder is not implemented.
+    /// @throws std::invalid_argument If the decoder is not implemented.
     ////////////////////////////////////////////////////////////
     static std::unique_ptr<DecoderBase> BuildDecoderForContext(
         const std::string& decoderIdentifier,
@@ -262,17 +272,17 @@ class Decoding {
         const std::string& circuitIdentifier);
 
     ////////////////////////////////////////////////////////////
-    /// Names of decoders to instantiate and run.
+    /// @brief Names of decoders to instantiate and run.
     ////////////////////////////////////////////////////////////
     std::vector<std::string> decoderIdentifiers;
 
     ////////////////////////////////////////////////////////////
-    /// Decoder instances keyed by decoder name.
+    /// @brief Decoder instances keyed by decoder name.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unique_ptr<DecoderBase>> decoders;
 
     ////////////////////////////////////////////////////////////
-    /// Lazily built decoder instances keyed by component circuit context.
+    /// @brief Lazily built decoder instances keyed by component circuit context.
     ////////////////////////////////////////////////////////////
     std::unordered_map<std::string, std::unordered_map<std::string, std::unique_ptr<DecoderBase>>> contextDecoders;
 };

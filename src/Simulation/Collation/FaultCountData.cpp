@@ -3,8 +3,8 @@
 /// @brief Checked binary persistence and range reads for collated fault-count curves.
 ///
 /// Stores the exact observations, fitted curves and fault probabilities produced
-/// by collation. Indexed table reads and shared-fit references let visualization
-/// load the required interval without repeating statistical processing.
+/// by collation. Indexed table reads let visualization load the required interval
+/// without repeating statistical processing.
 ///
 /// Author: Mark Myers II with the aid of Codex
 /// Tabsize: 2 spaces
@@ -13,6 +13,7 @@
 #include "FaultCountData.hpp"
 
 #include <Simulation/Circuit/Circuit.hpp>
+#include <Simulation/Utility/DataIO.hpp>
 #include <Simulation/Utility/Serialization.hpp>
 
 #include <algorithm>
@@ -32,16 +33,31 @@ using FaultCountDataDimensions = std::array<std::uint64_t, 2>;
 ////////////////////////////////////////////////////////////
 /// @brief Binary marker identifying a collated fault-count product.
 ////////////////////////////////////////////////////////////
-constexpr std::uint64_t signature = 0x4641554c54444154ULL;
+static constexpr std::uint64_t FAULT_COUNT_DATA_SIGNATURE = 0x4641554c54444132ULL;
 
 ////////////////////////////////////////////////////////////
-/// @brief Fixed header size before the shared-fit reference and table data.
+/// @brief Number of tables in a product: exact, probability, fit, acceptance and acceptance observations.
 ////////////////////////////////////////////////////////////
-constexpr std::uint64_t headerBytes = sizeof(std::uint64_t) * 13 + sizeof(double);
+static constexpr std::size_t FAULT_COUNT_TABLE_COUNT = 5;
+
+////////////////////////////////////////////////////////////
+/// @brief Fixed header size before the table data.
+////////////////////////////////////////////////////////////
+static constexpr std::uint64_t FAULT_COUNT_DATA_HEADER_BYTES = sizeof(std::uint64_t) * 13 + sizeof(double);
+
+////////////////////////////////////////////////////////////
+/// @brief Absolute part of the tolerance within which two components' probability-table entries count as equal.
+////////////////////////////////////////////////////////////
+static constexpr double PROBABILITY_TABLE_ABSOLUTE_TOLERANCE = 1e-12;
+
+////////////////////////////////////////////////////////////
+/// @brief Relative part of the tolerance within which two components' probability-table entries count as equal.
+////////////////////////////////////////////////////////////
+static constexpr double PROBABILITY_TABLE_RELATIVE_TOLERANCE = 1e-9;
 
 void WriteFaultCountData(const std::filesystem::path& path, const FaultCountData& data) {
   const std::array tables{&data.exact, &data.probability, &data.fit, &data.acceptance, &data.acceptanceObservations};
-  std::array<FaultCountDataDimensions, 5> dimensions{};
+  std::array<FaultCountDataDimensions, FAULT_COUNT_TABLE_COUNT> dimensions{};
   for (std::size_t t = 0; t < tables.size(); ++t) {
     const auto& table = *tables[t];
     dimensions[t] = {table.size(), table.empty() ? 0 : table.front().size()};
@@ -60,15 +76,13 @@ void WriteFaultCountData(const std::filesystem::path& path, const FaultCountData
       }
     }
   }
-  if (data.exact.size() != 6 || data.probability.size() != 2 || data.fit.size() != 5 || data.acceptance.size() != 3 ||
-      data.acceptanceObservations.size() != 3) {
+  if (data.exact.size() != FAULT_COUNT_EXACT_COLUMNS || data.probability.size() != FAULT_COUNT_PROBABILITY_COLUMNS ||
+      data.fit.size() != FAULT_COUNT_FIT_COLUMNS || data.acceptance.size() != FAULT_COUNT_ACCEPTANCE_COLUMNS ||
+      data.acceptanceObservations.size() != FAULT_COUNT_ACCEPTANCE_OBSERVATION_COLUMNS) {
     throw std::runtime_error("Incomplete fault-count collation: " + path.string());
   }
-  std::filesystem::create_directories(path.parent_path());
-  const auto partial = std::filesystem::path(path.string() + ".part");
-  try {
-    std::ofstream out(partial, std::ios::binary);
-    WriteBinaryPod(out, signature);
+  WriteFileAtomically(path, [&](std::ostream& out) {
+    WriteBinaryPod(out, FAULT_COUNT_DATA_SIGNATURE);
     WriteBinaryPod(out, data.confidenceLevel);
     WriteBinaryPod(out, std::uint64_t(data.conditional));
     WriteBinaryPod(out, std::uint64_t(data.averagedAcceptance));
@@ -77,28 +91,18 @@ void WriteFaultCountData(const std::filesystem::path& path, const FaultCountData
         WriteBinaryPod(out, value);
       }
     }
-    WriteBinaryString(out, data.fitSource);
     for (const auto* table : tables) {
       for (const auto& column : *table) {
         out.write(reinterpret_cast<const char*>(column.data()), column.size() * sizeof(double));
       }
     }
-    out.close();
-    if (!out) {
-      throw std::runtime_error("Cannot write fault-count collation: " + path.string());
-    }
-    std::filesystem::rename(partial, path);
-  } catch (...) {
-    std::error_code error;
-    std::filesystem::remove(partial, error);
-    throw;
-  }
+  });
 }
 
 bool FaultCountDataMatches(const std::filesystem::path& path, double confidenceLevel) {
   try {
-    std::ifstream in(path, std::ios::binary);
-    return (ReadBinaryPod<std::uint64_t>(in, path) == signature && ReadBinaryPod<double>(in, path) == confidenceLevel);
+    ReadProduct(path, confidenceLevel, std::nullopt, false, false);
+    return true;
   } catch (const std::runtime_error&) {
     return false;
   }
@@ -109,16 +113,14 @@ FaultCountData ReadProduct(
     double confidenceLevel,
     std::optional<std::pair<double, double>> range,
     bool readFit,
-    bool follow,
-    bool readMetadata,
-    FaultCountFitCache* cache) {
+    bool readMetadata) {
   std::ifstream in(path, std::ios::binary | std::ios::ate);
   if (!in) {
     throw std::runtime_error("Missing fault-count collation; run collation: " + path.string());
   }
   const auto bytes = static_cast<std::uint64_t>(in.tellg());
   in.seekg(0);
-  if (ReadBinaryPod<std::uint64_t>(in, path) != signature) {
+  if (ReadBinaryPod<std::uint64_t>(in, path) != FAULT_COUNT_DATA_SIGNATURE) {
     throw std::runtime_error("Invalid fault-count collation: " + path.string());
   }
   FaultCountData data;
@@ -128,34 +130,25 @@ FaultCountData ReadProduct(
   }
   data.conditional = (ReadBinaryPod<std::uint64_t>(in, path) != 0);
   data.averagedAcceptance = (ReadBinaryPod<std::uint64_t>(in, path) != 0);
-  std::array<FaultCountDataDimensions, 5> dimensions{};
-  std::uint64_t required = headerBytes;
+  std::array<FaultCountDataDimensions, FAULT_COUNT_TABLE_COUNT> dimensions{};
+  std::uint64_t required = FAULT_COUNT_DATA_HEADER_BYTES;
   for (auto& dims : dimensions) {
     for (auto& value : dims) {
       value = ReadBinaryPod<std::uint64_t>(in, path);
     }
-    if (dims[0] > 6 || dims[1] > bytes / sizeof(double) / std::max<std::uint64_t>(1, dims[0])) {
+    if (dims[0] > FAULT_COUNT_EXACT_COLUMNS || dims[1] > bytes / sizeof(double) / std::max<std::uint64_t>(1, dims[0])) {
       throw std::runtime_error("Invalid fault-count table size: " + path.string());
     }
     required += dims[0] * dims[1] * sizeof(double);
   }
-  const auto referenceBytes = ReadBinaryPod<std::uint64_t>(in, path);
-  if (referenceBytes > bytes || headerBytes + sizeof(std::uint64_t) + referenceBytes > bytes) {
-    throw std::runtime_error("Invalid shared-fit reference: " + path.string());
-  }
-  data.fitSource.resize(referenceBytes);
-  if (!in.read(data.fitSource.data(), referenceBytes)) {
-    throw std::runtime_error("Truncated shared-fit reference.");
-  }
-  required += sizeof(std::uint64_t) + referenceBytes;
-  if ((!data.fitSource.empty() &&
-       (!follow || dimensions[2][1] != 0 || std::filesystem::path(data.fitSource).is_absolute())) ||
-      required != bytes || dimensions[0][0] != 6 || dimensions[1][0] != 2 || dimensions[2][0] != 5 ||
-      dimensions[3][0] != 3 || dimensions[4][0] != 3) {
+  if (required != bytes || dimensions[0][0] != FAULT_COUNT_EXACT_COLUMNS ||
+      dimensions[1][0] != FAULT_COUNT_PROBABILITY_COLUMNS || dimensions[2][0] != FAULT_COUNT_FIT_COLUMNS ||
+      dimensions[3][0] != FAULT_COUNT_ACCEPTANCE_COLUMNS ||
+      dimensions[4][0] != FAULT_COUNT_ACCEPTANCE_OBSERVATION_COLUMNS) {
     throw std::runtime_error("Incomplete fault-count tables: " + path.string());
   }
   const std::array tables{&data.exact, &data.probability, &data.fit, &data.acceptance, &data.acceptanceObservations};
-  std::uint64_t offset = headerBytes + sizeof(std::uint64_t) + referenceBytes;
+  std::uint64_t offset = FAULT_COUNT_DATA_HEADER_BYTES;
   for (std::size_t t = 0; t < tables.size(); ++t) {
     const auto [columns, rows] = dimensions[t];
     if ((t == 2 && !readFit) || (t != 2 && !readMetadata)) {
@@ -170,7 +163,7 @@ FaultCountData ReadProduct(
       if (range->first > range->second) {
         throw std::invalid_argument("Reversed fault-count range.");
       }
-      // One sequential coordinate read replaces dozens of external-drive seeks.
+      // One sequential coordinate read avoids a seek per binary-search probe on slow drives.
       std::vector<double> coordinates(rows);
       in.seekg(offset);
       in.read(reinterpret_cast<char*>(coordinates.data()), rows * sizeof(double));
@@ -200,31 +193,6 @@ FaultCountData ReadProduct(
     }
     offset += columns * rows * sizeof(double);
   }
-  if (readFit && !data.fitSource.empty()) {
-    const auto source = (path.parent_path() / data.fitSource).lexically_normal();
-    if (!cache) {
-      data.fit = ReadProduct(source, confidenceLevel, range, true, false, false).fit;
-    } else {
-      std::promise<std::vector<std::vector<double>>> producer;
-      std::shared_future<std::vector<std::vector<double>>> future;
-      bool owned;
-      {
-        std::lock_guard lock(cache->first);
-        const auto [entry, inserted] =
-            cache->second.try_emplace(std::make_pair(source, confidenceLevel), producer.get_future().share());
-        future = entry->second;
-        owned = inserted;
-      }
-      if (owned) {
-        try {
-          producer.set_value(ReadProduct(source, confidenceLevel, std::nullopt, true, false, false).fit);
-        } catch (...) {
-          producer.set_exception(std::current_exception());
-        }
-      }
-      data.fit = (range ? SliceFaultCountFit(future.get(), *range) : future.get());
-    }
-  }
   return data;
 }
 
@@ -239,7 +207,7 @@ std::vector<std::vector<double>> AverageAcceptanceDiagnostics(
       sum[2] += 1;
     }
   }
-  std::vector<std::vector<double>> result(3);
+  std::vector<std::vector<double>> result(FAULT_COUNT_ACCEPTANCE_COLUMNS);
   for (const auto& [k, sum] : sums) {
     result[0].push_back(k);
     result[1].push_back(sum[0] / tables.size());
@@ -252,9 +220,8 @@ FaultCountData ReadFaultCountData(
     const std::filesystem::path& path,
     double confidenceLevel,
     std::optional<std::pair<double, double>> range,
-    bool readFit,
-    FaultCountFitCache* cache) {
-  return ReadProduct(path, confidenceLevel, range, readFit, true, true, cache);
+    bool readFit) {
+  return ReadProduct(path, confidenceLevel, range, readFit, true);
 }
 
 std::vector<std::vector<double>> SliceFaultCountFit(
@@ -289,7 +256,7 @@ std::vector<std::vector<double>> ReadFaultCountFit(
     const std::filesystem::path& path,
     double confidenceLevel,
     std::pair<double, double> range) {
-  return ReadProduct(path, confidenceLevel, range, true, true, false).fit;
+  return ReadProduct(path, confidenceLevel, range, true, false).fit;
 }
 
 void ComplementFaultCountExpectationSpace(std::vector<std::vector<double>>& series) {
@@ -326,30 +293,6 @@ std::vector<std::size_t> FaultCountGrid(const std::vector<std::vector<double>>& 
   return grid;
 }
 
-bool ComponentFaultCountGridsAlign(
-    const std::unordered_map<std::string, std::vector<std::vector<double>>>& seriesByComponent,
-    const std::vector<std::string>& componentsWithData) {
-  bool hasReferenceGrid = false;
-  std::vector<std::size_t> referenceGrid;
-  for (const auto& componentCircuit : componentsWithData) {
-    const auto componentIt = seriesByComponent.find(componentCircuit);
-    if (componentIt == seriesByComponent.end()) {
-      continue;
-    }
-    const auto componentGrid = FaultCountGrid(componentIt->second);
-    if (componentGrid.empty()) {
-      return false;
-    }
-    if (!hasReferenceGrid) {
-      referenceGrid = componentGrid;
-      hasReferenceGrid = true;
-    } else if (componentGrid != referenceGrid) {
-      return false;
-    }
-  }
-  return hasReferenceGrid;
-}
-
 bool CanAggregateFaultCountAcrossComponents(const std::vector<FaultCountData>& components) {
   if (components.size() < 2) {
     return false;
@@ -367,7 +310,7 @@ bool CanAggregateFaultCountAcrossComponents(const std::vector<FaultCountData>& c
     std::map<double, std::vector<double>> b;
     const auto Index = [](const auto& table, auto& indexed) {
       const auto IsFinite = [](double value) {
-        return (std::bit_cast<std::uint64_t>(value) & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL;
+        return (std::bit_cast<std::uint64_t>(value) & DOUBLE_EXPONENT_FIELD) != DOUBLE_EXPONENT_FIELD;
       };
       for (const auto& column : table) {
         if (column.size() != table[0].size()) {
@@ -397,7 +340,8 @@ bool CanAggregateFaultCountAcrossComponents(const std::vector<FaultCountData>& c
         return false;
       }
       for (std::size_t c = 0; c < values.size(); ++c) {
-        if (std::abs(values[c] - j->second[c]) > 1e-12 + 1e-9 * std::max(std::abs(values[c]), std::abs(j->second[c]))) {
+        if (std::abs(values[c] - j->second[c]) > PROBABILITY_TABLE_ABSOLUTE_TOLERANCE +
+                PROBABILITY_TABLE_RELATIVE_TOLERANCE * std::max(std::abs(values[c]), std::abs(j->second[c]))) {
           return false;
         }
       }
@@ -450,11 +394,11 @@ void AggregateCompositeFaultCountMaps(
   for (const auto& estimator : estimators) {
     if (exactByEstimator.contains(estimator) && !exactByEstimator.at(estimator).empty()) {
       exactByEstimator[estimator][circuitConfig] = Circuit::AggregateData(
-          circuitConfig, exactByEstimator.at(estimator), std::tuple<int, int, int>{2, 3, 4}, confidenceLevel);
+          circuitConfig, exactByEstimator.at(estimator), SERIES_UNCERTAINTY_COLUMNS, confidenceLevel);
     }
     if (fitByEstimator.contains(estimator) && !fitByEstimator.at(estimator).empty()) {
       fitByEstimator[estimator][circuitConfig] = Circuit::AggregateData(
-          circuitConfig, fitByEstimator.at(estimator), std::tuple<int, int, int>{2, 3, 4}, confidenceLevel);
+          circuitConfig, fitByEstimator.at(estimator), SERIES_UNCERTAINTY_COLUMNS, confidenceLevel);
     }
   }
 
