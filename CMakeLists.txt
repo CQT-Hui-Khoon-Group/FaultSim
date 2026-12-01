@@ -368,6 +368,31 @@ FetchContent_Declare(
   GIT_SUBMODULES ""
 )
 FetchContent_MakeAvailable(pymatching)
+# Work around an older Stim version missing an explicit <cstdint> include.
+# Pymatching is pulling in an old version of Stim that doesn't include this fix in a newer version of Stim: https://github.com/quantumlib/Stim/pull/1064
+# This section backports the include cstdint fix to the old version of Stim that is pulled in so that it can be compiled on Fedora GCC 16.
+if(DEFINED stim_SOURCE_DIR)
+  set(STIM_DEM_HEADER
+      "${stim_SOURCE_DIR}/src/stim/dem/dem_instruction.h")
+
+  if(EXISTS "${STIM_DEM_HEADER}")
+    file(READ "${STIM_DEM_HEADER}" STIM_HEADER_CONTENT)
+
+    if(NOT STIM_HEADER_CONTENT MATCHES "#include <cstdint>")
+      string(REPLACE
+        "#include <memory>"
+        "#include <memory>\n#include <cstdint>"
+        STIM_HEADER_CONTENT
+        "${STIM_HEADER_CONTENT}"
+      )
+
+      file(WRITE "${STIM_DEM_HEADER}" "${STIM_HEADER_CONTENT}")
+      message(STATUS "Applied Stim GCC 16 compatibility fix: added <cstdint>")
+    endif()
+  else()
+    message(WARNING "Stim header not found: ${STIM_DEM_HEADER}")
+  endif()
+endif()
 if(DEFINED pymatching_BINARY_DIR)
   # PyMatching unconditionally registers gtest_discover_tests for pymatching_tests,
   # but FaultSim only consumes libpymatching. Keep dependency tests out of CTest.
